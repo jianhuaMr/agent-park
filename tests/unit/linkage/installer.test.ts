@@ -1114,3 +1114,48 @@ describe('complete removal ("彻底移除"): every entry we ever wrote, nothing 
     expect(existsSync(settingsFile())).toBe(false);
   });
 });
+
+describe('main 0.2.2: no token', () => {
+  const unknown = (): HooksInstaller =>
+    new HooksInstaller({ configDir: () => dir, port: () => port, token: () => '', transport: () => transport, log: () => {} });
+  it('never installs with a token it does not have; with no entries of ours nothing is written', async () => {
+    writeFileSync(settingsFile(), JSON.stringify(USER_SETTINGS));
+    await expect(unknown().install()).rejects.toThrow(/HOOKS_TOKEN_MISSING/);
+    // 0.3.0: uninstall is the complete removal and needs no token; with none of our entries it writes nothing
+    expect((await unknown().uninstall()).changed).toBe(false);
+    expect(readFileSync(settingsFile(), 'utf8')).toBe(JSON.stringify(USER_SETTINGS));
+    expect(backups()).toEqual([]);
+  });
+});
+
+describe('settings.json that exists but cannot be read', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('install, uninstall and status fail without writing anything (no backup, no new file)', async () => {
+    writeFileSync(settingsFile(), JSON.stringify(USER_SETTINGS));
+    await installer.install();
+    const installed = readFileSync(settingsFile(), 'utf8');
+    const before = readdirSync(dir).sort();
+    for (const code of ['EBUSY', 'EPERM', 'EACCES']) {
+      const real = fsPromises.readFile.bind(fsPromises);
+      const spy = vi.spyOn(fsPromises, 'readFile').mockImplementation((async (p: unknown, o?: unknown) => {
+        if (String(p) === settingsFile()) throw Object.assign(new Error(`${code}: resource busy or locked`), { code });
+        return real(p as string, o as BufferEncoding);
+      }) as typeof fsPromises.readFile);
+      port = 47900; // a port change would otherwise rewrite our entries
+      await expect(installer.install()).rejects.toThrow(code);
+      await expect(installer.uninstall()).rejects.toThrow(code);
+      await expect(installer.preview()).rejects.toThrow(code);
+      const st = await installer.status();
+      expect(st).toMatchObject({ installed: false, partial: false });
+      expect(st.error).toContain(code);
+      spy.mockRestore();
+      port = 47821;
+      expect(readFileSync(settingsFile(), 'utf8')).toBe(installed);
+      expect(readdirSync(dir).sort()).toEqual(before);
+    }
+  });
+});
+

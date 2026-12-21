@@ -1,0 +1,49 @@
+# PR policy: which pull requests need the maintainer's approval (docs/APPROVALS.md).
+# scripts/pr-policy.mjs reads .github/approval-policy.json and the PR through the REST API
+# (read-only token) and fails on a draft, an added skipped / focused test, class-A paths without the
+# label `人工已批`, or class-A paths first touched after the label was added. A shared (class-C)
+# path that another open PR also changes is a warning only. Result: the job summary.
+#
+# pull_request: the script (scripts/pr-policy.mjs) and the path list (.github/approval-policy.json)
+# come from the BASE commit: only github.event.pull_request.base.sha is checked out, never the PR's
+# copy, and the PR's code is never checked out or run; the PR is read as data through the REST API.
+# The workflow file itself, however, comes from the PR under `pull_request`, so a PR that edits
+# .github/workflows/pr-policy.yml could change how its own check runs. Such a PR is class A
+# (.github/workflows/**), the script says so explicitly, and the maintainer reviews it on its risk
+# card before adding the label. `pull_request_target` would close this gap, but GitHub blocks it on
+# public repositories unless the owner enables it in the repository's Actions policy.
+name: PR policy
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review, converted_to_draft]
+
+concurrency:
+  group: pr-policy-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+
+jobs:
+  policy:
+    name: 审批策略
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the base commit (the policy that applies)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check the PR against the approval policy
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/pr-policy.mjs
