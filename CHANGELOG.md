@@ -430,6 +430,12 @@
   - 为什么：开发记录要覆盖每个提交。
 - `526cb4a` [v0.3.0] Wait for canvas layout and initial state before measuring idle frames
   - 为什么：窗口和画布的尺寸可能先后生效，等画布与初始状态都已显示再计数，才能准确测量静止时的绘制开销。
+- `ee7f628` [v0.3.0] CHANGELOG: record the idle frame measurement fix
+  - 为什么：开发记录要覆盖每个提交。
+- `aae4042` [v0.3.0] Merge origin/main (v0.2.2 fixes and PR approval policy)
+  - 为什么：把读不出来就不覆盖的修复和审批规则合进开发分支，避免两边继续分叉。
+- `c57f5e0` [v0.3.0] Test that linkage startup makes up no hook token for an unreadable settings.json
+  - 为什么：启动时的这项判断此前没有测试，去掉它全套照样通过。
 
 ## v0.2.2 — 2026-12-19
 
