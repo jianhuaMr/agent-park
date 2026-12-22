@@ -74,7 +74,9 @@ export function Modal({
     <div
       className={`ao-modal-backdrop level-${level}`}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget && closesOnBackdrop(openedAt.current, e.timeStamp)) onClose();
+        if (e.target !== e.currentTarget) return;
+        e.preventDefault(); // else the browser takes the focus away right after it went back to where it was
+        if (closesOnBackdrop(openedAt.current, e.timeStamp)) onClose();
       }}
     >
       <div className="ao-modal-shadow">
