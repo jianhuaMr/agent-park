@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- Agent Park, simplified for 16 to 32 px: the tree alone, thick ink line. Edges sit on
+       even units, so the line is one full pixel at 16 px. -->
+  <g fill="#fdf9ef" stroke="#fdf9ef" stroke-width="5" stroke-linejoin="round">
+    <path d="M10 19A5.3 5.3 0 0 1 5 11.5A5.4 5.4 0 0 1 10 5.5A6.5 6.5 0 0 1 21.5 5A5.6 5.6 0 0 1 27 11.5A5.3 5.3 0 0 1 22 19Z"/>
+    <path d="M13 18H19V25H27V29H5V25H13Z"/>
+  </g>
+  <path d="M7 25H25A2 2 0 0 1 25 29H7A2 2 0 0 1 7 25Z" fill="#b5dd86" stroke="#3b332c" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M13 17H19V25H13Z" fill="#c08a60" stroke="#3b332c" stroke-width="2"/>
+  <path d="M10 19A5.3 5.3 0 0 1 5 11.5A5.4 5.4 0 0 1 10 5.5A6.5 6.5 0 0 1 21.5 5A5.6 5.6 0 0 1 27 11.5A5.3 5.3 0 0 1 22 19C20 20.3 17.8 20.3 16 19.5C14.2 20.3 12 20.3 10 19Z" fill="#69a955" stroke="#3b332c" stroke-width="2.2" stroke-linejoin="round"/>
+  <path d="M8.2 11.5C7.8 9.3 9.4 7.7 11.4 7.7C12.4 5.3 16 4.7 17.8 6.3C19 8.5 17.4 10.9 15 10.9C13.6 13.3 9.4 13.7 8.2 11.5Z" fill="#b0db87"/>
+</svg>
