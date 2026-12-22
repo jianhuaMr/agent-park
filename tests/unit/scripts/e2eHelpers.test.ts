@@ -187,14 +187,16 @@ describe('requestedArgs', () => {
 describe('no way around it', () => {
   const root = resolve(import.meta.dirname, '../../..');
   const text = (path: string): string => readFileSync(join(root, path), 'utf8');
-  const specs = readdirSync(join(root, 'tests/e2e')).filter((f) => f.endsWith('.spec.ts'));
+  // the specs, and what they share; helpers.ts itself is what is proved above
+  const files = readdirSync(join(root, 'tests/e2e')).filter((f) => f.endsWith('.ts') && f !== 'helpers.ts');
+  const specs = files.filter((f) => f.endsWith('.spec.ts'));
 
   it('specs take `test` from the helpers and start nothing themselves', () => {
     expect(specs.length).toBeGreaterThan(18);
-    for (const f of specs) {
+    for (const f of files) {
       const s = text(`tests/e2e/${f}`);
       expect(/import (?!type )[^;]*from '@playwright\/test'/.test(s), `${f}: test, expect come from ./helpers`).toBe(false);
-      expect(/import \{[^}]*\btest\b[^}]*\} from '\.\/helpers'/.test(s), `${f}: test comes from ./helpers`).toBe(true);
+      if (specs.includes(f)) expect(/import \{[^}]*\btest\b[^}]*\} from '\.\/helpers'/.test(s), `${f}: test comes from ./helpers`).toBe(true);
       expect(s, `${f}: launchApp, startProgram, tempRoot`).not.toMatch(/child_process|_electron|\.launch\(|mkdtemp/);
       expect(s, `${f}: the port and home of an installed app`).not.toMatch(/47831|DEFAULT_HOOK_PORT|homedir|REAL_HOME|REAL_SHELL/);
     }

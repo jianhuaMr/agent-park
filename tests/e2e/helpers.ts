@@ -7,7 +7,7 @@
  *   await app.close();
  *
  * The rule of all window tests (scripts/lib/app-sandbox.mjs, proved by tests/unit/scripts/appSandbox.test.ts
- * and e2eRules.test.ts): an app installed on the same computer is never touched. `launchApp` is the only way
+ * and e2eHelpers.test.ts): an app installed on the same computer is never touched. `launchApp` is the only way
  * a spec starts the app, and it gives every start its own temp folder, home folder and free port. `test`
  * comes from here too: after each test, passed or failed, it closes whatever that test started.
  */
