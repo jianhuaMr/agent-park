@@ -8,14 +8,15 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { askAgain, SWITCH, verdictOf, within, type Round } from '../../../scripts/lib/lock-probe/look.mjs';
+import { askAgain, screenLine, SWITCH, verdictOf, within, type Round } from '../../../scripts/lib/lock-probe/look.mjs';
 import { requestedArgs } from '../../e2e/helpers';
 
 const ROOT = resolve(import.meta.dirname, '../../..');
 const HEARD = { pointermove: 9, pointerdown: 4, pointerup: 4, dblclick: 1, wheel: 1, contextmenu: 1, keydown: 1 };
 const PAINTED = { perSecond: 60, visibility: 'visible', webgl: true, lost: false, colours: 12 };
 const late = { error: 'no answer within 4000 ms' };
-const round = (o: Partial<Round> = {}): Round => ({ name: 'made up', noOcclusion: false, painted: PAINTED, screenshot: 12, capture: 12, heard: HEARD, clicked: true, ...o });
+const facts = (session: string): NonNullable<Round['facts']> => ({ session, visible: true, noOcclusion: false, displays: [] });
+const round = (o: Partial<Round> = {}): Round => ({ name: 'made up', noOcclusion: false, facts: facts('locked'), painted: PAINTED, screenshot: 12, capture: 12, heard: HEARD, clicked: true, ...o });
 
 /** as a locked session looks to Chromium while it works out what is covered */
 const covered: Partial<Round>[] = [
@@ -68,6 +69,27 @@ describe('the verdict', () => {
     const none: Round = { name: 'made up', noOcclusion: false, error: 'no window' };
     expect(verdictOf([none, { ...none, noOcclusion: true }])).toMatchObject({ word: 'STOP', why: expect.stringContaining('no window') });
     expect(verdictOf([])).toMatchObject({ word: 'STOP' });
+  });
+
+  it('UNSURE: everything works, but nobody could say whether the screen was locked: never a green one', () => {
+    for (const none of [undefined, late, facts('unknown')]) {
+      const first = round({ facts: none });
+      // the second window is asked as well: it may know
+      expect(askAgain(first)).toBe(true);
+      expect(verdictOf([first, round({ noOcclusion: true })])).toMatchObject({ word: 'ALL', code: 0 });
+      expect(verdictOf([first, { ...first, noOcclusion: true }])).toMatchObject({ word: 'UNSURE', code: 50, needs: '', why: expect.stringContaining('not known') });
+      expect(verdictOf([round({ facts: none, painted: late }), round({ facts: none, noOcclusion: true })])).toMatchObject({ word: 'UNSURE', needs: SWITCH });
+      expect(verdictOf([round({ facts: none, capture: late })])).toMatchObject({ word: 'UNSURE' });
+      expect(verdictOf([round({ facts: none, heard: late })])).toMatchObject({ word: 'STOP', code: 30 });
+    }
+    // somebody came or left between the two
+    expect(verdictOf([round({ painted: late, facts: facts('active') }), round({ noOcclusion: true })])).toMatchObject({ word: 'UNSURE' });
+  });
+
+  it('says of the screen only what was read', () => {
+    expect(screenLine([round()])).toBe('screen: locked');
+    for (const s of ['active', 'idle']) expect(screenLine([round({ facts: facts(s) })])).toBe('screen: not locked');
+    for (const r of [[], [round({ facts: late })], [round({ facts: facts('unknown') })], [round(), round({ facts: facts('active') })]]) expect(screenLine(r)).toBe('screen: not known whether it was locked');
   });
 
   it('the switch it names is the one the window tests know', () => {

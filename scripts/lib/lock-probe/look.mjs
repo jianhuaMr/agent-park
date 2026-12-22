@@ -91,16 +91,38 @@ const listens = (r) => {
 /** @param {Round} r */
 const pictured = (r) => fine(r.screenshot) && r.screenshot >= 6 && fine(r.capture) && r.capture >= 6;
 
+/**
+ * Whether the screen was locked meanwhile. 'unknown': Electron could not tell or did not answer, or it
+ * changed on the way.
+ * @param {Round[]} rounds @returns {'locked' | 'open' | 'unknown'}
+ */
+export function screenOf(rounds) {
+  const said = new Set(rounds.flatMap((r) => (fine(r.facts) && r.facts.session !== 'unknown' ? [r.facts.session === 'locked' ? 'locked' : 'open'] : [])));
+  const [only] = said;
+  return said.size === 1 && only ? /** @type {'locked' | 'open'} */ (only) : 'unknown';
+}
+
+/** for the last lines @param {Round[]} rounds */
+export const screenLine = (rounds) => ({ locked: 'screen: locked', open: 'screen: not locked', unknown: 'screen: not known whether it was locked' })[screenOf(rounds)];
+
 /** the variable that makes the window tests start as the second round did */
 export const SWITCH = 'AGENT_PARK_E2E_NO_OCCLUSION=1';
 
 /**
- * @typedef {{ word: 'ALL' | 'SWITCH' | 'NO-PICTURE' | 'STOP', code: number, needs: string, why: string }} Verdict
+ * @typedef {{ word: 'ALL' | 'SWITCH' | 'NO-PICTURE' | 'UNSURE' | 'STOP', code: number, needs: string, why: string }} Verdict
  *   `needs`: what the window tests have to be started with, '' for nothing
  */
 
 /** @param {Round[]} rounds @returns {Verdict} */
 export function verdictOf(rounds) {
+  const v = windowVerdict(rounds);
+  // a good word that may be about an open screen must not be taken for one about a locked screen
+  if (v.word !== 'STOP' && screenOf(rounds) === 'unknown') return { word: 'UNSURE', code: 50, needs: v.needs, why: `${v.why}, but whether the screen was locked meanwhile is not known` };
+  return v;
+}
+
+/** @param {Round[]} rounds @returns {Verdict} */
+function windowVerdict(rounds) {
   const live = rounds.filter((r) => !r.error && paints(r) && listens(r));
   // a window without the switch comes first where both work
   live.sort((a, b) => Number(a.noOcclusion) - Number(b.noOcclusion));

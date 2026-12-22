@@ -6,7 +6,7 @@
  *
  * Opens one small window of its own, through the same Playwright and Electron as tests/e2e, and finds out
  * in less than a minute whether it is painted, can be pictured, and hears mouse and keys. When the first
- * one falls short a second one follows with scripts/lib/no-occlusion.cjs, one after the other. Nothing of
+ * one leaves a question a second one follows with scripts/lib/no-occlusion.cjs, one after the other. Nothing of
  * Agent Park is started or touched: own temp folder, own home (scripts/lib/app-sandbox.mjs), and only the
  * process started here is ended, also after Ctrl+C or when something hangs.
  *
@@ -16,6 +16,7 @@
  *   20 NO-PICTURE  windows live, but pictures of them do not come: tests that take some will fail
  *   30 STOP        no window tests now
  *   40 STOP        the probe did not end in time, was interrupted, or failed itself
+ *   50 UNSURE      a window works, but it could not be read whether the screen was locked meanwhile
  *   2              nothing was started
  * All it saw is in artifacts/lock-probe.result.json. It says whether the screen was locked: an ALL from an
  * open screen says nothing about a locked one.
@@ -24,7 +25,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { closeRun, endProcess, killTree, makeRoot, newRunId, openSandbox, removeRoot, RUN_SWITCH } from './lib/app-sandbox.mjs';
-import { askAgain, listen, look, paints, verdictOf, within } from './lib/lock-probe/look.mjs';
+import { askAgain, listen, look, paints, screenLine, screenOf, verdictOf, within } from './lib/lock-probe/look.mjs';
 
 /** @typedef {import('./lib/lock-probe/look.mjs').Round} Round */
 
@@ -56,9 +57,7 @@ function finish(code, word, why, needs = '') {
   if (child) killTree(child);
   if (starting) closeRun(run);
   if (!removeRoot(root)) console.error(`left behind: ${root}`);
-  const facts = rounds.map((r) => r.facts).find((f) => f && !('error' in f));
-  const session = facts && 'session' in facts ? facts.session : 'unknown';
-  const result = { at: new Date(began).toISOString(), seconds: Math.round((Date.now() - began) / 100) / 10, session, verdict: word, code, needs, why, rounds };
+  const result = { at: new Date(began).toISOString(), seconds: Math.round((Date.now() - began) / 100) / 10, screen: screenOf(rounds), verdict: word, code, needs, why, rounds };
   const text = `${JSON.stringify(result, null, 2)}\n`;
   console.log(text);
   try {
@@ -67,7 +66,7 @@ function finish(code, word, why, needs = '') {
   } catch (err) {
     console.error(`the result could not be written: ${String(err)}`);
   }
-  console.log(`screen: ${session === 'locked' ? 'locked' : `not locked (${session})`}`);
+  console.log(screenLine(rounds));
   console.log(`VERDICT ${word}: ${why}${needs ? ` (${needs})` : ''}`);
   process.exit(code);
 }
