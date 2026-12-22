@@ -240,13 +240,13 @@ piece('play.still', async ({ open, say }) => {
     const r = await s.stage.play({ hz: 60, ms: 1500 });
     if (r.filter((x) => x.painted).length > 10) n++;
     await s.wait(sec * 1000);
-    // the words count the minutes: not across one
-    const left = 60_000 - ((await s.now()) % 60_000);
-    if (left < 6000) await s.wait(left + 500);
     // a colleague on a stroll is no play: when it is over (a park that never says so is not waited for long)
     let k = 0;
     for (let i = 0; i < 3; i++) {
       await s.until('!__park.sim().moving', 60, 1000);
+      // the words count the minutes: not across one
+      const left = 60_000 - ((await s.now()) % 60_000);
+      if (left < 6500) await s.wait(left + 500);
       // the picture in which everything has come to rest
       await s.stage.rest(600);
       k = (await s.stage.play({ hz: 60, ms: 5000 })).filter((x) => x.painted).length;

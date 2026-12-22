@@ -117,7 +117,8 @@ export const SPOILT = {
   boast: { what: 'one flag more than steps done, for everybody', on: (sim) => { const get = sim.props.bind(sim); sim.props = (out) => { get(out); const a = [...sim.actors.values()].find((q) => q.kind === 'agent'); if (a) out.push({ kind: 'flag', x: a.x, y: 0, z: a.z + 0.5, yaw: 0, pitch: 0, roll: 0, scale: 1, fade: 0, tint: 0 }); }; } },
   rounded: { what: 'shares rounded: 1 of 20 shows none, 19 of 20 shows all', on: (sim) => { const f = sim.plays.flags; const go = f.sync.bind(f); f.sync = (id, a, seat, t) => { go(id, a, seat, t); const s = f.sets.get(id); const n = a.todos?.length ?? 0; if (s && n > 8) s.done = Math.round((a.todos.filter((q) => q.status === 'completed').length / n) * 8); }; } },
   fence: { what: 'rows a metre further on and twice as wide', on: (sim) => { const f = sim.plays.flags; const go = f.rowOf.bind(f); f.rowOf = (s) => { const r = go(s); if (!r.moved) (r.moved = true), (r.x += 1), (r.z += 0.3), (r.gap *= 2.2); return r; }; } },
-  sideways: { what: 'flags a quarter as large that always face the front', on: (sim) => { const get = sim.props.bind(sim); sim.props = (out) => { get(out); for (const p of out) if (p.kind === 'flag') (p.scale *= 0.25), (p.yaw = Math.PI / 4); }; } },
+  sideways: { what: 'flags that always face the front', on: (sim) => { const get = sim.props.bind(sim); sim.props = (out) => { get(out); for (const p of out) if (p.kind === 'flag') p.yaw = Math.PI / 4; }; } },
+  specks: { what: 'flags a quarter as large', on: (sim) => { const get = sim.props.bind(sim); sim.props = (out) => { get(out); for (const p of out) if (p.kind === 'flag') p.scale *= 0.25; }; } },
   hurry: { what: 'all rows are worked out in the step in which they are missing', on: (sim) => { const f = sim.plays.flags; const go = f.work.bind(f); f.work = (rest) => { let r = go(rest); for (let i = 0; i < 8 && f.missing; i++) r = go(false) || r; return r; }; } },
   unready: { what: 'nothing is worked out beforehand', on: (sim) => { const f = sim.plays.flags; const go = f.work.bind(f); f.work = () => go(false); } },
 
@@ -173,7 +174,7 @@ export const SPOILT = {
   onehand: { what: 'right button and Shift turn the island' },
   loose: { what: 'the camera follows a second late, and goes on following after home' },
   offcentre: { what: 'close to somebody, the view turns around the middle of the island and not around them' },
-  blind: { what: 'heads at the edge for everybody who works, none for who waits, and a click does nothing' },
+  blind: { what: 'one of those who wait has no head at the edge, and a click on a head does nothing' },
   gallery: { what: 'heads at the edge for everybody, also who can be seen and who does not wait' },
   plain: { what: 'the button always looks the same' },
   twobuttons: { what: 'the old button keeps its name, and a second one for the way home comes up beside it when the view is away' },

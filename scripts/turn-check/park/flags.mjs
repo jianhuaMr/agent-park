@@ -91,9 +91,9 @@ piece('flag.size flag.edge', async ({ open, say }) => {
   await s.wait(1500);
   const f = (await s.props('flag'))[0];
   need(f, 'no flag for a list of one step that is done');
-  // out in the open: which way the cloth turns is asked, not whether a table or a tree stands before it
+  // out in the open, and without shadows, which are no cloth: which way the cloth turns is asked, not whether a table or a tree stands before it
   const [fx, fz] = [0.3, 4.1];
-  await s.eval(`(() => { const s = __park.sim(), get = s.props; s.props = function (out) { get.call(s, out); for (const p of out) if (p.kind === 'flag') [p.x, p.z] = [${fx}, ${fz}]; }; for (const d of __park.e().gpu?.crowns ?? []) d.mesh = __park.nothing(d.mesh); })()`);
+  await s.eval(`(() => { const s = __park.sim(), get = s.props; s.props = function (out) { get.call(s, out); for (const p of out) if (p.kind === 'flag') [p.x, p.z] = [${fx}, ${fz}]; }; for (const d of __park.e().gpu?.crowns ?? []) d.mesh = __park.nothing(d.mesh); const g = __park.e().gpu, draw = g.render; g.render = function (w, h, v, list, how) { for (const d of list) d.shadow = false; return draw.call(this, w, h, v, list, how); }; })()`);
   /** @type {number[]} */
   const w = [];
   for (let yaw = 0; yaw < 360; yaw += 15) {
@@ -104,10 +104,8 @@ piece('flag.size flag.edge', async ({ open, say }) => {
       const f = __park.props('flag')[0], q = __park.to(f.x, 0.42, f.z), r = __park.around(q, 170);
       __park.paint();
       const a = __park.pixels(r), b = __park.without((p) => p.kind === 'flag', () => __park.pixels(r));
-      // above the ground: the shadow is no cloth
-      const foot = a.height / 2 + (__park.to(f.x, 0.3, f.z).y - q.y) * (a.width / 340);
       let most = 0;
-      for (let y = 0; y < foot; y++) {
+      for (let y = 0; y < a.height; y++) {
         let [x0, x1] = [1e9, -1];
         for (let x = 0; x < a.width; x++) {
           const i = 4 * (y * a.width + x);
@@ -129,5 +127,6 @@ piece('flag.size flag.edge', async ({ open, say }) => {
 /** @type {Record<string, string>} */
 export const SPOILS = {
   // whatever way the engine turns them for the eye: half as large, and always for the same side
-  sideways: `(e) => { const go = e.gpu.render.bind(e.gpu); e.gpu.render = (w, h, v, list, how) => { const flags = e.propGpu?.get('flag') ?? []; for (const d of list) if (flags.includes(d.mesh)) { const [c, s, k] = [Math.cos(Math.PI / 4), Math.sin(Math.PI / 4), 0.25], m = d.model; m[0] = c * k; m[1] = 0; m[2] = -s * k; m[4] = 0; m[5] = k; m[6] = 0; m[8] = s * k; m[9] = 0; m[10] = c * k; } return go(w, h, v, list, how); }; }`
+  // whichever way the engine turns them: the model has the last word
+  sideways: `(e) => { const go = e.gpu.render.bind(e.gpu); e.gpu.render = (w, h, v, list, how) => { const flags = e.propGpu?.get('flag') ?? []; for (const d of list) if (flags.includes(d.mesh)) { const m = d.model, k = Math.hypot(m[4], m[5], m[6]), c = Math.SQRT1_2 * k; m[0] = c; m[1] = 0; m[2] = -c; m[4] = 0; m[5] = k; m[6] = 0; m[8] = c; m[9] = 0; m[10] = c; } return go(w, h, v, list, how); }; }`
 };

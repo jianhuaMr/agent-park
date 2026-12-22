@@ -61,7 +61,7 @@ async function park(which) {
       for (const [id, r] of found) {
         const ok = catches(id, r) && (PARK[id]?.by === 'sim' || onPage(name));
         if (!ok) through++;
-        const read = Object.entries(r.halves).map(([half, q]) => `${half} ${Number.isFinite(q.value) ? +q.value.toFixed(3) : 'none'}${q.seen ? '' : ' (nothing seen)'}${q.note ? ` (${q.note})` : ''}`).join('; ');
+        const read = Object.entries(r.halves).map(([half, q]) => `${half} ${Number.isFinite(q.value) ? +q.value.toFixed(3) : 'none'}${q.seen >= (PARK[id]?.witness.min ?? 1) ? '' : q.seen ? ` (seen only ${q.seen} times)` : ' (nothing seen)'}${q.note ? ` (${q.note})` : ''}`).join('; ');
         console.log(`${ok ? ' ok ' : 'WRONG'} ${name}, ${WORSE[name]?.what}: ${id} ${ok ? 'caught' : 'NOT caught'}: ${read}`);
       }
     }

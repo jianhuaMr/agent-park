@@ -452,7 +452,9 @@ piece('basket.lid', async ({ open, say }) => {
     const rest = (await s.props('lid'))[b.index].pitch;
     await s.click(p);
     const t = await s.until(`(() => { const o = __park.props(); return o.filter((p) => p.kind === 'lid')[${b.index}].pitch < ${rest} - 1 && o.some((p) => p.kind === 'sandwich'); })()`, 6, 50);
-    const seen = (await s.drawn('sandwich')).n;
+    let seen = (await s.drawn('sandwich')).n;
+    // out of the basket, and still behind its edge
+    if (!seen) await s.stage.play({ hz: 60, ms: 400 }), (seen = (await s.drawn('sandwich')).n);
     if (seen) n++;
     late = Math.max(late, Number.isFinite(t) ? t : 6);
     await s.skip(75_000);

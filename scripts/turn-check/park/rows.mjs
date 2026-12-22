@@ -191,7 +191,7 @@ const SCENES = {
     'flag.width': { ref: 'E15', says: '一排收紧到自己的座位宽', what: 'width of a full row against the distance to the next seat, the widest', unit: '%', max: 100, own: 'the width of a seat = the distance to the next one', by: 'sim', owner: 'sim', spoilt: 'fence', witness: seen('rows of eight', 15) },
     'flag.time': { ref: 'E15', says: '…其余每步最多算一排', what: 'ten newcomers with lists at once, in a park that had no time to prepare: places for rows worked out in one step', unit: '', max: 1, by: 'sim', owner: 'sim', spoilt: 'hurry', witness: seen('places worked out', 5) },
     'flag.ahead': { ref: 'E15', says: '固定座位的旗子位置在空闲时先算好', what: 'desks and first places on the blankets whose row is not worked out after 30 s in which nobody works', unit: '', max: 0, own: 'the 30 s: one place in a step takes a second, the rest is for people who still walk', by: 'sim', owner: 'sim', spoilt: 'unready', witness: seen('quiet steps', 300) },
-    'flag.size': { ref: 'C2', says: '插一面小旗', what: 'height of a flag on the screen, whole view 1424x861', unit: 'px', min: 10, own: 'below that it is a speck', by: 'page', owner: 'art', spoilt: 'sideways', witness: seen('flags in the picture', 8) },
+    'flag.size': { ref: 'C2', says: '插一面小旗', what: 'height of a flag on the screen, whole view 1424x861', unit: 'px', min: 10, own: 'below that it is a speck', by: 'page', owner: 'art', spoilt: 'specks', witness: seen('flags in the picture', 8) },
     'flag.edge': { ref: 'E15', says: '从侧面也看得见', what: 'narrowest flag cloth over 24 yaws, in pixels of the picture, share of its widest', unit: '%', min: 40, own: 'still a cloth and not a line', by: 'page', owner: 'engine, art', spoilt: 'sideways', witness: seen('yaws at which the flag was found', 24) }
   },
 
