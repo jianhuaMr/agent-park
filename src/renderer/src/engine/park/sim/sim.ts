@@ -43,6 +43,8 @@ const AWAY_MS = 3000;
 /** how far a head turns, and the shoulders with it */
 const NECK = 1.15;
 const WAIST = 0.45;
+/** how quickly somebody goes over into another pose, or looks at something (1/s) */
+const SOFT = 8.6;
 
 /** the live moments that are played, by the record's own kind (src/shared/collab.ts) */
 const MOMENTS: Readonly<Partial<Record<CollabBeatKind, (p: Plays, id: AgentId) => boolean>>> = {
@@ -81,9 +83,10 @@ export interface Actor {
   /** how fast they walk (m/s) and turn (rad/s) right now */
   v: number;
   w: number;
-  /** the walking pose of the step before, while they walk */
-  gait: PoseName | null;
-  tread: Pose;
+  /** they took a step in the simulation step before: the walking pose goes on from there */
+  gait: boolean;
+  /** how far they look at a point, on top of the pose: head up and down, head and shoulders to the side */
+  look: Float32Array;
   /** the place they are at; null: on the way, or carried */
   spot: Spot | null;
   home: Spot | null;
@@ -176,6 +179,8 @@ export class ParkSim implements Stage, Host {
   private steppedAt: number | null = null;
   private meSeen = false;
   private readonly want = newPose();
+  /** the walking pose wanted now, as it was one step ago */
+  private readonly from = newPose();
   /** goals must be looked at again at this time (idle people leave) */
   private replanAt = Infinity;
   private agents: readonly AgentSnapshot[] = [];
@@ -325,7 +330,7 @@ export class ParkSim implements Stage, Host {
       const k = hash01(hashString(id), this.seed);
       a = {
         id, kind, snap, level: 'calm', who: snap, since: 0, began: NaN, helper: false, outside: g !== null, from: this.t, x: g ? g.outside[0] : 0, y: 0, z: g ? g.outside[1] : 0, yaw: g ? Math.PI : Math.PI / 4,
-        way: [], seek: false, v: 0, w: 0, gait: null, tread: newPose(), spot: null, home: null, goal: null, to: null, air: null, leaving: false, phase: 0, k, pose: newPose(), settled: false, scale: 1,
+        way: [], seek: false, v: 0, w: 0, gait: false, look: new Float32Array(3), spot: null, home: null, goal: null, to: null, air: null, leaving: false, phase: 0, k, pose: newPose(), settled: false, scale: 1,
         free: false, habit: habitOf(snap.staffId ?? id), play: null, waved: -Infinity, waveTill: 0, strollAt: 0, rounds: 0
       };
       this.actors.set(id, a);
@@ -699,7 +704,7 @@ export class ParkSim implements Stage, Host {
     a.way = [];
     a.seek = a.outside = false;
     a.v = a.w = 0;
-    a.gait = null;
+    a.gait = false;
     a.spot = g;
     this.plays.arrived(a, this.now);
     if (a.to === g) this.still(a, this.t);
@@ -708,6 +713,7 @@ export class ParkSim implements Stage, Host {
   private still(a: Actor, t: number): void {
     const [name, seat] = this.poseNow(a);
     poseAt(a.pose, name, seat, t, 0, a.k);
+    a.look.fill(0);
     if (a.spot) a.yaw = a.spot.yaw;
     a.w = 0;
     a.settled = true;
@@ -782,6 +788,7 @@ export class ParkSim implements Stage, Host {
       let name: PoseName;
       const frozen = this.plays.frozen(a);
       const stepped = a.way.length > 0 && (!frozen || a.v > 0);
+      let phase = 0;
       if (stepped) {
         // who has to stop on the way takes a step to do it
         let far = 0;
@@ -792,6 +799,7 @@ export class ParkSim implements Stage, Host {
         }
         const top = this.plays.speed(a);
         if (!a.v) a.phase = 0;
+        phase = a.phase;
         a.v = pace(a.v, top, far, dt, frozen);
         let left = a.v * dt;
         a.phase = tread(a.phase, Math.min(left, 0.3) / a.scale, stride(top));
@@ -840,33 +848,62 @@ export class ParkSim implements Stage, Host {
       if (name === 'wave') this.want[P.headY] = this.plays.toMe(a);
       a.air?.bend(this.want, a.yaw);
       if (this.plays.empty(a)) this.want[P.folder] = 0;
-      const gaze = this.plays.gaze(a);
-      if (gaze !== null) {
-        const neck = clamp(gaze, -NECK, NECK);
-        this.want[P.headX] = -0.1;
-        this.want[P.headY] = neck;
-        this.want[P.torsoY]! += clamp(gaze - neck, -WAIST, WAIST);
-      }
+      this.unlook(a);
       const walks = a.v > 0 && (name === 'walk' || name === 'bring' || name === 'carry');
       if (walks) {
-        lengthen(this.want, stride(this.plays.speed(a)));
-        // the steps themselves are not softened: a foot that lags behind slides over the ground
-        if (a.gait === name) for (let i = 0; i < a.pose.length; i++) a.pose[i]! += this.want[i]! - a.tread[i]!;
-        a.tread.set(this.want);
+        const long = stride(this.plays.speed(a));
+        lengthen(this.want, long);
+        // the steps themselves are not softened: a foot that lags behind slides over the ground. That is only
+        // what the walking pose does with time; anything else that changes meanwhile is softened as ever
+        if (a.gait) {
+          poseAt(this.from, name, seat, this.t - dt, phase, a.k);
+          lengthen(this.from, long);
+          for (let i = 0; i < a.pose.length; i++) a.pose[i]! += this.want[i]! - this.from[i]!;
+        }
       }
-      a.gait = walks ? name : null;
-      const f = 1 - Math.exp(-dt * (walks || name === 'lifted' || name === 'land' ? 16 : 8.6));
+      a.gait = walks;
+      const f = 1 - Math.exp(-dt * (walks || name === 'lifted' || name === 'land' ? 16 : SOFT));
       let far = 0;
       for (let i = 0; i < a.pose.length; i++) {
         const d = this.want[i]! - a.pose[i]!;
         a.pose[i] = i === P.blink ? this.want[i]! : a.pose[i]! + d * f;
         if (i !== P.blink) far = Math.max(far, Math.abs(d));
       }
+      far = Math.max(far, this.gaze(a, dt));
       // who arrived in this very step still has to sit down
       a.settled = !stepped && !a.way.length && !a.seek && far < 0.12 && (!a.spot || (Math.abs(turn(a.yaw, a.spot.yaw)) < 0.03 && Math.abs(a.w) < 0.3));
     }
     // places for flags take a moment to find: one in a step, those for later while nothing else goes on
     if (this.map.kind === 'park' && !this.plays.flags.work(!this.moving) && !this.moving) this.plays.prepare();
+  }
+
+  /** the pose without the look at a point */
+  private unlook(a: Actor): void {
+    a.pose[P.headX]! -= a.look[0]!;
+    a.pose[P.headY]! -= a.look[1]!;
+    a.pose[P.torsoY]! -= a.look[2]!;
+  }
+  /** turns head and shoulders to the point they look at, and back: softly and always alike, whatever the rest of the body does. Returns how far that is still */
+  private gaze(a: Actor, dt: number): number {
+    let gaze = this.plays.gaze(a);
+    // behind them on the way: over the shoulder they took, also when the way bends
+    if (gaze !== null && a.v > 0 && Math.abs(gaze) > NECK + WAIST && gaze * a.look[1]! < 0) gaze = -gaze;
+    const f = 1 - Math.exp(-dt * SOFT);
+    let far = 0;
+    const to = (i: number, goal: number): void => {
+      const d = goal - a.look[i]!;
+      far = Math.max(far, Math.abs(d));
+      a.look[i]! += d * f;
+    };
+    const neck = gaze === null ? 0 : clamp(gaze, -NECK, NECK);
+    // the head does what the point asks for, not what the pose does with it
+    to(0, gaze === null ? 0 : -0.1 - this.want[P.headX]!);
+    to(1, gaze === null ? 0 : neck - this.want[P.headY]!);
+    to(2, gaze === null ? 0 : clamp(gaze - neck, -WAIST, WAIST));
+    a.pose[P.headX]! += a.look[0]!;
+    a.pose[P.headY]! += a.look[1]!;
+    a.pose[P.torsoY]! += a.look[2]!;
+    return far;
   }
 
   // ------------------------------------------------------------------ Stage (stage.ts)

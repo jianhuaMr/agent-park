@@ -333,6 +333,83 @@ describe('walking', () => {
   });
 });
 
+describe('what changes on the way is softened, only the steps are not', () => {
+  const deg = 180 / Math.PI;
+  /** head and shoulders to the side, from the body */
+  const side = (a: Actor): number => (a.pose[P.headY]! + a.pose[P.torsoY]!) * deg;
+  /** I press on a point `off` from where I face, and walk there or not: the most the head turns in one picture, and where it is after 0.2 s */
+  const press = (walking: boolean, hz: number, off: number, then: boolean, before = 1.5): { most: number; after: number; swung: boolean } => {
+    const w = new World([]);
+    w.run(6);
+    w.sim.walkMe(0.3, 6);
+    w.run(walking ? before : 30, undefined, 1 / hz);
+    expect(w.me.way.length > 0).toBe(walking);
+    const at = [w.me.x + Math.sin(w.me.yaw + off) * 3, w.me.z + Math.cos(w.me.yaw + off) * 3] as const;
+    let was = side(w.me);
+    let most = 0;
+    let way = 0;
+    let swung = false;
+    const each = (): void => {
+      const now = side(w.me);
+      most = Math.max(most, Math.abs(now - was));
+      if (Math.abs(now) > 45) {
+        if (way && Math.sign(now) !== way) swung = true;
+        way = Math.sign(now);
+      }
+      was = now;
+    };
+    w.sim.lookMe(...at);
+    w.run(0.2, each, 1 / hz);
+    const after = was;
+    if (then) w.sim.walkMe(...at);
+    w.run(then ? 0.4 : 1.4, each, 1 / hz);
+    return { most, after, swung };
+  };
+  it('my head turns to a point as softly on the way as standing, at every rate, and back as well', () => {
+    for (const then of [true, false]) {
+      const after: number[] = [];
+      for (const [hz, limit] of [[60, 16], [144, 7]] as const) {
+        const stands = press(false, hz, 1.9, then);
+        const walks = press(true, hz, 1.9, then);
+        expect(stands.most, `standing, ${hz}`).toBeLessThan(limit);
+        expect(walks.most, `walking, ${hz}`).toBeLessThan(limit);
+        // and it does turn
+        expect(walks.after, `walking, ${hz}`).toBeGreaterThan(50);
+        after.push(walks.after);
+      }
+      expect(Math.abs(after[0]! - after[1]!)).toBeLessThan(5);
+    }
+  });
+  it('a point behind me: over one shoulder, not from one to the other where the way bends', () => {
+    for (let i = 0; i < 40; i++) {
+      const { most, swung } = press(true, 60, Math.PI + ((i % 5) - 2) * 0.03, false, 0.5 + i * 0.05);
+      expect(most, `${i}`).toBeLessThan(16);
+      expect(swung, `${i}`).toBe(false);
+    }
+  });
+  it('who begins to hurry does not take a longer step from one picture to the next', () => {
+    const leap = (hurry: boolean, i: number): number => {
+      const w = new World([]);
+      w.run(6);
+      for (let k = 0; k < 4; k++) w.sim.touch('duck', 0, 0, 0);
+      w.until(() => w.me.play?.kind === 'lap' && w.me.v > 1.3);
+      w.run(1 + i / 40, undefined, 1 / 144);
+      let was = Float32Array.from(w.me.pose);
+      if (hurry) w.sim.walkMe(w.me.x + Math.sin(w.me.yaw) * 3, w.me.z + Math.cos(w.me.yaw) * 3);
+      let most = 0;
+      w.run(0.2, () => {
+        for (const q of [P.hipY, P.flz, P.frz]) most = Math.max(most, Math.abs(w.me.pose[q]! - was[q]!));
+        was = Float32Array.from(w.me.pose);
+      }, 1 / 144);
+      return most;
+    };
+    for (let i = 0; i < 24; i++) {
+      expect(leap(false, i)).toBeLessThan(0.013);
+      expect(leap(true, i), `${i}`).toBeLessThan(0.022);
+    }
+  });
+});
+
 describe('the gate', () => {
   const apart = (w: World, sec: number): number => {
     let near = Infinity;

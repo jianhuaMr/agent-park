@@ -189,7 +189,7 @@ export function chaos({ people: n, seconds, hz, seed, calm = false, reduced = fa
     if (f) f.n++;
     else found.set(what, { n: 1, text: `${((w.now - NOW) / 1000).toFixed(2)} s: ${who} (after ${log.slice(-5).join(', ')})` });
   };
-  interface Was { x: number; y: number; z: number; air: boolean; outside: boolean; lost: number; up: number; inside: number; from: { x: number; z: number } }
+  interface Was { x: number; y: number; z: number; air: boolean; outside: boolean; lost: number; up: number; inside: number; side: number; from: { x: number; z: number } }
   const was = new WeakMap<Actor, Was>();
   let shown: Actor[] = [];
   const own = new Set(PARK_MAP.desks.concat(PARK_MAP.ask, PARK_MAP.leisure, PARK_MAP.naps, ...PARK_MAP.teams).map((q) => q.id));
@@ -209,13 +209,16 @@ export function chaos({ people: n, seconds, hz, seed, calm = false, reduced = fa
     for (const a of all) {
       const say = `${a.id} ${a.level} ${a.play?.kind ?? '-'} at ${a.spot?.id ?? '-'} to ${a.to?.id ?? '-'}`;
       const held = plays.held?.a === a;
-      const l = was.get(a) ?? { x: a.x, y: a.y, z: a.z, air: a.air !== null, outside: a.outside, lost: 0, up: 0, inside: 0, from: { x: a.x, z: a.z } };
+      const l = was.get(a) ?? { x: a.x, y: a.y, z: a.z, air: a.air !== null, outside: a.outside, lost: 0, up: 0, inside: 0, side: a.pose[P.headY]! + a.pose[P.torsoY]!, from: { x: a.x, z: a.z } };
       if (![a.x, a.y, a.z, a.yaw, a.v, a.w, ...a.pose].every(Number.isFinite)) bad('bad numbers', say);
       if (!reduced && !held && !(l.air && !a.air) && !(l.outside && a.spot)) {
         const d = Math.hypot(a.x - l.x, a.z - l.z);
         if (d > (a.air ? 8.5 : FASTEST) * dt + 1e-6) bad('jumps', `${say} ${d.toFixed(2)} m`);
         if (Math.abs(a.y - l.y) > 5.5 * dt) bad('jumps up or down', `${say} ${(a.y - l.y).toFixed(2)} m`);
       }
+      // head and shoulders go to the side softly, whatever happens
+      const side = a.pose[P.headY]! + a.pose[P.torsoY]!;
+      if (!reduced && !l.outside && Math.abs(side - l.side) > 2.2 * (1 - Math.exp(-16 * dt))) bad('a head snaps around', `${say} ${(side - l.side).toFixed(2)}`);
       if (a.y < 0 || a.y > 0.6 || (a.y > 0 && !a.air)) bad('floats', `${say} ${a.y}`);
       const up = a.air && !held ? l.up + dt : 0;
       if (up > 3 || (reduced && up > 0)) bad('does not come down', say);
@@ -241,7 +244,7 @@ export function chaos({ people: n, seconds, hz, seed, calm = false, reduced = fa
         if (folder > 0.15) bad('a folder in the hand at their place', say);
       }
       if (a.way.length || a.seek || a.air) moves = true;
-      was.set(a, { x: a.x, y: a.y, z: a.z, air: a.air !== null, outside: a.outside, up, lost, inside, from });
+      was.set(a, { x: a.x, y: a.y, z: a.z, air: a.air !== null, outside: a.outside, up, lost, inside, side, from });
     }
     for (let i = 0; i < all.length; i++)
       for (let j = i + 1; j < all.length; j++) {
