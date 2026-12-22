@@ -23,12 +23,18 @@ const FLAT = Math.sin(RACE);
 /** half a step, in REACH: so far in front of the body a foot comes down, and so far behind it is lifted */
 export const SPAN = FLAT + ENDS * (Math.PI / 2 - RACE);
 
+/** the next speed of somebody who stops as quickly as they can */
+export const halt = (v: number, top: number, dt: number): number => v - ((2 * top) / STOP_S) * dt;
 /** the next speed of somebody who walks at `top` at most and has `far` metres to go; `stop`: right here, whatever is left */
 export function pace(v: number, top: number, far: number, dt: number, stop = false): number {
   const brake = top / STOP_S;
   const want = stop ? 0 : Math.min(top, Math.max(top * SLOWEST, Math.sqrt(2 * brake * far)));
-  return v < want ? Math.min(want, v + (top / START_S) * dt) : Math.max(want, v - 2 * brake * dt);
+  return v < want ? Math.min(want, v + (top / START_S) * dt) : Math.max(want, halt(v, top, dt));
 }
+
+/** a way that bends by up to this (cosine) is walked at full speed; the more it bends the slower, and straight back begins from standing */
+const BENDS = 0.5;
+export const bend = (top: number, q: number): number => top * clamp((1 + Math.cos(q)) / (1 + BENDS), SLOWEST, 1);
 
 /** who hurries takes longer steps, not only quicker ones */
 export const stride = (top: number): number => clamp(top / 1.6, 1, 1.2);

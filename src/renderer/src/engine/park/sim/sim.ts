@@ -13,7 +13,7 @@ import { clamp, turn } from '../render/math';
 import { TO_VIEWER, type ParkMap, type Pt, type Spot } from '../world/map';
 import { PathFinder, WAYS_A_STEP } from '../world/path';
 import { Feet } from './feet';
-import { face, lengthen, pace } from './gait';
+import { bend, face, halt, lengthen, pace } from './gait';
 import { habitOf, placesFor, type Habit } from './life';
 import type { Flight } from './lift';
 import { Plays, type Host, type Play } from './plays';
@@ -86,6 +86,8 @@ export interface Actor {
   /** how fast they walk (m/s) and turn (rad/s) right now */
   v: number;
   w: number;
+  /** … and which way they walk (rad), whatever they face */
+  course: number;
   /** they took a step in the simulation step before: the walking pose goes on from there */
   gait: boolean;
   feet: Feet;
@@ -336,7 +338,7 @@ export class ParkSim implements Stage, Host {
       const k = hash01(hashString(id), this.seed);
       a = {
         id, kind, snap, level: 'calm', who: snap, since: 0, began: NaN, helper: false, outside: g !== null, from: this.t, x: g ? g.outside[0] : 0, y: 0, z: g ? g.outside[1] : 0, yaw: g ? Math.PI : Math.PI / 4,
-        way: [], seek: false, v: 0, w: 0, gait: false, feet: new Feet(), drift: newPose(), look: new Float32Array(3), spot: null, home: null, goal: null, to: null, air: null, leaving: false, phase: 0, k, pose: newPose(), settled: false, scale: 1,
+        way: [], seek: false, v: 0, w: 0, course: 0, gait: false, feet: new Feet(), drift: newPose(), look: new Float32Array(3), spot: null, home: null, goal: null, to: null, air: null, leaving: false, phase: 0, k, pose: newPose(), settled: false, scale: 1,
         free: false, habit: habitOf(snap.staffId ?? id), play: null, waved: -Infinity, waveTill: 0, strollAt: 0, rounds: 0
       };
       this.actors.set(id, a);
@@ -820,21 +822,38 @@ export class ParkSim implements Stage, Host {
           [px, pz] = [x, z];
         }
         const top = this.plays.speed(a);
-        a.v = pace(a.v, top, far, dt, frozen);
-        let left = a.v * dt;
-        const went = Math.min(left, 0.3);
         let want = a.yaw;
+        // a way that goes sharply elsewhere: the body cannot do that at once, it first gets slower on the way it was on
+        const [nx, nz] = [a.way[0]![0] - a.x, a.way[0]![1] - a.z];
+        const most = Math.hypot(nx, nz) > 1e-3 ? bend(top, turn(a.course, (want = Math.atan2(nx, nz)))) : top;
+        const swings = a.v > most;
+        a.v = swings ? Math.max(most, halt(a.v, top, dt)) : pace(a.v, top, far, dt, frozen);
+        let left = a.v * dt;
+        if (swings) {
+          const next = a.way[0]!;
+          const on: Pt = [a.x + Math.sin(a.course) * left, a.z + Math.cos(a.course) * left];
+          if (this.paths.isOpen(...on) && (this.paths.clear(on, next) || !this.paths.clear([a.x, a.z], next))) {
+            [a.x, a.z] = on;
+            left = 0;
+          } else left = (a.v = most) * dt; // no room for it
+          // slow enough: from the next step on they go there
+          if (a.v === most) a.course = NaN;
+        }
+        const went = Math.min(a.v * dt, 0.3);
         while (left > 0 && a.way.length) {
           const [tx, tz] = a.way[0]!;
           const dx = tx - a.x;
           const dz = tz - a.z;
           const d = Math.hypot(dx, dz);
-          if (d > 1e-3) want = Math.atan2(dx, dz);
+          if (d > 1e-3) a.course = want = Math.atan2(dx, dz);
           if (d <= left) {
             a.x = tx;
             a.z = tz;
             left -= d;
             a.way.shift();
+            // a corner of their own way: they saw it coming, and so did the feet
+            const next = a.way[0];
+            if (next) a.course = Math.atan2(next[0] - tx, next[1] - tz);
           } else {
             a.x += (dx / d) * left;
             a.z += (dz / d) * left;
