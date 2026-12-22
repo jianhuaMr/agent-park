@@ -10,6 +10,23 @@ vi.mock('electron', () => ({
   shell: {}
 }));
 
+type AnyFn = (...a: unknown[]) => Promise<unknown>;
+
+/** a disk that does not answer: calls for a path below `dir` made while it is set wait until the test is over */
+const disk = vi.hoisted(() => ({ dir: '', waiting: [] as (() => void)[] }));
+vi.mock('node:fs/promises', async (original) => {
+  const real = (await original()) as Record<string, unknown>;
+  const out: Record<string, unknown> = { ...real };
+  for (const name of ['stat', 'readdir', 'readFile', 'open']) {
+    const fn = real[name] as AnyFn;
+    out[name] = (...a: unknown[]) => {
+      if (!disk.dir || !String(a[0]).startsWith(disk.dir)) return fn(...a);
+      return new Promise<void>((go) => disk.waiting.push(go)).then(() => fn(...a));
+    };
+  }
+  return out;
+});
+
 import { startCore } from '../../../src/main/core';
 import { createSettingsStore } from '../../../src/main/core/settingsStore';
 import { AGY_CONVERSATION, CODEX_THREAD, finishAgyTurn, finishCodexTurn, writeAgySession, writeCodexSession } from '../../otherTools';
@@ -19,6 +36,8 @@ const CODEX = `codex:${CODEX_THREAD}`;
 const AGY = `agy:${AGY_CONVERSATION}`;
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => {
+  disk.dir = '';
+  for (const go of disk.waiting.splice(0)) go();
   for (const c of cleanups.splice(0).reverse()) await c();
 });
 
@@ -67,5 +86,31 @@ describe('Codex and Antigravity in the core', () => {
     settings.update({ sources: { codex: false, antigravity: false } });
     await new Promise((r) => setTimeout(r, 300));
     expect(core.registry.list().filter((a) => a.id === CODEX || a.id === AGY)).toEqual([]);
+  }, 30_000);
+
+  it('the reader hangs on the disk: off and on brings the people back all the same', async () => {
+    const home = tempDir('ao-tools-');
+    cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+    const work = join(home, 'garden');
+    mkdirSync(work);
+    const codexHome = join(home, 'codex');
+    const codex = writeCodexSession(codexHome, work);
+    const settings = await createSettingsStore({ inMemory: true, systemLocale: () => 'en-US', log: () => {} });
+    settings.update({ demoMode: 'off' });
+    const core = await startCore({ settings, homeDir: home, env: { AGENT_OFFICE_E2E: '1', CODEX_HOME: codexHome } });
+    cleanups.push(() => core.dispose());
+    expect(core.registry.get(CODEX)).toBeDefined();
+
+    // its next look does not come back
+    disk.dir = codexHome;
+    finishCodexTurn(codex);
+    await waitFor(() => disk.waiting.length > 0, 10_000);
+    disk.dir = '';
+
+    settings.update({ sources: { codex: false } });
+    expect(core.registry.get(CODEX)).toBeUndefined();
+    settings.update({ sources: { codex: true } });
+    await waitFor(() => !!core.registry.get(CODEX)?.delivery, 5000);
+    expect(disk.waiting.length).toBeGreaterThan(0);
   }, 30_000);
 });
