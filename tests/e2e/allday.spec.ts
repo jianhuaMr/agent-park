@@ -3,7 +3,7 @@
  * 【今天】 lists what happened, a finished turn does not notify by default, a certain wait
  * notifies once, and do-not-disturb holds notifications and ends with one summary.
  * Synthetic transcripts and hook requests, temp dirs only. Notifications are read from the
- * E2E record (`__aoNotified`): tests cannot read the OS notification centre.
+ * E2E record (`__aoNotified`): a build under test shows none (src/main/shell/osNotification.ts).
  */
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
