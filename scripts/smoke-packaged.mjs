@@ -4,7 +4,8 @@
  * main window really comes up, keep it running for a while, then stop it.
  *
  *   node scripts/smoke-packaged.mjs <app> [--seconds <n>] [--demo] [--park]
- *        [--shot <page.png>] [--desktop-shot <screen.png>] [-- <extra args for the app>]
+ *        [--shot <page.png>] [--desktop-shot <screen.png>] [--user-data <dir>]
+ *        [-- <extra args for the app>]
  *
  *   <app>  the executable, or a macOS `.app` bundle (its Contents/MacOS/<CFBundleExecutable>
  *          is started), e.g.
@@ -18,10 +19,14 @@
  *   --shot          a picture of the main window's page
  *   --desktop-shot  a picture of the whole screen, window frame and all (Windows only)
  *
+ *   --user-data     use this data folder, as it is, and leave it there (the upgrade check: the
+ *                   files one version wrote, opened by the next); not together with --demo
+ *
  * Isolation (the same mechanism as tests/e2e/helpers.ts `launchApp`): the app runs in E2E mode
  * (AGENT_OFFICE_E2E=1) with a temp userData (AGENT_OFFICE_USER_DATA) and a temp
  * CLAUDE_CONFIG_DIR, so it reads and writes nothing outside one temp directory, watches no real
- * ~/.claude and starts no external program. The temp directory is removed at the end.
+ * ~/.claude and starts no external program. The temp directory is removed at the end. With
+ * `--user-data` the data folder is the one given.
  *
  * Assertions, in order (the first failure ends the run with exit code 1):
  *  1. the main process logs its boot line (`[agent-park] booted`, printed in E2E mode);
@@ -74,7 +79,7 @@ const PARK_PROBE = `(() => {
 /* ----------------------------------- arguments ----------------------------------- */
 
 /**
- * @typedef {{ app: string, seconds: number, demo: boolean, park: boolean, shot?: string, desktopShot?: string, extra: string[] }} SmokeOptions
+ * @typedef {{ app: string, seconds: number, demo: boolean, park: boolean, shot?: string, desktopShot?: string, userData?: string, extra: string[] }} SmokeOptions
  */
 
 /**
@@ -93,6 +98,8 @@ export function parseArgs(argv) {
   /** @type {string | undefined} */
   let desktopShot;
   /** @type {string | undefined} */
+  let userData;
+  /** @type {string | undefined} */
   let app;
   for (let i = 0; i < own.length; i++) {
     const a = /** @type {string} */ (own[i]);
@@ -108,6 +115,9 @@ export function parseArgs(argv) {
       if (!file || file.startsWith('--')) throw new Error(`${a} needs a file name`);
       if (a === '--shot') shot = file;
       else desktopShot = file;
+    } else if (a === '--user-data') {
+      userData = own[++i];
+      if (!userData || userData.startsWith('--')) throw new Error(`${a} needs a folder`);
     } else if (a.startsWith('--')) {
       throw new Error(`unknown option ${a}`);
     } else if (app === undefined) {
@@ -116,8 +126,10 @@ export function parseArgs(argv) {
       throw new Error(`unexpected argument ${a}`);
     }
   }
-  if (!app) throw new Error('usage: node scripts/smoke-packaged.mjs <app> [--seconds <n>] [--demo] [--park] [--shot <png>] [--desktop-shot <png>] [-- <extra args>]');
-  return { app, seconds, demo, park, ...(shot ? { shot } : {}), ...(desktopShot ? { desktopShot } : {}), extra };
+  if (!app) throw new Error('usage: node scripts/smoke-packaged.mjs <app> [--seconds <n>] [--demo] [--park] [--shot <png>] [--desktop-shot <png>] [--user-data <dir>] [-- <extra args>]');
+  // --demo writes its own settings: never into a folder that somebody else filled
+  if (demo && userData) throw new Error('--demo and --user-data do not go together');
+  return { app, seconds, demo, park, ...(shot ? { shot } : {}), ...(desktopShot ? { desktopShot } : {}), ...(userData ? { userData } : {}), extra };
 }
 
 /**
@@ -237,13 +249,15 @@ function captureScreen(file) {
  * @param {SmokeOptions} opts
  * @returns {Promise<number>} exit code
  */
-export async function smoke({ app, seconds, demo, park, shot, desktopShot, extra }) {
+export async function smoke({ app, seconds, demo, park, shot, desktopShot, userData: givenData, extra }) {
   const exe = resolveExecutable(app);
   const root = mkdtempSync(join(tmpdir(), 'agent-park-smoke-'));
-  const userData = join(root, 'userData');
+  const userData = givenData ? resolve(givenData) : join(root, 'userData');
   const claudeDir = join(root, 'claude');
   mkdirSync(userData, { recursive: true });
   mkdirSync(join(claudeDir, 'projects'), { recursive: true });
+  // left by an earlier run on the same folder: it names a port that is gone
+  rmSync(join(userData, 'DevToolsActivePort'), { force: true });
 
   if (demo) writeFileSync(join(userData, 'settings.json'), JSON.stringify({ onboardingDone: true, demoMode: 'on', locale: 'zh-CN' }));
 
