@@ -21,7 +21,7 @@ const event = (sessionId: string, source: NormalizedEvent['source'] = 'transcrip
   source
 });
 
-function setup(start: Partial<Record<Provider, () => Promise<void>>> = {}, over: Partial<AllSourcesOptions> = {}, broken?: Provider) {
+function setup(start: Partial<Record<Provider, () => Promise<void>>> = {}, over: Partial<AllSourcesOptions> = {}, broken?: Provider, stop: Partial<Record<Provider, () => Promise<void>>> = {}) {
   const got: string[] = [];
   const log: string[] = [];
   const removed: Provider[] = [];
@@ -38,7 +38,10 @@ function setup(start: Partial<Record<Provider, () => Promise<void>>> = {}, over:
         await start[p]?.();
         sink.emitMany([event(ID[p])]);
       },
-      stop: async () => void log.push(`stop ${p}`),
+      stop: async () => {
+        log.push(`stop ${p}`);
+        await stop[p]?.();
+      },
       setWindows: () => void log.push(`windows ${p}`),
       info: () => ({ path: '', exists: p !== 'antigravity', sessionCount: 3 })
     };
@@ -107,6 +110,60 @@ describe('AllSources', () => {
     await waitFor(() => got.length > 0);
     expect(got).toEqual(['codex:s1']);
     expect(removed).toEqual(['codex']);
+  });
+
+  it('on again right after off: back at once, although the old reader has not answered yet', async () => {
+    const never = (): Promise<void> => new Promise(() => {});
+    const { all, got, log } = setup({}, { startTimeoutMs: 20 }, undefined, { codex: never });
+    await all.start();
+    got.length = 0;
+    void all.setEnabled({ claude: true, codex: false, antigravity: true });
+    void all.setEnabled(defaultSourceSettings());
+    await waitFor(() => got.includes('codex:s1'), 1000);
+    expect(log.filter((l) => l.endsWith('codex'))).toEqual(['start codex', 'stop codex', 'start codex']);
+  });
+
+  it('a first load that never ends does not keep the tool away: off and on reads afresh', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let first = true;
+    const { all, got } = setup({ codex: () => (first ? ((first = false), new Promise<void>(() => {})) : Promise.resolve()) }, { startTimeoutMs: 20 });
+    await all.start();
+    expect(got).not.toContain('codex:s1');
+    void all.setEnabled({ claude: true, codex: false, antigravity: true });
+    void all.setEnabled(defaultSourceSettings());
+    await waitFor(() => got.includes('codex:s1'), 1000);
+    warn.mockRestore();
+  });
+
+  it('what an old reader still finds after off and on is dropped: only the new one speaks', async () => {
+    const { all, got, sinks } = setup();
+    await all.start();
+    const old = sinks.codex!;
+    await all.setEnabled({ claude: true, codex: false, antigravity: true });
+    await all.setEnabled(defaultSourceSettings());
+    got.length = 0;
+    old.emit(event('codex:left-over'));
+    old.emitMany([event('codex:left-over')]);
+    expect(got).toEqual([]);
+    sinks.codex!.emit(event('codex:s1'));
+    expect(got).toEqual(['codex:s1']);
+  });
+
+  it('switched to and fro quickly, the last word counts; the end of the app waits for old readers within its limit', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { all, got, removed, sinks } = setup({}, { startTimeoutMs: 20 }, undefined, { codex: () => new Promise(() => {}) });
+    await all.start();
+    got.length = 0;
+    void all.setEnabled({ claude: true, codex: false, antigravity: true });
+    void all.setEnabled(defaultSourceSettings());
+    void all.setEnabled({ claude: true, codex: false, antigravity: true });
+    expect(removed).toEqual(['codex', 'codex']);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(got).toEqual([]);
+    sinks.codex!.emit(event('codex:s1'));
+    expect(got).toEqual([]);
+    await all.stop();
+    warn.mockRestore();
   });
 
   it('live signals of a switched-off Claude Code are dropped too; demo people always pass', async () => {

@@ -73,6 +73,8 @@ const FIRST_LINE_MAX = 2 * 1024 * 1024;
 /** tool outputs with pictures make long lines: a bigger tail than for Claude Code */
 const TAIL_BYTES = 2 * 1024 * 1024;
 const DAY_DIRS = 3;
+/** this many files are opened side by side: loading takes a few rounds of waiting for the disk, not a few per file */
+const AT_ONCE = 32;
 
 export class CodexSource implements SessionSource {
   readonly id = 'codex';
@@ -167,7 +169,7 @@ export class CodexSource implements SessionSource {
         // a folder written to within the clock's resolution may have changed again since
         else if (st.mtimeMs !== seen || this.now() - st.mtimeMs < 2000) {
           this.days.set(dir, st.mtimeMs);
-          await this.scanDay(dir, out, false);
+          await this.scanDays([dir], out, false);
         }
       }
       const now = this.now();
@@ -185,10 +187,10 @@ export class CodexSource implements SessionSource {
         for (const dir of await this.dayDirs(DAY_DIRS)) {
           if (this.days.has(dir)) continue;
           this.days.set(dir, (await statOf(dir))?.mtimeMs ?? 0);
-          await this.scanDay(dir, out, false);
+          await this.scanDays([dir], out, false);
         }
       }
-      for (const f of [...this.files.values()]) await this.poll(f, out);
+      for (const f of [...this.files.values()]) if (this.running) await this.poll(f, out);
       await this.readTitles(out);
     });
   }
@@ -203,7 +205,8 @@ export class CodexSource implements SessionSource {
         // the code only: a message would carry a path
         console.warn(`[codex] poll failed: ${(err as { code?: string }).code ?? (err instanceof Error ? err.name : 'error')}`);
       }
-      const all = merge(out);
+      // stopped meanwhile: what was found is nobody's news any more
+      const all = this.running ? merge(out) : [];
       if (all.length) this.sink.emitMany(all);
     });
     return this.chain;
@@ -213,14 +216,17 @@ export class CodexSource implements SessionSource {
 
   private async scan(out: NormalizedEvent[][], initial: boolean): Promise<void> {
     if (!this.home) return;
-    this.exists = (await statOf(this.home))?.isDirectory() ?? false;
+    const [st, dirs] = await Promise.all([statOf(this.home), this.dayDirs(), initial ? this.readTitles(out) : undefined]);
+    this.exists = st?.isDirectory() ?? false;
     if (!this.exists) return; // not installed (yet): looked for again at every slow tick
     this.lastFull = this.now();
-    if (initial) await this.readTitles(out);
-    for (const dir of await this.dayDirs()) await this.scanDay(dir, out, initial);
-    const newest = await this.dayDirs(DAY_DIRS);
-    for (const dir of this.days.keys()) if (!newest.includes(dir)) this.days.delete(dir);
-    for (const dir of newest) if (!this.days.has(dir)) this.days.set(dir, (await statOf(dir))?.mtimeMs ?? 0);
+    const newest = dirs.slice(0, DAY_DIRS);
+    for (const dir of [...this.days.keys()]) if (!newest.includes(dir)) this.days.delete(dir);
+    // dated before they are listed: a file that comes in between is found at the next fast tick
+    const added = newest.filter((dir) => !this.days.has(dir));
+    const dates = await Promise.all(added.map(statOf));
+    added.forEach((dir, i) => this.days.set(dir, dates[i]?.mtimeMs ?? 0));
+    await this.scanDays(dirs, out, initial);
   }
 
   /** where Codex puts a thread started now (local date) */
@@ -232,53 +238,74 @@ export class CodexSource implements SessionSource {
 
   /** The day folders, newest first (at most `limit`). */
   private async dayDirs(limit = Number.POSITIVE_INFINITY): Promise<string[]> {
-    const found: string[] = [];
-    const walk = async (dir: string, depth: number): Promise<void> => {
-      if (depth === 3) {
-        found.push(dir);
-        return;
-      }
+    const walk = async (dir: string, depth: number): Promise<string[]> => {
+      if (depth === 3) return [dir];
       const names = (await list(dir)).filter((e) => e.isDirectory() && /^\d+$/.test(e.name)).map((e) => e.name);
-      for (const n of names.sort().reverse()) {
-        if (found.length >= limit) return;
-        await walk(join(dir, n), depth + 1);
+      const inside = names.sort().reverse().map((n) => join(dir, n));
+      // all of them: side by side; only the newest: no further than needed
+      if (limit === Number.POSITIVE_INFINITY) return (await Promise.all(inside.map((d) => walk(d, depth + 1)))).flat();
+      const found: string[] = [];
+      for (const d of inside) {
+        if (found.length >= limit) break;
+        found.push(...(await walk(d, depth + 1)));
       }
+      return found.slice(0, limit);
     };
-    await walk(join(this.home ?? '', 'sessions'), 0);
-    return found;
+    return walk(join(this.home ?? '', 'sessions'), 0);
   }
 
-  private async scanDay(dir: string, out: NormalizedEvent[][], initial: boolean): Promise<void> {
-    for (const e of await list(dir)) {
-      const path = join(dir, e.name);
-      if (!e.isFile() || !e.name.endsWith('.jsonl') || this.files.has(path) || this.internal.has(path)) continue;
-      const st = await statOf(path);
-      if (!st || this.now() - st.mtimeMs > this.historyMs) continue;
-      const line = await firstLine(path);
-      const thread = line === undefined ? undefined : codexThread(line, (id) => this.roots.get(id));
-      if (!thread) {
-        // still being written (that does not change the folder): look again at the next tick
-        if (this.now() - st.mtimeMs < FRESH_MS && this.days.has(dir)) this.days.set(dir, 0);
-        continue;
-      }
-      if (thread.kind === 'internal') {
-        this.internal.add(path);
-        continue;
-      }
-      this.roots.set(thread.id, thread.kind === 'main' ? thread.id : thread.ref.sessionId.slice('codex:'.length));
-      const f: Followed = {
-        path,
-        tailer: new FileTailer(path, { tailBytes: TAIL_BYTES }),
-        ctx: createCodexContext(thread, { at: st.mtimeMs }),
-        size: 0,
-        mtimeMs: st.mtimeMs,
-        ino: st.ino,
-        grownAt: st.mtimeMs,
-        announced: false
-      };
-      this.files.set(path, f);
-      await this.read(f, st, out, initial ? 'initial' : 'found');
+  /** New files of these days (in this order: a thread comes before the helpers it started later). */
+  private async scanDays(dirs: string[], out: NormalizedEvent[][], initial: boolean): Promise<void> {
+    const names = await Promise.all(dirs.map(list));
+    const fresh = dirs.flatMap((dir, i) =>
+      names[i]!
+        .filter((e) => e.isFile() && e.name.endsWith('.jsonl'))
+        .map((e) => ({ dir, path: join(dir, e.name) }))
+        .filter(({ path }) => !this.files.has(path) && !this.internal.has(path))
+    );
+    const stats = await Promise.all(fresh.map((c) => statOf(c.path)));
+    const recent = fresh.flatMap((c, i) => {
+      const st = stats[i];
+      return st && this.now() - st.mtimeMs <= this.historyMs ? [{ ...c, st }] : [];
+    });
+    for (let i = 0; i < recent.length && this.running; i += AT_ONCE) {
+      const part = recent.slice(i, i + AT_ONCE);
+      const lines = await Promise.all(part.map((c) => firstLine(c.path)));
+      if (!this.running) return;
+      const found = part.flatMap((c, k) => {
+        const f = this.follow(c, lines[k]);
+        return f ? [{ f, st: c.st, events: [] as NormalizedEvent[][] }] : [];
+      });
+      await Promise.all(found.map(({ f, st, events }) => this.read(f, st, events, initial ? 'initial' : 'found')));
+      for (const { events } of found) out.push(...events);
     }
+  }
+
+  /** Follow a new file from now on; undefined when it is nobody's session, or not known yet. */
+  private follow({ dir, path, st }: { dir: string; path: string; st: Stats }, line: string | undefined): Followed | undefined {
+    const thread = line === undefined ? undefined : codexThread(line, (id) => this.roots.get(id));
+    if (!thread) {
+      // still being written (that does not change the folder): look again at the next tick
+      if (this.now() - st.mtimeMs < FRESH_MS && this.days.has(dir)) this.days.set(dir, 0);
+      return undefined;
+    }
+    if (thread.kind === 'internal') {
+      this.internal.add(path);
+      return undefined;
+    }
+    this.roots.set(thread.id, thread.kind === 'main' ? thread.id : thread.ref.sessionId.slice('codex:'.length));
+    const f: Followed = {
+      path,
+      tailer: new FileTailer(path, { tailBytes: TAIL_BYTES }),
+      ctx: createCodexContext(thread, { at: st.mtimeMs }),
+      size: 0,
+      mtimeMs: st.mtimeMs,
+      ino: st.ino,
+      grownAt: st.mtimeMs,
+      announced: false
+    };
+    this.files.set(path, f);
+    return f;
   }
 
   private async readTitles(out: NormalizedEvent[][]): Promise<void> {
