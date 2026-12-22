@@ -194,6 +194,11 @@ export class Plays {
     if (this.courier === a) this.courier = null;
     a.play = null;
   }
+  /** their state has something else to say: a folder in the hand is brought when that is over */
+  stop(a: Actor): void {
+    if (this.courier === a) this.courier = null;
+    a.play = null;
+  }
   /** the same people under other ids */
   rename(ids: ReadonlyMap<AgentId, AgentId>): void {
     this.picnic.rename(ids);
@@ -383,7 +388,7 @@ export class Plays {
     this.calm = calm;
     this.smoke.begin();
     if (this.park) {
-      this.pile.tick(dt, now, this.courier?.id ?? null);
+      this.pile.tick(dt, now, this.courier?.id ?? null, this.asked);
       this.sendCourier();
       for (let i = this.planes.length - 1; i >= 0; i--) this.flyOn(i);
       for (const a of this.h.actors.values()) if (a.air) this.float(a, a.air, dt);
@@ -436,7 +441,7 @@ export class Plays {
     if (this.smoke.busyWithout((id) => this.smokes(this.h.actors.get(id)))) return true;
     if (!this.park) return false;
     const t = this.h.t;
-    if (this.held || this.look || this.planes.length || this.nature.busy || this.ducks.busy || this.picnic.busy(t) || this.pile.busy || this.flags.missing) return true;
+    if (this.held || this.look || this.planes.length || this.nature.busy || this.ducks.busy || this.picnic.busy(t) || this.pile.busyWithout(this.asked) || this.flags.missing) return true;
     for (const f of this.flags.sets.values()) if (f.pop >= 0 && t - f.pop < POP_S) return true;
     return false;
   }
@@ -776,18 +781,22 @@ export class Plays {
     if (!a || a.leaving || !this.park || this.photo || this.held?.a === a) return false;
     return this.pile.comes(id);
   }
+  /** their state, or that of a helper, has something else to say: the folder is brought after that */
+  private readonly asked = (id: AgentId): boolean => {
+    const a = this.h.actors.get(id);
+    return a !== undefined && !a.leaving && a.level !== 'delivered';
+  };
   private sendCourier(): void {
     // nobody leaves the group, and the picture is to become still
     if (this.photo) this.pile.landAll();
     if (this.courier || this.photo) return;
-    const can = (a: Actor | undefined): boolean => !!a && !a.leaving && a.level === 'delivered';
     const f = this.pile.next((id) => {
       const a = this.h.actors.get(id);
-      return !can(a) || (!a!.play && !a!.outside && !a!.air);
+      return !a || a.leaving || (!this.asked(id) && !a.play && !a.outside && !a.air);
     });
     if (!f) return;
     const a = this.h.actors.get(f.id);
-    if (!a || !can(a)) {
+    if (!a || a.leaving) {
       this.pile.put(f.id);
       return;
     }

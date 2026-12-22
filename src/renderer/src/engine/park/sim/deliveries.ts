@@ -146,9 +146,16 @@ export class FolderPile {
   landAll(): void {
     for (const f of this.list) if (!f.placed) this.put(f.id);
   }
-  /** `by`: who carries theirs over right now; it lies there when they put it down, not before */
-  tick(dt: number, now: number, by: AgentId | null): void {
-    for (const f of this.list) if (!f.placed && now >= f.due && f.id !== by) this.put(f.id);
+  /**
+   * `by`: who carries theirs over right now; it lies there when they put it down, not before.
+   * `asked`: who is not free to bring it, however long that takes: their time begins after that
+   */
+  tick(dt: number, now: number, by: AgentId | null, asked: (id: AgentId) => boolean): void {
+    for (const f of this.list) {
+      if (f.placed || f.id === by) continue;
+      if (asked(f.id)) f.due = now + QUEUE_MS;
+      else if (now >= f.due) this.put(f.id);
+    }
     for (const f of this.list) if (f.lies) this.move(f.lies, dt);
     for (let i = this.old.length - 1; i >= 0; i--) if (this.move(this.old[i]!.lies!, dt)) this.old.splice(i, 1);
   }
@@ -179,10 +186,10 @@ export class FolderPile {
     for (const f of this.list) if (f.id === id) return f.placed;
     return false;
   }
-  /** something will change soon by itself */
-  get busy(): boolean {
+  /** something will change soon by itself; those whose person is not free yet have to wait for them */
+  busyWithout(asked: (id: AgentId) => boolean): boolean {
     if (this.old.length) return true;
-    for (const f of this.list) if (!f.placed || (f.lies && !this.still(f.lies))) return true;
+    for (const f of this.list) if (f.placed ? f.lies && !this.still(f.lies) : !asked(f.id)) return true;
     return false;
   }
   get top(): AgentId | null {

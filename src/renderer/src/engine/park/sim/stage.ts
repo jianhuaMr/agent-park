@@ -126,7 +126,8 @@ export interface Stage {
    * A task handed over is a paper plane, at most three in the air. Until it arrives the person sits
    * and waits, unless their state has something else to say.
    * A delivery needs no moment: every new one a `set` shows is brought to my table by its person,
-   * with files or without, one after the other. Those from before the park opened, or from while
+   * with files or without, one after the other; who is asked something meanwhile, or whose helper asks,
+   * brings it when that is answered. Those from before the park opened, or from while
    * nobody stepped it for 3 s, lie there at once. The answer only tells whether it is being brought.
    */
   play(kind: CollabBeatKind, id: AgentId): boolean;

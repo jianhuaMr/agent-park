@@ -560,7 +560,7 @@ export class ParkSim implements Stage, Host {
     for (const [a, goal] of goals) {
       a.scale = (a.helper ? 0.86 : 1) * (widget ? 1.18 : 1);
       a.goal = goal;
-      if (a.play && !this.plays.fits(a, used)) this.plays.end(a);
+      if (a.play && !this.plays.fits(a, used)) this.plays.stop(a);
       // the state has something to say: no more greeting
       if (!this.plays.idle(a)) a.waveTill = 0;
       this.head(a);
