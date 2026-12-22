@@ -104,6 +104,26 @@ describe('one place, one person', () => {
     expect(w.a('g').play).toBeNull();
     expect(w.a('g').to!.id).not.toMatch(/^team/);
   });
+  it('a picnic beside a lead who is somewhere else: their place stays free, and every guest sits down', () => {
+    for (const helpers of [1, 3]) for (const [guests, sit] of [[1, 1], [4, 2]] as const) {
+      const l = [agent('lead', { ...waiting, staffId: 'l' }), ...Array.from({ length: helpers }, (_, i) => agent(`h${i}`, { kind: 'subagent', parentId: 'lead', staffId: `h${i}` }))];
+      const w = new World(l, true, Array.from({ length: guests }, (_, i) => `r${i}`));
+      w.run(30);
+      const lead = w.a('lead');
+      expect(lead.spot!.id).toMatch(/^ask/);
+      w.sim.touch('basket', 0, 0, 0);
+      const ate = new Set<string>();
+      w.run(25, () => {
+        for (const a of all(w)) if (a.play?.kind === 'picnic') {
+          expect(a.play.spot!.id).not.toBe('team00');
+          if (a.play.part) ate.add(a.id);
+        }
+        // the same states again, as they come all the time
+        if (Math.round(w.sim.t * 30) % 15 === 0) w.set(l);
+      });
+      expect(ate.size, `${helpers} helpers, ${guests} free`).toBe(sit);
+    }
+  });
   it('nobody is given the place I stand on, whatever kind it is', () => {
     const check = (s: { x: number; z: number }, then: Agents): void => {
       const w = new World([agent('x')]);

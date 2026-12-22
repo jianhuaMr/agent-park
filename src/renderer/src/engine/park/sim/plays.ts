@@ -721,10 +721,8 @@ export class Plays {
     const seats = this.h.map.teams[k];
     if (!seats || this.picnic.isOpen(k)) return false;
     const used = new Set<string>();
-    for (const a of this.h.actors.values()) {
-      if (a.goal) used.add(a.goal.id);
-      if (a.to) used.add(a.to.id);
-    }
+    // also the places somebody comes back to: the lead of this blanket may stand beside me with a request
+    for (const a of this.h.actors.values()) for (const s of [this.h.own(a), a.goal, a.to]) if (s) used.add(s.id);
     const feet = this.feet();
     const free = [0, 2, 1, 4, 3, 5].map((i) => seats[i]!).filter((s) => s && !used.has(s.id) && !feet.some((q) => Math.hypot(q.x - s.x, q.z - s.z) < 0.5));
     const at = LIDS[k]!;
