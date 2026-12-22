@@ -337,8 +337,12 @@ export class ParkSim implements Stage, Host {
   private lawn(id: AgentId, used: Set<string>): Spot {
     const had = this.lawnUsed.get(id);
     if (had !== undefined && !used.has(`lawn${had}`)) {
-      used.add(`lawn${had}`);
-      return this.map.lawn(had);
+      const s = this.map.lawn(had);
+      // who is there already stays; who was there before may find somebody on it
+      if (this.actors.get(id)?.goal === s || !this.onFeet(s)) {
+        used.add(s.id);
+        return s;
+      }
     }
     let i = 0;
     while (used.has(`lawn${i}`) || this.onLawn(i, id) || this.onFeet(this.map.lawn(i))) i++;
@@ -582,6 +586,10 @@ export class ParkSim implements Stage, Host {
   }
   replan(): void {
     this.replanAt = 0;
+  }
+  own(a: Actor): Spot | null {
+    const team = this.teamOf.get(a.id);
+    return team ? this.map.teams[team.k]![0]! : a.home;
   }
   head(a: Actor): void {
     const to = a.play?.spot ?? a.goal;

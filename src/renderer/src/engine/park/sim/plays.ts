@@ -37,6 +37,8 @@ const PUT_S = 1.1;
 /** … and the folder leaves the hands in the middle of it */
 const PUT_AT = 0.6;
 const EAT_MS = 14_000;
+/** so many can wait beside me, as many as at my table; the others raise a hand at their seat */
+const RING = 8;
 /** more planes than this are not in the air at once: the others' work simply begins */
 export const MAX_PLANES = 3;
 /** I look at a point that was clicked for this long, unless I walk there or it was not meant (s) */
@@ -106,6 +108,8 @@ export interface Host {
   queued(a: Actor): number;
   /** the states' places must be looked at again */
   replan(): void;
+  /** the place that stays theirs while they are somewhere else: a seat, or the lead's one on a blanket */
+  own(a: Actor): Spot | null;
 }
 
 export class Plays {
@@ -243,7 +247,11 @@ export class Plays {
   /** where people stand who are not at a place of the map: nobody is given a place on their feet */
   feet(): { x: number; z: number }[] {
     const out: { x: number; z: number }[] = this.mySpot ? [this.mySpot, ...this.ring] : [];
-    for (const a of this.h.actors.values()) if (a.play?.spot && (a.play.kind === 'photo' || a.play.spot.id === 'stroll')) out.push(a.play.spot);
+    for (const a of this.h.actors.values()) {
+      if (a.play?.spot && (a.play.kind === 'photo' || a.play.spot.id === 'stroll')) out.push(a.play.spot);
+      // still where I stood before, or coming back there after the photo
+      if (a.goal?.id.startsWith('askme')) out.push(a.goal);
+    }
     return out;
   }
 
@@ -480,7 +488,9 @@ export class Plays {
     // the way back is still part of it
     if (!q) p.spot = a.goal;
     else {
-      const [x, z] = this.h.paths.nearestOpen(q[0], q[1], (px, pz) => this.clearOf(px, pz, a, 0.6)) ?? q;
+      // also not where somebody with a request may come and stand
+      const asks = [...this.ring, ...this.h.map.ask];
+      const [x, z] = this.h.paths.nearestOpen(q[0], q[1], (px, pz) => this.clearOf(px, pz, a, 0.6) && !asks.some((s) => Math.hypot(s.x - px, s.z - pz) < 0.6)) ?? q;
       // looks out over the park from there
       p.spot = { id: 'stroll', x, z, yaw: Math.atan2(-x, -z) + (a.k - 0.5) * 1.6, seat: 'stand' };
     }
@@ -493,7 +503,7 @@ export class Plays {
     for (const o of this.h.actors.values()) {
       if (o === but || o.leaving) continue;
       // also not on the places somebody comes back to
-      if (near(o.to ?? o) || near(o.home) || near(o.goal) || (o.air?.to && near({ x: o.air.to[0], z: o.air.to[1] }))) return false;
+      if (near(o.to ?? o) || near(this.h.own(o)) || near(o.goal) || (o.air?.to && near({ x: o.air.to[0], z: o.air.to[1] }))) return false;
     }
     return true;
   }
@@ -575,11 +585,12 @@ export class Plays {
         const a = me.yaw + d;
         const x = me.x + Math.sin(a) * r;
         const z = me.z + Math.cos(a) * r;
-        if (out.length >= 10 || !this.h.paths.isOpen(x, z) || !this.h.paths.clear([x, z], [me.x, me.z]) || out.some((s) => Math.hypot(s.x - x, s.z - z) < 0.66)) continue;
-        // who waits already comes along, but not from a blanket; everybody else keeps their place, also the one they come back to
-        const near = (s: { x: number; z: number } | null): boolean => s !== null && Math.hypot(s.x - x, s.z - z) < KEEP;
+        if (out.length >= RING || !this.h.paths.isOpen(x, z) || !this.h.paths.clear([x, z], [me.x, me.z]) || out.some((s) => Math.hypot(s.x - x, s.z - z) < 0.66)) continue;
+        const near = (s: { x: number; z: number }): boolean => Math.hypot(s.x - x, s.z - z) < KEEP;
+        // everybody has a place, or one they come back to; only those beside me before are given up
+        const theirs = (s: Spot | null): boolean => s !== null && !s.id.startsWith('ask') && near(s);
         let ok = !near(DROP);
-        for (const o of this.h.actors.values()) if (o !== me && !o.leaving && (near(o.home) || ((o.level !== 'waiting' || o.goal?.id.startsWith('team')) && (near(o.spot ?? o) || near(o.to) || near(o.goal))))) ok = false;
+        for (const o of this.h.actors.values()) if (o !== me && !o.leaving && (theirs(this.h.own(o)) || theirs(o.spot) || theirs(o.to) || theirs(o.goal) || (!o.spot && o.level !== 'waiting' && near(o)))) ok = false;
         if (ok) out.push({ id: `askme${this.stands}_${out.length}`, x, z, yaw: Math.atan2(me.x - x, me.z - z), seat: 'stand' });
       }
     }
@@ -809,7 +820,7 @@ export class Plays {
     // not into somebody who stays where they are, nor onto a place somebody comes back to meanwhile
     const others = [...this.h.actors.values()].filter((o) => !o.leaving && !who.includes(o));
     const near = (s: { x: number; z: number } | null, x: number, z: number): boolean => s !== null && Math.hypot(s.x - x, s.z - z) < 0.52;
-    const spots = photoSpots(who.length, yaw, this.h.paths, (x, z) => !others.some((o) => near(o.to, x, z) || near(o.goal, x, z) || near(o.home, x, z)));
+    const spots = photoSpots(who.length, yaw, this.h.paths, (x, z) => !others.some((o) => near(o.to, x, z) || near(o.goal, x, z) || near(this.h.own(o), x, z)));
     // me in the middle, and everybody else where they have the shortest way
     const left = [...who];
     for (const spot of spots) {
