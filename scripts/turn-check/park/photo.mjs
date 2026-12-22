@@ -304,10 +304,10 @@ piece('photo.marks photo.clean', async ({ open, say }) => {
   // close to one of them, further and further to the side, until the other one is off the picture
   /** @type {any[]} */
   let tags = [];
-  for (const [id, no] of [['a02', 'a05'], ['a05', 'a02']]) for (const d of [2.6, 3.6, 1.6, 4.6]) {
+  for (const [id, no] of [['a02', 'a05'], ['a05', 'a02']]) for (const d of [2.6, 4, 5.5, 7]) {
     if (tags.filter((t) => t.away).length === 1) break;
     const at = await s.eval(`(() => { const [p, q] = ['${id}', '${no}'].map((id) => __park.sim().actors.get(id)); const d = Math.hypot(p.x - q.x, p.z - q.z) || 1; return { x: p.x + ((p.x - q.x) / d) * ${d}, z: p.z + ((p.z - q.z) / d) * ${d} }; })()`);
-    await s.eval(`__park.e().setPose({ x: ${at.x}, y: 0.7, z: ${at.z}, scale: 4 }, 500)`);
+    await s.eval(`__park.e().setPose({ x: ${at.x}, y: 0.7, z: ${at.z}, scale: 5 }, 500)`);
     await s.stage.rest(2500);
     tags = /** @type {any[]} */ (await s.eval('__park.tags()')).filter((t) => ['a02', 'a05'].includes(t.id));
   }
@@ -497,7 +497,8 @@ piece('photo.shot photo.drag photo.then', async ({ open, say, wants }) => {
   const s = await open({ live: true, query: '&empty=1', fresh: true });
   await s.many(15);
   await sleep(14_000);
-  await gather(s, false);
+  // with the whole group before the tree: that is the picture the shutter is there for
+  await gather(s);
   await sleep(1500);
   const from = await s.stage.empty(0.06, 0.88);
   const wide = (await s.stage.box()).w * 0.5;
@@ -538,11 +539,14 @@ piece('photo.shot photo.drag photo.then', async ({ open, say, wants }) => {
     let r;
     let [a, b, held] = [0, 0, 0];
     if (id === 'photo.drag') {
-      // the mouse turns the island, the shutter is pressed with the keyboard
+      // the mouse turns the island, the shutter is pressed with the keyboard. It shuts while a hand turns
+      // the island, and opens again after 8 s at the latest: the hand stays as long as that
       await s.eval(`${by('photo-take')}.focus()`);
-      r = await s.stage.live({ ms: 3000, hands: [{ down: 100, up: 2500, path }], at: [{ ms: 900, do: () => s.eval(`${by('photo-take')}.click()`) }] });
-      [a, b] = [120, 2500];
-      held = (await took()) > 900 || (await s.eval('__shot.encodes')) ? 1 : 0;
+      let at = 0;
+      const press_ = async () => { if (!at && (await s.eval(READY))) (at = await s.eval('performance.now() - __shot.t0')), await s.eval(`${by('photo-take')}.click()`); };
+      r = await s.stage.live({ ms: 12_000, hands: [{ down: 100, up: 11_600, path: (ms) => ({ x: from.x + wide * (0.5 - Math.cos(ms / 764) / 2), y: from.y }) }], at: [900, 8300, 8600, 8900, 9200, 9500].map((ms) => ({ ms, do: press_ })) });
+      [a, b] = [120, 11_600];
+      held = at && (await took()) > at && (await took()) < 11_600 ? 1 : 0;
     } else {
       const q = /** @type {Pt} */ (p);
       // released after 60 ms, and 60 ms later the button is down again, on the island
@@ -552,9 +556,9 @@ piece('photo.shot photo.drag photo.then', async ({ open, say, wants }) => {
     }
     await s.until(IMAGE, 10, 100);
     const made = await s.eval(IMAGE);
-    const turned = Math.abs(/** @type {Row} */ (r[r.length - 1]).yaw - /** @type {Row} */ (r[0]).yaw);
+    const turned = max(r.map((x) => x.yaw)) + max(r.map((x) => -x.yaw));
     say(id, longest(r, a, b), made && held && turned > 20 ? 1 : 0, `turned ${turned.toFixed(0)} degrees${made ? '' : ', no image'}`);
-    if (id === 'photo.drag' && wants('photo.then')) await again();
+    if (id === 'photo.drag' && wants('photo.then') && made) await again();
   }
 });
 

@@ -190,7 +190,7 @@ const WIDTHS = `(segs) => {
         if (sum > 0 && edge < 0.08 && top > 0.55 && Math.abs(side / sum) < 0.25) got.push(sum / k);
       }
       got.sort((a, b) => a - b);
-      return got.length >= 14 ? got[got.length >> 1] : null;
+      return got.length >= 8 ? got[got.length >> 1] : null;
     });
   } finally { delete g.inkOf; ys.forEach(([a, y]) => { a.y = y; }); crowns.forEach(([d, m]) => { d.mesh = m; }); g.keptOf.scale = 0; __park.paint(); }
 }`;
@@ -214,23 +214,23 @@ piece('look.ink', async ({ open, say, map, root }) => {
   /** @type {(number | null)[][]} */
   const read = [];
   for (let i = 0; i < 24; i++) {
-    await s.eval(`__park.e().setPose({ yaw: ${(i * Math.PI) / 12}, pitch: 1 }, 0)`);
+    await s.eval(`__park.e().setPose({ yaw: ${(i * Math.PI) / 12}, pitch: 1.12 }, 0)`);
     await s.stage.rest(50);
     read.push(await s.eval(`(${WIDTHS})(${JSON.stringify(segs.slice(0, 1500).map((q) => q.map((v) => Math.round(v * 1e4) / 1e4)))})`));
   }
-  // the forty that can be read from the most sides, each from close by, where nothing else is near: first
-  // from six sides, and the ten that show best there from all the others
-  const forty = segs.map((_, k) => ({ k, n: read.filter((r) => r[k] !== null).length })).sort((a, b) => b.n - a.n).slice(0, 40);
+  // the sixty that can be read from the most sides, each from close by, where nothing else is near: first
+  // from six sides, the best thirty from six more, and the best ten of them from all the others
+  const sixty = segs.map((_, k) => ({ k, n: read.filter((r) => r[k] !== null).length })).sort((a, b) => b.n - a.n).slice(0, 60);
   /** @type {{ k: number, w: number[] }[]} */
-  let best = forty.map(({ k }) => ({ k, w: [] }));
-  for (const some of [true, false]) {
-    for (let i = 0; i < 24; i++) for (const q of (i % 4 === 0) === some ? best : []) {
+  let best = sixty.map(({ k }) => ({ k, w: [] }));
+  for (const [sides, stay] of /** @type {[(i: number) => boolean, number][]} */ ([[(i) => i % 4 === 0, 40], [(i) => i % 4 === 2, 16], [(i) => i % 2 === 1, 10]])) {
+    for (let i = 0; i < 24; i++) for (const q of sides(i) ? best : []) {
       const v = /** @type {number[]} */ (segs[q.k]);
       const mid = [0, 1, 2].map((j) => ((v[j] ?? 0) + (v[j + 3] ?? 0)) / 2);
-      const w = await s.eval(`(() => { __park.e().setPose({ yaw: ${(i * Math.PI) / 12}, pitch: 1, scale: 5, x: ${mid[0]}, y: ${mid[1]}, z: ${mid[2]} }, 0); return (${WIDTHS})(${JSON.stringify([v])})[0]; })()`);
+      const w = await s.eval(`(() => { __park.e().setPose({ yaw: ${(i * Math.PI) / 12}, pitch: 1.12, scale: 5, x: ${mid[0]}, y: ${mid[1]}, z: ${mid[2]} }, 0); return (${WIDTHS})(${JSON.stringify([v])})[0]; })()`);
       if (w !== null) q.w.push(w);
     }
-    best = best.sort((a, b) => b.w.length - a.w.length).slice(0, 10);
+    best = best.sort((a, b) => b.w.length - a.w.length).slice(0, stay);
   }
   const n = best.reduce((m, q) => m + q.w.length, 0);
   need(n > 20, 'no line of the drawing can be read');
@@ -288,7 +288,7 @@ piece('crown.part crown.back crown.jumps', async ({ open, say, map }) => {
   await s.eval("(() => { const s = __park.sim(), go = s.step.bind(s); window.__put = null; s.step = (...a) => { go(...a); const p = window.__put, q = p && s.actors.get(p.id); if (q) [q.x, q.z] = [p.x, p.z]; }; })()");
   /** @type {{ yaw: number, i: number, x: number, z: number }[]} */
   const one = [];
-  for (const yaw of free) for (const side of [0.68, -0.68]) {
+  for (const side of [0.68, -0.68, 0.5, -0.5, 0.8, -0.8]) for (const yaw of free) {
     const at = await s.eval(`(() => {
       const e = __park.e(), o = ${(yaw * Math.PI) / 180}; e.setPose({ yaw: o }, 0); e.step(0);
       const b = e.veils.blobs[0], { r, f } = e.view.cam, T = [b.x + r[0] * b.rx * ${side}, b.y, b.z + r[2] * b.rx * ${side}], t = (1.2 - T[1]) / f[1];
@@ -301,13 +301,16 @@ piece('crown.part crown.back crown.jumps', async ({ open, say, map }) => {
   const turn = (/** @type {number} */ yaw) => s.eval(`__park.e().setPose({ yaw: ${(yaw * Math.PI) / 180} }, 400)`);
   // spread over all that were found
   const third = Math.max(1, Math.floor(one.length / 3));
-  for (const q of one.map((_, k) => /** @type {typeof one[number]} */ (one[(k * third + Math.floor(k / 3)) % one.length])).slice(0, 12)) {
+  for (const q of one.map((_, k) => /** @type {typeof one[number]} */ (one[((k % 3) * third + Math.floor(k / 3)) % one.length])).slice(0, 24)) {
     if (found > 3 && back > 2 && times > 2) break;
     await s.eval(`void (window.__put = { id: 'a00', x: ${q.x}, z: ${q.z} })`);
     await s.eval(`__park.e().setPose({ yaw: ${(q.yaw * Math.PI) / 180} }, 0)`);
     await s.stage.rest(1500);
     const c = await s.eval(CROWN(q.i));
-    if (!c?.n) continue;
+    if (!c?.n) {
+      notes.push(`yaw ${q.yaw}: not thin`);
+      continue;
+    }
     // whoever is under a thin place, and is their face there
     const faces = /** @type {{ id: string, seen: number }[]} */ (await s.eval(`(() => { const e = __park.e(), t = e.veils.thin[${q.i}], w = e.veils.who; return __park.faces(__park.actors().filter((a) => a.id === 'a00' && t.n && (w.get(a) ?? w.get(a.id))?.s.at > 0.9), ${hip}); })()`));
     if (faces.some((f) => f.seen > 0.5)) found++;
@@ -332,8 +335,9 @@ piece('crown.part crown.back crown.jumps', async ({ open, say, map }) => {
         for (const hz of [120, 480]) {
           await s.eval(`__park.e().setPose({ yaw: ${(away * Math.PI) / 180} }, 0)`);
           await s.stage.rest(1500);
-          // no yaw of the camera in it: only how thin the place over this face is
-          await s.watch(`(() => { const t = __park.e().veils.thin[${q.i}]; let m = 0; for (let k = 0; k < t.n; k++) m = Math.max(m, t.holes[k * 4 + 3]); return m * 100; })()`);
+          // no yaw of the camera in it: only how thin it is over this face. A place that has come off the
+          // crown is not in its list any more, so it is asked for by the person
+          await s.watch(`(() => { const v = __park.e().veils, a = __park.sim().actors.get('a00'), w = v.who.get(a) ?? v.who.get('a00'); if (!w) return 0; let on = null; for (const t of v.thin) for (let k = 0; k < t.n; k++) on = Math.max(on ?? 0, t.holes[k * 4 + 3]); return 100 * (on ?? w.s.at); })()`);
           const at = (/** @type {number} */ yaw) => () => s.eval(`__park.e().setPose({ yaw: ${(yaw * Math.PI) / 180} }, 0)`);
           const r = await s.stage.play({ hz, ms: 1100, at: [{ ms: 50, do: at(q.yaw) }, { ms: 170, do: at(away) }, { ms: 260, do: at(q.yaw) }, { ms: 800, do: at(away) }] });
           await s.watch(null);
@@ -341,7 +345,9 @@ piece('crown.part crown.back crown.jumps', async ({ open, say, map }) => {
         }
         const [slow, fast] = /** @type {[Row[], Row[]]} */ (runs);
         if (Math.max(...slow.map((x) => Number(x.scale))) > 90) times++;
-        jump = Math.max(jump, jumps(slow, fast, 'scale'));
+        const j = jumps(slow, fast, 'scale');
+        if (j > 40) notes.push(`yaw ${q.yaw}: ${Math.max(...fast.map((x, i) => (i ? Math.abs(Number(x.scale) - Number(/** @type {Row} */ (fast[i - 1]).scale)) : 0))).toFixed(0)}% in one picture of 480`);
+        jump = Math.max(jump, j);
       }
       await s.eval(`__park.e().setPose({ yaw: ${(q.yaw * Math.PI) / 180} }, 0)`);
       await s.stage.rest(1200);
@@ -355,7 +361,7 @@ piece('crown.part crown.back crown.jumps', async ({ open, say, map }) => {
   }
   say('crown.part', part, found, notes.join(', '));
   say('crown.back', 100 * least, back);
-  say('crown.jumps', jump, times);
+  say('crown.jumps', jump, times, notes.filter((t) => t.includes('480')).join(', '));
 });
 
 /** @type {Record<string, string>} */

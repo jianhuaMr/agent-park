@@ -32,6 +32,19 @@ async function near(s, n, room = {}) {
 }
 const downAgain = (/** @type {Park} */ s) => s.until(`__park.actors().every((a) => a.y < 0.005) && (${SEATED})`, 25, 1000);
 
+/** a hand that can lift at all: otherwise nothing is proven by nobody being lifted @param {Park} s */
+async function lifts(s) {
+  await s.stage.front();
+  await s.eval('__park.e().select(null)');
+  await s.stage.rest(300);
+  const p = (await near(s, 1))[0]?.p;
+  need(p, 'nobody within reach');
+  await s.stage.play({ hz: 60, ms: 500, hands: [{ down: 20, path: (ms) => ({ x: p.x + Math.min(40, ms / 5), y: p.y }) }] });
+  const up = await s.eval('__park.actors().filter((a) => a.y > 0.02).length');
+  await s.stage.mouse('mouseReleased', s.stage.at, { button: 'left', clickCount: 1 });
+  need(up, 'nobody can be lifted at all');
+}
+
 piece('lift.first lift.under lift.up lift.island', async ({ open, say }) => {
   const s = await open({ fresh: true });
   await seated(s, 8);
@@ -60,9 +73,9 @@ piece('lift.first lift.under lift.up lift.island', async ({ open, say }) => {
     await s.watch(null);
     const was = /** @type {Row} */ (r[0]).w;
     const moves = r.filter((q) => q.t > d && q.t < 1500);
-    // the pictures from the one in which the hand has gone 4 px
+    // the pictures from the one in which the hand has gone 4 px until they are elsewhere: up in the air alone is not with the hand
     const from = moves.findIndex((q) => gap(path(q.t - d), p) > 4);
-    const first = moves.findIndex((q, k) => k >= from && q.painted && (Math.hypot(q.w.gx - was.gx, q.w.gz - was.gz) > 1e-3 || q.w.up > 1e-3));
+    const first = moves.findIndex((q, k) => k >= from && q.painted && Math.hypot(q.w.gx - was.gx, q.w.gz - was.gz) > 1e-3);
     const n = first < 0 ? 60 : moves.slice(from, first + 1).filter((q) => q.painted).length;
     if (first < 0) {
       notes.push(`yaw ${yaw} pitch ${pitch}: stays where they are`);
@@ -112,7 +125,7 @@ const other = (s, what) => s.eval(`(() => {
 piece('lift.others', async ({ open, say }) => {
   const s = await open({ fresh: true });
   await s.many(6);
-  await s.change('a02', () => WAITS);
+  await s.change('a02', () => ({ ...WAITS, waiting: { reason: 'permission', certain: true, message: 'made up' } }));
   await s.until(SEATED, 40, 1000);
   await s.wait(2000);
   let [bad, n] = [0, 0];
@@ -124,10 +137,16 @@ piece('lift.others', async ({ open, say }) => {
     if (what === 'head') {
       // from close by, on the other side of the park than the one who waits
       const a = await s.who('a02');
-      await s.eval(`__probe.engine().setPose({ scale: 2.6, x: ${a.x > 0 ? -5 : 5}, y: 0.4, z: ${a.z > 0 ? -3 : 3} }, 0)`);
+      await s.eval(`__probe.engine().setPose({ scale: 5, x: ${a.x > 0 ? -5 : 5}, y: 0.4, z: ${a.z > 0 ? -3 : 3} }, 0)`);
       await s.stage.rest(1500);
     }
-    const p = await other(s, what);
+    let p = await other(s, what);
+    // words come and go: something new to say
+    for (let k = 0; k < 4 && !p && what === 'bubble'; k++) {
+      await s.change('a02', () => ({ ...WAITS, waiting: { ...WAITS.waiting, message: `made up ${way} ${k}` } }));
+      await s.stage.rest(1500);
+      p = await other(s, what);
+    }
     if (!p) {
       notes.push(`no ${what} to take hold of`);
       continue;
@@ -140,15 +159,7 @@ piece('lift.others', async ({ open, say }) => {
     await s.stage.rest(1500);
   }
   await s.watch(null);
-  // a hand that can lift at all: otherwise nothing is proven by nobody being lifted
-  const who = (await near(s, 1))[0];
-  await s.stage.front();
-  const b = who && (await s.body(who.id));
-  if (b) {
-    await s.stage.play({ hz: 60, ms: 500, hands: [{ down: 20, path: (ms) => ({ x: b.x + Math.min(40, ms / 5), y: b.y }) }] });
-    need((await s.eval('__park.actors().filter((a) => a.y > 0.02).length')) > 0, 'nobody can be lifted at all');
-    await s.stage.mouse('mouseReleased', s.stage.at, { button: 'left', clickCount: 1 });
-  }
+  await lifts(s);
   say('lift.others', bad, n, notes.join(', '));
 });
 
@@ -177,6 +188,7 @@ piece('lift.click', async ({ open, say }) => {
     else await s.stage.rest(200);
   }
   await s.watch(null);
+  await lifts(s);
   say('lift.click', bad, n, notes.join(', '));
 });
 
@@ -240,7 +252,7 @@ piece('lift.follow lift.resume', async ({ open, say }) => {
     const r = await s.stage.play({ hz: 60, ms: 1300, hands: [{ down: 20, up: 1200, path: (ms) => ({ x: p.x + 300 * reach(ms / 1000), y: p.y + 20 * reach(ms / 1000) }) }] });
     const was = /** @type {Row} */ (r[0]).w;
     const told = (await s.heard()).filter(([k]) => k === 'follow').length;
-    if (gap(last(between(r, 0, 1190)).w, was) > 200) n++;
+    if (last(between(r, 0, 1190)).w.up > 0.2) n++;
     moved = Math.max(moved, max(between(r, 0, 1190).map((q) => gap(q.w.o, was.o))) + 100 * told);
     if (told) notes.push(`${told} events of following`);
     // three seconds after they are down the camera has them again where it held them before
@@ -275,7 +287,10 @@ piece('lift.halt lift.soft', async ({ open, say }) => {
     const b = await s.body(id);
     await s.stage.play({ hz: 60, ms: 900, hands: [{ down: 20, up: 800, path: (ms) => ({ x: b.x - 200 * reach(ms / 700), y: b.y }) }] });
     await s.until(`__park.sim().actors.get('${id}').y < 0.005`, 4, 100);
-    await s.eval(`__park.e().follow('${id}')`);
+    // two quick clicks: close to them, and along with them
+    await s.stage.rest(300);
+    await s.click(await s.body(id), { n: 2, gap: 160 });
+    await s.stage.rest(600);
     await s.watch(WHO(id));
     let r = await s.stage.play({ hz: 60, ms: 500 });
     for (let k = 0; k < 24 && !(last(r).w.v > 0.9); k++) r = await s.stage.play({ hz: 60, ms: 250 });
@@ -283,7 +298,7 @@ piece('lift.halt lift.soft', async ({ open, say }) => {
     const walked = last(r).w.v > 0.5 && gap(last(r).w.o, /** @type {Row} */ (r[0]).w.o) > 3;
     const p = await s.eval(`__park.body('${id}')`);
     if (!p || !walked) {
-      notes.push(`${id}: ${p ? 'the camera did not go along' : 'out of reach'}`);
+      notes.push(`${id}: ${p ? `the camera did not go along (${(await s.eval('__park.e().followId ?? null')) === id ? 'followed' : 'not followed'}, ${last(r).w.v.toFixed(1)} m/s)` : 'out of reach'}`);
       await s.eval('__park.e().follow(null)');
       await downAgain(s);
       continue;
@@ -308,7 +323,7 @@ piece('lift.halt lift.soft', async ({ open, say }) => {
     await s.eval('__park.e().follow(null)');
     await downAgain(s);
   }
-  need(n, 'nobody whom the camera goes along with can be lifted');
+  need(n, `nobody whom the camera goes along with can be lifted (${notes.join(', ')})`);
   say('lift.halt', far, n, notes.join(', '));
   // both ends count: a hard stop is as wrong as a long one
   say('lift.soft', Math.min(...times) < 0.03 ? Math.min(...times) : max(times), n, times.map((t) => t.toFixed(3)).join(' / '));

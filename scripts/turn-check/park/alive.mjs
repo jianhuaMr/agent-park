@@ -247,6 +247,8 @@ piece('play.still', async ({ open, say }) => {
     let k = 0;
     for (let i = 0; i < 3; i++) {
       await s.until('!__park.sim().moving', 60, 1000);
+      // the picture in which everything has come to rest
+      await s.stage.rest(600);
       k = (await s.stage.play({ hz: 60, ms: 5000 })).filter((x) => x.painted).length;
       if (!k || !(await s.eval("__park.actors().some((a) => a.play?.kind === 'stroll')"))) break;
     }

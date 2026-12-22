@@ -119,9 +119,10 @@ piece('flag.size flag.edge', async ({ open, say }) => {
       }
       return most;
     })()`);
-    if (px > 0) w.push(px);
+    // nothing at all is the narrowest there is
+    w.push(px);
   }
-  need(w.length, 'the flag is nowhere to be seen');
+  need(Math.max(...w) > 0, 'the flag is nowhere to be seen');
   say('flag.edge', (100 * Math.min(...w)) / Math.max(...w), w.length, `${Math.min(...w)} to ${Math.max(...w)} px wide`);
 });
 

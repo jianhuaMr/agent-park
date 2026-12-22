@@ -35,19 +35,23 @@ const moves = (/** @type {Park} */ s) => /** @type {Promise<number>} */ (s.eval(
 async function island(open, live) {
   const s = await open({ page: 'widget', live, fresh: true });
   await s.eval(SPY);
-  /** @type {{ lawn: Pt, middle: Pt, corner: Pt, table: Pt, tree: Pt | null, rim: Pt | null, box: { x: number, y: number, w: number, h: number } }} */
+  /** @type {{ lawn: Pt, middle: Pt, corner: Pt, table: Pt | null, tree: Pt | null, rim: Pt | null, box: { x: number, y: number, w: number, h: number } }} */
   const p = await s.eval(`(() => {
     const m = __park.sim().map, b = __park.box(), c = __probe.pageCanvas();
     const free = (x, y) => { const k = __park.e().pick(x, y); return k && k.kind === 'ground' && document.elementFromPoint(x, y) === c; };
     let lawn = null;
     for (let r = 0.2; r < 12 && !lawn; r += 0.2) for (let i = 0; i < 16 && !lawn; i++) { const q = __park.to(Math.cos(i * 0.3927) * r, 0, Math.sin(i * 0.3927) * r); if (free(q.x, q.y) && free(q.x + 6, q.y) && free(q.x - 6, q.y)) lawn = q; }
-    const d = m.desks[0];
-    const t = m.trees?.[0];
-    const tree = t && __park.to(t.x ?? t[0], 1.2 * (t.k ?? t.scale ?? 1), t.z ?? t[1]);
+    // nobody sits in front of these: a press on somebody is a click on them
+    const clear = (q) => { const k = __park.e().hit ? __park.e().hit({ clientX: q.x, clientY: q.y }) : null; return !k && !!__park.e().pick(q.x, q.y) && document.elementFromPoint(q.x, q.y) === c; };
+    const around = (x, y, z, r) => { for (let d = 0; d <= r; d += 0.1) for (let i = 0; i < 8; i++) { const q = __park.to(x + Math.cos(i * 0.785) * d, y, z + Math.sin(i * 0.785) * d); if (clear(q) && clear({ x: q.x + 2, y: q.y }) && clear({ x: q.x - 2, y: q.y })) return q; } return null; };
+    let table = null;
+    for (const d of m.desks) table ??= around(d.x + Math.sin(d.yaw) * 0.5, 0.7, d.z + Math.cos(d.yaw) * 0.5, 0.4);
+    let tree = null;
+    for (const t of m.trees ?? []) tree ??= around(t.x, 2.2 * t.s, t.z, 0.4);
     // the ground nearest to the rim, in front: what is beside the island belongs to the desktop
     let rim = null;
     for (let y = b.bottom; y > b.y + b.height / 2 && !rim; y -= 1) if (free(b.x + b.width / 2, y - 5) && __park.e().pick(b.x + b.width / 2, y)) rim = { x: b.x + b.width / 2, y: y - 3 };
-    return { rim, lawn, middle: __park.to(0, 0, 0), corner: { x: b.x + 6, y: b.y + 6 }, table: __park.to(d.x - Math.sin(d.yaw) * -0.5, 0.7, d.z + Math.cos(d.yaw) * 0.5), tree: tree ?? null, box: { x: b.x, y: b.y, w: b.width, h: b.height } };
+    return { rim, lawn, middle: __park.to(0, 0, 0), corner: { x: b.x + 6, y: b.y + 6 }, table, tree, box: { x: b.x, y: b.y, w: b.width, h: b.height } };
   })()`);
   need(p.lawn, 'no lawn on the small island');
   await s.stage.mouse('mouseMoved', p.corner);

@@ -43,6 +43,13 @@ const SHAPE = (/** @type {string} */ kind, /** @type {number} */ index, /** @typ
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const g = __park.ground(r.x + (x + 0.5) / k, r.y + (y + 0.5) / k); if (Math.hypot((g[0] - P.x) / P.rx, (g[1] - P.z) / P.rz) < 0.97) mask[y * W + x] = 1; }
     mark(__park.without((p) => p.kind === 'duck', () => __park.pixels(r)), 0, 3);
     for (const q of t) if (q.kind === 'tree') mark(__park.crown(q.index, () => __park.pixels(r)), 0, 3);
+    // whoever stands there, with the words over them
+    const who = __park.actors().filter((a) => !a.outside), ys = who.map((a) => a.y);
+    for (const a of who) a.y = -60;
+    __park.paint();
+    mark(__park.pixels(r), 0, 3);
+    who.forEach((a, i) => { a.y = ys[i]; });
+    __park.paint();
   } else if (kind === 'tree') { if (!mark(__park.crown(index, () => __park.pixels(r)), 1, 5)) return null; }
   else if (kind === 'duck') mark(__park.without((p) => p.kind === 'duck' && near(p, ball) < 0.3, () => __park.pixels(r)), 1);
   else if (kind === 'basket') mark(__park.without((p) => p.kind === 'lid' && near(p, ball) < 0.5, () => __park.pixels(r)), 1);
@@ -96,7 +103,8 @@ piece('thing.pick', async ({ open, say, map }) => {
         shape = await s.eval(SHAPE(kind, t.index, { x: POND.x, z: POND.z, rx: POND.rx, rz: POND.rz }, 12));
       }
       if (!shape || shape.inside.length < 12) {
-        wrong.set(`${kind} not seen at ${yaw}`, 0);
+        const over = await s.eval("(() => { const b = __park.box(), q = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2); return q === __probe.pageCanvas() ? '' : ', the page lies over the park'; })()");
+        wrong.set(`${kind} not seen at ${yaw} (${same.length} there, ${shape?.n ?? 0} px${over})`, 0);
         continue;
       }
       for (const [where, points] of [['in', shape.inside], ['out', shape.outside]]) for (const p of points) {
@@ -105,6 +113,12 @@ piece('thing.pick', async ({ open, say, map }) => {
         const did = (await s.eval('__park.taps')).includes(name);
         all++;
         if (did && where === 'in') set++;
+        // whatever else it set off is taken back: the next click finds the park as it was
+        if (await s.eval('!!__park.e().selected || !!__park.e().followId || !!document.querySelector("[role=dialog], [aria-modal=true]")')) {
+          await shut(s);
+          await s.eval('(() => { const e = __park.e(); e.follow(null); e.select(null); })()');
+          await s.stage.front(yaw);
+        }
         if (did !== (where === 'in')) bad++, wrong.set(`${kind} ${where} at ${yaw}`, (wrong.get(`${kind} ${where} at ${yaw}`) ?? 0) + 1);
       }
     }
@@ -183,7 +197,6 @@ piece('thing.mixed', async ({ open, say }) => {
   let [far, n] = [0, 0];
   /** @type {string[]} */
   const notes = [];
-  await s.eval("(() => { window.__dbl = 0; __probe.pageCanvas().addEventListener('dblclick', () => window.__dbl++, true); addEventListener('dblclick', () => window.__dbl++, true); })()");
   await s.eval('__park.spy(true)');
   for (const kind of ['tree', 'pond', 'basket', 'duck', 'folders']) for (const first of ['thing', 'beside']) {
     const q = (await touches(s)).filter((t) => t.kind === kind)[0];
@@ -208,9 +221,9 @@ piece('thing.mixed', async ({ open, say }) => {
     }
     const [a, b] = first === 'thing' ? pair : [pair[1], pair[0]];
     const was = await s.view();
-    const had = await s.eval('window.__dbl');
+    const had = await s.eval('__probe.S.doubles');
     await s.click(a, { n: 2, gap: 170, second: b });
-    if ((await s.eval('window.__dbl')) > had) n++;
+    if ((await s.eval('__probe.S.doubles')) > had) n++;
     await s.stage.rest(1500);
     const d = moved(await s.view(), was);
     if (d > 0.05) notes.push(`${kind}, ${first} first: ${d.toFixed(1)}`);

@@ -39,6 +39,18 @@ async function standAt(s, x, z) {
   await s.wait(700);
 }
 
+/** a row that asks that I stay proves nothing before a click can send me at all @param {Park} s */
+async function goes(s) {
+  await s.stage.front();
+  await s.eval('__park.e().select(null)');
+  await s.until(RESTS, 60, 500);
+  await s.stage.rest(600);
+  await s.watch(ME);
+  const from = await s.me();
+  const p = await s.lawn(from.x > 2 ? -3.9 : 3.6, from.x > 2 ? 6.2 : 0.9);
+  need((await step(s, p, { ms: 900 })).some((q) => q.w.walks), 'a click on the ground sends me nowhere');
+}
+
 piece('me.first', async ({ open, say }) => {
   const s = await alone(open);
   let [worst, n] = [0, 0];
@@ -165,6 +177,7 @@ piece('me.back me.camera', async ({ open, say }) => {
     if (went) far = Math.max(far, d);
   }
   need(n, 'I was never on the way when the second press came');
+  await goes(s);
   say('me.back', far, n, notes.join(', '));
   say('me.camera', off, turned);
 });
@@ -181,6 +194,7 @@ piece('me.double', async ({ open, say }) => {
     far = Math.max(far, max(r.map((q) => gap(q.w, from))));
     if (Math.abs(last(r).yaw) < 1) n++;
   }
+  await goes(s);
   say('me.double', far, n);
 });
 
@@ -203,6 +217,7 @@ piece('me.deselect', async ({ open, say }) => {
     if (gap(last(r).w, from) > 0.01 || r.some((x) => x.w.walks) || (await s.eval('__park.e().selected')) !== null) bad++;
     await s.stage.rest(300);
   }
+  await goes(s);
   say('me.deselect', bad, n);
 });
 
@@ -227,6 +242,7 @@ piece('me.brake', async ({ open, say }) => {
     const walks = gap(last(r).w, from) > 0.01;
     if (glides || walks) bad++, notes.push(walks ? 'I walk' : 'it glides on');
   }
+  await goes(s);
   say('me.brake', bad, n, notes.join(', '));
 });
 

@@ -30,7 +30,9 @@ piece('gate.apart gate.prompt gate.hidden', async ({ open, say }) => {
     await s.watch("__park.actors().filter((a) => a.id[0] === 'n').map((a) => [a.id, a.outside])");
     /** @type {Row[]} */
     const r = [];
-    for (let k = 0; k < 14; k++) {
+    // until all are in, and a little longer
+    for (let k = 0, left = 4; k < 40 && left; k++) {
+      if (r.length && /** @type {[string, boolean][]} */ (/** @type {Row} */ (r[r.length - 1]).w).filter((q) => !q[1]).length === news.length) left--;
       r.push(...(await s.stage.play({ hz: 60, ms: 500 })).map((x) => ({ ...x, t: x.t + k * 500 })));
       // in this very picture: is anybody of those outside drawn, named, marked, or there for the pointer?
       /** @type {[string, number, string, boolean, boolean][]} */

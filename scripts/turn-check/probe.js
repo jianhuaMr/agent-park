@@ -53,6 +53,8 @@
     draws: 0,
     /** things that have no place in a gesture: [what, times] */
     heavy: {},
+    /** double clicks as the browser sees them */
+    doubles: 0,
     said: [],
     gpuName: '',
     timer: ''
@@ -102,6 +104,8 @@
   });
   for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointerrawupdate', 'mousedown', 'mousemove', 'mouseup', 'click', 'dblclick', 'wheel', 'keydown', 'keyup'])
     window.addEventListener(type, (e) => clocked && stamps.set(e, vt), { capture: true, passive: true });
+  // told before anything of the page can keep it to itself
+  window.addEventListener('dblclick', () => S.doubles++, { capture: true, passive: true });
 
   let ids = 1e6;
   const timers = new Map();
