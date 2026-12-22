@@ -4,9 +4,11 @@ import { appearanceFor } from '../../../../../src/renderer/src/engine/core/appea
 import { B, newPose, P, personMesh, poseAt, setBones, type PoseName, type SeatKind } from '../../../../../src/renderer/src/engine/park/art/person';
 import { FOLDER_H, propMesh, PROP_TINTS } from '../../../../../src/renderer/src/engine/park/art/props';
 import { crownMeshes, sceneryMesh } from '../../../../../src/renderer/src/engine/park/art/scenery';
-import { MAX_BONES, REACH } from '../../../../../src/renderer/src/engine/park/render/bones';
+import { handsFree, HELD, MAX_BONES, REACH } from '../../../../../src/renderer/src/engine/park/render/bones';
 import { SUN } from '../../../../../src/renderer/src/engine/park/render/math';
 import { AFAR, LINE, VERT, type MeshData } from '../../../../../src/renderer/src/engine/park/render/mesher';
+import { CORNER, packing, STROKE } from '../../../../../src/renderer/src/engine/park/render/pack';
+import { atOnce } from '../../../../../src/renderer/src/engine/park/later';
 import type { PropKind } from '../../../../../src/renderer/src/engine/park/sim/stage';
 import { BASKET, BLANKETS, LIDS, PARK_MAP, WIDGET_MAP } from '../../../../../src/renderer/src/engine/park/world/map';
 
@@ -118,15 +120,15 @@ describe('props', () => {
     const { lo, hi } = box(propMesh('folder', 0));
     expect(hi[1]! - lo[1]!).toBeLessThanOrEqual(FOLDER_H);
   });
-  it('flags and sticks have fewer corners for the whole island, as people have, in the same size and colours', () => {
+  it('what is round has fewer corners for the whole island, as people have, in the same size and colours', () => {
     const colours = (v: Float32Array): Set<string> => new Set(Array.from({ length: v.length / VERT }, (_, i) => [...v.subarray(i * VERT + 9, i * VERT + 12)].join(' ')));
-    for (const kind of ['flag', 'stick'] as const) {
+    for (const kind of ['flag', 'stick', 'smoke', 'bird', 'duck', 'duckWalk'] as const) {
       const d = propMesh(kind, 1);
-      expect(d.afar!.length).toBeLessThan(d.verts.length * 0.75);
+      expect(d.afar!.length, kind).toBeLessThan(d.verts.length * 0.75);
       const [near, afar] = [box({ verts: d.verts, lines: d.lines.subarray(0, 0) }), box({ verts: d.afar!, lines: d.lines.subarray(0, 0) })];
       for (const k of [0, 1, 2]) {
-        expect(Math.abs(near.lo[k]! - afar.lo[k]!)).toBeLessThan(AFAR);
-        expect(Math.abs(near.hi[k]! - afar.hi[k]!)).toBeLessThan(AFAR);
+        expect(Math.abs(near.lo[k]! - afar.lo[k]!), kind).toBeLessThan(2 * AFAR);
+        expect(Math.abs(near.hi[k]! - afar.hi[k]!), kind).toBeLessThan(2 * AFAR);
       }
       expect(colours(d.afar!)).toEqual(colours(d.verts));
     }
@@ -136,6 +138,39 @@ describe('props', () => {
       const [r, , b] = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) as [number, number, number];
       expect(r - b).toBeLessThan(40);
     }
+  });
+});
+
+describe('what people hold now and then', () => {
+  it('stands apart in the model, so that it can be left out: the first and the last corners, the last lines', () => {
+    const p = atOnce(packing(personMesh(appearanceFor(7, 'main'))));
+    for (const s of [p, p.afar!]) {
+      const bone = (i: number): number => new Uint8Array(s.corners.verts.buffer, s.corners.verts.byteOffset)[s.corners.index[i]! * CORNER + 30]!;
+      const bare = (i: number): number => new Uint8Array(s.bare.verts.buffer, s.bare.verts.byteOffset)[s.bare.index[i]! * 16 + 12]!;
+      const [first, last] = s.held;
+      expect(first + last).toBeGreaterThan(300);
+      for (let i = 0; i < s.count; i++) expect([bone(i) >= HELD, bare(i) >= HELD]).toEqual(Array(2).fill(i < first || i >= s.count - last));
+    }
+    const [dark, pale] = p.heldLines;
+    expect(dark).toBeGreaterThan(10);
+    for (let i = 0; i < p.lines; i++) expect(p.strokes[i * STROKE + 30]! >= HELD).toBe(i < p.dark ? i >= p.dark - dark : i >= p.lines - pale);
+  });
+  it('is nothing that belongs to a thing: those are always drawn whole', () => {
+    for (const kind of Object.keys(PROP_TINTS) as PropKind[]) {
+      const p = atOnce(packing(propMesh(kind, 0)));
+      expect([...p.held, ...p.heldLines]).toEqual([0, 0, 0, 0]);
+    }
+  });
+  it('is there as soon as a pose shows any of it, however small', () => {
+    const b = new Float32Array(16 * MAX_BONES);
+    for (const seat of ['stand', 'bench', 'table', 'ground'] as SeatKind[])
+      for (const k of [null, P.mug, P.folder, P.book, P.food]) {
+        const p = poseAt(newPose(), 'stand', seat, 1, 0, 0.37);
+        for (const q of [P.mug, P.folder, P.book, P.food]) p[q] = 0;
+        if (k !== null) p[k] = 0.04;
+        setBones(b, p);
+        expect(handsFree(b)).toBe(k === null);
+      }
   });
 });
 

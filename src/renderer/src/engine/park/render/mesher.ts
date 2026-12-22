@@ -21,6 +21,8 @@ export interface MeshData {
   lines: Float32Array;
   /** the same surfaces with fewer corners (`AFAR`), for a look from further away; the lines are the same ones */
   afar?: Float32Array;
+  /** from this bone on it is things in the hands: most of the time they are not there, and then nobody draws them */
+  held?: number;
 }
 
 export interface Ring {

@@ -207,10 +207,11 @@ function paper(m: Mesher, col: string): void {
   }
 }
 
-/** flags and sticks come by the hundred: with fewer corners as well, for the whole island in sight (mesher.ts) */
+/** what is round comes with fewer corners as well, for the whole island in sight (mesher.ts) */
 export function propMesh(kind: PropKind, tint: number): MeshData {
   const near = made(kind, tint, 0);
-  return kind === 'flag' || kind === 'stick' ? { ...near, afar: made(kind, tint, AFAR).verts } : near;
+  const { verts } = made(kind, tint, AFAR);
+  return verts.length < near.verts.length ? { ...near, afar: verts } : near;
 }
 function made(kind: PropKind, tint: number, bend: number): MeshData {
   const cols = PROP_TINTS[kind];
@@ -228,10 +229,10 @@ function made(kind: PropKind, tint: number, bend: number): MeshData {
     case 'lid': lid(m, col); break;
     case 'sandwich': sandwichOn(m, col); break;
     case 'paper': paper(m, col); break;
-    case 'duck': return duckMesh();
+    case 'duck': return duckMesh(0, bend);
     case 'duckWalk': {
       duckWalk(m);
-      return joined(m.build(), duckMesh(0.055));
+      return joined(m.build(), duckMesh(0.055, bend));
     }
   }
   return m.build();

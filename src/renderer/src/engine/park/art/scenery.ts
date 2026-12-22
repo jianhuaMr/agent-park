@@ -879,8 +879,8 @@ function build(map: ParkMap): MeshData {
 }
 
 /** `lift` = how high its belly is: 0 on the water */
-export function duckMesh(lift = 0): MeshData {
-  const m = new Mesher(mulberry32(5));
+export function duckMesh(lift = 0, bent = 0): MeshData {
+  const m = new Mesher(mulberry32(5), bent);
   m.at(0, lift, 0, () => duck(m));
   return m.build();
 }

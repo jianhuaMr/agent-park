@@ -26,7 +26,7 @@ import { NEARBY, RIM, type MeshData } from './mesher';
 import { ballOf, CORNER, packing, STROKE, type Ball, type Packed, type Surface } from './pack';
 import { cross, FRONT, ident, norm, rgb, type Camera, type M4, type V3 } from './math';
 import { HOLE, HOLES, type Thin } from '../view/veil';
-import { MAX_BONES, REACH } from './bones';
+import { handsFree, MAX_BONES, REACH } from './bones';
 import { atOnce } from '../later';
 
 const CE = Math.cos(FRONT.pitch).toFixed(8);
@@ -415,6 +415,8 @@ interface Skin {
   count: number;
   round: number;
   level: number;
+  /** so many at the start and at the end are things that are not always in the hands (`MeshData.held`) */
+  held: readonly [number, number];
   /** kinds of their corner numbers */
   type: number;
   bareType: number;
@@ -429,6 +431,8 @@ export interface GpuMesh {
   /** dark lines, laid over the picture with soft edges; and pale marks, painted into it */
   inkCount: number;
   markCount: number;
+  /** so many at the end of the ink, and of the marks, are on such things */
+  heldLines: readonly [number, number];
   ink: WebGLVertexArrayObject;
   mark: WebGLVertexArrayObject;
   buffers: WebGLBuffer[];
@@ -506,6 +510,8 @@ interface Lot {
   shadow: boolean;
   ghost: number;
   fade: number;
+  /** somebody without anything of `MeshData.held` */
+  free: boolean;
   /** which bone is its first */
   at: number;
   of: Drawable[];
@@ -791,7 +797,7 @@ export class Gpu {
       const bareType = pack(s.bare, 4);
       part(0, 3, gl.FLOAT, false, 16, 0);
       part(1, 4, gl.UNSIGNED_BYTE, false, 16, 12);
-      return { count: s.count, round: s.round, level: s.level, type, bareType, body, bare };
+      return { count: s.count, round: s.round, level: s.level, held: s.held, type, bareType, body, bare };
     };
     const near = skin(p);
     const afar = p.afar ? skin(p.afar) : near;
@@ -816,7 +822,7 @@ export class Gpu {
     const ink = lines(0);
     const mark = lines(dark);
     gl.bindVertexArray(null);
-    return { near, afar, inkCount: dark, markCount: total - dark, ink, mark, buffers, ball: ballOf(p.bare.verts, 4) };
+    return { near, afar, inkCount: dark, markCount: total - dark, heldLines: p.heldLines, ink, mark, buffers, ball: ballOf(p.bare.verts, 4) };
   }
 
   free(m: GpuMesh): void {
@@ -985,21 +991,23 @@ export class Gpu {
     const { r, u } = v.cam ?? FRONT;
     return Math.abs(x * r[0] + y * r[1] + z * r[2] - v.x) - far < w / 2 / v.scale && Math.abs(x * u[0] + y * u[1] + z * u[2] - v.y) - far < h / 2 / v.scale;
   }
-  /** the first corners of a model, for `many` things at once */
-  private corners(count: number, type: number, many: number): void {
+  /** corners of a model from one on up to another, for `many` things at once */
+  private corners(from: number, to: number, type: number, many: number): void {
     const gl = this.gl;
-    if (many > 1) gl.drawElementsInstanced(gl.TRIANGLES, count, type, 0, many);
-    else gl.drawElements(gl.TRIANGLES, count, type, 0);
+    const at = from * (type === gl.UNSIGNED_INT ? 4 : 2);
+    if (many > 1) gl.drawElementsInstanced(gl.TRIANGLES, to - from, type, at, many);
+    else gl.drawElements(gl.TRIANGLES, to - from, type, at);
   }
-  private bare(m: GpuMesh, afar = this.afar, many = 1): void {
+  /** (`free`: without what is held now and then, here and below) */
+  private bare(m: GpuMesh, afar = this.afar, many = 1, free = false): void {
     const s = afar ? m.afar : m.near;
     this.gl.bindVertexArray(s.bare);
-    this.corners(s.count, s.bareType, many);
+    this.corners(free ? s.held[0] : 0, s.count - (free ? s.held[1] : 0), s.bareType, many);
   }
-  private paintOf(m: GpuMesh, many = 1): void {
+  private paintOf(m: GpuMesh, many = 1, free = false): void {
     const s = this.afar ? m.afar : m.near;
     this.gl.bindVertexArray(s.body);
-    this.corners(s.count, s.type, many);
+    this.corners(free ? s.held[0] : 0, s.count - (free ? s.held[1] : 0), s.type, many);
   }
   /** what of it lies level … */
   private levelOf(m: GpuMesh): void {
@@ -1007,39 +1015,43 @@ export class Gpu {
     const s = this.afar ? m.afar : m.near;
     if (!s.level) return;
     gl.bindVertexArray(s.body);
-    gl.drawElements(gl.TRIANGLES, s.level, s.type, s.round * (s.type === gl.UNSIGNED_INT ? 4 : 2));
+    this.corners(s.round, s.round + s.level, s.type, 1);
   }
   /** … and everything else */
   private restOf(m: GpuMesh): void {
     const gl = this.gl;
     const s = this.afar ? m.afar : m.near;
     if (!s.level) return this.paintOf(m);
-    const from = s.round + s.level;
     gl.bindVertexArray(s.body);
-    gl.drawElements(gl.TRIANGLES, s.round, s.type, 0);
-    gl.drawElements(gl.TRIANGLES, s.count - from, s.type, from * (s.type === gl.UNSIGNED_INT ? 4 : 2));
+    this.corners(0, s.round, s.type, 1);
+    this.corners(s.round + s.level, s.count, s.type, 1);
   }
-  private outlineOf(m: GpuMesh, many = 1): void {
+  private outlineOf(m: GpuMesh, many = 1, free = false): void {
     const s = this.afar ? m.afar : m.near;
     if (!s.round) return;
     this.gl.bindVertexArray(s.body);
-    this.corners(s.round, s.type, many);
+    this.corners(free ? s.held[0] : 0, s.round, s.type, many);
   }
-  private inkOf(m: GpuMesh, many = 1): void {
-    this.strokesOf(m.ink, m.inkCount, many);
+  private inkOf(m: GpuMesh, many = 1, free = false): void {
+    this.strokesOf(m.ink, m.inkCount - (free ? m.heldLines[0] : 0), many);
   }
-  private marksOf(m: GpuMesh, many = 1): void {
-    this.strokesOf(m.mark, m.markCount, many);
+  private marksOf(m: GpuMesh, many = 1, free = false): void {
+    this.strokesOf(m.mark, m.markCount - (free ? m.heldLines[1] : 0), many);
   }
   /** `many` > 1: with `uMany` set to the same */
   private strokesOf(lines: WebGLVertexArrayObject, count: number, many: number): void {
     const gl = this.gl;
     if (!count) return;
     gl.bindVertexArray(lines);
-    if (many > 1) for (let i = 1; i < 6; i++) gl.vertexAttribDivisor(i, many);
+    // told only when it is another number than last time: that is rare, and it is ten calls for each lot
+    if ((this.times.get(lines) ?? 1) !== many) {
+      for (let i = 1; i < 6; i++) gl.vertexAttribDivisor(i, many);
+      this.times.set(lines, many);
+    }
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count * many);
-    if (many > 1) for (let i = 1; i < 6; i++) gl.vertexAttribDivisor(i, 1);
   }
+  /** for how many things at once these lines were drawn last; none: one */
+  private readonly times = new WeakMap<WebGLVertexArrayObject, number>();
 
   /**
    * The still park without its ink lines: how far everything is first, so that each pixel is painted
@@ -1106,11 +1118,12 @@ export class Gpu {
         }
       if (!l) {
         l = lots[n];
-        if (!l) lots.push((l = { mesh: d.mesh, shadow, ghost, fade, at: 0, of: [] }));
+        if (!l) lots.push((l = { mesh: d.mesh, shadow, ghost, fade, free: false, at: 0, of: [] }));
         l.mesh = d.mesh;
         l.shadow = shadow;
         l.ghost = ghost;
         l.fade = fade;
+        l.free = !!d.bones && handsFree(d.bones);
         l.of.length = 0;
         n++;
       }
@@ -1190,7 +1203,7 @@ export class Gpu {
       if (!l.shadow || l.fade) continue;
       any = true;
       this.take(l);
-      this.bare(l.mesh, this.afar, l.of.length);
+      this.bare(l.mesh, this.afar, l.of.length, l.free);
     }
     gl.disable(gl.POLYGON_OFFSET_FILL);
     gl.colorMask(true, true, true, true);
@@ -1225,7 +1238,7 @@ export class Gpu {
       if (l.fade) continue;
       this.take(l);
       ghost = this.washOut(this.body.bones, l.ghost, ghost);
-      this.paintOf(l.mesh, l.of.length);
+      this.paintOf(l.mesh, l.of.length, l.free);
     }
   }
   /** … and its outlines and lines */
@@ -1240,7 +1253,7 @@ export class Gpu {
       if (l.fade || !l.mesh.near.round) continue;
       this.take(l);
       ghost = this.washOut(this.hull.bones, l.ghost, ghost);
-      this.outlineOf(l.mesh, l.of.length);
+      this.outlineOf(l.mesh, l.of.length, l.free);
     }
     this.startInk();
     gl.useProgram(this.line.bones.p);
@@ -1248,13 +1261,13 @@ export class Gpu {
     let was = 1;
     for (let i = 0; i < n; i++) {
       const l = lots[i]!;
-      const { mesh, of: { length: many } } = l;
+      const { mesh, free, of: { length: many } } = l;
       if (l.fade || !(mesh.inkCount + mesh.markCount)) continue;
       this.take(l);
       ghost = this.washOut(this.line.bones, l.ghost, ghost);
       if (many !== was) gl.uniform1i(this.line.bones.many, (was = many));
-      this.marksOf(mesh, many);
-      this.inkOf(mesh, many);
+      this.marksOf(mesh, many, free);
+      this.inkOf(mesh, many, free);
     }
     // whoever draws a line after this draws one thing
     if (was !== 1) gl.uniform1i(this.line.bones.many, 1);

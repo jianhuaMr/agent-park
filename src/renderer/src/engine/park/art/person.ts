@@ -11,11 +11,11 @@ import { mixHex } from '../../core/palette';
 import { mulberry32 } from '../../core/rng';
 import { AFAR, INK, Mesher, VERT, type MeshData } from '../render/mesher';
 import { apply, cross, dot, mul, norm, sub, trs, type M4, type V3 } from '../render/math';
-import { MAX_BONES } from '../render/bones';
+import { HELD, MAX_BONES } from '../render/bones';
 import { atOnce } from '../later';
 import { folderOn, PROP_TINTS, sandwichOn } from './props';
 
-export const B = { hip: 0, torso: 1, head: 2, eyes: 3, armL: 4, foreL: 5, armR: 6, foreR: 7, thighL: 8, shinL: 9, thighR: 10, shinR: 11, laptop: 12, paper: 13, mug: 14, thing: 15 } as const;
+export const B = { hip: 0, torso: 1, head: 2, eyes: 3, armL: 4, foreL: 5, armR: 6, foreR: 7, thighL: 8, shinL: 9, thighR: 10, shinR: 11, laptop: 12, paper: 13, mug: HELD, thing: 15 } as const;
 
 const UPPER = 0.2;
 const FORE = 0.2;
@@ -292,21 +292,29 @@ export function poseAt(out: Pose, name: PoseName, seat: SeatKind, t: number, ph:
   return p;
 }
 
-/** a limb bone: from joint `o` along `d` (its mesh hangs down -y) */
-function limbBone(o: V3, d: V3, fwd: V3): M4 {
+/** a limb bone, into place `i` of `bones`: from joint `o` along `d` (its mesh hangs down -y) */
+function limbBone(bones: Float32Array, i: number, o: V3, d: V3, fwd: V3): void {
   const y: V3 = [-d[0], -d[1], -d[2]];
   const f = dot(fwd, y);
   let z: V3 = [fwd[0] - y[0] * f, fwd[1] - y[1] * f, fwd[2] - y[2] * f];
-  if (Math.hypot(...z) < 0.05) z = cross([1, 0, 0], y);
+  if (Math.hypot(z[0], z[1], z[2]) < 0.05) z = cross([1, 0, 0], y);
   z = norm(z);
   const x = cross(y, z);
-  return new Float32Array([x[0], x[1], x[2], 0, y[0], y[1], y[2], 0, z[0], z[1], z[2], 0, o[0], o[1], o[2], 1]);
+  const at = i * 16;
+  for (let k = 0; k < 3; k++) {
+    bones[at + k] = x[k]!;
+    bones[at + 4 + k] = y[k]!;
+    bones[at + 8 + k] = z[k]!;
+    bones[at + 12 + k] = o[k]!;
+  }
+  bones[at + 3] = bones[at + 7] = bones[at + 11] = 0;
+  bones[at + 15] = 1;
 }
 
-/** two bones from `s` to reach `t`; the joint bends toward `pole` */
-function reach(s: V3, t: V3, a: number, b: number, pole: V3, fwd: V3): [M4, M4] {
+/** two bones, `i` and the next one, from `s` to reach `t`; the joint bends toward `pole` */
+function reach(bones: Float32Array, i: number, s: V3, t: V3, a: number, b: number, pole: V3, fwd: V3): void {
   let d = sub(t, s);
-  const len = Math.min(Math.max(Math.hypot(...d), 0.04), (a + b) * 0.998);
+  const len = Math.min(Math.max(Math.hypot(d[0], d[1], d[2]), 0.04), (a + b) * 0.998);
   d = norm(d);
   const c = (a * a + len * len - b * b) / (2 * a * len);
   const h = Math.sqrt(Math.max(0, 1 - c * c)) * a;
@@ -314,7 +322,8 @@ function reach(s: V3, t: V3, a: number, b: number, pole: V3, fwd: V3): [M4, M4] 
   const side = norm([pole[0] - d[0] * k, pole[1] - d[1] * k, pole[2] - d[2] * k]);
   const m: V3 = [s[0] + d[0] * c * a + side[0] * h, s[1] + d[1] * c * a + side[1] * h, s[2] + d[2] * c * a + side[2] * h];
   const e: V3 = [s[0] + d[0] * len, s[1] + d[1] * len, s[2] + d[2] * len];
-  return [limbBone(s, norm(sub(m, s)), fwd), limbBone(m, norm(sub(e, m)), fwd)];
+  limbBone(bones, i, s, norm(sub(m, s)), fwd);
+  limbBone(bones, i + 1, m, norm(sub(e, m)), fwd);
 }
 
 /**
@@ -324,44 +333,38 @@ function reach(s: V3, t: V3, a: number, b: number, pole: V3, fwd: V3): [M4, M4] 
 const FAR = 400;
 const GONE = trs(0, -50, 0, 0, 0, 0, 0.0001);
 
+/** worked in again and again: everybody gets new bones in every picture */
+const [hip, torso, head, one, both] = Array.from({ length: 5 }, () => new Float32Array(16)) as [M4, M4, M4, M4, M4];
 /** fill `bones` (MAX_BONES matrices) from a pose */
 export function setBones(bones: Float32Array, p: Pose): void {
   const put = (i: number, m: M4): void => bones.set(m, i * 16);
-  const hip = trs(0, p[P.hipY]!, p[P.hipZ]!);
-  const torso = mul(hip, trs(0, 0.02, 0, p[P.torsoY]!, p[P.torsoX]!, p[P.torsoZ]!));
-  const head = mul(torso, trs(0, NECK, 0, p[P.headY]!, p[P.headX]!, p[P.headZ]!));
+  trs(0, p[P.hipY]!, p[P.hipZ]!, 0, 0, 0, 1, 1, hip);
+  mul(hip, trs(0, 0.02, 0, p[P.torsoY]!, p[P.torsoX]!, p[P.torsoZ]!, 1, 1, one), torso);
+  mul(torso, trs(0, NECK, 0, p[P.headY]!, p[P.headX]!, p[P.headZ]!, 1, 1, one), head);
   put(B.hip, hip);
   put(B.torso, torso);
   put(B.head, head);
-  put(B.eyes, mul(head, trs(0, 0.245, 0, 0, 0, 0, 1, Math.max(0.08, p[P.blink]!))));
+  put(B.eyes, mul(head, trs(0, 0.245, 0, 0, 0, 0, 1, Math.max(0.08, p[P.blink]!), one), both));
   const sl = apply(torso, SHOULDER[0], SHOULDER[1], SHOULDER[2]);
   const sr = apply(torso, -SHOULDER[0], SHOULDER[1], SHOULDER[2]);
   const hr: V3 = [p[P.hrx]!, p[P.hry]!, p[P.hrz]!];
   const hl: V3 = [p[P.hlx]!, p[P.hly]!, p[P.hlz]!];
   const up = hr[1] > sr[1] + 0.1;
   const upL = hl[1] > sl[1] + 0.1;
-  const L = reach(sl, hl, UPPER, FORE, upL ? [1, -0.1, -0.1] : [0.7, -0.6, -0.5], [0, 0.3, 1]);
-  const R = reach(sr, hr, UPPER, FORE, up ? [-1, -0.1, -0.1] : [-0.7, -0.6, -0.5], [0, 0.3, 1]);
-  put(B.armL, L[0]);
-  put(B.foreL, L[1]);
-  put(B.armR, R[0]);
-  put(B.foreR, R[1]);
+  reach(bones, B.armL, sl, hl, UPPER, FORE, upL ? [1, -0.1, -0.1] : [0.7, -0.6, -0.5], [0, 0.3, 1]);
+  reach(bones, B.armR, sr, hr, UPPER, FORE, up ? [-1, -0.1, -0.1] : [-0.7, -0.6, -0.5], [0, 0.3, 1]);
   const o = p[P.kneeOut]!;
   const hipL = apply(hip, HIP_X, 0, 0);
   const hipR = apply(hip, -HIP_X, 0, 0);
-  const lL = reach(hipL, [p[P.flx]!, p[P.fly]!, p[P.flz]!], THIGH, SHIN, [o * 1.2, 0.5, 1 - o * 0.5], [o * 0.4, 0.2, 1]);
-  const lR = reach(hipR, [p[P.frx]!, p[P.fry]!, p[P.frz]!], THIGH, SHIN, [-o * 1.2, 0.5, 1 - o * 0.5], [-o * 0.4, 0.2, 1]);
-  put(B.thighL, lL[0]);
-  put(B.shinL, lL[1]);
-  put(B.thighR, lR[0]);
-  put(B.shinR, lR[1]);
+  reach(bones, B.thighL, hipL, [p[P.flx]!, p[P.fly]!, p[P.flz]!], THIGH, SHIN, [o * 1.2, 0.5, 1 - o * 0.5], [o * 0.4, 0.2, 1]);
+  reach(bones, B.thighR, hipR, [p[P.frx]!, p[P.fry]!, p[P.frz]!], THIGH, SHIN, [-o * 1.2, 0.5, 1 - o * 0.5], [-o * 0.4, 0.2, 1]);
   const s = (v: number): number => (v > 0.98 ? 1 : v);
-  put(B.laptop, p[P.laptop]! > 0.03 ? trs(0, p[P.laptopY]!, p[P.laptopZ]!, 0, 0, 0, s(p[P.laptop]!)) : GONE);
+  put(B.laptop, p[P.laptop]! > 0.03 ? trs(0, p[P.laptopY]!, p[P.laptopZ]!, 0, 0, 0, s(p[P.laptop]!), undefined, one) : GONE);
   // between the hands, or in the left one: q goes from the middle to that hand
   const q = 0.5 + p[P.one]! / 2;
   const mid = (i: 0 | 1 | 2): number => hl[i] * q + hr[i] * (1 - q);
-  put(B.paper, p[P.paper]! > 0.03 ? trs(mid(0), mid(1) + 0.07, mid(2) + 0.03, 0, -0.35, p[P.one]! * -0.12, s(p[P.paper]!)) : GONE);
-  put(B.mug, p[P.mug]! > 0.03 ? trs(p[P.hrx]!, p[P.hry]! + 0.02, p[P.hrz]! + 0.06, 0, 0, 0, s(p[P.mug]!)) : GONE);
+  put(B.paper, p[P.paper]! > 0.03 ? trs(mid(0), mid(1) + 0.07, mid(2) + 0.03, 0, -0.35, p[P.one]! * -0.12, s(p[P.paper]!), undefined, one) : GONE);
+  put(B.mug, p[P.mug]! > 0.03 ? trs(p[P.hrx]!, p[P.hry]! + 0.02, p[P.hrz]! + 0.06, 0, 0, 0, s(p[P.mug]!), undefined, one) : GONE);
   const [folder, book, food] = [p[P.folder]!, p[P.book]!, p[P.food]!];
   const most = Math.max(folder, book, food);
   if (most <= 0.03) put(B.thing, GONE);
@@ -508,7 +511,7 @@ export function* personSteps(a: Appearance): Generator<void, MeshData> {
   const near = yield* shape(a, 0);
   yield;
   const { verts } = yield* shape(a, AFAR);
-  return { ...near, verts: outsideIn(near.verts), afar: outsideIn(verts) };
+  return { ...near, verts: outsideIn(near.verts), afar: outsideIn(verts), held: HELD };
 }
 /**
  * What is made last lies outside: the hair over the head, the head over the neck. Drawn first, it

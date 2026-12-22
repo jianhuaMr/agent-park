@@ -21,6 +21,8 @@ export interface Surface {
   round: number;
   /** … and how many after those look straight up: the lawn, ways, water, blankets */
   level: number;
+  /** how many at the very start and at the very end belong to things that are not always there (`MeshData.held`) */
+  held: readonly [number, number];
 }
 export interface Packed extends Surface {
   /** … for a look from further away (mesher.ts) */
@@ -29,15 +31,18 @@ export interface Packed extends Surface {
   /** how many lines, and how many of them (the first ones) are dark */
   lines: number;
   dark: number;
+  /** how many at the end of the dark ones, and at the end of the others, belong to such things */
+  heldLines: readonly [number, number];
 }
 
 export function* packing(d: MeshData): Generator<void, Packed> {
-  const near = yield* surface(d.verts);
+  const held = d.held ?? Infinity;
+  const near = yield* surface(d.verts, held);
   yield;
-  const afar = d.afar ? yield* surface(d.afar) : null;
-  return { ...near, afar, ...packLines(d.lines) };
+  const afar = d.afar ? yield* surface(d.afar, held) : null;
+  return { ...near, afar, ...packLines(d.lines, held) };
 }
-function* surface(v: Float32Array): Generator<void, Surface> {
+function* surface(v: Float32Array, held: number): Generator<void, Surface> {
   const n = v.length / VERT;
   const long = new Float32Array((n * CORNER) / 4);
   const short = new Int16Array(long.buffer);
@@ -46,10 +51,10 @@ function* surface(v: Float32Array): Generator<void, Surface> {
   const bare = new Float32Array(n * 4);
   const bones = new Uint8Array(bare.buffer);
   // the three corners of a triangle are of one kind
-  const kind = (s: number): number => (v[s + 13]! > 0 ? 0 : v[s + 12] && v[s + 4] === 1 && !v[s + 14] ? 1 : 2);
-  const end = [0, 0, 0];
+  const kind = (s: number): number => (v[s + 13]! > 0 ? (v[s + 14]! >= held ? 0 : 1) : v[s + 14]! >= held ? 4 : v[s + 12] && v[s + 4] === 1 && !v[s + 14] ? 2 : 3);
+  const end = [0, 0, 0, 0, 0];
   let k = 0;
-  for (let pass = 0; pass < 3; pass++) {
+  for (let pass = 0; pass < end.length; pass++) {
     for (let i = 0; i < n; i++) {
       const s = i * VERT;
       if (kind(s) !== pass) continue;
@@ -71,7 +76,7 @@ function* surface(v: Float32Array): Generator<void, Surface> {
   yield;
   const corners = weld(long, CORNER / 4);
   yield;
-  return { corners, bare: weld(bare, 4), count: n, round: end[0]!, level: end[1]! - end[0]! };
+  return { corners, bare: weld(bare, 4), count: n, round: end[1]!, level: end[2]! - end[1]!, held: [end[0]!, end[4]! - end[3]!] };
 }
 
 /** x, y, z, radius */
@@ -94,15 +99,16 @@ export function ballOf(v: Float32Array, size: number): Ball {
 }
 
 /** its lines (`STROKE`), the dark ones first */
-function packLines(l: Float32Array): { strokes: Uint8Array; lines: number; dark: number } {
+function packLines(l: Float32Array, held: number): Pick<Packed, 'strokes' | 'lines' | 'dark' | 'heldLines'> {
   const n = l.length / LINE;
   const out = new DataView(new ArrayBuffer(n * STROKE));
   let k = 0;
-  let dark = 0;
-  for (const ink of [true, false]) {
+  const end = [0, 0, 0, 0];
+  for (let pass = 0; pass < end.length; pass++) {
+    const ink = pass < 2;
     for (let i = 0; i < n; i++) {
       const s = i * LINE;
-      if (0.3 * l[s + 6]! + 0.59 * l[s + 7]! + 0.11 * l[s + 8]! < DARK !== ink) continue;
+      if (0.3 * l[s + 6]! + 0.59 * l[s + 7]! + 0.11 * l[s + 8]! < DARK !== ink || l[s + 11]! >= held !== pass % 2 > 0) continue;
       const o = k++ * STROKE;
       for (let j = 0; j < 6; j++) out.setFloat32(o + j * 4, l[s + j]!, true);
       for (let j = 0; j < 3; j++) out.setUint8(o + 24 + j, Math.round(l[s + 6 + j]! * 255));
@@ -111,7 +117,7 @@ function packLines(l: Float32Array): { strokes: Uint8Array; lines: number; dark:
       out.setUint8(o + 31, ink ? 1 : 0);
       out.setFloat32(o + 32, l[s + 12]!, true);
     }
-    if (ink) dark = k;
+    end[pass] = k;
   }
-  return { strokes: new Uint8Array(out.buffer), lines: n, dark };
+  return { strokes: new Uint8Array(out.buffer), lines: n, dark: end[1]!, heldLines: [end[1]! - end[0]!, end[3]! - end[2]!] };
 }
