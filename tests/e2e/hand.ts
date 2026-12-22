@@ -20,7 +20,8 @@ export const FRONT_PITCH = 34;
 /** the parts of the engine these tests read (it is on the page in E2E runs only, ui/lib/e2e.ts) */
 export interface EngineLike {
   getPose(): { yaw: number; pitch: number; scale: number | 'auto'; x: number; z: number };
-  orbit: { home: boolean; busy: boolean };
+  /** `w`, `h`: the size it works with, device px */
+  orbit: { home: boolean; busy: boolean; w: number; h: number };
   pick(x: number, y: number): { kind: string; id?: string; bubble?: boolean } | null;
   agentScreenRect(id: string): { x: number; y: number; width: number; height: number } | null;
   gpu: { lost: boolean; canvas: { getContext(kind: string): { getExtension(name: string): { loseContext(): void; restoreContext(): void } | null } | null } };
@@ -279,6 +280,35 @@ export async function expectNothingPainted(page: Page, when: string): Promise<vo
 
 /* -------------------------------------------- start -------------------------------------------- */
 
+/**
+ * The engine works with the size its canvas has now. It hears of a new one from a ResizeObserver, a
+ * picture or more after the page has it (`setWindowSize`), and until then it tells the zoom and the places
+ * of the old one. It has to be so twice: the page may lay itself out once more for the new width.
+ */
+export async function sizeArrived(page: Page): Promise<void> {
+  let last = '';
+  await expect
+    .poll(
+      async () => {
+        const now = await page.evaluate(
+          ([name, sel]) => {
+            const g = globalThis as unknown as Record<string, EngineLike> & { document: { querySelector(s: string): { clientWidth: number; clientHeight: number } | null }; devicePixelRatio: number };
+            const c = g.document.querySelector(sel);
+            const o = g[name]?.orbit;
+            const d = Math.max(1, g.devicePixelRatio);
+            return { engine: `${o?.w} x ${o?.h}`, canvas: c && `${Math.round(c.clientWidth * d)} x ${Math.round(c.clientHeight * d)}` };
+          },
+          [ENGINE.main, CANVAS.main] as const
+        );
+        const before = last;
+        last = now.engine === now.canvas ? now.engine : '';
+        return last !== '' && last === before ? 'arrived' : JSON.stringify(now);
+      },
+      { timeout: 10_000, intervals: [50, 50, 100], message: 'the engine has the size of its canvas' }
+    )
+    .toBe('arrived');
+}
+
 /** The park with me at my place and nobody else, or with the demo people; 1280 x 800, motion on. */
 export async function openPark(o: LaunchOptions & { demo?: boolean } = {}): Promise<{ app: LaunchedApp; page: Page }> {
   const { demo, ...rest } = o;
@@ -288,6 +318,7 @@ export async function openPark(o: LaunchOptions & { demo?: boolean } = {}): Prom
   // the switch of the computer the test runs on does not decide here
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await setWindowSize(app, page, 1280, 800);
+  await sizeArrived(page);
   await expect.poll(async () => (await personOf(page, '@me'))?.spot ?? null, { timeout: 20_000 }).not.toBeNull();
   if (demo) await expect.poll(async () => (await sceneState(page))?.people.length ?? 0, { timeout: 20_000 }).toBeGreaterThanOrEqual(6);
   expect((await sceneState(page))!.reducedMotion).toBe(false);
