@@ -17,6 +17,7 @@ import { watchDevicePixelRatio } from '../lib/dpr';
 import { openAgentDelivery } from '../lib/deliveries';
 import { exposeForE2E } from '../lib/e2e';
 import { useMeView } from '../lib/me';
+import { GroupPhoto } from './GroupPhoto';
 import { Icon } from './Icon';
 import { patchSettings } from './SettingsDialog';
 import { Toasts } from './Toasts';
@@ -67,6 +68,8 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
   /** the park was asked for but cannot be drawn here: the office is on the canvas */
   const [noPark, setNoPark] = useState(false);
   const shown = noPark ? 'office' : place;
+  // (v0.1.1) the group photo is taken in the park only
+  useEffect(() => officeActions().setParkDrawn(shown === 'park' && !engineError), [shown, engineError]);
 
   const agents = useMemo(
     () => order.map((id) => agentsMap[id]).filter((a): a is AgentSnapshot => !!a),
@@ -250,6 +253,8 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
           </button>
         </div>
       </div>
+
+      <GroupPhoto engineRef={engineRef} />
 
       {/* narrow layouts: the drawer covers the right edge, toasts move next to it */}
       <Toasts besideDrawer={narrow && drawerOpen} />

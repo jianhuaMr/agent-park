@@ -19,6 +19,7 @@ import type {
 } from '@shared/types';
 import { navigatorLocale, resolveLocale } from '../i18n';
 import type { DeliveryView } from './delivery';
+import { PHOTO_OFF, photoStep, photoWithoutPark, type PhotoState, type PhotoStep } from './photo';
 import {
   applyAgentsUpdate,
   initialAgentsSlice,
@@ -99,6 +100,10 @@ export interface UiState {
   feedExpanded: boolean;
   /** (WP10/WP12) stacked panels, bottom first */
   panels: Panel[];
+  /** (v0.1.1) the park is on the canvas (not the pixel office, not an error) */
+  parkDrawn: boolean;
+  /** (v0.1.1) the group photo (./photo.ts); never written to disk */
+  photo: PhotoState;
 }
 
 /** One-shot camera commands for the office canvas (consumed by nonce). */
@@ -167,6 +172,10 @@ export interface OfficeActions {
   setPanelWidth(width: number): void;
   setDrawerOpen(open: boolean): void;
   setFeedExpanded(open: boolean): void;
+  /** (v0.1.1) told by the canvas */
+  setParkDrawn(drawn: boolean): void;
+  /** (v0.1.1) one step of the group photo */
+  photo(step: PhotoStep): void;
   /** (WP12) */
   setStaff(dir: StaffDirectory): void;
   /** (WP12) an edit's answer, merged at once (the `staff:update` push is throttled and comes later) */
@@ -229,7 +238,9 @@ export function initialUi(persist = true): UiState {
     search: '',
     collapsedGroups: p.collapsedGroups && typeof p.collapsedGroups === 'object' ? { ...p.collapsedGroups } : {},
     feedExpanded: false,
-    panels: []
+    panels: [],
+    parkDrawn: false,
+    photo: PHOTO_OFF
   };
 }
 
@@ -333,11 +344,13 @@ export function createOfficeStore(opts: { persistUi?: boolean; now?: () => numbe
           followId,
           viewCommand: o?.focus && selectedId ? { kind: 'focus', id: selectedId, nonce: (st.viewCommand?.nonce ?? 0) + 1 } : st.viewCommand
         });
+        if (selectedId) get().photo({ type: 'elsewhere' });
       },
       setFollow(id) {
         const st = get();
         if (id && !(id in st.agents)) return;
         set(id ? { followId: id, selectedId: id } : { followId: null });
+        if (id) get().photo({ type: 'elsewhere' });
       },
       toggleFollow() {
         const st = get();
@@ -381,6 +394,18 @@ export function createOfficeStore(opts: { persistUi?: boolean; now?: () => numbe
       },
       setFeedExpanded(open) {
         setUi({ feedExpanded: open });
+      },
+      setParkDrawn(drawn) {
+        const { parkDrawn, photo } = get().ui;
+        if (parkDrawn !== drawn) setUi({ parkDrawn: drawn, photo: drawn ? photo : photoWithoutPark(photo) });
+      },
+      photo(step) {
+        const { photo: cur, parkDrawn } = get().ui;
+        const photo = photoStep(cur, step, parkDrawn);
+        if (photo === cur) return;
+        // the photo is of everybody: nobody is chosen or followed, and no drawer covers the tree
+        if (step.type === 'open') set({ selectedId: null, followId: null });
+        setUi({ photo, ...(step.type === 'open' ? { drawerOpen: false } : {}) });
       },
       setStaff(dir) {
         set({ staff: dir });
