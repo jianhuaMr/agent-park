@@ -3,6 +3,7 @@ import type { AgentSnapshot } from '../../../../../src/shared/types';
 import { P } from '../../../../../src/renderer/src/engine/park/art/person';
 import type { Actor } from '../../../../../src/renderer/src/engine/park/sim/sim';
 import type { FolderPile } from '../../../../../src/renderer/src/engine/park/sim/deliveries';
+import { staffIdOfResident } from '../../../../../src/renderer/src/engine/sim/presence';
 import { edge, GATE, PARK_MAP, POND } from '../../../../../src/renderer/src/engine/park/world/map';
 import { agent, delivered, dist, failed, idle, NOW, steps, waiting, World, type Patch } from './people';
 
@@ -39,7 +40,11 @@ export function chaos({ people: n, seconds, hz, seed, calm = false, reduced = fa
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
   const pick = <T,>(a: readonly T[]): T | undefined => a[Math.floor(R() * a.length)];
-  const at = (): [number, number] => [(R() * 2 - 1) * 10.5, (R() * 2 - 1) * 9.5];
+  /** anywhere, or next to somebody */
+  const at = (): [number, number] => {
+    const by = R() < 0.4 ? pick([...sim.actors.values()]) : undefined;
+    return by ? [by.x + (R() - 0.5) * 3, by.z + (R() - 0.5) * 3] : [(R() * 2 - 1) * 10.5, (R() * 2 - 1) * 9.5];
+  };
 
   const w = new World([], true, Array.from({ length: Math.min(6, n) }, (_, i) => `s${i}`), seed);
   w.calm = calm || reduced;
@@ -63,15 +68,17 @@ export function chaos({ people: n, seconds, hz, seed, calm = false, reduced = fa
     put(id, roster.get(id)!.base, p);
     push();
   };
+  /** a person without a session: helpers are other people than the colleagues */
+  const nobody = (base: Patch): string | undefined => {
+    const staffId = `${base.parentId ? 'h' : 's'}${Math.floor(R() * 6)}`;
+    return [...roster.values()].some((q) => q.base.staffId === staffId) ? undefined : staffId;
+  };
   const come = (): void => {
     const id = `p${next++}`;
     const base: Patch = {};
     const lead = pick([...roster].filter(([, q]) => !q.base.parentId))?.[0];
     if (lead && R() < 0.3) Object.assign(base, { kind: 'subagent', parentId: lead });
-    else if (R() < 0.4) {
-      const staffId = `s${Math.floor(R() * 6)}`;
-      if (![...roster.values()].some((q) => q.base.staffId === staffId)) base.staffId = staffId;
-    }
+    if (R() < 0.4) base.staffId = nobody(base);
     put(id, base, state());
   };
   const some = (): string | undefined => pick([...roster.keys()]);
@@ -108,6 +115,28 @@ export function chaos({ people: n, seconds, hz, seed, calm = false, reduced = fa
       roster.delete(id);
       push();
       return id;
+    },
+    // it comes out who somebody is, or somebody else takes over, or two change places
+    person: () => {
+      const id = some();
+      if (!id) return;
+      const q = roster.get(id)!;
+      const o = pick([...roster].filter(([, p]) => p !== q && !p.base.parentId === !q.base.parentId))?.[1];
+      const staffId = R() < 0.3 && o ? o.base.staffId : nobody(q.base);
+      const swap = o?.base.staffId === staffId ? o : undefined;
+      if (swap) swap.base = { ...swap.base, staffId: q.base.staffId };
+      q.base = { ...q.base, staffId };
+      for (const p of swap ? [q, swap] : [q]) p.snap = { ...p.snap, staffId: p.base.staffId };
+      push();
+      return `${id} ${staffId}`;
+    },
+    clock: () => {
+      if (R() < 0.8) return;
+      const ms = R() * 4e6;
+      w.now -= ms;
+      if (photoTill) photoTill -= ms;
+      push();
+      return `back ${(ms / 1000).toFixed(0)} s`;
     },
     me: () => {
       if (R() < 0.6) return;
@@ -150,7 +179,7 @@ export function chaos({ people: n, seconds, hz, seed, calm = false, reduced = fa
       return 'turned';
     }
   };
-  const names = [...Object.keys(ops), 'state', 'state', 'task', 'touch', 'delivery'];
+  const names = [...Object.keys(ops), 'state', 'state', 'task', 'touch', 'delivery', 'walk', 'go', 'come'];
 
   // ---------------------------------------------------------------- what must hold
   const found = new Map<string, { n: number; text: string }>();
@@ -212,8 +241,11 @@ export function chaos({ people: n, seconds, hz, seed, calm = false, reduced = fa
     for (let i = 0; i < all.length; i++)
       for (let j = i + 1; j < all.length; j++) {
         const [p, q] = [all[i]!, all[j]!];
+        const who = [p, q].map((a) => staffIdOfResident(a.id) ?? a.snap.staffId);
+        if (!p.outside && !q.outside && who[0] && who[0] === who[1]) bad('the same person twice', `${p.id} ${q.id} ${who[0]}`);
         if (p.spot && q.spot && !p.air && !q.air && dist(p, q) < 0.4) bad('two in one place', `${p.id} ${p.spot.id} ${p.play?.kind ?? '-'}, ${q.id} ${q.spot.id} ${q.play?.kind ?? '-'}`);
       }
+    if (all.filter((a) => a.to?.id.startsWith('ask')).length > 8) bad('more than eight wait beside me', '');
     if (plays.planes.length > 3 || ((calm || reduced) && plays.planes.length)) bad('too many planes', `${plays.planes.length}`);
     if (moves && !sim.moving) bad('moves and says it does not', '');
     for (const p of w.props()) if (!Object.values(p).every((v) => typeof v !== 'number' || Number.isFinite(v)) || p.y < -0.5 || p.fade < 0) bad('a thing with bad numbers', p.kind);

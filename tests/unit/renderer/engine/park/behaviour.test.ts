@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { P } from '../../../../../src/renderer/src/engine/park/art/person';
 import { turn } from '../../../../../src/renderer/src/engine/park/render/math';
 import type { Actor } from '../../../../../src/renderer/src/engine/park/sim/sim';
-import { DROP, PARK_MAP, ROUND, TABLE } from '../../../../../src/renderer/src/engine/park/world/map';
+import { DROP, PARK_MAP, ROUND, STROLLS, TABLE } from '../../../../../src/renderer/src/engine/park/world/map';
 import { PathFinder, WAYS_A_STEP } from '../../../../../src/renderer/src/engine/park/world/path';
 import { ME_ID, residentId } from '../../../../../src/renderer/src/engine/sim/presence';
 import { agent, delivered, dist, failed, idle, NOW, steps, waiting, World } from './people';
@@ -17,6 +17,15 @@ const all = (w: World): Actor[] => [...w.sim.actors.values()];
 const pairs = (w: World, f: (a: Actor, b: Actor) => void): void => {
   const l = all(w).filter((a) => !a.outside);
   for (let i = 0; i < l.length; i++) for (let j = i + 1; j < l.length; j++) f(l[i]!, l[j]!);
+};
+/** the same person seen twice */
+const twice = (w: World): boolean => {
+  let two = false;
+  pairs(w, (a, b) => {
+    const [p, q] = [a, b].map((o) => (o.id.startsWith(residentId('')) ? o.id.slice(residentId('').length) : o.snap.staffId));
+    if (p && p === q) two = true;
+  });
+  return two;
 };
 
 describe('nobody stays in the air', () => {
@@ -443,6 +452,109 @@ describe('the same person', () => {
     w.run(0.5);
     expect(dist(w.a('s1'), { x: 0, z: 4 })).toBeLessThan(0.05);
   });
+  it('one helper after the other: who was on the way out turns around', () => {
+    const h = (i: number): Agents[number] => agent(`h${i}`, { kind: 'subagent', parentId: 'lead', staffId: 'in1' });
+    const w = new World([agent('lead'), h(0)]);
+    w.run(2);
+    const a = w.a('h0');
+    const at = a.goal;
+    // in one update: they stay where they sit
+    w.set([agent('lead'), h(1)]);
+    expect(w.a('h1')).toBe(a);
+    expect(a.spot).toBe(at);
+    for (let i = 2; i < 12; i++) {
+      w.set([agent('lead')]);
+      w.run(0.5 + i * 0.4, () => expect(twice(w)).toBe(false));
+      expect(a.leaving).toBe(true);
+      w.set([agent('lead'), h(i)]);
+      expect(w.a(`h${i}`)).toBe(a);
+      w.run(20, () => expect(twice(w)).toBe(false));
+      expect(a.spot?.id).toMatch(/^team0/);
+    }
+  });
+  it('… also when it comes out later that it is them', () => {
+    const w = new World([agent('lead'), agent('h0', { kind: 'subagent', parentId: 'lead', staffId: 'in1' })]);
+    w.run(2);
+    const a = w.a('h0');
+    w.set([agent('lead')]);
+    w.run(0.5);
+    w.set([agent('lead'), kid('h1')]);
+    // nobody comes in who then has to vanish
+    w.run(2, () => expect(w.a('h1').outside).toBe(true));
+    w.set([agent('lead'), agent('h1', { kind: 'subagent', parentId: 'lead', staffId: 'in1' })]);
+    expect(w.a('h1')).toBe(a);
+    w.run(20, () => expect(twice(w)).toBe(false));
+  });
+  it('… during the photo: they are in it, and their place at the edge of it stays free', () => {
+    const w = new World([...many(17), agent('s1')], true, ['st']);
+    w.run(5);
+    w.sim.gather(true);
+    // more came than there is room for: the colleague is not in it
+    const b = w.a(residentId('st'));
+    const inIt = w.a('s1').play?.kind === 'photo' ? 's1' : 'a00';
+    expect(b.play?.kind).not.toBe('photo');
+    const { spot } = w.a(inIt).play!;
+    const count = all(w).filter((a) => a.play?.kind === 'photo').length;
+    w.set([...many(17), agent('s1')].map((a) => (a.id === inIt ? agent(inIt, { staffId: 'st' }) : a)));
+    expect(w.a(inIt)).toBe(b);
+    expect(b.play?.spot).toBe(spot);
+    expect(all(w).filter((a) => a.play?.kind === 'photo').length).toBe(count);
+    w.until(() => w.sim.gathered, 25);
+    expect(b.spot).toBe(spot);
+    w.sim.gather(false);
+    w.run(25);
+    expect(b.spot).toBe(b.home);
+  });
+  it('who is inside does not vanish for somebody who is still outside', () => {
+    const w = new World([agent('x')], true);
+    w.run(5);
+    w.set([agent('x'), agent('s1')]);
+    w.run(2);
+    const a = w.a('s1');
+    expect(a.outside).toBe(false);
+    w.set([agent('x'), agent('s1'), agent('n1', { staffId: 'n1' }), agent('n2', { staffId: 'st' })]);
+    expect(w.a('n2').outside).toBe(true);
+    w.set([agent('x'), agent('s1', { staffId: 'st' }), agent('n1', { staffId: 'n1' })]);
+    expect(w.a('s1')).toBe(a);
+    expect(all(w).length).toBe(4);
+  });
+  it('a session goes to somebody else: both go on from where they are', () => {
+    const who = (id: string, staffId: string): Agents[number] => agent(id, { staffId });
+    const w = new World([who('a', 'st1')], true, ['st1', 'st2']);
+    w.run(5);
+    const [one, two] = [w.a('a'), w.a(residentId('st2'))];
+    const was = [one, two].map((a) => ({ x: a.x, z: a.z }));
+    w.set([who('a', 'st2')]);
+    expect(w.a('a')).toBe(two);
+    expect(w.a(residentId('st1'))).toBe(one);
+    [one, two].forEach((a, i) => expect(dist(a, was[i]!)).toBeLessThan(0.01));
+    w.run(25, () => expect(twice(w)).toBe(false));
+    expect(two.spot).toBe(two.home);
+    expect(two.pose[P.laptop]).toBeGreaterThan(0.8);
+    // two sessions change their people
+    w.set([who('a', 'st2'), who('b', 'st1')]);
+    w.run(20);
+    const seats = [one.home, two.home];
+    w.set([who('a', 'st1'), who('b', 'st2')]);
+    expect(w.a('a')).toBe(one);
+    expect(w.a('b')).toBe(two);
+    expect([one.home, two.home]).toEqual(seats);
+    // … and the first one is not in the team any more
+    w.set([who('b', 'st3')]);
+    expect(w.a(residentId('st1'))).toBe(one);
+    expect(all(w).length).toBe(4);
+    w.run(20, () => expect(twice(w)).toBe(false));
+  });
+  it('… who is not one of the colleagues walks out', () => {
+    const w = new World([agent('a', { staffId: 'st1' })], true, ['st2']);
+    w.run(5);
+    const [one, two] = [w.a('a'), w.a(residentId('st2'))];
+    w.set([agent('a', { staffId: 'st2' })]);
+    expect(w.a('a')).toBe(two);
+    expect(one.leaving).toBe(true);
+    w.until(() => !all(w).includes(one), 30);
+    expect(all(w).length).toBe(2);
+  });
   it('sits where they sat: a new session, a helper for a while, a break without one', () => {
     const who = (id: string): Agents[number] => agent(id, { staffId: 'st' });
     const w = new World([agent('p1'), agent('p2'), who('s1'), agent('p4')], true);
@@ -536,6 +648,22 @@ describe('the state says what is shown', () => {
     expect(ninth.spot).toBe(ninth.home);
     expect(ninth.pose[P.hry]).toBeGreaterThan(1);
   });
+  it('eight around me as well, wherever I stand; the others raise a hand at their seat', () => {
+    for (const [x, z] of [[0.3, 4.1], [3.6, 0.6], [7.2, 0.7]] as const) {
+      const w = new World(many(10));
+      w.run(1);
+      w.sim.walkMe(x, z);
+      w.until(() => w.me.spot?.id === 'mine', 30);
+      w.set(many(10).map((a) => agent(a.id, { ...waiting, statusSince: w.now })));
+      w.run(25);
+      const there = all(w).filter((a) => a.spot?.id.startsWith('ask'));
+      expect(there.length).toBe(8);
+      for (const a of all(w)) if (a.level === 'waiting' && !there.includes(a)) {
+        expect(a.spot).toBe(a.home);
+        expect(a.pose[P.hry]).toBeGreaterThan(1);
+      }
+    }
+  });
   it('lifted right after the start they walk home, they are not there at once', () => {
     const w = new World([], false, ['r']);
     const a = w.a(residentId('r'));
@@ -550,6 +678,55 @@ describe('the state says what is shown', () => {
       expect(dist(was, a)).toBeLessThan(0.1);
       was = { x: a.x, z: a.z };
     });
+  });
+});
+
+describe('a delivery while a helper asks something', () => {
+  const ask = (w: World): Agents[number] => agent('h', { ...waiting, statusSince: w.now, kind: 'subagent', parentId: 'lead' });
+  /** the answer comes; from then on it is seen in the hands, and then on the table */
+  const brought = (w: World): void => {
+    w.set([w.a('lead').snap, kid('h')]);
+    let carried = false;
+    w.until(() => {
+      const a = w.a('lead');
+      if (a.play?.kind === 'deliver' && !a.play.part && a.pose[P.folder]! > 0.8) carried = true;
+      if (!carried) expect(w.props('folder').length).toBe(0);
+      return w.sim.topFolder === 'lead';
+    }, 40);
+    expect(carried).toBe(true);
+    expect(dist(w.a('lead'), DROP)).toBeLessThan(0.1);
+  };
+  it('waits until the lead is free again, however long that takes, and the picture is still meanwhile', () => {
+    const w = new World([agent('lead'), kid('h')]);
+    w.run(1);
+    w.set([agent('lead', delivered(w.now)), ask(w)]);
+    w.run(20, () => expect(w.props('folder').length).toBe(0));
+    expect(w.a('lead').spot?.id).toMatch(/^ask/);
+    expect(w.sim.moving).toBe(false);
+    w.run(200, () => expect(w.props('folder').length).toBe(0), 1 / 5);
+    expect(w.sim.moving).toBe(false);
+    brought(w);
+  });
+  it('asked on the way to my table: it is brought afterwards', () => {
+    const w = new World([agent('lead'), kid('h')]);
+    w.run(1);
+    w.set([agent('lead', delivered(w.now)), kid('h')]);
+    w.run(1);
+    expect(w.a('lead').play?.kind).toBe('deliver');
+    w.set([w.a('lead').snap, ask(w)]);
+    w.run(10, () => expect(w.props('folder').length).toBe(0));
+    brought(w);
+  });
+  it('looked at meanwhile, or the session ends: nothing is left behind', () => {
+    for (const then of [idle, null]) {
+      const w = new World([agent('lead'), kid('h')]);
+      w.run(1);
+      w.set([agent('lead', delivered(w.now)), ask(w)]);
+      w.run(5);
+      w.set(then ? [agent('lead', then), kid('h')] : []);
+      w.run(30, () => expect(w.props('folder').length).toBe(0));
+      expect(w.sim.topFolder).toBeNull();
+    }
   });
 });
 
@@ -631,6 +808,62 @@ describe('time', () => {
   });
 });
 
+describe('the clock is set back by an hour', () => {
+  /** somebody asks, failed or rested for `sec` when it happens */
+  const back = (patch: Partial<Agents[number]>, sec: number): World => {
+    const w = new World([agent('a')]);
+    w.now += 1e9;
+    w.run(1);
+    w.now_('a', patch);
+    w.run(sec);
+    w.now -= 3_600_000;
+    w.run(0.1);
+    return w;
+  };
+  it('who sat down beside me stays there, now and an hour later, and costs no more than before', () => {
+    const w = back(waiting, 130);
+    const hip = w.a('a').pose[P.hipY]!;
+    expect(w.sim.life(w.now)).toBe('slow');
+    for (const pause of [5, 600, 2900, 60, 60, 60]) {
+      w.run(pause, () => {
+        expect(w.a('a').pose[P.hipY]).toBeCloseTo(hip, 1);
+        expect(w.sim.life(w.now)).toBe('slow');
+        w.set([w.a('a').snap]);
+      }, pause > 100 ? 1 : 1 / 10);
+    }
+  });
+  it('who began to wait just before still has their minute', () => {
+    const w = back(waiting, 20);
+    const hip = w.a('a').pose[P.hipY]!;
+    w.run(35);
+    expect(w.a('a').pose[P.hipY]).toBeCloseTo(hip, 1);
+    expect(w.sim.life(w.now)).toBe('work');
+    w.run(10);
+    expect(w.a('a').pose[P.hipY]).toBeLessThan(hip - 0.1);
+  });
+  it('an error nobody looked at for long keeps its one slow puff', () => {
+    const w = back(failed, 180);
+    let puffs = 0;
+    let was = 0;
+    w.run(60, () => {
+      const n = w.props('smoke').length;
+      if (n > was) puffs++;
+      was = n;
+    });
+    expect(puffs).toBeLessThanOrEqual(11);
+  });
+  it('nobody goes back to the desk an hour later who has nothing to do since', () => {
+    const w = back({ status: 'idle', activity: 'none' }, 40);
+    const at = w.a('a').goal!;
+    expect(at.id).not.toMatch(/^(far|near|round)/);
+    for (let i = 0; i < 480; i++) {
+      w.run(10, undefined, 1);
+      w.set([w.a('a').snap]);
+      expect(w.a('a').goal, `${i * 10} s`).toBe(at);
+    }
+  });
+});
+
 describe('rows of flags', () => {
   it('a full row is no wider than the seat, and nearer to it than to any other', () => {
     const seats = [...PARK_MAP.desks, PARK_MAP.me!, ...PARK_MAP.teams.flat(), ...PARK_MAP.leisure, ...PARK_MAP.naps];
@@ -697,6 +930,73 @@ describe('coming to rest', () => {
 });
 
 describe('standing next to a blanket', () => {
+  it('… nor in one who found no room on it and waits on the lawn', () => {
+    const kids = Array.from({ length: 7 }, (_, i) => kid(`h${i}`));
+    for (let i = 0; i < 24; i++) {
+      const w = new World([agent('lead'), ...kids]);
+      w.calm = true;
+      w.run(1);
+      const h = w.a('h6');
+      expect(h.goal!.id).toMatch(/^lawn/);
+      w.set([agent('lead'), ...kids.map((k) => (k.id === 'h6' ? agent('h6', { ...waiting, kind: 'subagent', parentId: 'lead' }) : k)), ...many(2).map((a) => agent(a.id, waiting))]);
+      const r = [0.8, 1.1, 1.4][i % 3]!;
+      w.sim.walkMe(h.x + Math.sin((i / 24) * 6.283) * r, h.z + Math.cos((i / 24) * 6.283) * r);
+      w.until(() => w.me.spot?.id === 'mine', 30);
+      w.run(20);
+      pairs(w, (a, b) => void (a.spot && b.spot && expect(dist(a, b), `${i}: ${a.id} ${a.spot.id}, ${b.id} ${b.spot.id}`).toBeGreaterThan(0.4)));
+    }
+  });
+  it('nor on the place a lead comes back to when the question is answered; I do not either', () => {
+    for (let i = 0; i < 60; i++) {
+      const p = PARK_MAP.teams[i % 3]![0]!;
+      const w = new World(['l0', 'l1', 'l2'].flatMap((l) => [agent(l, waiting), kid(`${l}k`, l)]));
+      w.run(1);
+      const r = 0.7 + (i % 7) * 0.2;
+      w.sim.walkMe(p.x + Math.sin(i) * r, p.z + Math.cos(i) * r);
+      w.until(() => w.me.spot?.id === 'mine', 30);
+      const { ring } = (w.sim as unknown as { plays: { ring: { id: string; x: number; z: number }[] } }).plays;
+      for (const t of PARK_MAP.teams.slice(0, 3)) for (const s of [...ring, w.me]) expect(dist(s, t[0]!), `${i}: ${s.id} ${t[0]!.id}`).toBeGreaterThan(0.5);
+    }
+  });
+  it('nobody lies down where somebody comes back to after the photo', () => {
+    const nap = PARK_MAP.naps[2]!;
+    let near = 0;
+    for (let i = 0; i < 24; i++) {
+      const w = new World([...many(8).map((a) => agent(a.id, waiting)), ...many(3, 'n')]);
+      w.run(1);
+      const r = 0.95 + (i % 3) * 0.3;
+      w.sim.walkMe(nap.x + Math.sin((i / 24) * 6.283) * r, nap.z + Math.cos((i / 24) * 6.283) * r);
+      w.run(15);
+      if (all(w).some((a) => a.goal!.id.startsWith('askme') && dist(a.goal!, nap) < 0.5)) near++;
+      w.sim.gather(true);
+      w.run(1);
+      w.set([...many(8).map((a) => agent(a.id, waiting)), ...many(3, 'n').map((a) => agent(a.id, resting))]);
+      w.sim.gather(false);
+      const goals = all(w).map((a) => a.goal!);
+      for (const p of goals) for (const q of goals) if (p !== q) expect(dist(p, q), `${i}: ${p.id} ${q.id}`).toBeGreaterThan(0.45);
+    }
+    expect(near).toBeGreaterThan(3);
+  });
+  it('nobody goes back to a place on the lawn where I stand by now', () => {
+    const kids = Array.from({ length: 6 }, (_, i) => kid(`h${i}`));
+    const w = new World([agent('lead'), ...kids, ...many(20)]);
+    w.run(1);
+    const h = w.a('h5');
+    const had = h.goal!;
+    expect(had.id).toMatch(/^lawn/);
+    // there is room on the blanket now
+    w.set([agent('lead'), ...kids.slice(1), ...many(20)]);
+    w.run(15);
+    expect(h.goal!.id).toMatch(/^team/);
+    w.sim.walkMe(had.x, had.z);
+    w.until(() => w.me.spot?.id === 'mine', 30);
+    expect(dist(w.me, had)).toBeLessThan(0.3);
+    // without a lead they go to places of their own
+    w.set([...kids.slice(1), ...many(20)]);
+    w.run(20);
+    expect(h.spot).not.toBeNull();
+    pairs(w, (a, b) => void (a.spot && b.spot && expect(dist(a, b), `${a.id} ${a.spot.id}, ${b.id} ${b.spot.id}`).toBeGreaterThan(0.4)));
+  });
   it('nobody who comes to me with a request stands in a helper, also not in one who waits', () => {
     for (const p of PARK_MAP.teams.flatMap((t) => t.slice(1, 3)))
       for (const [dx, dz] of [[0.95, 0], [-0.95, 0], [0, 0.95], [0, -0.95], [1, 1], [-1, 1]] as const) {
@@ -714,6 +1014,25 @@ describe('standing next to a blanket', () => {
 });
 
 describe('a stroll', () => {
+  it('does not stop where somebody with a request may stand in a moment', () => {
+    let stood = 0;
+    for (let seed = 1; seed <= 6; seed++) {
+      const w = new World([], true, Array.from({ length: 6 }, (_, i) => `r${i}`), seed);
+      const { plays } = w.sim as unknown as { plays: { ring: { x: number; z: number }[]; walkMe(x: number, z: number): boolean } };
+      w.run(1);
+      const [x, z] = STROLLS[(seed * 5) % STROLLS.length]!;
+      w.run(900, () => {
+        // I stand next to one of the points people stroll to, again and again
+        if (w.sim.t % 50 < 0.1) plays.walkMe(x + 1, z);
+        for (const a of all(w)) {
+          if (a.play?.kind !== 'stroll' || a.spot?.id !== 'stroll') continue;
+          stood++;
+          for (const p of w.me.spot?.id === 'mine' ? plays.ring : PARK_MAP.ask) expect(dist(p, a)).toBeGreaterThan(0.45);
+        }
+      }, 1 / 10);
+    }
+    expect(stood).toBeGreaterThan(20);
+  });
   it('nobody new is given the place where somebody stands on theirs', () => {
     let stood = 0;
     for (let seed = 1; seed <= 3; seed++) {
