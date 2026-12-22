@@ -46,3 +46,5 @@
   - 快捷键被占用时在“关于”里说明；以前注册失败没有任何提示。
   - 卸载程序用 `--remove-hooks` 让应用自己删掉精准模式的条目：否则卸载后 Claude Code 会一直往没人听的地址发事件。升级时不删。
   - Windows CI 会安装、启动、截图、覆盖安装再卸载安装包；内测发布只上传通过这些检查的那一个文件，已发布的版本不会被覆盖。
+- `72196c0` [Test] Window tests: current texts, computers with two screens, no early reads
+  - 为什么：几个开窗口的测试还按旧文案、单屏和固定时机写，在双屏电脑上会误报失败。
