@@ -273,20 +273,36 @@ code,
   --c: var(--st-calm);
   --ct: var(--tx-calm);
 }
+/* a ring runs out from the dot while somebody waits for the user. Only size and opacity of a layer
+   of its own change, which the graphics card does by itself: the page paints nothing for it. In the
+   dot's own ink, because the ground it stands on is already the amber of "waits for you" */
 .ao-dot.is-pulsing {
+  position: relative;
+  /* above its neighbours, which need no layers of their own then; inside its own pill only, or it
+     would show through what the list scrolls under */
+  z-index: 1;
+}
+:is(.ao-pill, .ao-counter):has(> .is-pulsing) {
+  isolation: isolate;
+}
+.ao-dot.is-pulsing::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: inherit;
+  opacity: 0;
   animation: ao-pulse 1.6s ease-out infinite;
 }
 @keyframes ao-pulse {
   0% {
-    box-shadow:
-      inset 0 0 0 1px var(--line-dot),
-      0 0 0 0 color-mix(in srgb, var(--c) 70%, transparent);
+    opacity: 0.5;
+    transform: scale(1);
   }
   70%,
   100% {
-    box-shadow:
-      inset 0 0 0 1px var(--line-dot),
-      0 0 0 6px color-mix(in srgb, var(--c) 0%, transparent);
+    opacity: 0;
+    transform: scale(2.3);
   }
 }
 
