@@ -436,6 +436,10 @@
   - 为什么：把读不出来就不覆盖的修复和审批规则合进开发分支，避免两边继续分叉。
 - `c57f5e0` [v0.3.0] Test that linkage startup makes up no hook token for an unreadable settings.json
   - 为什么：启动时的这项判断此前没有测试，去掉它全套照样通过。
+- `c73de74` [Park] Add the park scene engine: painted 3D island, people, seats, poses (docs/PARK.md)
+  - 为什么：办公室只有一种画面。公园用同一套状态和文字换一个地方展示，人物和景物全部由代码生成，不增加依赖。
+- `d6402e8` [Park] Switch between office and park in the main window, widget and board
+  - 为什么：场景要能随时换，而且主窗口、挂件和展示屏要一致；画不出来时退回办公室，画面不会空着。
 
 ## v0.2.2 — 2026-12-19
 
