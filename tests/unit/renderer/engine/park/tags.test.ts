@@ -6,6 +6,7 @@ import { crownMeshes, sceneryMesh } from '../../../../../src/renderer/src/engine
 import { PARK_MAP } from '../../../../../src/renderer/src/engine/park/world/map';
 import { buildCast } from '../../../../../src/renderer/src/mock/scenario';
 import { agent, delivered, failed, NOW, waiting, World } from './people';
+import { residentId } from '../../../../../src/renderer/src/engine/sim/presence';
 
 type Put = { key: string; x: number; y: number; alpha: number };
 /** a canvas that only writes down which stamp is put where */
@@ -334,6 +335,62 @@ describe('names and bubbles', () => {
       for (const a of world.sim.actors.values()) a.y += Math.sin(i / 9) * 2e-4;
       expect(look(1 / 60)).toEqual(first);
     }
+  });
+
+  it('stay with somebody who goes on under another id: no word begins anew, now or later', () => {
+    type Said = { a: { id: string }; named: boolean; call: { at: number }; say: boolean; talk: { at: number } };
+    const { look, tags, world } = scene(true, [agent('x', { staffId: 'p-x' })]);
+    world.come(['bo']);
+    for (let i = 0; i < 90; i++) look(1 / 60, i % 20 === 0);
+    const { list } = tags as unknown as { list: Said[] };
+    const a = world.a(residentId('bo'));
+    const t = list.find((q) => q.a === a)!;
+    expect([t.named, t.call.at]).toEqual([true, 1]);
+    // their session begins, and at once it needs me
+    world.set([agent('x', { staffId: 'p-x' }), agent('s1', { ...waiting, staffId: 'bo' })]);
+    expect(world.a('s1')).toBe(a);
+    let least = 1;
+    for (let i = 0; i < 90; i++) {
+      look(1 / 60, i % 20 === 0);
+      expect(list.filter((q) => q.a === a)).toEqual([t]);
+      expect(list.length).toBe(world.sim.actors.size);
+      // either the name or the words are there all the time
+      least = Math.min(least, t.call.at + t.talk.at);
+    }
+    expect(least).toBeGreaterThan(0.5);
+    expect([t.say, t.talk.at]).toEqual([true, 1]);
+    // two sessions change their people: the words go to the other person, they do not fly over with the id
+    world.set([agent('x', { staffId: 'p-x' }), agent('s1', { ...waiting, staffId: 'p-x' }), agent('s2', { staffId: 'bo' })]);
+    look(1 / 60);
+    expect(list.find((q) => q.a === a)).toBe(t);
+    expect(new Set(list.map((q) => q.a)).size).toBe(list.length);
+  });
+
+  it('are not written over somebody outside the gate, nor over who walks out because they were here already', () => {
+    type Said = { a: { id: string; leaving: boolean }; named: boolean; say: boolean };
+    const x = agent('x', { staffId: 'p-x' });
+    const { look, tags, world } = scene(true, [x]);
+    const { list } = tags as unknown as { list: Said[] };
+    world.come(['bo']);
+    world.run(8);
+    const news = [0, 1, 2].map((i) => agent(`n${i}`, { ...waiting, staffId: `n${i}` }));
+    world.set([x, ...news, agent('s1')]);
+    const out = [...world.sim.actors.values()].filter((a) => a.outside);
+    expect(out.length).toBeGreaterThan(1);
+    look(1 / 60, true, true);
+    for (const a of out) expect(list.some((t) => t.a === a)).toBe(false);
+    world.run(4);
+    look(1 / 60, true, true);
+    for (const a of out) expect(list.some((t) => t.a === a)).toBe(true);
+    // the new session turns out to be the colleague's: the one who came in for it walks out again
+    const [b, bo] = [world.a('s1'), world.a(residentId('bo'))];
+    world.set([x, ...news, agent('s1', { staffId: 'bo' })]);
+    expect(world.a('s1')).toBe(bo);
+    expect([b.leaving, b.id.startsWith('gone:'), b.helper]).toEqual([true, true, false]);
+    look(1 / 60, true, true);
+    const of = (a: unknown): Said => list.find((t) => t.a === a)!;
+    expect([of(b).named, of(b).say]).toEqual([false, false]);
+    expect(of(bo).named).toBe(true);
   });
 
   it('are at once in their place when nothing is to move', () => {

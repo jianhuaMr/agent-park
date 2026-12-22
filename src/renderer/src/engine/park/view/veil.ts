@@ -70,8 +70,8 @@ export class Veils {
   /** one per crown */
   readonly thin: Thin[];
   private readonly blobs: Blob[];
-  /** how much of somebody's crown is gone, by their address */
-  private readonly who = new Map<string, { s: Spring; seen: number }>();
+  /** how much of somebody's crown is gone; by the body, which goes on when their id changes */
+  private readonly who = new Map<unknown, { s: Spring; seen: number }>();
   private count = 0;
   constructor(crowns: readonly MeshData[]) {
     this.blobs = crowns.map(blobOf);
@@ -84,21 +84,21 @@ export class Veils {
     for (const t of this.thin) t.n = 0;
   }
   /** somebody's face. True while the crown over them still changes. `now`: at once */
-  add(id: string, dt: number, c: Camera, x: number, y: number, z: number, now: boolean): boolean {
-    let w = this.who.get(id);
+  add(who: unknown, dt: number, c: Camera, x: number, y: number, z: number, now: boolean): boolean {
+    let w = this.who.get(who);
     const k = w && w.s.goal === 1 ? OUT : IN;
     let hidden = false;
     for (let i = 0; i < this.blobs.length && !hidden; i++) hidden = covers(this.blobs[i]!, c, x, y, z, k);
     if (!w) {
       if (!hidden) return false;
-      this.who.set(id, (w = { s: new Spring(0, RATE), seen: 0 }));
+      this.who.set(who, (w = { s: new Spring(0, RATE), seen: 0 }));
     }
     w.seen = this.count;
     w.s.go(hidden ? 1 : 0);
     if (now) w.s.set(w.s.goal);
     const on = w.s.step(dt, 0.004);
     if (w.s.at === 0) {
-      if (!hidden) this.who.delete(id);
+      if (!hidden) this.who.delete(who);
       return on;
     }
     const px = x * c.r[0] + z * c.r[2];
@@ -117,6 +117,6 @@ export class Veils {
   }
   /** … and after it: whoever left takes their thin place along */
   end(): void {
-    for (const [id, w] of this.who) if (w.seen !== this.count) this.who.delete(id);
+    for (const [who, w] of this.who) if (w.seen !== this.count) this.who.delete(who);
   }
 }

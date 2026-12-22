@@ -180,7 +180,8 @@ const meets = (a: LabelBox, b: LabelBox, p: number): boolean => a.x < b.x + b.w 
 export class Tags {
   /** everybody, the furthest first */
   private readonly list: Tag[] = [];
-  private readonly byId = new Map<AgentId, Tag>();
+  /** … by the body: one that goes on under another id keeps its words, and nobody takes them over with an id */
+  private readonly byBody = new Map<Actor, Tag>();
   /** who says something, the most important first; and all that is drawn, in this order */
   private readonly speak: Tag[] = [];
   private readonly drawn: Tag[] = [];
@@ -304,16 +305,21 @@ export class Tags {
       stamp: null, mark: null, wiped: -1, fine: [null, null], fineWiped: -1, named: false, since: -9, call: s(0, SHOW), tag: null, tagWiped: -1, tagOf: '', away: false, awaySince: -9, edge: s(0, SHOW), ex: s(0, GLIDE), ey: s(0, GLIDE), calm: s(1, SHOW), at: [{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }]
     };
   }
+  /** what is written about whoever has this id now; nothing about somebody outside */
+  private byId(id: AgentId): Tag | undefined {
+    const a = this.host.sim.actors.get(id);
+    return a && this.byBody.get(a);
+  }
   /** who is there, where they are on the picture, the furthest first */
   private gather(dt: number): void {
     const { sim, orbit } = this.host;
     const n = ++this.count;
     for (const a of sim.actors.values()) {
-      let t = this.byId.get(a.id);
-      if (!t || t.a !== a) {
-        if (t) this.list.splice(this.list.indexOf(t), 1);
+      if (a.outside) continue;
+      let t = this.byBody.get(a);
+      if (!t) {
         t = this.tagOf(a);
-        this.byId.set(a.id, t);
+        this.byBody.set(a, t);
         this.list.push(t);
       }
       const [x, y] = [t.p.x, t.p.y];
@@ -332,7 +338,7 @@ export class Tags {
     let k = 0;
     for (const t of l) {
       if (t.seen !== n) {
-        this.byId.delete(t.a.id);
+        this.byBody.delete(t.a);
         continue;
       }
       let i = k++;
@@ -357,7 +363,7 @@ export class Tags {
       n++;
       const { id } = e.agent;
       if (!needsMe(e.level) && e.level !== 'delivered' && e.level !== 'unconfirmed' && id !== hovered && id !== selected) continue;
-      const t = this.byId.get(id);
+      const t = this.byId(id);
       if (!t) continue;
       if (at1 || !t.say || Number.isNaN(t.turn)) t.turn = n;
       let i = speak.length;
@@ -490,7 +496,7 @@ export class Tags {
     if (this.host.widget) return;
     boxes.length = 0;
     // my own name keeps its place: bubbles of the people around me go above it
-    const mine = this.byId.get(ME_ID);
+    const mine = this.byId(ME_ID);
     if (mine) {
       this.call(mine, true, at1);
       boxes.push(this.nameBox(mine));
@@ -507,7 +513,8 @@ export class Tags {
   /** `there`: the name is on the picture and gives way only when something is over it */
   private mayName(t: Tag, there: boolean): boolean {
     const { a, p } = t;
-    if (t.say) return false;
+    // `gone:` = turned out to be somebody who was here already, and walks out: their name is the other one's now
+    if (t.say || (a.leaving && a.id.startsWith('gone:'))) return false;
     const near = a.id === this.host.hovered || a.id === this.host.selected;
     if (near) return true;
     if (a.helper || (a.kind === 'resident' && !this.host.always)) return false;
@@ -602,7 +609,7 @@ export class Tags {
     let more = false;
     boxes.length = tails.length = 0;
     for (const t of this.speak) if (t.away) boxes.push(this.headOf(t));
-    const mine = this.byId.get(ME_ID);
+    const mine = this.byId(ME_ID);
     if (mine && !widget) boxes.push(this.nameBox(mine));
     for (const t of this.speak) {
       if (!t.say || (t.talk.goal !== 1 && !t.leaps)) continue;
@@ -829,7 +836,7 @@ export class Tags {
       }
       if (t.away) this.block(t.ex.at, t.ey.at, h.w, h.h, 0, 0);
     }
-    const mine = widget ? undefined : this.byId.get(ME_ID);
+    const mine = widget ? undefined : this.byId(ME_ID);
     if (mine) {
       const n = this.nameBox(mine);
       this.block(n.x, n.y, n.w, n.h, mine.vx, mine.vy);
