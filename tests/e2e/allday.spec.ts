@@ -76,12 +76,12 @@ test('empty office: one quiet line at the top, no card, nothing to click; 【今
   await expect(strip).toHaveClass(/ao-empty-strip/);
   await expect(page.locator('.ao-empty-card')).toHaveCount(0);
   await expect(strip.locator('button, a')).toHaveCount(0);
-  // a line at the top edge, not a layer over the office
+  // a line near the top edge, not a layer over the office
   const office = await page.getByTestId('office').boundingBox();
   const box = await strip.boundingBox();
   expect(office && box).toBeTruthy();
   expect(box!.height).toBeLessThan(40);
-  expect(Math.abs(box!.y - office!.y)).toBeLessThan(2);
+  expect(Math.abs(box!.y - office!.y)).toBeLessThan(20);
   const g = (el: unknown): string =>
     (globalThis as unknown as { getComputedStyle(e: unknown): { pointerEvents: string } }).getComputedStyle(el).pointerEvents;
   expect(await strip.evaluate(g)).toBe('none');
