@@ -218,7 +218,7 @@ export class Plays {
       p.turned = true;
     }
   }
-  /** `old` was `now` all along: whoever is meant for the photo stays in it */
+  /** `old` was `now` all along: whoever is meant for the photo stays in it, and `old` has nothing more to do here */
   instead(old: Actor, now: Actor): void {
     const who = this.photo?.who;
     if (who?.includes(old) && !who.includes(now)) {
@@ -228,6 +228,8 @@ export class Plays {
       now.play!.part = 0;
       who[who.indexOf(old)] = now;
     }
+    this.stop(old);
+    old.waveTill = 0;
     this.forget(old);
   }
   /** they are gone from the park */

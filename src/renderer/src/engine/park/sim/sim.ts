@@ -30,8 +30,12 @@ const LONG_WAIT_MS = 120_000;
 const GATE_S = 0.6;
 /** a session whose person is not known yet waits this long outside: they may be in the park already */
 const UNKNOWN_S = 1;
-/** … and a helper while another one is on the way out: it takes a moment longer until it is known who that is */
+/** … and a helper while others are inside, at work or on the way out: it takes a moment longer until it is known who that is */
 const UNKNOWN_HELPER_S = 2.5;
+/** the park opens: so long at most (ms) the colleagues are not shown while it is not known who of them is at work … */
+const WHO_MS = 2500;
+/** … and while there is no session at all: they come a moment after the staff list, or not */
+const NOBODY_MS = 500;
 /** nobody is given a place this close to where somebody stands */
 const FEET = 0.5;
 /** no step for this long: nobody watches, and what happens meanwhile is not played afterwards */
@@ -62,9 +66,9 @@ export interface Actor {
   since: number;
   began: number;
   helper: boolean;
-  /** not through the gate yet: waits for the turn, and is not drawn, named or picked */
+  /** not through the gate yet, or the park just opens: not drawn, named or picked */
   outside: boolean;
-  /** outside: not before this sim time */
+  /** outside since this sim time */
   from: number;
   x: number;
   /** above the ground: only while `air` */
@@ -159,6 +163,14 @@ export class ParkSim implements Stage, Host {
   /** where people stand for a while besides the places of the map (while planning) */
   private feet: readonly { x: number; z: number }[] = [];
   private seeded = false;
+  /** the colleagues without a session have not been shown yet */
+  private early: boolean;
+  /** … since when there are any (epoch ms) */
+  private earlyAt: number | null = null;
+  /** they are kept back, or are in place from now on */
+  private colleagues: 'back' | 'now' | null = null;
+  /** how many have walked out who turned out to be nobody */
+  private strangers = 0;
   private openedAt: number | null = null;
   /** when the last step was (epoch ms) */
   private steppedAt: number | null = null;
@@ -175,6 +187,7 @@ export class ParkSim implements Stage, Host {
     this.paths = new PathFinder(map);
     this.plays = new Plays(this);
     this.everyLeisure = [...map.leisure];
+    this.early = map.kind === 'park';
   }
 
   /** `ready`: the agents are known (the staff list can come first) */
@@ -184,12 +197,35 @@ export class ParkSim implements Stage, Host {
     this.me = me;
     this.clock(now);
     if (this.map.kind === 'park') this.plays.pile.sync(agents, now, this.watched(now) ? this.openedAt : null);
+    if (ready) this.openedAt ??= now;
     this.plan(now);
     this.plays.flags.work(false);
     if (me) this.meSeen = true;
-    if (!ready) return;
-    this.openedAt ??= now;
-    if (agents.length || now - this.openedAt > OPENING_MS) this.seeded = true;
+    if (ready && (agents.length || now - this.openedAt! > OPENING_MS)) this.seeded = true;
+  }
+
+  /**
+   * The park opens: a colleague at rest on a bench may be the one who sits at work, only that is not
+   * known yet. So they are shown when it is, in place and all at once, and nobody is seen twice.
+   */
+  private opening(now: number): 'back' | 'now' | null {
+    if (!this.early) return null;
+    // colleagues who come this late were not here when it opened
+    if (this.earlyAt === null && this.openedAt !== null && now - this.openedAt > OPENING_MS) this.early = false;
+    if (!this.early || !this.residents.length) return null;
+    this.earlyAt ??= now;
+    const some = this.openedAt === null || this.agents.some((a) => a.kind !== 'subagent' && a.status !== 'offline' && !a.staffId);
+    const till = this.earlyAt + (some ? WHO_MS : this.agents.length ? 0 : NOBODY_MS);
+    if (now < till) {
+      this.replanAt = Math.min(this.replanAt, till);
+      return 'back';
+    }
+    this.early = false;
+    return 'now';
+  }
+  /** a colleague who is not shown yet, because the park just opens */
+  private kept(a: Actor): boolean {
+    return this.colleagues === 'back' && a.kind === 'resident' && a.outside;
   }
 
   /** the park is open, and somebody looks at it */
@@ -204,6 +240,7 @@ export class ParkSim implements Stage, Host {
       this.replanAt -= back;
       if (this.openedAt !== null) this.openedAt -= back;
       if (this.steppedAt !== null) this.steppedAt -= back;
+      if (this.earlyAt !== null) this.earlyAt -= back;
       for (const t of this.teamOf.values()) t.until -= back;
       for (const a of this.actors.values()) a.since -= back;
     }
@@ -214,7 +251,8 @@ export class ParkSim implements Stage, Host {
    * One person is one actor, whatever their sessions do. `here` = the ids of everybody who is to be in
    * the park, and which person each is. Who is there already under another id, or on the way out, goes on
    * from where they are; the one who had that id until now goes on as themselves. Somebody without a
-   * known person who turns out to be one of those here becomes them.
+   * known person who turns out to be one of those here becomes them: whoever came in for them turns
+   * around and walks out, nobody vanishes from the picture.
    */
   private identify(here: ReadonlyMap<AgentId, string | null | undefined>): void {
     const body = new Map<string, Actor>();
@@ -245,14 +283,19 @@ export class ParkSim implements Stage, Host {
       }
       // they were this person all along: the seat they took is theirs
       if (!p) homes.set(b, was.home);
-      this.actors.delete(id);
       this.desks.delete(id);
       this.plays.instead(was, b);
+      if (was.outside) this.actors.delete(id);
+      else {
+        // nothing to say any more: that is said by who they turned out to be
+        this.says(was, 'calm', was.snap);
+        ids.set(was, `gone:${++this.strangers}`);
+      }
     }
     const lawn = new Map<AgentId, number>();
     for (const [b, id] of ids) {
       const n = this.lawnUsed.get(homes.has(b) ? id : b.id);
-      if (n !== undefined && (b.helper || homes.has(b))) lawn.set(id, n);
+      if (n !== undefined && here.has(id) && (b.helper || homes.has(b))) lawn.set(id, n);
     }
     for (const [b, id] of ids) {
       this.actors.delete(b.id);
@@ -280,22 +323,14 @@ export class ParkSim implements Stage, Host {
     if (!a) {
       const g = this.map.gate;
       const k = hash01(hashString(id), this.seed);
-      let wait = 0;
-      if (kind === 'agent' && !snap.staffId) {
-        if (snap.kind !== 'subagent') wait = UNKNOWN_S;
-        else for (const o of this.actors.values()) if (o.leaving && o.helper) wait = UNKNOWN_HELPER_S;
-      }
       a = {
-        id, kind, snap, level: 'calm', who: snap, since: 0, began: NaN, helper: false, outside: g !== null, from: this.t + wait, x: g ? g.outside[0] : 0, y: 0, z: g ? g.outside[1] : 0, yaw: g ? Math.PI : Math.PI / 4,
+        id, kind, snap, level: 'calm', who: snap, since: 0, began: NaN, helper: false, outside: g !== null, from: this.t, x: g ? g.outside[0] : 0, y: 0, z: g ? g.outside[1] : 0, yaw: g ? Math.PI : Math.PI / 4,
         way: [], seek: false, v: 0, w: 0, gait: null, tread: newPose(), spot: null, home: null, goal: null, to: null, air: null, leaving: false, phase: 0, k, pose: newPose(), settled: false, scale: 1,
         free: false, habit: habitOf(snap.staffId ?? id), play: null, waved: -Infinity, waveTill: 0, strollAt: 0, rounds: 0
       };
       this.actors.set(id, a);
     }
-    if (snap.staffId !== a.snap.staffId) {
-      a.habit = habitOf(snap.staffId ?? id);
-      if (snap.staffId) a.from = Math.min(a.from, this.t);
-    }
+    if (snap.staffId !== a.snap.staffId) a.habit = habitOf(snap.staffId ?? id);
     a.snap = snap;
     a.kind = kind;
     return a;
@@ -407,6 +442,7 @@ export class ParkSim implements Stage, Host {
   private plan(now: number): void {
     const widget = this.map.kind === 'widget';
     this.replanAt = Infinity;
+    this.colleagues = this.opening(now);
     this.roster = buildRoster(this.agents);
     const seen = new Set<AgentId>();
     const used = new Set<string>();
@@ -575,15 +611,23 @@ export class ParkSim implements Stage, Host {
     if (this.t < this.gateAt) return;
     const rank = (a: Actor): number => (a.kind === 'me' ? 0 : needsMe(a.level) ? 1 : 2);
     let next: Actor | null = null;
-    for (const a of this.actors.values()) if (a.outside && a.from <= this.t && (!next || rank(a) < rank(next))) next = a;
+    for (const a of this.actors.values()) if (a.outside && !this.kept(a) && !this.unknown(a) && (!next || rank(a) < rank(next))) next = a;
     if (!next) return;
     next.outside = false;
     this.gateAt = this.t + GATE_S;
   }
+  /** they may be somebody who is inside, and it will be known in a moment: they do not come in before that */
+  private unknown(a: Actor): boolean {
+    if (a.kind !== 'agent' || a.snap.staffId) return false;
+    const since = this.t - a.from;
+    if (a.snap.kind !== 'subagent') return since < UNKNOWN_S;
+    if (since < UNKNOWN_HELPER_S) for (const o of this.actors.values()) if (o.helper && !o.outside) return true;
+    return false;
+  }
   queued(a: Actor): number {
     let n = 0;
     for (const o of this.actors.values()) {
-      if (o.outside) n++;
+      if (o.outside && !this.kept(o)) n++;
       if (o === a) break;
     }
     return n;
@@ -604,13 +648,13 @@ export class ParkSim implements Stage, Host {
   }
   head(a: Actor): void {
     const to = a.play?.spot ?? a.goal;
-    if (!to || a.leaving || a.air || a.play?.kind === 'dust') return;
+    if (!to || a.leaving || a.air || a.play?.kind === 'dust' || this.kept(a)) return;
     if (a.to === to) return;
     a.to = to;
     a.spot = null;
     a.settled = false;
     a.way = [];
-    if (!this.seeded || this.map.kind === 'widget' || (a.kind === 'me' && !this.meSeen)) this.place(a);
+    if (!this.seeded || this.map.kind === 'widget' || (a.kind === 'me' && !this.meSeen) || (a.kind === 'resident' && a.outside && this.colleagues === 'now')) this.place(a);
     else a.seek = true;
   }
   exit(a: Actor): void {
@@ -704,7 +748,7 @@ export class ParkSim implements Stage, Host {
 
   /** whether somebody walks or changes pose right now */
   get moving(): boolean {
-    if (this.plays.busy) return true;
+    if (this.colleagues || this.plays.busy) return true;
     for (const a of this.actors.values()) if (a.way.length || a.seek || a.outside || !a.settled || a.air || a.waveTill > this.t || (a.play && a.play.kind !== 'photo' && a.play.kind !== 'picnic')) return true;
     return false;
   }
@@ -725,6 +769,8 @@ export class ParkSim implements Stage, Host {
     this.steppedAt = now;
     this.paths.left = WAYS_A_STEP;
     if (!this.seeded && this.openedAt !== null && now - this.openedAt > OPENING_MS) this.seeded = true;
+    // they were shown with the step before
+    if (this.colleagues === 'now') this.colleagues = null;
     if (now >= this.replanAt) this.plan(now);
     this.t += dt;
     this.admit();
