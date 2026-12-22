@@ -5,6 +5,7 @@
  *   node scripts/turn-check/index.mjs                      build the renderer (into artifacts/) and judge it
  *   node scripts/turn-check/index.mjs --only pulls,flights one or more scenes: pulls flights direct
  *                                                          widget pictures life quiet weight guests
+ *                                                          sweeps breaks homes still costs more large
  *   node scripts/turn-check/index.mjs --dir <folder>       a renderer that is built already
  *   node scripts/turn-check/index.mjs --toy [bad]          the toy island (toy.js), or a spoilt one
  *

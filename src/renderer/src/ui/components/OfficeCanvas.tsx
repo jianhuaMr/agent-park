@@ -41,6 +41,7 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
   const t = useT();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<OfficeEngine | null>(null);
+  const homeRef = useRef<HTMLButtonElement>(null);
   const [engineError, setEngineError] = useState<string | null>(null);
   const [zoom, setZoom] = useState<number | 'auto'>('auto');
 
@@ -134,6 +135,13 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
         officeActions().setFollow(id);
       }),
       cancelDrawer,
+      // (v0.1.1) let go of on the canvas itself; and strong or faint, without a render in the middle of a turn
+      engine.on('follow', (id) => officeActions().setFollow(id)),
+      engine.on('view', (home) => {
+        homeRef.current?.classList.toggle('is-home', home);
+        homeRef.current?.classList.toggle('is-away', !home);
+      }),
+      () => homeRef.current?.classList.remove('is-home', 'is-away'),
       // (WP10/WP12) the desk object, a department sign, a person's name tag
       engine.on('openDelivery', (id) => void openAgentDelivery(id)),
       engine.on('openDepartment', (departmentId) => officeActions().openPanel({ kind: 'department', departmentId })),
@@ -203,7 +211,10 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
   const zoomBy = (dir: 1 | -1): void => {
     const engine = engineRef.current;
     if (!engine) return;
-    setZoom(engine.getScale() * (dir > 0 ? ZOOM_BUTTON_FACTOR : 1 / ZOOM_BUTTON_FACTOR));
+    const scale = engine.getScale() * (dir > 0 ? ZOOM_BUTTON_FACTOR : 1 / ZOOM_BUTTON_FACTOR);
+    setZoom(scale);
+    // the same size as last time, but the canvas went elsewhere meanwhile: no change for React
+    engine.setOptions({ scale });
   };
 
   // the follow chip sits where the strip would: one line at the top at a time
@@ -233,7 +244,7 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
           <button type="button" className="ao-tool-btn" onClick={() => zoomBy(-1)} title={t('office.zoomOut')} aria-label={t('office.zoomOut')}>
             <Icon name="minus" size={14} />
           </button>
-          <button type="button" className="ao-tool-btn" onClick={() => officeActions().requestView('reset')} title={`${t('office.fit')} (0)`} aria-label={t('office.fit')}>
+          <button ref={homeRef} type="button" className="ao-tool-btn ao-home-btn" onClick={() => officeActions().requestView('reset')} title={`${t('office.fit')} (Home)`} aria-label={t('office.fit')}>
             <Icon name="fit" size={14} />
           </button>
           <span className="ao-tool-sep" />

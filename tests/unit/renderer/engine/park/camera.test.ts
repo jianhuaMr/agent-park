@@ -4,7 +4,8 @@ import { cameraOf, cross, dot, ELEV, FRONT, fromPicture, onGround, SUN, toPictur
 import { weld } from '../../../../../src/renderer/src/engine/park/render/weld';
 import { headBox } from '../../../../../src/renderer/src/engine/park/view/heads';
 import { Orbit, outlineOf, PITCH_MAX, PITCH_MIN, UNIT } from '../../../../../src/renderer/src/engine/park/view/orbit';
-import { blobOf, covers, Veils } from '../../../../../src/renderer/src/engine/park/view/veil';
+import { HALF_TURN, TURN } from '../../../../../src/renderer/src/engine/park/view/feel';
+import { blobOf, covers, HOLES, Veils } from '../../../../../src/renderer/src/engine/park/view/veil';
 import { PARK_MAP, WIDGET_MAP } from '../../../../../src/renderer/src/engine/park/world/map';
 
 const same = (a: ArrayLike<number>, b: ArrayLike<number>, digits = 9): void => {
@@ -19,9 +20,16 @@ const crowns = crownMeshes(PARK_MAP).map((c) => c.mesh);
 const outline = outlineOf([still.verts, ...crowns.map((c) => c.verts)]);
 const orbit = (w = 1424, h = 861, dpr = 1): Orbit => {
   const o = new Orbit(PARK_MAP.bounds, outline);
-  o.size(w, h, dpr);
+  o.resize(w, h, dpr);
   return o;
 };
+/** pictures (60 a second) until it stands */
+const rest = (o: Orbit, most = 600): number => {
+  let n = 0;
+  while (o.busy && n++ < most) o.step(1 / 60);
+  return n;
+};
+const DEG = Math.PI / 180;
 
 describe('the camera', () => {
   it('is the old fixed view at the front', () => {
@@ -75,15 +83,16 @@ describe('the orbit', () => {
           // near the front the view is the old one, which lets the underside hang out of the picture
           if (Math.hypot(Math.min(yaw, Math.PI * 2 - yaw), pitch - ELEV) < 0.5) continue;
           o.pose = { ...o.pose, yaw, pitch };
-          for (const p of pts) {
+          const out = pts.filter((p) => {
             const [x, y] = o.toScreen(...p);
-            expect(x > -1 && x < w + 1 && y > -1 && y < h + 1, `${yaw} ${pitch} ${p.join()}`).toBe(true);
-          }
+            return !(x > -1 && x < w + 1 && y > -1 && y < h + 1);
+          });
+          expect(out, `${yaw} ${pitch}`).toEqual([]);
         }
-      o.home(0);
-      let last = o.view.scale;
-      for (let i = 0; i < 720; i++) {
-        o.turnBy(Math.PI / 360, 0);
+      let last = NaN;
+      for (let i = 0; i <= 720; i++) {
+        o.pose = { ...o.pose, yaw: (i * Math.PI) / 360, pitch: ELEV };
+        if (!i) last = o.view.scale;
         expect(Math.abs(o.view.scale / last - 1)).toBeLessThan(0.02);
         last = o.view.scale;
       }
@@ -96,48 +105,153 @@ describe('the orbit', () => {
     const [sx, sy] = [800, 380];
     const p = o.ground(sx, sy);
     o.zoomBy(1.4, sx - 712, 430.5 - sy);
-    same(o.toScreen(p[0], 0, p[1]), [sx, sy], 5);
+    // all the way there, not only at the end
+    for (let i = 0; i < 40; i++) {
+      o.step(1 / 60);
+      same(o.toScreen(p[0], 0, p[1]), [sx, sy], 5);
+    }
+    expect(o.scale).toBeCloseTo(7, 6);
     o.pan(30, -12);
     same(o.toScreen(p[0], 0, p[1]), [sx + 30, sy - 12], 5);
+  });
+
+  it('gives a little beyond its closest and furthest, and comes back', () => {
+    const o = orbit();
+    for (const [k, end] of [[1.5, 260 / UNIT], [1 / 1.5, 0.8 * (o.fit() / UNIT)]] as const) {
+      let over = 0;
+      for (let i = 0; i < 60; i++) {
+        if (i < 20) o.zoomBy(k, 0, 0);
+        o.step(1 / 60);
+        over = Math.max(over, k > 1 ? o.view.scale / UNIT / end : end / (o.view.scale / UNIT));
+      }
+      expect(over).toBeGreaterThan(1.005);
+      expect(over).toBeLessThan(1.15);
+      rest(o);
+      expect(o.view.scale / UNIT).toBeCloseTo(end, 4);
+    }
   });
 
   it('limits the tilt, not the turn, and comes back to the front by the shorter way', () => {
     const o = orbit();
     o.turnBy(9, 5);
-    expect(o.pose).toMatchObject({ yaw: 9, pitch: PITCH_MAX });
+    rest(o);
+    expect(o.pose.yaw).toBeCloseTo(9, 9);
+    expect(o.pose.pitch).toBeCloseTo(PITCH_MAX, 9);
     o.turnBy(0, -9);
-    expect(o.pose.pitch).toBe(PITCH_MIN);
-    o.home(700);
-    let n = 0;
-    while (o.busy && n++ < 200) o.step(1 / 60);
-    expect(n).toBeLessThan(60);
+    rest(o);
+    expect(o.pose.pitch).toBeCloseTo(PITCH_MIN, 9);
+    expect(o.home).toBe(false);
+    o.goHome();
+    // as fast as its weight allows: 156 degrees with never more than a hundred a second
+    const n = rest(o);
+    expect(n).toBeLessThan(60 * (((9 - Math.PI * 2) / DEG / TURN.top) + 0.75));
     expect(o.pose).toEqual({ yaw: Math.PI * 2, pitch: ELEV, scale: 'auto', x: 0, y: null, z: 0 });
+    expect(o.home).toBe(true);
     // a whole turn away it is still the same picture
     same([o.view.x, o.view.y, o.view.scale], [orbit().view.x, orbit().view.y, orbit().view.scale], 6);
   });
 
-  it('follows somebody, and may be turned meanwhile', () => {
-    const o = orbit();
-    o.fly({ x: 5, y: 0.8, z: 2, scale: 6 }, 500);
-    for (let i = 0; i < 60; i++) {
-      o.follow({ x: 5 - i * 0.02, y: 0.8, z: 2 });
-      o.step(1 / 60);
+  it('arrives home with everything at once: the turn, the size and the place', () => {
+    // the place on the ground in the middle of the picture
+    const mid = (o: Orbit): [number, number] => onGround(o.view.cam!, o.view.x, o.view.y);
+    const away = (a: [number, number], b: [number, number]): number => Math.hypot(a[0] - b[0], a[1] - b[1]);
+    for (const far of [40, 90, 150, 179]) {
+      const o = orbit();
+      o.fly({ yaw: far * DEG, x: 5, y: 0.8, z: -4, scale: 8 });
+      rest(o);
+      const start = { ...o.view, yaw: o.view.cam!.yaw };
+      const end = { ...orbit().view, mid: mid(orbit()) };
+      const from = mid(o);
+      o.goHome();
+      // when nine tenths of the way of each is done, s
+      const done = { turn: 0, size: 0, place: 0 };
+      for (let i = 1; o.busy && i < 600; i++) {
+        o.step(1 / 60);
+        const left = {
+          turn: Math.abs(o.view.cam!.yaw / start.yaw),
+          size: Math.abs(Math.log(o.view.scale / end.scale) / Math.log(start.scale / end.scale)),
+          place: away(mid(o), end.mid) / away(from, end.mid)
+        };
+        for (const k of ['turn', 'size', 'place'] as const) if (left[k] > 0.1) done[k] = i / 60;
+      }
+      // neither there long before it, nor still going when the island stands
+      for (const k of ['size', 'place'] as const) {
+        expect(done[k] / done.turn, `${k}, ${far} degrees`).toBeGreaterThan(0.6);
+        expect(done[k] / done.turn, `${k}, ${far} degrees`).toBeLessThan(1.15);
+      }
     }
-    o.turnBy(1, 0.1);
-    for (let i = 0; i < 90; i++) o.step(1 / 60);
-    const [x, y] = o.toScreen(5 - 59 * 0.02, 0.8, 2);
-    expect(Math.hypot(x - 712, y - 430.5)).toBeLessThan(3);
   });
 
-  it('a push runs out by itself; a touch stops it', () => {
+  it('goes home at once when nothing is to move', () => {
     const o = orbit();
-    o.spin(3, 0);
-    let n = 0;
-    while (o.busy && n++ < 1000) o.step(1 / 60);
-    expect(n).toBeLessThan(150);
-    expect(o.pose.yaw).toBeGreaterThan(0.5);
-    o.spin(3, 0);
-    o.stop();
+    o.calm = true;
+    o.turnBy(2, 0.2);
+    expect(o.pose.yaw).toBeCloseTo(2, 9);
+    o.goHome();
+    expect(o.pose).toEqual({ yaw: 0, pitch: ELEV, scale: 'auto', x: 0, y: null, z: 0 });
+    expect(o.busy).toBe(false);
+  });
+
+  it('follows somebody, and may be turned meanwhile', () => {
+    const o = orbit();
+    o.fly({ x: 5, y: 0.8, z: 2, scale: 6 });
+    let last = o.toScreen(5, 0.8, 2);
+    for (let i = 0; i < 240; i++) {
+      const x = 5 - Math.min(i, 180) * 0.02;
+      if (i === 60) o.turnBy(1, 0.1);
+      o.follow(x, 0.8, 2);
+      o.step(1 / 60);
+      const at = o.toScreen(x, 0.8, 2);
+      // no picture in which they leap
+      expect(Math.hypot(at[0] - last[0], at[1] - last[1])).toBeLessThan(45);
+      last = at;
+      // a little behind while they walk, right there once they stand
+      if (i >= 120) expect(Math.hypot(at[0] - 712, at[1] - 430.5), `${i}`).toBeLessThan(i < 210 ? 25 : 3);
+    }
+    expect(o.pose.yaw).toBeCloseTo(1, 6);
+  });
+
+  it('a hand turns it, a push runs out by itself, a touch stops it', () => {
+    const o = orbit();
+    const pull = (px: number, n: number): void => {
+      for (let i = 0; i < n; i++) {
+        o.drag(-px, 0, 1424);
+        o.step(1 / 60);
+      }
+    };
+    o.grab();
+    pull(10, 45);
+    // the hand is ahead by what the pull needs, never more than it slips at
+    const asked = (450 / 1424) * HALF_TURN;
+    expect(Math.abs(o.yaw) / DEG).toBeGreaterThan(asked - TURN.slip);
+    expect(Math.abs(o.yaw) / DEG).toBeLessThan(asked);
+    const from = o.yaw;
+    o.release();
+    expect(rest(o)).toBeLessThan(0.9 * 60);
+    expect(Math.abs(o.yaw - from) / DEG).toBeGreaterThan(8);
+    expect(Math.abs(o.yaw - from) / DEG).toBeLessThan(30);
+
+    o.grab();
+    pull(10, 45);
+    o.release();
+    /** degrees a second in the next picture */
+    const speed = (): number => {
+      const was = o.yaw;
+      o.step(1 / 60);
+      return (Math.abs(o.yaw - was) / DEG) * 60;
+    };
+    const had = speed();
+    expect(had).toBeGreaterThan(45);
+    o.grab();
+    // braked within a third of a second: nothing to speak of is left of it
+    let left = had;
+    for (let i = 0; i < 20; i++) {
+      const v = speed();
+      expect(v).toBeLessThan(left);
+      left = v;
+    }
+    expect(left).toBeLessThan(0.05 * had);
+    expect(rest(o)).toBeLessThan(0.5 * 60);
     expect(o.busy).toBe(false);
     expect(o.step(1 / 60)).toBe(false);
   });
@@ -145,15 +259,40 @@ describe('the orbit', () => {
   it('says the scale it is going to have, so that repeated presses add up', () => {
     const o = orbit();
     const s = o.scale;
-    o.fly({ scale: s * 1.2 }, 200);
+    o.fly({ scale: s * 1.2 });
     o.step(1 / 60);
     expect(o.scale).toBeCloseTo(s * 1.2, 6);
     expect(o.view.scale / UNIT).toBeLessThan(s * 1.19);
   });
 
+  it('a new wish on the way never makes it jump', () => {
+    const o = orbit();
+    const seen: number[][] = [];
+    const wishes: [number, () => void][] = [
+      [0, () => o.fly({ yaw: 2, x: 4, y: 0.8, z: -3, scale: 5 })],
+      [20, () => o.goHome()],
+      [34, () => o.grab()],
+      [35, () => o.drag(-120, 30, 1424)],
+      [50, () => o.release()],
+      [54, () => o.fly({ x: -4, y: 0.8, z: 5, scale: 7 })],
+      [70, () => o.turnBy(-1)],
+      [90, () => o.goHome()]
+    ];
+    for (let i = 0; i < 400; i++) {
+      for (const [at, f] of wishes) if (at === i) f();
+      o.step(1 / 240);
+      const [a, b] = [o.toScreen(0, 0, 0), o.toScreen(6, 0, -4)];
+      seen.push([...a, ...b]);
+    }
+    // the speed of two places in the picture: px per picture, and how much it changes in one of 240 a second
+    let kick = 0;
+    for (let i = 2; i < seen.length; i++) for (let k = 0; k < 4; k++) kick = Math.max(kick, Math.abs(seen[i]![k]! - 2 * seen[i - 1]![k]! + seen[i - 2]![k]!));
+    expect(kick).toBeLessThan(1.6);
+  });
+
   it('the widget always shows all of its island', () => {
     const o = new Orbit(WIDGET_MAP.bounds, outlineOf([sceneryMesh(WIDGET_MAP).verts]), true);
-    o.size(300, 200, 1);
+    o.resize(300, 200, 1);
     const s = o.view.scale;
     o.pose = { ...o.pose, scale: 9 };
     expect(o.view.scale).toBe(s);
@@ -161,22 +300,73 @@ describe('the orbit', () => {
 });
 
 describe('tree crowns in the way', () => {
-  it('grow thin only while somebody stands behind them', () => {
+  const b = blobOf(crowns[0]!);
+  const c = cameraOf(2, ELEV);
+  type P = [number, number, number];
+  const at = (d: number): P => [b.x + c.f[0] * d, b.y + c.f[1] * d, b.z + c.f[2] * d];
+  /** one picture with these people; whether something still changes */
+  const look = (v: Veils, dt: number, who: Record<string, P>, now = false): boolean => {
+    v.start();
+    let on = false;
+    for (const [id, p] of Object.entries(who)) on = v.add(id, dt, c, ...p, now) || on;
+    v.end();
+    return on;
+  };
+
+  it('grow thin only while somebody stands behind them, softly', () => {
     const v = new Veils(crowns);
-    const b = blobOf(crowns[0]!);
-    const c = cameraOf(2, ELEV);
-    const at = (d: number): number[] => [b.x + c.f[0] * d, b.y + c.f[1] * d, b.z + c.f[2] * d];
-    expect(covers(b, c, ...(at(4) as [number, number, number]), 0.9)).toBe(true);
-    expect(covers(b, c, ...(at(-4) as [number, number, number]), 0.9)).toBe(false);
-    expect(v.step(0.1, c, at(4), false)).toBe(true);
-    expect(v.thin[0]).toBeGreaterThan(0);
-    expect(v.thin[0]).toBeLessThan(1);
-    expect(v.step(1, c, at(4), false)).toBe(false);
-    expect(v.thin[0]).toBe(1);
-    v.step(1, c, [], false);
-    expect(v.thin[0]).toBe(0);
-    v.step(0, c, at(4), true);
-    expect(v.thin[0]).toBe(1);
+    expect(covers(b, c, ...at(4), 0.9)).toBe(true);
+    expect(covers(b, c, ...at(-4), 0.9)).toBe(false);
+    look(v, 0.1, { a: at(-4) });
+    expect(v.thin[0]!.n).toBe(0);
+
+    expect(look(v, 1 / 60, { a: at(4) })).toBe(true);
+    expect(v.thin[0]!.n).toBe(1);
+    let last = v.thin[0]!.holes[3]!;
+    expect(last).toBeLessThan(0.1);
+    let n = 0;
+    while (look(v, 1 / 60, { a: at(4) }) && n++ < 100) {
+      expect(v.thin[0]!.holes[3]! - last).toBeLessThan(0.1);
+      last = v.thin[0]!.holes[3]!;
+    }
+    expect(n).toBeLessThan(60);
+    expect(v.thin[0]!.holes[3]).toBe(1);
+    // it lies around them, not over the whole tree
+    const p = at(4);
+    expect(v.thin[0]!.holes[0]).toBeCloseTo(dot(p, c.r), 4);
+
+    // out in front again: whole again, softly as well
+    look(v, 1 / 60, { a: at(-4) });
+    expect(v.thin[0]!.holes[3]!).toBeGreaterThan(0.9);
+    for (let i = 0; i < 90; i++) look(v, 1 / 60, { a: at(-4) });
+    expect(v.thin[0]!.n).toBe(0);
+  });
+
+  it('are at once what they should be when nothing is to move, and forget who left', () => {
+    const v = new Veils(crowns);
+    expect(look(v, 0, { a: at(4) }, true)).toBe(false);
+    expect(v.thin[0]!.holes[3]).toBe(1);
+    look(v, 0, {}, true);
+    expect(v.thin[0]!.n).toBe(0);
+  });
+
+  it('do not flutter around somebody who stands at their very edge', () => {
+    const v = new Veils(crowns);
+    // across the picture until just outside: hidden once, then they stay seen through for a little further
+    const side = (k: number): P => at(4).map((q, i) => q + c.r[i]! * k) as P;
+    let edge = 0;
+    while (covers(b, c, ...side(edge), 0.9)) edge += 0.01;
+    look(v, 1, { a: side(edge - 0.02) }, true);
+    for (let i = 0; i < 20; i++) {
+      look(v, 1 / 60, { a: side(edge + (i % 2 ? 0.01 : -0.01)) });
+      expect(v.thin[0]!.holes[3]).toBe(1);
+    }
+  });
+
+  it('take no more people than there are places for', () => {
+    const v = new Veils(crowns);
+    look(v, 0, Object.fromEntries(Array.from({ length: HOLES + 4 }, (_, i) => [`p${i}`, at(4 + i * 0.1)])), true);
+    expect(v.thin[0]!.n).toBe(HOLES);
   });
 });
 

@@ -10,16 +10,19 @@ import type { RosterEntry } from '../../../../../shared/attention';
 import type { StaffDirectory, StaffInfo } from '../../../../../shared/staff';
 import type { AgentId, AgentSnapshot, AgentStatus, Locale } from '../../../../../shared/types';
 import type { EngineEvents, EngineOptions, OfficeEngine } from '../../api';
-import { appearanceFor, appearanceKey, type Appearance } from '../../core/appearance';
+import { appearanceFor, type Appearance } from '../../core/appearance';
 import { SoundFx } from '../../sound';
 import { clipUnits, levelLine } from '../../text';
-import { HEAD_TOP, P, personMesh } from '../art/person';
+import { HEAD_TOP, P } from '../art/person';
 import { modelOf } from '../art/shots';
+import { lookKey, personNow } from '../people';
 import { MAX_BONES } from '../render/bones';
 import { Gpu, type Drawable, type GpuMesh, type ViewState } from '../render/gpu';
 import { drawBubble, drawSignMark, measureBubble, type LabelBox } from '../render/labels';
 import { clamp, mul, trs, type M4 } from '../render/math';
 import type { MeshData } from '../render/mesher';
+import type { Packed } from '../render/pack';
+import { Less } from '../view/less';
 import { DEPTH, groundMesh, shutLaptopMesh, sleepingDuckMesh, THICK } from './ground';
 import { setQueueBones, shutLaptop } from './poses';
 import { QueueSim, type Person } from './sim';
@@ -71,7 +74,7 @@ export class QueueEngine implements OfficeEngine {
   private readonly gpu: Gpu;
   private readonly shut: { data: MeshData; gpu: GpuMesh };
   private readonly duck: { data: MeshData; gpu: GpuMesh };
-  private readonly meshes = new Map<string, { data: MeshData; gpu: GpuMesh }>();
+  private readonly meshes = new Map<string, { data: Packed; gpu: GpuMesh }>();
   private readonly bones = new Map<AgentId, Float32Array>();
   private readonly staff = new Map<string, StaffInfo>();
   private readonly handlers = new Map<keyof EngineEvents, Set<Handler>>();
@@ -87,6 +90,7 @@ export class QueueEngine implements OfficeEngine {
   private side: 'left' | 'right';
   private locale: Locale;
   private scale: number;
+  private readonly less: Less;
   private reduced: boolean;
   private focusMode: boolean;
   private maxFps: number;
@@ -123,7 +127,9 @@ export class QueueEngine implements OfficeEngine {
     this.onCast = opts.onCast;
     this.locale = opts.locale;
     this.scale = typeof opts.scale === 'number' ? opts.scale : 2;
-    this.reduced = opts.reducedMotion ?? false;
+    this.less = new Less(opts.reducedMotion ?? false, () => this.setOptions({}));
+    this.offs.push(() => this.less.destroy());
+    this.reduced = this.less.on;
     this.focusMode = opts.focusMode ?? false;
     this.maxFps = opts.maxFps ?? FPS;
     this.sound = new SoundFx(opts.sound ?? false);
@@ -197,25 +203,26 @@ export class QueueEngine implements OfficeEngine {
   }
   private meshOf(p: Person): GpuMesh {
     const look = this.lookOf(p.entry.agent);
-    const key = `${appearanceKey(look)}|${look.seed}`;
+    const key = lookKey(look);
     let m = this.meshes.get(key);
     if (!m) {
-      const data = personMesh(look);
+      const data = personNow(look);
       this.meshes.set(key, (m = { data, gpu: this.gpu.mesh(data) }));
     }
     return m.gpu;
   }
   private dropMeshes(): void {
-    const used = new Set([...this.sim.people.values()].map((p) => this.meshOf(p)));
+    const used = new Set([...this.sim.people.values()].map((p) => lookKey(this.lookOf(p.entry.agent))));
     for (const [k, m] of this.meshes) {
-      if (used.has(m.gpu)) continue;
+      if (used.has(k)) continue;
       this.gpu.free(m.gpu);
       this.meshes.delete(k);
     }
   }
 
   setOptions(o: Partial<Pick<EngineOptions, 'reducedMotion' | 'sound' | 'maxFps' | 'scale' | 'focusMode'>>): void {
-    if (o.reducedMotion !== undefined) this.reduced = o.reducedMotion;
+    if (o.reducedMotion !== undefined) this.less.chosen = o.reducedMotion;
+    this.reduced = this.less.on;
     if (o.focusMode !== undefined) this.focusMode = o.focusMode;
     if (o.sound !== undefined) this.sound.enabled = o.sound;
     if (o.maxFps !== undefined) this.maxFps = o.maxFps;

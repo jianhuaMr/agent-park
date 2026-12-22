@@ -52,11 +52,13 @@
   }
   const yaw = { p: 0, v: 0, goal: 0 };
   const pitch = { p: 34, v: 0, goal: 34 };
-  const zoom = { p: 1, v: 0, goal: 1 };
+  const zoom = { p: 1, v: 0, goal: 1, w: 9 };
   const px = { p: 0, v: 0, goal: 0 };
   const py = { p: 0, v: 0, goal: 0 };
   let grip = W.grip;
-  let reduced = false;
+  const system = matchMedia('(prefers-reduced-motion: reduce)');
+  let reduced = system.matches;
+  system.addEventListener('change', () => (reduced = system.matches));
   let hand = null;
   let flight = null;
   /** the hand's own angle beyond an end counts less and less */
@@ -81,14 +83,21 @@
     if (!hand) pitch.goal = Math.max(W.min, Math.min(W.max, pitch.goal));
     pull(pitch, pitch.goal, W.tilt.grip, dt, 70, 300);
     zoom.goal = hand ? zoom.goal : zoom.goal + (Math.max(0.8, Math.min(6, zoom.goal)) - zoom.goal) * (1 - Math.exp(-9 * dt));
-    zoom.p += (zoom.goal - zoom.p) * (1 - Math.exp(-26 * dt));
-    if (Math.abs(zoom.goal - zoom.p) < 1e-5) zoom.p = zoom.goal;
+    // critically damped, solved exactly: its speed never jumps either
+    {
+      const [w, d] = [zoom.w, zoom.p - zoom.goal];
+      const c = zoom.v + w * d;
+      const e = Math.exp(-w * dt);
+      zoom.p = zoom.goal + (d + c * dt) * e;
+      zoom.v = (zoom.v - w * c * dt) * e;
+    }
+    if (Math.abs(zoom.goal - zoom.p) < 1e-5 && Math.abs(zoom.v) < 1e-4) (zoom.p = zoom.goal), (zoom.v = 0);
     // the place that is looked at follows the hand at once, or a spring when it flies
     for (const s of [px, py]) if (s.fly) pull(s, s.goal, 9, dt, 1e4, 1e5); else s.p = s.goal;
     if (reduced) settle();
     // at rest it is exactly there
     for (const s of [yaw, pitch]) if (!is('light') && !flight && Math.abs(s.goal - s.p) < 0.003 && Math.abs(s.v) < 0.03) (s.p = s.goal), (s.v = 0);
-    for (const s of [px, py]) if (Math.abs(s.goal - s.p) < 0.0005 && Math.abs(s.v) < 0.005) (s.p = s.goal), (s.v = 0);
+    for (const s of [px, py]) if (Math.abs(s.goal - s.p) < 0.00001 && Math.abs(s.v) < 0.0001) (s.p = s.goal), (s.v = 0);
   }
   function settle() {
     for (const s of [yaw, pitch, zoom, px, py]) (s.p = s.goal), (s.v = 0);
@@ -177,7 +186,7 @@
     gl.uniform3fv(U.uF, cam.f);
     gl.uniform4f(U.uCam, cam.x, cam.y, (2 * cam.s) / canvas.width, (2 * cam.s) / canvas.height);
     gl.uniform1f(U.uSwim, is('swim') ? 1 : 0);
-    gl.uniform1i(U.uHeavy, is('heavy') ? 60 : 0);
+    gl.uniform1i(U.uHeavy, is('heavy') ? 110 : 0);
     gl.uniform1f(U.uJit, is('flicker') ? (n % 3) * 0.3 : 0);
     const put = (m, x, z, y, col) => {
       gl.bindBuffer(gl.ARRAY_BUFFER, m.b);
@@ -204,14 +213,16 @@
   let raf = 0;
   let last = 0;
   let asked = true;
+  let woke = 0;
   const wake = () => {
     asked = true;
+    if (!raf) woke = performance.now();
     raf ||= requestAnimationFrame(tick);
   };
   let skipped = 0;
   function tick(ts) {
     raf = 0;
-    const dt = last ? Math.min(0.1, (ts - last) / 1000) : 1 / 60;
+    const dt = last ? Math.min(0.1, (ts - last) / 1000) : Math.min(1 / 60, Math.max(1 / 250, (ts - woke) / 1000));
     if (is('steady') && last && ts - last < 32) return void (raf = requestAnimationFrame(tick));
     last = ts;
     const walking = walker.t > 0;
@@ -238,6 +249,7 @@
   const home = () => {
     handPitch = pitch.goal = 34;
     zoom.goal = 1;
+    zoom.w = 9;
     px.goal = py.goal = 0;
     px.fly = py.fly = true;
     turnTo(Math.round(yaw.p / 360) * 360);
@@ -268,7 +280,8 @@
   canvas.addEventListener('pointermove', (e) => {
     if (!hand) return;
     const [dx, dy] = [e.clientX - hand.x, e.clientY - hand.y];
-    if (!hand.drag && Math.hypot(e.clientX - hand.x0, e.clientY - hand.y0) < 3) return;
+    // the island feels the first px; only a person and a push aside wait until it is more than a click
+    if (!hand.drag && (lifted || hand.pan) && Math.hypot(e.clientX - hand.x0, e.clientY - hand.y0) < 3) return;
     hand.drag = true;
     if (is('late') && hand.wait++ < 2) return;
     [hand.x, hand.y] = [e.clientX, e.clientY];
@@ -315,6 +328,7 @@
     py.goal = p.z;
     px.fly = py.fly = true;
     zoom.goal = 3;
+    zoom.w = 9;
     wake();
   });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -322,6 +336,7 @@
     e.preventDefault();
     const k = Math.exp(-e.deltaY * 0.001);
     const raw = zoom.goal * k;
+    zoom.w = 36;
     zoom.goal = rubber(raw, 0.8, 6, raw < 1 ? 0.12 : 1);
     wake();
   }, { passive: false });
@@ -348,7 +363,7 @@
     getScale: () => zoom.p,
     setOptions(o) {
       if (o.reducedMotion !== undefined) reduced = o.reducedMotion;
-      if (o.scale !== undefined) zoom.goal = zoom.p = o.scale === 'auto' ? 1 : o.scale;
+      if (o.scale !== undefined) (zoom.goal = zoom.p = o.scale === 'auto' ? 1 : o.scale), (zoom.v = 0);
       wake();
     },
     resetView: home,

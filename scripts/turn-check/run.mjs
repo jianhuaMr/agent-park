@@ -1,6 +1,6 @@
 /** One judgement: all scenes on one page address, the table, the verdict. */
 import { mkdirSync } from 'node:fs';
-import { LIMITS, band, within } from './limits.mjs';
+import { LIMITS, band, room, within } from './limits.mjs';
 import { SCENES } from './scenes.mjs';
 import { Stage } from './lib.mjs';
 
@@ -15,7 +15,14 @@ export const ROWS = {
   pictures: ['strokes.slide', 'strokes.creep', 'strokes.same', 'still.flicker', 'rest.pop', 'size.turning'],
   life: ['react.commits', 'labels.jump', 'labels.blink', 'walk.even', 'walk.stall'],
   quiet: ['idle.paints', 'less.frames', 'less.glide'],
-  weight: ['cost.median', 'cost.p95', 'cost.max', 'gap.max', 'first.uploads', 'big.fps', 'busy.cost', 'busy.gap', 'top.max'],
+  sweeps: ['sweep.jumps'],
+  breaks: ['break.turn', 'break.place'],
+  homes: ['home.near', 'home.whole', 'rates.fly', 'rates.end', 'brake.time', 'follow.time', 'width.turn', 'top.max'],
+  still: ['idle.after', 'less.frames', 'less.system'],
+  costs: ['move.p95', 'move.max', 'move.gap'],
+  more: ['first.px', 'rates.tilt', 'rates.place', 'head.jumps', 'head.turn', 'late.step', 'late.pop', 'less.frames'],
+  large: ['big.move'],
+  weight: ['cost.median', 'cost.p95', 'cost.max', 'gap.max', 'later.p95', 'later.max', 'later.gap', 'first.uploads', 'big.fps', 'busy.cost', 'busy.gap', 'top.max'],
   guests: ['guests.task', 'guests.gap']
 };
 
@@ -36,8 +43,8 @@ export async function judge(b, o) {
   const say = (id, value, note = '') => {
     const ok = within(id, value);
     const had = found.get(id);
-    // told twice (the top speed of several scenes): the worse one stands
-    if (!had || (had.ok && !ok) || (had.ok === ok && value > had.value)) found.set(id, { id, value, note, ok });
+    // told twice (the top speed of several scenes): the worse one stands, the one with less room to its limit
+    if (!had || (had.ok && !ok) || (had.ok === ok && !(room(id, value) >= room(id, had.value)))) found.set(id, { id, value, note, ok });
   };
   for (const name of o.scenes) {
     const scene = SCENES[name];

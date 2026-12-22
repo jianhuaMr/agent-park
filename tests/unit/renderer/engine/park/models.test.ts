@@ -4,7 +4,8 @@ import { appearanceFor } from '../../../../../src/renderer/src/engine/core/appea
 import { B, newPose, P, personMesh, poseAt, setBones, type PoseName, type SeatKind } from '../../../../../src/renderer/src/engine/park/art/person';
 import { FOLDER_H, propMesh, PROP_TINTS } from '../../../../../src/renderer/src/engine/park/art/props';
 import { crownMeshes, sceneryMesh } from '../../../../../src/renderer/src/engine/park/art/scenery';
-import { MAX_BONES } from '../../../../../src/renderer/src/engine/park/render/bones';
+import { MAX_BONES, REACH } from '../../../../../src/renderer/src/engine/park/render/bones';
+import { SUN } from '../../../../../src/renderer/src/engine/park/render/math';
 import { LINE, VERT, type MeshData } from '../../../../../src/renderer/src/engine/park/render/mesher';
 import type { PropKind } from '../../../../../src/renderer/src/engine/park/sim/stage';
 import { BASKET, BLANKETS, LIDS, PARK_MAP, WIDGET_MAP } from '../../../../../src/renderer/src/engine/park/world/map';
@@ -141,6 +142,26 @@ describe('poses', () => {
           expect(b.every(Number.isFinite), `${name} ${seat}`).toBe(true);
           for (const s of [B.shinL, B.shinR]) expect(b[s * 16 + 13]! - b[s * 16 + 5]! * 0.28, `${name} ${seat}`).toBeGreaterThan(-0.02);
         }
+  });
+  it('reach no further than the picture leaves room for, their shadow neither', () => {
+    // twelve looks, a corner in ten; what is not in the hands is hundreds of metres away
+    const looks = Array.from({ length: 12 }, (_, i) => personMesh(appearanceFor(i * 7)).verts);
+    const slope = Math.hypot(SUN[0], SUN[2]) / SUN[1];
+    let most = 0;
+    for (const name of NAMES)
+      for (const seat of SEATS)
+        for (let t = 0; t < 6; t += 0.61) {
+          const b = bonesOf(name, seat, t, t * 3);
+          const v = looks[Math.round(t / 0.61) % looks.length]!;
+          for (let i = 0; i < v.length; i += VERT * 10) {
+            const m = v[i + 14]! * 16;
+            const [x, y, z] = [0, 1, 2].map((k) => b[m + k]! * v[i]! + b[m + 4 + k]! * v[i + 1]! + b[m + 8 + k]! * v[i + 2]! + b[m + 12 + k]!) as [number, number, number];
+            if (Math.abs(x) > 300 || y < -40) continue;
+            most = Math.max(most, Math.hypot(x, y, z), Math.hypot(x, z) + Math.max(0, y) * slope);
+          }
+        }
+    expect(most).toBeGreaterThan(1);
+    expect(most).toBeLessThan(REACH);
   });
   it('one thing at a time in the hands, the others far outside of the picture', () => {
     const { verts } = personMesh(appearanceFor(3));

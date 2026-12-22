@@ -57,6 +57,7 @@ function useKeyboard(narrow: boolean): void {
           s.toggleFollow();
           break;
         case '0':
+        case 'Home':
           s.requestView('reset');
           break;
         case '[':

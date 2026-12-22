@@ -5,6 +5,8 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { HERE, WINDOW } from './lib.mjs';
+import { breaks, costs as moves, homes, still as rests, sweeps } from './stages.mjs';
+import { large, more } from './more.mjs';
 import { atTime, between, jumps, kick, max, painted, part, reach, rise, settled, speeds, top, wayBack } from './motion.mjs';
 
 /** @typedef {import('./lib.mjs').Stage} Stage */
@@ -32,6 +34,25 @@ const stops = (from, v, stop, vy = 0) => /** @param {number} ms */ (ms) => stead
 const last = (rows) => /** @type {Row} */ (rows[rows.length - 1]);
 /** @param {Row[]} rows */
 const first = (rows) => /** @type {Row} */ (rows[0]);
+
+/**
+ * Another picture for the card after each of ours, outside of the clock that weighs ours: a card that
+ * works much less than it could slows itself down, and then our picture seems to cost two or three times
+ * what it does. For the log only: the judgement stays with the reading the document asks for.
+ */
+const LOAD = `(() => {
+  const g = Object.assign(document.createElement('canvas'), { width: 1024, height: 1024 }).getContext('webgl2');
+  const p = g.createProgram();
+  for (const [t, s] of [[g.VERTEX_SHADER, 'void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0,1);}'], [g.FRAGMENT_SHADER, 'precision highp float;out vec4 o;void main(){float a=gl_FragCoord.x;for(int i=0;i<1200;i++)a=sin(a*1.3+gl_FragCoord.y);o=vec4(a);}']]) {
+    const x = g.createShader(t);
+    g.shaderSource(x, '#version 300 es\\n' + s);
+    g.compileShader(x);
+    g.attachShader(p, x);
+  }
+  g.linkProgram(p);
+  g.useProgram(p);
+  __probe.S.after = () => (g.drawArrays(g.TRIANGLES, 0, 3), g.flush());
+})()`;
 
 /** somebody who sits still, near the middle of the window but off the axis: the eye rests on them */
 /** @param {Stage} s @returns {Promise<string | null>} */
@@ -765,53 +786,68 @@ async function weight(run) {
   /** @param {Row[]} r */
   const costs = (r) => r.map((x) => x.cpu + (x.gpu ?? 0));
 
-  // The first drag after opening, three times over. What the same drag costs in the middle differs by a
-  // factor of nearly two from page to page (an integrated card changes its clock), so the middle one of
-  // three stands for the usual cost; for "never more than 20 ms" the worst one does
+  // Three pages, the worst one stands. The very first drag after opening is read as it comes, cold: 95%,
+  // the longest frame and the waits decide whether it stutters. The usual cost is read afterwards, when
+  // 3 s of turning have brought the card to its working clock: an integrated card that saves power reads
+  // up to twice as much, and that is not the work (docs/tasks/V011.md, the last part of D)
   {
-    /** @type {{ rows: Row[], clean: boolean }[]} */
+    /** @type {{ rows: Row[], later: Row[], clean: boolean }[]} */
     const tries = [];
     let who = '';
     for (let i = 0; i < 3; i++) {
       const a = await attempt({});
-      tries.push(a);
+      const p = await a.s.empty(0.06, 0.88);
+      const wide = (await a.s.box()).w * 0.62;
+      const WARM = 3000;
+      const all = await a.s.live({ ms: WARM + 5600, hands: [{ down: 0, up: WARM, path: (ms) => ({ x: p.x + (wide * (1 - Math.cos(ms / 480))) / 2, y: p.y }) }, ...drag(p, wide).map((h) => ({ ...h, down: (h.down ?? 0) + WARM, up: (h.up ?? 0) + WARM }))] });
+      const quiet = await noise(a.s);
+      await a.s.eval(LOAD);
+      const busyCard = turning(await a.s.live({ ms: 5000, hands: [{ down: 0, up: 4900, path: (ms) => ({ x: p.x + (wide * (1 - Math.cos(ms / 480))) / 2, y: p.y }) }] })).filter((x) => x.t > 2500);
+      await a.s.eval('void (__probe.S.after = null)');
+      log(`  with the card held at its working clock by other work: ${part(costs(busyCard), 0.5).toFixed(1)} ms in the middle`);
+      tries.push({ rows: a.rows, later: all.filter((x) => x.t > WARM + 250), clean: a.clean && quiet.late === 0 });
       const people = await a.s.eval(`(() => { const e = __probe.engine(); return e.sim?.actors?.size ?? (window.office?.simulation?.list?.() ?? []).length; })()`);
       who = `${people} people, ${await a.s.eval('__probe.S.timer')}`;
       await a.s.close();
     }
     const of = tries.map((a) => {
       const r = turning(a.rows);
+      const l = turning(a.later);
+      const warm = costs(l);
       const card = r.map((x) => x.gpu ?? 0);
       const known = r.filter((x) => x.gpu === null).length < r.length * 0.1;
       const c = costs(r);
-      return { mid: known ? part(c, 0.5) : NaN, most: known ? part(c, 0.95) : NaN, max: known ? max(c) : NaN, gap: max(r.map((x) => x.gap)), code: part(r.map((x) => x.cpu), 0.5), slow: max(r.map((x) => x.cpu)), card: part(card, 0.5), n: r.length, clean: a.clean };
+      return { mid: l.filter((x) => x.gpu === null).length < l.length * 0.1 ? part(warm, 0.5) : NaN, cold: part(c, 0.5), warm95: part(warm, 0.95), warmMax: max(warm), warmGap: max(l.map((x) => x.gap)), most: known ? part(c, 0.95) : NaN, max: known ? max(c) : NaN, gap: max(r.map((x) => x.gap)), code: part(r.map((x) => x.cpu), 0.5), slow: max(r.map((x) => x.cpu)), card: part(card, 0.5), n: r.length, clean: a.clean };
     });
     for (const x of of) log(`  ${x.n} frames, ${who}: page code ${x.code.toFixed(1)} + card ${x.card.toFixed(1)} ms, 95% ${x.most.toFixed(1)}, longest ${x.max.toFixed(1)}`);
     /** @param {(x: typeof of[number]) => number} f */
     const each = (f) => of.map((x) => f(x).toFixed(1)).join(' / ');
-    /** @param {number[]} v the middle one; nothing when one of them is not known */
-    const middle = (v) => (v.some(Number.isNaN) ? NaN : part(v, 0.5));
-    say('cost.median', middle(of.map((x) => x.mid)), `three pages: ${each((x) => x.mid)}; an integrated card that saves power reads up to twice as much`);
-    say('cost.p95', middle(of.map((x) => x.most)), `three pages: ${each((x) => x.most)}`);
+    /** @param {number[]} v the worst one; nothing when one of them is not known */
+    const worst = (v) => (v.some(Number.isNaN) ? NaN : max(v));
+    say('cost.median', worst(of.map((x) => x.mid)), `three pages: ${each((x) => x.mid)}; cold: ${each((x) => x.cold)}`);
+    say('cost.p95', worst(of.map((x) => x.most)), `three pages: ${each((x) => x.most)}`);
     // a frame the machine lost without us is no frame of ours; when it always loses some, say so
     const fair = of.filter((x) => x.clean);
     const busy = fair.length ? '' : ' [the machine was busy: measure again on a quiet one]';
     const judged = fair.length ? fair : of;
     say('cost.max', judged.some((x) => Number.isNaN(x.max)) ? NaN : max(judged.map((x) => x.max)), `three pages: ${each((x) => x.max)}; in page code ${max(of.map((x) => x.slow)).toFixed(1)}${busy}`);
     say('gap.max', max(judged.map((x) => x.gap)), `three pages: ${each((x) => x.gap)}${busy}`);
+    say('later.p95', worst(of.map((x) => x.warm95)), `three pages: ${each((x) => x.warm95)}`);
+    say('later.max', max(judged.map((x) => x.warmMax)), `three pages: ${each((x) => x.warmMax)}${busy}`);
+    say('later.gap', max(judged.map((x) => x.warmGap)), `three pages: ${each((x) => x.warmGap)}${busy}`);
     say('top.max', max(tries.map((a) => top(a.rows.filter((x) => x.gap > 10)))), 'real time');
     const made = tries.flatMap((a) => a.rows.filter((x) => x.heavy));
     say('first.uploads', max(tries.map((a) => a.rows.reduce((n, x) => n + Object.values(x.heavy ?? {}).reduce((p, q) => p + q, 0), 0))), made.slice(0, 3).map((x) => `${x.t.toFixed(0)} ms ${JSON.stringify(x.heavy)}`).join(' '));
     writeFileSync(join(run.pictures, 'frames.json'), JSON.stringify(tries.map((a) => a.rows.map((x) => ({ t: +x.t.toFixed(1), gap: +x.gap.toFixed(1), cpu: +x.cpu.toFixed(2), gpu: x.gpu === null ? null : +x.gpu.toFixed(2), yaw: +x.yaw.toFixed(3), pitch: +x.pitch.toFixed(3), scale: x.scale, painted: x.painted })))));
   }
-  {
+  for (let i = 0; i < 3; i++) {
     const a = await best({ w: 2560, h: 1400 }, (r) => (1000 * (r.length - 1)) / r.reduce((n, x) => n + x.gap, 0) >= 59.4);
     // pictures that came, over the time it turned
     const r = turning(a.rows);
     say('big.fps', (1000 * r.filter((x) => x.painted).length) / r.reduce((n, x) => n + x.gap, 0), `card ${part(r.map((x) => x.gpu ?? 0), 0.5).toFixed(1)} ms, 95% ${part(r.map((x) => x.gpu ?? 0), 0.95).toFixed(1)}${a.note}`);
     await a.s.close();
   }
-  {
+  for (let i = 0; i < 3; i++) {
     const a = await best({ busy: true }, (r) => max(costs(r)) <= 20 && max(r.map((x) => x.gap)) <= 20);
     const r = turning(a.rows);
     say('busy.cost', max(costs(r)), `in page code ${max(r.map((x) => x.cpu)).toFixed(1)}${a.note}`);
@@ -864,18 +900,39 @@ async function guests(run) {
     const a = seen.find((e) => e.name === 'guests:from');
     const b = seen.find((e) => e.name === 'guests:to');
     const mine = a && b ? seen.filter((e) => e.pid === a.pid && e.tid === a.tid && e.ph === 'X' && e.ts > a.ts + 2e5 && e.ts < b.ts) : [];
-    const work = mine.filter((e) => /RunTask$/.test(e.name)).sort((p, q) => (q.dur ?? 0) - (p.dur ?? 0))[0];
-    const inside = work && mine.filter((e) => e.name !== work.name && e.ts >= work.ts && e.ts <= work.ts + (work.dur ?? 0)).sort((p, q) => (q.dur ?? 0) - (p.dur ?? 0))[0];
+    // The piece of work that makes a picture ends with a wait: the browser takes the finished page over at
+    // the next beat of the screen, and until then the thread stands still. That is counted neither here
+    // nor by the eye (16.9 ms with nobody coming in at all, 1.6 of them work): of that piece only what
+    // happens in it counts. Page code that waits for the card (a picture read back) is inside and stays in
+    const inner = mine.filter((e) => !/RunTask$/.test(e.name)).sort((p, q) => p.ts - q.ts);
+    /** @param {typeof mine[number]} t ms */
+    const worked = (t) => {
+      const end = t.ts + (t.dur ?? 0);
+      if (!/BeginMainFrame/.test(JSON.stringify(t.args ?? {}))) return (t.dur ?? 0) / 1000;
+      let sum = 0;
+      let to = t.ts;
+      for (const e of inner) {
+        if (e.ts < t.ts || e.ts > end) continue;
+        const stop = Math.min(end, e.ts + (e.dur ?? 0));
+        if (stop > to) sum += stop - Math.max(to, e.ts);
+        to = Math.max(to, stop);
+      }
+      return sum / 1000;
+    };
+    // one and the same piece is written down under two names, only one of them says where it comes from
+    const tasks = mine.filter((e) => e.name === 'ThreadControllerImpl::RunTask').map((e) => ({ e, ms: worked(e) })).sort((p, q) => q.ms - p.ms);
+    const work = tasks[0]?.e;
+    const waited = max(tasks.map((x) => (x.e.dur ?? 0) / 1000 - x.ms));
+    const inside = work && inner.filter((e) => e.ts >= work.ts && e.ts <= work.ts + (work.dur ?? 0)).sort((p, q) => (q.dur ?? 0) - (p.dur ?? 0))[0];
     const turned = rows.filter((x, k) => k && x.yaw !== /** @type {Row} */ (rows[k - 1]).yaw);
-    tries.push({ task: work ? (work.dur ?? 0) / 1000 : NaN, what: inside?.name ?? '', gap: max(turned.map((x) => x.gap)) });
-    log(`  longest piece of work ${tries[i]?.task.toFixed(1)} ms (${tries[i]?.what}), longest wait for a picture ${tries[i]?.gap.toFixed(1)} ms`);
+    tries.push({ task: tasks[0]?.ms ?? NaN, what: inside?.name ?? '', gap: max(turned.map((x) => x.gap)) });
+    log(`  longest piece of work ${tries[i]?.task.toFixed(1)} ms (${tries[i]?.what}), longest wait for a picture ${tries[i]?.gap.toFixed(1)} ms; the thread stood still for up to ${waited.toFixed(1)}`);
     await s.close();
   }
-  // the machine stumbles by itself now and then: the middle one of three
   const all = tries.some((x) => Number.isNaN(x.task));
-  say('guests.task', all ? NaN : part(tries.map((x) => x.task), 0.5), `three pages: ${tries.map((x) => x.task.toFixed(1)).join(' / ')}`);
-  say('guests.gap', part(tries.map((x) => x.gap), 0.5), `three pages: ${tries.map((x) => x.gap.toFixed(1)).join(' / ')}`);
+  say('guests.task', all ? NaN : max(tries.map((x) => x.task)), `three pages: ${tries.map((x) => x.task.toFixed(1)).join(' / ')}`);
+  say('guests.gap', max(tries.map((x) => x.gap)), `three pages: ${tries.map((x) => x.gap.toFixed(1)).join(' / ')}`);
 }
 
 /** @type {Record<string, (run: Run) => Promise<void>>} */
-export const SCENES = { pulls, flights, direct, widget, pictures, life, quiet, weight, guests };
+export const SCENES = { pulls, flights, direct, widget, pictures, life, quiet, weight, guests, sweeps, breaks, homes, still: rests, costs: moves, more, large };

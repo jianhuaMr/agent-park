@@ -6,86 +6,152 @@
  *      (shadow map of everything that stands still)
  *   2. still pass — once after the camera came to rest: ground, trees, furniture → a kept picture + depth
  *   3. each frame — the kept picture, then only the people and small animals (flat shadow on the
- *      ground, ink hull, paint, ink lines)
+ *      ground, paint, ink hull, ink lines)
  *
  * So a frame in which somebody types costs a few small models, not the whole park. While the
- * camera moves (`moving: true`) everything is drawn directly, and nothing is kept.
+ * camera moves (`moving: true`) everything is drawn directly, and nothing is kept. Both ways use the
+ * same programs, so that the picture does not change when the camera comes to rest.
  *
  * Tree crowns are models of their own: one that hides somebody is left out of the kept picture and
- * laid over the people instead, washed thin (`veil`).
+ * laid over the people instead, washed thin around whoever is behind it (`veil`).
  *
  * Brush strokes belong to the things, not to the screen: each surface takes them from the nearest
  * of four fixed directions (`strokes`), the front view being the first choice.
+ *
+ * What makes it quick: chance numbers come from a small texture painted once by the very formula they
+ * replace (`NOISE_FS`); every job has its own short program; the camera and all bones are sent once
+ * per picture; and nothing is made, compiled or sent to the chip in the middle of a movement.
  */
-import { LINE, VERT, type MeshData } from './mesher';
-import { weld } from './weld';
-import { cross, FRONT, ident, norm, type Camera, type M4, type V3 } from './math';
-
-import { MAX_BONES } from './bones';
+import { NEARBY, RIM, type MeshData } from './mesher';
+import { ballOf, CORNER, packing, STROKE, type Ball, type Packed, type Surface } from './pack';
+import { cross, FRONT, ident, norm, rgb, type Camera, type M4, type V3 } from './math';
+import { HOLE, HOLES, type Thin } from '../view/veil';
+import { MAX_BONES, REACH } from './bones';
+import { atOnce } from '../later';
 
 const CE = Math.cos(FRONT.pitch).toFixed(8);
 const SE = Math.sin(FRONT.pitch).toFixed(8);
+/** the chance numbers: one per whole number from -NX/2, -NY/2 on */
+const NX = 256;
+const NY = 2048;
 
-const COMMON = `#version 300 es
+const HEAD = `#version 300 es
 precision highp float;
 precision highp int;
-uniform vec3 uR, uU, uF;
-uniform vec4 uCam; // picture centre x, y, world -> clip x, y
-uniform float uPx; // world units per device pixel
+`;
+const EYE = `
+layout(std140) uniform Eye {
+  vec4 uR, uU, uF;   // right, up, into the picture
+  vec4 uCam;         // picture centre x, y, world -> clip x, y
+  vec4 uSun;         // toward the sun; a point of its map where that is finest
+  vec4 uPen;         // width of the ink (world), how much of the finest strokes, a pixel (world), how much of the sun map is in use
+  vec4 uIsle;        // half sizes and exponent of the ground: no shadow beyond it; how much softer the shade is close by
+  mat4 uSunM;
+};
 vec4 project(vec3 w){
-  return vec4((dot(w, uR) - uCam.x) * uCam.z, (dot(w, uU) - uCam.y) * uCam.w, dot(w, uF) / 70.0, 1.0);
+  return vec4((dot(w, uR.xyz) - uCam.x) * uCam.z, (dot(w, uU.xyz) - uCam.y) * uCam.w, dot(w, uF.xyz) / 70.0, 1.0);
 }
 `;
+/** where a point of the model is; bones as three rows each, the model's own place already in them */
+const PLACE = `
+#ifdef BONES
+layout(std140) uniform Bones { vec4 b[${MAX_BONES * 3}]; };
+vec3 place(vec3 p, int i){ vec4 q = vec4(p, 1.0); return vec3(dot(b[i], q), dot(b[i + 1], q), dot(b[i + 2], q)); }
+vec3 swing(vec3 n, int i){ return vec3(dot(b[i].xyz, n), dot(b[i + 1].xyz, n), dot(b[i + 2].xyz, n)); }
+#else
+#define place(p, i) (p)
+#define swing(n, i) (n)
+#endif
+`;
 
-const BODY_VS = `${COMMON}
+const BODY_VS = `${HEAD}${EYE}${PLACE}
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec3 aNor;
-layout(location=2) in vec3 aHull;
-layout(location=3) in vec3 aCol;
+layout(location=3) in vec4 aCol;
 layout(location=4) in vec4 aPar;
-uniform mat4 uM;
-uniform mat4 uB[${MAX_BONES}];
-uniform float uHull;     // 0: paint; else the ink outline, world units
-uniform vec4 uFlatten;   // xyz toward the sun, w = 1: lay the model on the ground as its shadow
 out vec3 vN; out vec3 vW; out vec3 vC; flat out float vFlat; flat out float vPaint;
+#ifdef BONES
 out vec3 vT; out vec3 vTN; // place and normal in the model itself: what the strokes hold on to
+#else
+invariant gl_Position;
+#endif
 void main(){
+  int i = int(aPar.z + 0.5) * 3;
+  vec3 w = place(aPos, i);
+  vN = swing(aNor, i);
+#ifdef BONES
   vT = aPos + vec3(0.37, 0.61, 0.23) * aPar.z; vTN = aNor;
-  mat4 m = uM * uB[int(aPar.z + 0.5)];
-  vec4 w = m * vec4(aPos, 1.0);
-  vN = normalize(mat3(m) * aNor);
-  if (uHull > 0.0) {
-    vec3 h = mat3(m) * aHull;
-    vec2 s = vec2(dot(h, uR), dot(h, uU));
-    float l = length(s);
-    if (l > 1e-4) s /= l;
-    w.xyz += (uR * s.x + uU * s.y) * uHull * aPar.y + uF * 0.025;
-  }
-  if (uFlatten.w > 0.5) {
-    w.xyz -= uFlatten.xyz * (max(w.y, 0.0) / uFlatten.y);
-    w.y = 0.03;
-  }
-  vW = w.xyz; vC = aCol; vFlat = aPar.x; vPaint = aPar.w;
-  gl_Position = project(w.xyz);
-  if (uHull > 0.0 && aPar.y < 0.01) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+#endif
+  vW = w; vC = aCol.rgb; vFlat = aPar.x; vPaint = aPar.y;
+  gl_Position = project(w);
 }`;
 
-const BODY_FS = `${COMMON}
+/** the same shape once more, grown a little: its outline */
+const HULL_VS = `${HEAD}${EYE}${PLACE}
+layout(location=0) in vec3 aPos;
+layout(location=2) in vec4 aHull;
+layout(location=3) in vec4 aCol;
+layout(location=4) in vec4 aPar;
+out vec3 vC;
+#ifdef WASHED
+out vec3 vW;
+#endif
+void main(){
+  float grow = aCol.a;
+  if (grow < 0.01) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  int i = int(aPar.z + 0.5) * 3;
+  vec3 w = place(aPos, i);
+  vec3 h = swing(aHull.xyz, i);
+  vec2 s = vec2(dot(h, uR.xyz), dot(h, uU.xyz));
+  float l = length(s);
+  if (l > 1e-4) s /= l;
+  w += (uR.xyz * s.x + uU.xyz * s.y) * uPen.x * grow + uF.xyz * 0.025;
+#ifdef WASHED
+  vW = w;
+#endif
+  // warm black, with a little of the colour it runs along
+  vC = mix(vec3(0.20, 0.17, 0.155), aCol.rgb * 0.36, 0.45);
+  gl_Position = project(w);
+}`;
+
+/** thin places of a crown (view/veil.ts) */
+const WASH = `
+#ifdef WASHED
+uniform vec4 uHoles[${HOLES}];
+uniform int uHoleN;
+uniform float uThin;      // what is left where it is thinnest
+float wash(vec3 w){
+  vec3 p = vec3(dot(w, uR.xyz), dot(w, uU.xyz), dot(w, uF.xyz));
+  float k = 0.0;
+  for (int i = 0; i < uHoleN; i++) {
+    vec4 h = uHoles[i];
+    float far = length((p.xy - h.xy) / vec2(${HOLE.x.toFixed(3)}, ${HOLE.y.toFixed(3)}));
+    k = max(k, h.w * (1.0 - smoothstep(0.85, 1.6, far)) * step(p.z, h.z));
+  }
+  return mix(1.0, uThin, k);
+}
+#endif
+`;
+
+const BODY_FS = `${HEAD}precision highp sampler2DShadow;
+${EYE}
 in vec3 vN; in vec3 vW; in vec3 vC; flat in float vFlat; flat in float vPaint;
+#ifdef BONES
 in vec3 vT; in vec3 vTN;
-uniform int uMode;       // 0 paint, 1 ink, 2 shadow on the ground
+#else
+#define vT vW
+#define vTN vN
+#endif
 uniform vec2 uHold;      // the side of the model its strokes were made for (x, z); 0: they lie on the picture
-uniform float uVeil;     // 1 = there, less = seen through
-uniform vec3 uSun;
-uniform mat4 uSunM;
-uniform highp sampler2D uSunMap;
-uniform vec3 uIsle;      // half sizes and exponent of the ground: no shadow beyond it
-uniform float uGhost;    // 0..1: washed out toward paper (a person who may not be there)
+uniform vec2 uGhost;     // washed out toward paper (a person who may not be there); there = 1, less = seen through
+uniform sampler2D uNoise;
+uniform sampler2DShadow uSunMap;
+${WASH}
 out vec4 o;
 float h11(float p){ p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
-float h21(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
-float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
-  return mix(mix(h21(i), h21(i+vec2(1,0)), f.x), mix(h21(i+vec2(0,1)), h21(i+vec2(1,1)), f.x), f.y); }
+// the chance number of a whole place, and between two neighbours of a row
+float chance(vec2 at){ return textureLod(uNoise, (at + vec2(${NX / 2}.5, ${NY / 2}.5)) * vec2(${(1 / NX).toFixed(10)}, ${(1 / NY).toFixed(12)}), 0.0).r; }
+float vn(vec2 p){ vec2 i = floor(p), f = p - i; return chance(i + f*f*(3.0-2.0*f)); }
 // one layer of brush dabs: rows of overlapping strokes along angle a; -0.5..0.5
 float dabs_(vec2 p, float a, float w, float seed){
   float c = cos(a), s = sin(a);
@@ -94,9 +160,9 @@ float dabs_(vec2 p, float a, float w, float seed){
   float row = floor(q.y);
   float len = 3.0 + 3.0 * h11(row * 3.7 + seed);
   float u = q.x / len + h11(row * 9.1 + seed) * 7.0;
-  float id = floor(u), f = fract(u);
-  float v = mix(h21(vec2(id - 1.0, row + seed)), h21(vec2(id, row + seed)), smoothstep(0.0, 0.18, f)) - 0.5;
-  float bristle = vn(vec2(q.x * 0.5, q.y * 7.0 + seed)) - 0.5;
+  float id = floor(u), f = u - id;
+  float v = chance(vec2(id - 1.0 + smoothstep(0.0, 0.18, f), row + seed)) - 0.5;
+  float bristle = (vn(vec2(q.x * 0.5, q.y * 7.0 + seed)) - 0.5) * uPen.y;
   return v + bristle * 0.35 + (0.5 - f) * 0.25;
 }
 // the strokes as seen from one side (h) of the model, looking down 34 degrees
@@ -107,12 +173,15 @@ float facing(vec3 n, vec2 h){ return abs(${CE} * dot(n.xz, h) + ${SE} * n.y); }
  * the three other sides, with a soft change between them on round things and none on flat ones.
  */
 float strokes(vec3 n, float a, float w, float seed){
-  if (uHold == vec2(0.0)) return dabs_(vec2(dot(vW, uR), dot(vW, uU)), a, w, seed);
-  vec2 h1 = vec2(uHold.y, -uHold.x);
-  float f0 = facing(n, uHold), f1 = facing(n, h1), f2 = facing(n, -uHold), f3 = facing(n, -h1);
+#ifdef BONES
+  if (uHold == vec2(0.0)) return dabs_(vec2(dot(vW, uR.xyz), dot(vW, uU.xyz)), a, w, seed);
+#endif
+  float f0 = facing(n, uHold);
   float k0 = vFlat > 0.5 ? step(0.4, f0) : smoothstep(0.38, 0.52, f0);
   float d = k0 > 0.0 ? dabs_(from(uHold), a, w, seed) * k0 : 0.0;
   if (k0 < 1.0) {
+    vec2 h1 = vec2(uHold.y, -uHold.x);
+    float f1 = facing(n, h1), f2 = facing(n, -uHold), f3 = facing(n, -h1);
     float m = max(f1, max(f2, f3));
     vec3 k = max(vec3(f1, f2, f3) - m + (vFlat > 0.5 ? 0.0001 : 0.1), 0.0);
     k *= (1.0 - k0) / (k.x + k.y + k.z);
@@ -122,120 +191,235 @@ float strokes(vec3 n, float a, float w, float seed){
   }
   return d;
 }
-float shade(vec3 w, vec3 n){
-  vec4 s = uSunM * vec4(w + n * 0.07 + uSun * 0.03, 1.0);
-  vec3 p = s.xyz * 0.5 + 0.5;
-  if (p.x < 0.0 || p.y < 0.0 || p.x > 1.0 || p.y > 1.0) return 0.0;
-  float t = 1.0 / float(textureSize(uSunMap, 0).x), r = 0.0;
-  for (int i = 0; i < 9; i++) {
-    vec2 o2 = vec2(float(i % 3) - 1.0, float(i / 3) - 1.0) * t * 1.1;
-    r += step(texture(uSunMap, p.xy + o2).r, p.z - 0.0012);
-  }
-  return r / 9.0;
+// one direction of a tent six points of the map wide: three looks between two points each, and how much each counts
+void tent(float x, out float base, out vec3 at, out vec3 much){
+  base = floor(x);
+  float f = x - base;
+  much = vec3(3.0 - 2.0 * f, 5.0, 1.0 + 2.0 * f);
+  at = vec3(-2.0, 0.0, 2.0) + vec3(2.0 - f, 2.0 + f, f) / much;
 }
-void main(){
-  if (uMode == 2) {
-    if (pow(abs(vW.x) / uIsle.x, uIsle.z) + pow(abs(vW.z) / uIsle.y, uIsle.z) > 0.985) discard;
-    o = vec4(vec3(0.30, 0.31, 0.44) * 0.36, 0.36); return; }
-  if (uMode == 1) {
-    // ink: warm black, with a little of the colour it runs along
-    vec3 k = mix(vec3(0.20, 0.17, 0.155), vC * 0.36, 0.45);
-    k = mix(k, vec3(0.98, 0.97, 0.94), uGhost * 0.45);
-    o = vec4(k, 1.0) * uVeil; return;
+// 0 = in the sun: four soft looks at the map, together as wide as three by three of its points.
+// So close that its points would show as steps along an edge, nine looks, twice as wide
+float shade(vec3 w, vec3 n){
+  vec3 p = (uSunM * vec4(w + n * 0.07 + uSun.xyz * 0.03, 1.0)).xyz * 0.5 + 0.5;
+  p.z -= 0.0012;
+  if (p.x < 0.0 || p.y < 0.0 || p.x > 1.0 || p.y > 1.0) return 0.0;
+  float lit = 0.0;
+  if (uIsle.w < 1.0) {
+    vec4 t = (p.xyxy + 0.75 * uSun.w * vec4(-1.0, -1.0, 1.0, 1.0)) * uPen.w;
+    lit = 0.25 * (textureLod(uSunMap, vec3(t.xy, p.z), 0.0) + textureLod(uSunMap, vec3(t.zy, p.z), 0.0)
+      + textureLod(uSunMap, vec3(t.xw, p.z), 0.0) + textureLod(uSunMap, vec3(t.zw, p.z), 0.0));
   }
-  vec3 n = normalize(vN);
-  vec3 tn = uHold == vec2(0.0) ? n : normalize(vTN);
+  if (uIsle.w > 0.0) {
+    vec2 b; vec3 ax, ay, mx, my;
+    tent(p.x * uPen.w / uSun.w - 0.5, b.x, ax, mx);
+    tent(p.y * uPen.w / uSun.w - 0.5, b.y, ay, my);
+    ax = (ax + b.x + 0.5) * uSun.w;
+    ay = (ay + b.y + 0.5) * uSun.w;
+    vec3 a = vec3(0.0);
+    for (int i = 0; i < 3; i++) a[i] = my[i] * (mx.x * textureLod(uSunMap, vec3(ax.x, ay[i], p.z), 0.0)
+      + mx.y * textureLod(uSunMap, vec3(ax.y, ay[i], p.z), 0.0) + mx.z * textureLod(uSunMap, vec3(ax.z, ay[i], p.z), 0.0));
+    lit = mix(lit, (a.x + a.y + a.z) / 81.0, uIsle.w);
+  }
+  return 1.0 - lit;
+}
+#ifdef LEVEL
+// what lies level in the park, most of the picture: the lawn, water, ways, blankets. Without a single
+// branch: a small card works on far more pixels at once then
+void main(){
+  bool lawn = vPaint > 0.5 && vPaint < 1.5, water = vPaint > 1.5;
   vec3 c = vC;
+  // the lawn: patches of a lighter and a deeper green with soft watercolour edges
+  float a = vn(water ? vW.xz * 0.8 + 5.0 : vW.xz * 0.23 + 3.1);
+  float b = a * 0.65 + vn(vW.xz * 0.61 + 9.0) * 0.35;
+  c = mix(c, c * vec3(0.90, 0.945, 0.86), lawn ? smoothstep(0.47, 0.56, b) : 0.0);
+  c = mix(c, c * vec3(1.055, 1.03, 0.98), lawn ? 1.0 - smoothstep(0.30, 0.40, b) : 0.0);
+  c = mix(c, c * vec3(0.86, 0.94, 0.98), water ? smoothstep(0.45, 0.6, a) : 0.0);
+  c *= 1.0 + dabs_(from(uHold), lawn ? 0.42 : -0.42, lawn ? 0.26 : 0.1, lawn ? 2.0 : 0.0) * (lawn ? 0.055 : water ? 0.0 : 0.085);
+  float away = 1.0 - smoothstep(0.08, 0.2, uSun.y);
+  float g = max(away * 0.82, shade(vW, vec3(0.0, 1.0, 0.0)) * (1.0 - away) * 0.86);
+  c *= mix(vec3(1.0), vec3(0.70, 0.715, 0.85), g);
+  o = vec4(clamp(c, 0.0, 1.0), 1.0);
+}
+#else
+void main(){
+  vec3 n = normalize(vN);
+#ifdef BONES
+  vec3 tn = uHold == vec2(0.0) ? n : normalize(vTN);
+#else
+  vec3 tn = n;
+#endif
+  vec3 c = vC;
+  float brush = 0.0;
   if (vPaint < 2.5) {
-    float ndl = dot(n, uSun);
+    float ndl = dot(n, uSun.xyz);
     float soft = 1.0 - vFlat;
     float away = 1.0 - smoothstep(mix(0.08, -0.12, soft), mix(0.2, 0.42, soft), ndl);
     float lit = smoothstep(mix(0.6, 0.62, soft), mix(0.7, 0.95, soft), ndl);
-    if (vPaint > 0.5 && vPaint < 1.5) {
-      // the lawn: patches of a lighter and a deeper green with soft watercolour edges
-      float a = vn(vW.xz * 0.23 + 3.1) * 0.65 + vn(vW.xz * 0.61 + 9.0) * 0.35;
-      c = mix(c, c * vec3(0.90, 0.945, 0.86), smoothstep(0.47, 0.56, a));
-      c = mix(c, c * vec3(1.055, 1.03, 0.98), 1.0 - smoothstep(0.30, 0.40, a));
-      c *= 1.0 + strokes(tn, 0.42, 0.26, 2.0) * 0.055;
-    } else if (vPaint > 1.5) {
-      float a = vn(vW.xz * vec2(0.8, 0.8) + 5.0);
-      c = mix(c, c * vec3(0.86, 0.94, 0.98), smoothstep(0.45, 0.6, a));
-    } else {
-      float ang = vFlat > 0.5 ? (tn.y > 0.5 ? -0.42 : 1.5708) : 0.9;
-      float seed = vFlat > 0.5 ? floor(tn.x * 2.0 + tn.z * 5.0) : 4.0;
-      c *= 1.0 + strokes(tn, ang, vFlat > 0.5 ? 0.1 : 0.085, seed) * 0.085;
-    }
+    float ang = vFlat > 0.5 ? (tn.y > 0.5 ? -0.42 : 1.5708) : 0.9;
+    float seed = vFlat > 0.5 ? floor(tn.x * 2.0 + tn.z * 5.0) : 4.0;
+    brush = strokes(tn, ang, vFlat > 0.5 ? 0.1 : 0.085, seed);
+    c *= 1.0 + brush * 0.085;
     c = mix(c, vec3(1.0, 0.975, 0.90), 0.13 * lit * soft);
-    float g = max(away * 0.82, shade(vW, n) * (1.0 - away) * 0.86);
+    float g = away * 0.82;
+    if (away < 0.99) g = max(g, shade(vW, n) * (1.0 - away) * 0.86);
     c *= mix(vec3(1.0), vec3(0.70, 0.715, 0.85), g);
   }
-  c = mix(c, vec3(0.98, 0.97, 0.94), uGhost * 0.45);
-  o = vec4(clamp(c, 0.0, 1.0), 1.0) * uVeil;
+  c = mix(c, vec3(0.98, 0.97, 0.94), uGhost.x * 0.45);
+  o = vec4(clamp(c, 0.0, 1.0), 1.0) * uGhost.y;
+#ifdef WASHED
+  // a glaze: where it is thin, the colour stays in the strokes
+  float left = wash(vW);
+  o *= left + (1.0 - left) * clamp(-brush * 0.8, -0.14, 0.26);
+#endif
+}
+#endif`;
+
+const INK_FS = `${HEAD}${EYE}
+in vec3 vC;
+uniform vec2 uGhost;
+#ifdef WASHED
+in vec3 vW;
+#endif
+#ifdef LINE
+in vec2 vE;
+#endif
+${WASH}
+out vec4 o;
+void main(){
+  o = vec4(mix(vC, vec3(0.98, 0.97, 0.94), uGhost.x * 0.45), 1.0) * uGhost.y;
+#ifdef LINE
+  // how much of the pixel the line covers: worked out, so that a thin line does not tremble when it creeps
+  float cover = min(vE.y + 0.5 - abs(vE.x), 1.0);
+  if (cover <= 0.0) discard;
+  o *= cover;
+#endif
+#ifdef WASHED
+  o *= wash(vW);
+#endif
 }`;
 
-const LINE_VS = `${COMMON}
+const LINE_VS = `${HEAD}${EYE}${PLACE}
 layout(location=0) in vec2 aQ;   // 0..1 along, -1..1 across
 layout(location=1) in vec3 aA;
 layout(location=2) in vec3 aB;
-layout(location=3) in vec3 aCol;
-layout(location=4) in vec4 aPar; // width at a, at b (CSS px), bone, seed
-uniform mat4 uM;
-uniform mat4 uB[${MAX_BONES}];
-uniform float uLine;             // world units per CSS px of line
+layout(location=3) in vec4 aCol;
+layout(location=4) in vec4 aPar; // width at a, at b (64ths of a CSS px), bone, 1 = with a soft edge
+layout(location=5) in float aSeed;
 out vec3 vC;
+out vec2 vE; // px from the middle of the line, px to its edge
+#ifdef WASHED
+out vec3 vW;
+#endif
 float h11(float p){ p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
 void main(){
-  mat4 m = uM * uB[int(aPar.z + 0.5)];
-  vec3 a = (m * vec4(aA, 1.0)).xyz, b = (m * vec4(aB, 1.0)).xyz;
-  vec2 pa = vec2(dot(a, uR), dot(a, uU)), pb = vec2(dot(b, uR), dot(b, uU));
+  int i = int(aPar.z + 0.5) * 3;
+  vec3 a = place(aA, i), b = place(aB, i);
+  vec2 pa = vec2(dot(a, uR.xyz), dot(a, uU.xyz)), pb = vec2(dot(b, uR.xyz), dot(b, uU.xyz));
   vec2 d = pb - pa; float l = length(d);
   d = l > 1e-5 ? d / l : vec2(1.0, 0.0);
   vec2 nn = vec2(-d.y, d.x);
   // the pen presses unevenly
-  float press = 0.78 + 0.44 * h11(aPar.w + aQ.x * 3.0);
-  float w = mix(aPar.x, aPar.y, aQ.x) * uLine * press * 0.5;
+  float press = 0.78 + 0.44 * h11(mod(aSeed, ${RIM}.0) + aQ.x * 3.0);
+  float w = mix(aPar.x, aPar.y, aQ.x) * ${1 / 64} * uPen.x * press * 0.5;
+  // half a pixel more on both sides, for the soft edge; and the strip is wider still, so that its own
+  // edge never cuts a pixel that gets ink: the card keeps the four points of a cut pixel apart from then
+  // on, and to lay ink over those took four times as long as to draw the lines
+  float soft = uPen.z * aPar.w, half_ = w, end = (w + 0.5 * soft) * 0.6;
+  w += 1.25 * soft;
+  // without one it is all there, also where the middle of a pixel lies beside it
+  vE = soft > 0.0 ? vec2(aQ.y * w, half_) / soft : vec2(0.0, 1.0);
   vec3 p = mix(a, b, aQ.x);
-  vec2 off = nn * aQ.y * w + d * (aQ.x * 2.0 - 1.0) * w * 0.6;
-  p += uR * off.x + uU * off.y - uF * 0.02;
-  vC = aCol;
+  vec2 off = nn * aQ.y * w + d * (aQ.x * 2.0 - 1.0) * end;
+  p += uR.xyz * off.x + uU.xyz * off.y - uF.xyz * (aSeed > ${RIM}.0 ? 0.12 : 0.02);
+#ifdef WASHED
+  vW = p;
+#endif
+  vC = aCol.rgb;
   gl_Position = project(p);
 }`;
-const LINE_FS = `${COMMON}
-in vec3 vC; out vec4 o; uniform float uGhost, uVeil;
-void main(){ o = vec4(mix(vC, vec3(0.98, 0.97, 0.94), uGhost * 0.45), 1.0) * uVeil; }`;
 
-const SUN_VS = `#version 300 es
-precision highp float;
+/** a model laid on the ground along the light: only where that is … */
+const CAST_VS = `${HEAD}${EYE}${PLACE}
 layout(location=0) in vec3 aPos;
-uniform mat4 uSunM;
-void main(){ gl_Position = uSunM * vec4(aPos, 1.0); }`;
-const SUN_FS = `#version 300 es
-precision highp float;
-void main(){}`;
+layout(location=1) in vec4 aBone;
+void main(){
+  vec3 w = place(aPos, int(aBone.x + 0.5) * 3);
+  w -= uSun.xyz * (max(w.y, 0.0) / uSun.y);
+  w.y = 0.03;
+  gl_Position = project(w);
+}`;
+/** … and the shade itself, once over the whole ground */
+const SHADE_VS = `${HEAD}${EYE}
+out vec2 vG;
+void main(){
+  vG = (vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1)) * 2.0 - 1.0) * uIsle.xy;
+  gl_Position = project(vec3(vG.x, 0.03, vG.y));
+}`;
+const SHADE_FS = `${HEAD}${EYE}
+in vec2 vG; out vec4 o;
+void main(){
+  if (pow(abs(vG.x) / uIsle.x, uIsle.z) + pow(abs(vG.y) / uIsle.y, uIsle.z) > 0.985) discard;
+  o = vec4(vec3(0.30, 0.31, 0.44) * 0.36, 0.36);
+}`;
 
-const QUAD_VS = `#version 300 es
-out vec2 vT;
-void main(){ vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); vT = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
-const KEPT_FS = `#version 300 es
-precision highp float;
-in vec2 vT; uniform sampler2D uCol; uniform highp sampler2D uDepth; out vec4 o;
+const SUN_VS = `${HEAD}${EYE}
+layout(location=0) in vec3 aPos;
+void main(){ gl_Position = uSunM * vec4(aPos, 1.0); }`;
+const DEPTH_VS = `${HEAD}${EYE}
+layout(location=0) in vec3 aPos;
+invariant gl_Position;
+void main(){ gl_Position = project(aPos); }`;
+const NONE_FS = `${HEAD}void main(){}`;
+
+const QUAD_VS = `${HEAD}
+void main(){ vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
+const KEPT_FS = `${HEAD}
+uniform sampler2D uCol; uniform highp sampler2D uDepth; out vec4 o;
 void main(){ ivec2 p = ivec2(gl_FragCoord.xy); o = texelFetch(uCol, p, 0); gl_FragDepth = texelFetch(uDepth, p, 0).r; }`;
-const COPY_FS = `#version 300 es
-precision highp float;
-in vec2 vT; uniform sampler2D uCol; out vec4 o;
-void main(){ o = texelFetch(uCol, ivec2(gl_FragCoord.xy), 0); }`;
+const NOISE_FS = `${HEAD}
+out vec4 o;
+float h21(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+void main(){ o = vec4(h21(floor(gl_FragCoord.xy) - vec2(${NX / 2}.0, ${NY / 2}.0))); }`;
 
 interface Prog {
   p: WebGLProgram;
-  u(name: string): WebGLUniformLocation | null;
+  hold: WebGLUniformLocation | null;
+  ghost: WebGLUniformLocation | null;
+  holes: WebGLUniformLocation | null;
+  holeN: WebGLUniformLocation | null;
+  thin: WebGLUniformLocation | null;
+}
+/** one job for things that stand still, and for things with bones */
+interface Pair {
+  still: Prog;
+  bones: Prog;
+}
+/** the painted surfaces of a model on the card */
+interface Skin {
+  /** corners of its triangles; the round ones come first: only they have an outline; then what lies level */
+  count: number;
+  round: number;
+  level: number;
+  /** kinds of their corner numbers */
+  type: number;
+  bareType: number;
+  body: WebGLVertexArrayObject;
+  /** places and bones alone */
+  bare: WebGLVertexArrayObject;
 }
 export interface GpuMesh {
-  /** corners of its triangles */
-  count: number;
-  lineCount: number;
-  body: WebGLVertexArrayObject;
-  line: WebGLVertexArrayObject;
+  near: Skin;
+  /** the same with fewer corners, where they would be closer together than anybody sees (mesher.ts) */
+  afar: Skin;
+  /** dark lines, laid over the picture with soft edges; and pale marks, painted into it */
+  inkCount: number;
+  markCount: number;
+  ink: WebGLVertexArrayObject;
+  mark: WebGLVertexArrayObject;
   buffers: WebGLBuffer[];
+  /** a ball around its corners (of people it means nothing: their bones move them) */
+  ball: Ball;
 }
 export interface Drawable {
   mesh: GpuMesh;
@@ -261,8 +445,16 @@ export interface ViewState {
 export interface Shown {
   /** the camera is on its way: draw everything, keep nothing */
   moving?: boolean;
-  /** how thin each crown of `setStill` is: 0 = there, 1 = as thin as it gets */
-  veils?: ArrayLike<number>;
+  /** share of the picture's pixels that are drawn, while moving (1) */
+  share?: number;
+  /** how much of the finest strokes, 0 … 1 */
+  fine?: number;
+  /** the thin places of each crown of `setStill` */
+  thin?: readonly Thin[];
+  /** the colour behind everything; none: nothing there */
+  paper?: string;
+  /** drawn, but not into the canvas */
+  unseen?: boolean;
 }
 
 /** one small picture of a sheet (`Gpu.sheet`): where it goes (px from the top left) and what is in it */
@@ -279,16 +471,22 @@ export interface Tile {
 const HOLD_WORLD: readonly [number, number] = [Math.SQRT1_2, Math.SQRT1_2];
 const HOLD_MODEL: readonly [number, number] = [0, 1];
 const HOLD_NONE: readonly [number, number] = [0, 0];
-/** a crown at its thinnest: what is left of its paint and of its ink */
-const VEIL_PAINT = 0.2;
-const VEIL_INK = 0.38;
+/** a crown where it is thinnest: what is left of its paint and of its ink */
+const VEIL_PAINT = 0.42;
+const VEIL_INK = 0.6;
+/** points of the sun map across, the most and the least; between them one for each pixel, in steps */
+const SUN = 2048;
+const SUN_LEAST = 1024;
+const SUN_STEP = 128;
+/** where a point of it is so many px of the picture the shade begins to be softer, and is */
+const SOFTER = [1.35, 1.8] as const;
+/** floats of the camera block, and of one person's bones (three rows each) */
+const EYE_SIZE = 44;
+const BONE_SIZE = MAX_BONES * 12;
 
 const IDENT = ident();
-const IDENT_BONES = (() => {
-  const b = new Float32Array(16 * MAX_BONES);
-  for (let i = 0; i < MAX_BONES; i++) b.set(IDENT, i * 16);
-  return b;
-})();
+/** ink may stick out of the ball around a crown (m) */
+const INK_OUT = 0.1;
 
 /** a lost context normally comes back at once; after this long it will not */
 const RESTORE_MS = 6000;
@@ -296,41 +494,69 @@ const RESTORE_MS = 6000;
 export class Gpu {
   readonly canvas: HTMLCanvasElement;
   private readonly gl: WebGL2RenderingContext;
-  private body!: Prog;
-  private lineP!: Prog;
+  // one program per job; those for things that stand still are made with the first of them
+  private body!: Pair;
+  private level!: Prog;
+  private hull!: Pair;
+  private line!: Pair;
+  private cast!: Prog;
+  private shade!: Prog;
+  private washedBody!: Prog;
+  private washedHull!: Prog;
+  private washedLine!: Prog;
+  private depthP!: Prog;
   private sunP!: Prog;
   private keptP!: Prog;
-  private copyP!: Prog;
   private quad!: WebGLBuffer;
   private empty!: WebGLVertexArrayObject;
+  private eyeBuf!: WebGLBuffer;
+  private readonly eyeData = new Float32Array(EYE_SIZE);
+  private boneBuf!: WebGLBuffer;
+  private boneData = new Float32Array(0);
+  /** what the buffers were made for: `kept` = with the still picture */
   private w = 0;
   private h = 0;
-  /** the part being drawn: the whole picture, or one tile of a sheet */
+  private kept = false;
+  /** the picture is one from further away: with the models made for that */
+  private afar = false;
+  /** px of the part that is drawn this time */
   private vw = 0;
   private vh = 0;
-  /** what the buffers were made for: `kept` = with the still picture */
-  private kept = false;
   private samples = 4;
   private msFb!: WebGLFramebuffer;
   private msCol!: WebGLRenderbuffer;
   private msDep!: WebGLRenderbuffer;
   private keptFb!: WebGLFramebuffer;
   private keptCol!: WebGLTexture;
-  private outFb!: WebGLFramebuffer;
-  private outCol!: WebGLTexture;
   private depFb!: WebGLFramebuffer;
   private depTex!: WebGLTexture;
+  /** only for a driver that will not smooth straight into the canvas */
+  private outFb: WebGLFramebuffer | null = null;
+  private outCol: WebGLTexture | null = null;
+  private direct: boolean | null = null;
+  private noise!: WebGLTexture;
   private sunTex!: WebGLTexture;
   private sunFb!: WebGLFramebuffer;
+  private sunN = 1;
+  /** so many of its points are in use, from the first corner on */
+  private sunIn = 1;
   private readonly sunM = new Float32Array(16);
   private sunYaw = NaN;
   private radius = 1;
-  private still: GpuMesh | null = null;
+  private still: Drawable | null = null;
   private crowns: Drawable[] = [];
-  /** the still park as one list, and the part of it that is kept */
+  /** what only the sun sees */
+  private shut: GpuMesh | null = null;
+  /** the still park as one list, without the crowns that are washed thin or outside the window */
   private readonly solid: Drawable[] = [];
-  private keptKey = '';
+  /** the people who may be in the window */
+  private readonly seen: Drawable[] = [];
+  /** what the kept picture shows; scale 0: nothing yet */
+  private readonly keptOf = { x: 0, y: 0, scale: 0, dpr: 0, yaw: 0, pitch: 0, crowns: 0, paper: '' };
   private isle: V3 = [1, 1, 2];
+  private readonly paper: [number, number, number, number] = [0, 0, 0, 0];
+  private paperOf = '';
+  private readonly part = { w: 0, h: 0 };
   /** the context is gone; the owner must rebuild when `onRestored` fires */
   get lost(): boolean {
     // the event comes later than the loss itself: ask the context too
@@ -375,126 +601,280 @@ export class Gpu {
     this.init();
   }
 
-  private prog(vs: string, fs: string): Prog {
+  // ------------------------------------------------------------------ programs, buffers, models
+
+  /** all at once, so that the driver may work on them side by side */
+  private progs(...list: readonly (readonly [vs: string, fs: string, ...set: string[]])[]): Prog[] {
     const gl = this.gl;
-    const p = gl.createProgram();
-    for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]] as const) {
-      const s = gl.createShader(type)!;
-      gl.shaderSource(s, src);
-      gl.compileShader(s);
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(`park shader: ${gl.getShaderInfoLog(s) ?? ''}`);
-      gl.attachShader(p, s);
-      gl.deleteShader(s);
-    }
-    gl.linkProgram(p);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(`park program: ${gl.getProgramInfoLog(p) ?? ''}`);
-    const cache = new Map<string, WebGLUniformLocation | null>();
-    return {
-      p,
-      u: (name) => {
-        let l = cache.get(name);
-        if (l === undefined) cache.set(name, (l = gl.getUniformLocation(p, name)));
-        return l;
+    const made = list.map(([vs, fs, ...set]) => {
+      const p = gl.createProgram();
+      const parts = [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]] as const;
+      const shaders = parts.map(([type, src]) => {
+        const s = gl.createShader(type)!;
+        gl.shaderSource(s, src.replace(HEAD, HEAD + set.map((n) => `#define ${n}\n`).join('')));
+        gl.compileShader(s);
+        gl.attachShader(p, s);
+        return s;
+      });
+      gl.linkProgram(p);
+      return { p, shaders };
+    });
+    return made.map(({ p, shaders }) => {
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(`park program: ${gl.getProgramInfoLog(p) ?? ''} ${shaders.map((s) => gl.getShaderInfoLog(s) ?? '').join(' ')}`);
+      for (const s of shaders) gl.deleteShader(s);
+      const at = (n: string): WebGLUniformLocation | null => gl.getUniformLocation(p, n);
+      gl.useProgram(p);
+      gl.uniform1i(at('uSunMap'), 0);
+      gl.uniform1i(at('uNoise'), 1);
+      gl.uniform1i(at('uCol'), 2);
+      gl.uniform1i(at('uDepth'), 3);
+      gl.uniform2f(at('uGhost'), 0, 1);
+      for (const [i, n] of ['Eye', 'Bones'].entries()) {
+        const b = gl.getUniformBlockIndex(p, n);
+        if (b !== gl.INVALID_INDEX) gl.uniformBlockBinding(p, b, i);
       }
-    };
+      return { p, hold: at('uHold'), ghost: at('uGhost'), holes: at('uHoles'), holeN: at('uHoleN'), thin: at('uThin') };
+    });
   }
 
   private init(): void {
     const gl = this.gl;
-    this.body = this.prog(BODY_VS, BODY_FS);
-    this.lineP = this.prog(LINE_VS, LINE_FS);
-    this.sunP = this.prog(SUN_VS, SUN_FS);
-    this.keptP = this.prog(QUAD_VS, KEPT_FS);
-    this.copyP = this.prog(QUAD_VS, COPY_FS);
+    const [body, hull, line, cast, shade, noise] = this.progs([BODY_VS, BODY_FS, 'BONES'], [HULL_VS, INK_FS, 'BONES'], [LINE_VS, INK_FS, 'BONES', 'LINE'], [CAST_VS, NONE_FS, 'BONES'], [SHADE_VS, SHADE_FS], [QUAD_VS, NOISE_FS]);
+    this.body = { still: body!, bones: body! };
+    this.hull = { still: hull!, bones: hull! };
+    this.line = { still: line!, bones: line! };
+    this.cast = cast!;
+    this.shade = shade!;
     this.quad = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, -1, 1, -1, 0, 1, 1, 1]), gl.STATIC_DRAW);
     this.empty = gl.createVertexArray();
+    this.eyeBuf = gl.createBuffer();
+    gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, this.eyeBuf);
+    gl.bufferData(gl.UNIFORM_BUFFER, this.eyeData.byteLength, gl.DYNAMIC_DRAW);
+    this.boneBuf = gl.createBuffer();
+    this.boneData = new Float32Array(0);
     this.msFb = gl.createFramebuffer();
     this.msCol = gl.createRenderbuffer();
     this.msDep = gl.createRenderbuffer();
     this.keptFb = gl.createFramebuffer();
     this.keptCol = gl.createTexture();
-    this.outFb = gl.createFramebuffer();
-    this.outCol = gl.createTexture();
     this.depFb = gl.createFramebuffer();
     this.depTex = gl.createTexture();
-    this.sunFb = gl.createFramebuffer();
-    this.sunTex = gl.createTexture();
+    this.outFb = this.outCol = null;
+    this.direct = null;
     this.samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES) as number);
     this.w = this.h = 0;
     this.kept = false;
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    this.chances(noise!);
     // no sun map yet: everything is outside of it, so nothing stands in the shade
-    this.depthTexture(this.sunTex, 1, 1);
+    this.sunFb = gl.createFramebuffer();
+    this.sunTex = gl.createTexture();
+    this.sunSize(1);
     this.sunM.fill(0);
     this.sunM[12] = 9;
     this.sunM[15] = 1;
-    this.keptKey = '';
-    this.still = null;
-    this.crowns = [];
     this.sunYaw = NaN;
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    this.keptOf.scale = 0;
+    this.still = null;
+    this.shut = null;
+    this.crowns = [];
   }
 
-  mesh(d: MeshData): GpuMesh {
+  /** the chance numbers, painted once by their formula */
+  private chances(p: Prog): void {
     const gl = this.gl;
-    const vb = gl.createBuffer();
-    const lb = gl.createBuffer();
-    const ib = gl.createBuffer();
-    const { verts, index } = weld(d.verts, VERT);
-    const body = gl.createVertexArray();
-    gl.bindVertexArray(body);
-    gl.bindBuffer(gl.ARRAY_BUFFER, vb);
-    gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, index, gl.STATIC_DRAW);
-    [3, 3, 3, 3, 4].reduce((off, n, i) => {
+    this.noise = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.noise);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R8, NX, NY);
+    this.look(gl.LINEAR, gl.REPEAT);
+    const fb = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.noise, 0);
+    gl.viewport(0, 0, NX, NY);
+    for (const k of [gl.DEPTH_TEST, gl.CULL_FACE, gl.BLEND, gl.STENCIL_TEST]) gl.disable(k);
+    gl.useProgram(p.p);
+    gl.bindVertexArray(this.empty);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.deleteFramebuffer(fb);
+    gl.deleteProgram(p.p);
+  }
+  private look(filter: number, wrap: number): void {
+    const gl = this.gl;
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
+  }
+  private sunSize(n: number): void {
+    const gl = this.gl;
+    this.sunN = this.sunIn = n;
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.sunTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, n, n, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+    this.look(gl.LINEAR, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.sunFb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, this.sunTex, 0);
+    gl.drawBuffers([gl.NONE]);
+    gl.readBuffer(gl.NONE);
+  }
+
+  mesh(d: MeshData | Packed): GpuMesh {
+    const gl = this.gl;
+    const p = 'strokes' in d ? d : atOnce(packing(d));
+    const { strokes, lines: total, dark } = p;
+    const buffers: WebGLBuffer[] = [];
+    const buffer = (target: number, data: ArrayBufferView): void => {
+      const b = gl.createBuffer();
+      buffers.push(b);
+      gl.bindBuffer(target, b);
+      gl.bufferData(target, data, gl.STATIC_DRAW);
+    };
+    const part = (i: number, n: number, type: number, normed: boolean, stride: number, at: number): void => {
       gl.enableVertexAttribArray(i);
-      gl.vertexAttribPointer(i, n, gl.FLOAT, false, VERT * 4, off * 4);
-      return off + n;
-    }, 0);
-    const line = gl.createVertexArray();
-    gl.bindVertexArray(line);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    gl.bindBuffer(gl.ARRAY_BUFFER, lb);
-    gl.bufferData(gl.ARRAY_BUFFER, d.lines, gl.STATIC_DRAW);
-    [3, 3, 3, 4].reduce((off, n, i) => {
-      gl.enableVertexAttribArray(i + 1);
-      gl.vertexAttribPointer(i + 1, n, gl.FLOAT, false, LINE * 4, off * 4);
-      gl.vertexAttribDivisor(i + 1, 1);
-      return off + n;
-    }, 0);
+      gl.vertexAttribPointer(i, n, type, normed, stride, at);
+    };
+    // short numbers where they do
+    const pack = ({ verts, index }: Surface['bare'], words: number): number => {
+      const small = verts.length / words < 65536;
+      buffer(gl.ARRAY_BUFFER, verts);
+      buffer(gl.ELEMENT_ARRAY_BUFFER, small ? new Uint16Array(index) : index);
+      return small ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT;
+    };
+    const skin = (s: Surface): Skin => {
+      const body = gl.createVertexArray();
+      gl.bindVertexArray(body);
+      const type = pack(s.corners, CORNER / 4);
+      part(0, 3, gl.FLOAT, false, CORNER, 0);
+      part(1, 3, gl.SHORT, true, CORNER, 12);
+      part(2, 4, gl.BYTE, true, CORNER, 20);
+      part(3, 4, gl.UNSIGNED_BYTE, true, CORNER, 24);
+      part(4, 4, gl.UNSIGNED_BYTE, false, CORNER, 28);
+      const bare = gl.createVertexArray();
+      gl.bindVertexArray(bare);
+      const bareType = pack(s.bare, 4);
+      part(0, 3, gl.FLOAT, false, 16, 0);
+      part(1, 4, gl.UNSIGNED_BYTE, false, 16, 12);
+      return { count: s.count, round: s.round, level: s.level, type, bareType, body, bare };
+    };
+    const near = skin(p);
+    const afar = p.afar ? skin(p.afar) : near;
     gl.bindVertexArray(null);
-    return { count: index.length, lineCount: d.lines.length / LINE, body, line, buffers: [vb, lb, ib] };
+    buffer(gl.ARRAY_BUFFER, strokes);
+    const lb = buffers[buffers.length - 1]!;
+    const lines = (from: number): WebGLVertexArrayObject => {
+      const a = gl.createVertexArray();
+      const o = from * STROKE;
+      gl.bindVertexArray(a);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
+      part(0, 2, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, lb);
+      part(1, 3, gl.FLOAT, false, STROKE, o);
+      part(2, 3, gl.FLOAT, false, STROKE, o + 12);
+      part(3, 4, gl.UNSIGNED_BYTE, true, STROKE, o + 24);
+      part(4, 4, gl.UNSIGNED_BYTE, false, STROKE, o + 28);
+      part(5, 1, gl.FLOAT, false, STROKE, o + 32);
+      for (let i = 1; i < 6; i++) gl.vertexAttribDivisor(i, 1);
+      return a;
+    };
+    const ink = lines(0);
+    const mark = lines(dark);
+    gl.bindVertexArray(null);
+    return { near, afar, inkCount: dark, markCount: total - dark, ink, mark, buffers, ball: ballOf(p.bare.verts, 4) };
   }
 
   free(m: GpuMesh): void {
     const gl = this.gl;
-    gl.deleteVertexArray(m.body);
-    gl.deleteVertexArray(m.line);
+    for (const v of [m.near.body, m.near.bare, m.afar.body, m.afar.bare, m.ink, m.mark]) gl.deleteVertexArray(v);
     for (const b of m.buffers) gl.deleteBuffer(b);
   }
 
-  /** everything that stands still, the tree crowns apart; `radius` = how far from the origin it reaches */
-  setStill(d: MeshData, radius: number, isle: V3, crowns: readonly MeshData[] = []): void {
+  /**
+   * Everything that stands still, the tree crowns apart; `radius` = how far from the origin it reaches;
+   * `shut` = chinks that let no sun through, never drawn
+   */
+  setStill(d: MeshData, radius: number, isle: V3, crowns: readonly MeshData[] = [], shut?: MeshData): void {
     this.isle = isle;
     this.radius = radius;
-    if (this.still) this.free(this.still);
-    for (const c of this.crowns) this.free(c.mesh);
-    this.still = this.mesh(d);
+    if (this.still) {
+      this.free(this.still.mesh);
+      for (const c of this.crowns) this.free(c.mesh);
+      if (this.shut) this.free(this.shut);
+    } else {
+      const [body, level, hull, line, wb, wh, wl, depth, sun, kept] = this.progs(
+        [BODY_VS, BODY_FS], [BODY_VS, BODY_FS, 'LEVEL'], [HULL_VS, INK_FS], [LINE_VS, INK_FS, 'LINE'],
+        [BODY_VS, BODY_FS, 'WASHED'], [HULL_VS, INK_FS, 'WASHED'], [LINE_VS, INK_FS, 'WASHED', 'LINE'],
+        [DEPTH_VS, NONE_FS], [SUN_VS, NONE_FS], [QUAD_VS, KEPT_FS]
+      );
+      this.body.still = body!;
+      this.level = level!;
+      this.hull.still = hull!;
+      this.line.still = line!;
+      this.washedBody = wb!;
+      this.washedHull = wh!;
+      this.washedLine = wl!;
+      this.depthP = depth!;
+      this.sunP = sun!;
+      this.keptP = kept!;
+    }
+    this.still = { mesh: this.mesh(d), model: IDENT };
     this.crowns = crowns.map((c) => ({ mesh: this.mesh(c), model: IDENT }));
-    this.keptKey = '';
+    this.shut = shut ? this.mesh(shut) : null;
+    this.keptOf.scale = 0;
     this.sunYaw = NaN;
-    const N = Math.min(3072, this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE) as number);
-    this.depthTexture(this.sunTex, N, N);
+    this.sunSize(Math.min(SUN, this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE) as number));
   }
 
-  /** what the sun sees, when it has moved */
-  private sunMap(c: Camera): void {
-    if (c.yaw === this.sunYaw || !this.still) return;
+  private resize(w: number, h: number, kept: boolean): void {
+    if (w === this.w && h === this.h && (this.kept || !kept)) return;
+    this.kept = kept;
+    const gl = this.gl;
+    this.w = this.canvas.width = w;
+    this.h = this.canvas.height = h;
+    this.keptOf.scale = 0;
+    gl.bindRenderbuffer(gl.RENDERBUFFER, this.msCol);
+    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, this.samples, gl.RGBA8, w, h);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, this.msDep);
+    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, this.samples, gl.DEPTH24_STENCIL8, w, h);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.msFb);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, this.msCol);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, this.msDep);
+    if (this.outFb && this.outCol) this.colour(this.outFb, this.outCol);
+    if (!kept) return;
+    this.colour(this.keptFb, this.keptCol);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, this.depTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, w, h, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+    this.look(gl.NEAREST, gl.CLAMP_TO_EDGE);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.depFb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, this.depTex, 0);
+    gl.drawBuffers([gl.NONE]);
+    gl.readBuffer(gl.NONE);
+  }
+  /** a picture of the size of the canvas */
+  private colour(fb: WebGLFramebuffer, t: WebGLTexture): void {
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, this.w, this.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    this.look(gl.NEAREST, gl.CLAMP_TO_EDGE);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+  }
+
+  // ------------------------------------------------------------------ one picture
+
+  /** what the sun sees, when it has moved. `scale`: px per metre of the picture: a finer map than that nobody sees */
+  private sunMap(c: Camera, scale: number): void {
+    const n = Math.min(this.sunN, Math.max(SUN_LEAST, Math.round((2 * this.radius * scale) / SUN_STEP) * SUN_STEP));
+    if ((c.yaw === this.sunYaw && n === this.sunIn) || !this.still) return;
     this.sunYaw = c.yaw;
+    this.sunIn = n;
     const gl = this.gl;
     // it looks along its rays at a square around the origin
     const f: V3 = [-c.sun[0], -c.sun[1], -c.sun[2]];
@@ -502,13 +882,17 @@ export class Gpu {
     const u = cross(r, f);
     const s = 1 / this.radius;
     const m = this.sunM;
-    m.set([r[0] * s, u[0] * s, f[0] * s * 0.5, 0, r[1] * s, u[1] * s, f[1] * s * 0.5, 0, r[2] * s, u[2] * s, f[2] * s * 0.5, 0, 0, 0, 0, 1]);
-    const N = Math.min(3072, gl.getParameter(gl.MAX_TEXTURE_SIZE) as number);
+    for (let i = 0; i < 3; i++) {
+      m[i * 4] = r[i]! * s;
+      m[i * 4 + 1] = u[i]! * s;
+      m[i * 4 + 2] = f[i]! * s * 0.5;
+      m[i * 4 + 3] = m[12 + i] = 0;
+    }
+    m[15] = 1;
+    this.eyeData.set(m, 28);
+    this.sendEye();
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.sunFb);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, this.sunTex, 0);
-    gl.drawBuffers([gl.NONE]);
-    gl.readBuffer(gl.NONE);
-    gl.viewport(0, 0, N, N);
+    gl.viewport(0, 0, n, n);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.depthMask(true);
@@ -518,62 +902,10 @@ export class Gpu {
     gl.clearDepth(1);
     gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.useProgram(this.sunP.p);
-    gl.uniformMatrix4fv(this.sunP.u('uSunM'), false, m);
-    gl.bindVertexArray(this.still.body);
-    gl.drawElements(gl.TRIANGLES, this.still.count, gl.UNSIGNED_INT, 0);
-    for (const { mesh } of this.crowns) {
-      gl.bindVertexArray(mesh.body);
-      gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
-    }
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-  }
-
-  private depthTexture(t: WebGLTexture, w: number, h: number): void {
-    const gl = this.gl;
-    gl.bindTexture(gl.TEXTURE_2D, t);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, w, h, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
-    for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST);
-    for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
-  }
-
-  private resize(w: number, h: number, kept: boolean): void {
-    if (w === this.w && h === this.h && (this.kept || !kept)) return;
-    this.kept = kept;
-    const gl = this.gl;
-    this.w = this.canvas.width = w;
-    this.h = this.canvas.height = h;
-    this.keptKey = '';
-    gl.bindRenderbuffer(gl.RENDERBUFFER, this.msCol);
-    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, this.samples, gl.RGBA8, w, h);
-    gl.bindRenderbuffer(gl.RENDERBUFFER, this.msDep);
-    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, this.samples, gl.DEPTH24_STENCIL8, w, h);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.msFb);
-    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, this.msCol);
-    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, this.msDep);
-    for (const [fb, t] of [[this.outFb, this.outCol], [this.keptFb, this.keptCol]] as const) {
-      if (fb === this.keptFb && !kept) return;
-      gl.bindTexture(gl.TEXTURE_2D, t);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-      for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
-    }
-    this.depthTexture(this.depTex, w, h);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.depFb);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, this.depTex, 0);
-    gl.drawBuffers([gl.NONE]);
-    gl.readBuffer(gl.NONE);
-  }
-
-  private view(p: Prog, v: ViewState): void {
-    const gl = this.gl;
-    const c = v.cam ?? FRONT;
-    gl.useProgram(p.p);
-    gl.uniform3f(p.u('uR'), ...c.r);
-    gl.uniform3f(p.u('uU'), ...c.u);
-    gl.uniform3f(p.u('uF'), ...c.f);
-    gl.uniform4f(p.u('uCam'), v.x, v.y, (2 * v.scale) / this.vw, (2 * v.scale) / this.vh);
-    gl.uniform1f(p.u('uPx'), 1 / v.scale);
+    // a point of the map is wider than what the corners are off
+    this.bare(this.still.mesh, true);
+    for (const d of this.crowns) this.bare(d.mesh, true);
+    if (this.shut) this.bare(this.shut, true);
   }
 
   /** ink width in world units: thin when far away, never thicker than a pen stroke up close */
@@ -582,235 +914,446 @@ export class Gpu {
     const px = Math.min(1.7, Math.max(0.62, css / 46));
     return (px * v.dpr) / v.scale;
   }
-
-  /** the paint program, ready for `drawSet` and `veil` */
-  private startBody(v: ViewState, hold: readonly [number, number]): Prog {
+  /** where from, for every program; `w` × `h`: px of the picture the view was made for */
+  private eye(v: ViewState, w: number, h: number, fine = 1): void {
+    const { r, u, f, sun } = v.cam ?? FRONT;
+    const e = this.eyeData;
+    for (let i = 0; i < 3; i++) {
+      e[i] = r[i]!;
+      e[4 + i] = u[i]!;
+      e[8 + i] = f[i]!;
+      e[16 + i] = sun[i]!;
+      e[24 + i] = this.isle[i]!;
+    }
+    e[12] = v.x;
+    e[13] = v.y;
+    e[14] = (2 * v.scale) / w;
+    e[15] = (2 * v.scale) / h;
+    e[19] = 1 / this.sunN;
+    e[20] = this.inkWidth(v);
+    e[21] = fine;
+    e[22] = 1 / v.scale;
+    e[23] = this.sunIn / this.sunN;
+    // a point of the map in px of the picture
+    const point = (2 * this.radius * v.scale) / this.sunIn;
+    const k = this.still ? Math.min(1, Math.max(0, (point - SOFTER[0]) / (SOFTER[1] - SOFTER[0]))) : 0;
+    e[27] = k * k * (3 - 2 * k);
+    e.set(this.sunM, 28);
+    this.sendEye();
+  }
+  private sendEye(): void {
     const gl = this.gl;
-    const b = this.body;
-    this.view(b, v);
-    gl.uniform3f(b.u('uSun'), ...(v.cam ?? FRONT).sun);
-    gl.uniformMatrix4fv(b.u('uSunM'), false, this.sunM);
-    gl.uniform2f(b.u('uHold'), ...hold);
-    gl.uniform1f(b.u('uVeil'), 1);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.sunTex);
-    gl.uniform1i(b.u('uSunMap'), 0);
-    gl.uniform4f(b.u('uFlatten'), 0, 1, 0, 0);
+    gl.bindBuffer(gl.UNIFORM_BUFFER, this.eyeBuf);
+    gl.bufferSubData(gl.UNIFORM_BUFFER, 0, this.eyeData);
+  }
+
+  /** a ball in the world reaches into the window */
+  private inSight(x: number, y: number, z: number, far: number, v: ViewState, w: number, h: number): boolean {
+    const { r, u } = v.cam ?? FRONT;
+    return Math.abs(x * r[0] + y * r[1] + z * r[2] - v.x) - far < w / 2 / v.scale && Math.abs(x * u[0] + y * u[1] + z * u[2] - v.y) - far < h / 2 / v.scale;
+  }
+  private bare(m: GpuMesh, afar = this.afar): void {
+    const gl = this.gl;
+    const s = afar ? m.afar : m.near;
+    gl.bindVertexArray(s.bare);
+    gl.drawElements(gl.TRIANGLES, s.count, s.bareType, 0);
+  }
+  private paintOf(m: GpuMesh): void {
+    const gl = this.gl;
+    const s = this.afar ? m.afar : m.near;
+    gl.bindVertexArray(s.body);
+    gl.drawElements(gl.TRIANGLES, s.count, s.type, 0);
+  }
+  /** what of it lies level … */
+  private levelOf(m: GpuMesh): void {
+    const gl = this.gl;
+    const s = this.afar ? m.afar : m.near;
+    if (!s.level) return;
+    gl.bindVertexArray(s.body);
+    gl.drawElements(gl.TRIANGLES, s.level, s.type, s.round * (s.type === gl.UNSIGNED_INT ? 4 : 2));
+  }
+  /** … and everything else */
+  private restOf(m: GpuMesh): void {
+    const gl = this.gl;
+    const s = this.afar ? m.afar : m.near;
+    if (!s.level) return this.paintOf(m);
+    const from = s.round + s.level;
+    gl.bindVertexArray(s.body);
+    gl.drawElements(gl.TRIANGLES, s.round, s.type, 0);
+    gl.drawElements(gl.TRIANGLES, s.count - from, s.type, from * (s.type === gl.UNSIGNED_INT ? 4 : 2));
+  }
+  private outlineOf(m: GpuMesh): void {
+    const gl = this.gl;
+    const s = this.afar ? m.afar : m.near;
+    if (!s.round) return;
+    gl.bindVertexArray(s.body);
+    gl.drawElements(gl.TRIANGLES, s.round, s.type, 0);
+  }
+  private inkOf(m: GpuMesh): void {
+    const gl = this.gl;
+    if (!m.inkCount) return;
+    gl.bindVertexArray(m.ink);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, m.inkCount);
+  }
+  private marksOf(m: GpuMesh): void {
+    const gl = this.gl;
+    if (!m.markCount) return;
+    gl.bindVertexArray(m.mark);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, m.markCount);
+  }
+
+  /** the still park without its ink lines: how far everything is first, so that each pixel is painted once. Not `paint`: only that depth */
+  private park(paint: boolean): void {
+    const gl = this.gl;
+    const list = this.solid;
     gl.enable(gl.CULL_FACE);
-    gl.frontFace(gl.CCW);
-    return b;
-  }
-  private put(p: Prog, d: Drawable): void {
-    const gl = this.gl;
-    gl.uniformMatrix4fv(p.u('uM'), false, d.model);
-    gl.uniformMatrix4fv(p.u('uB'), false, d.bones ?? IDENT_BONES);
-    gl.uniform1f(p.u('uGhost'), d.ghost ?? 0);
-  }
-
-  private drawSet(list: readonly Drawable[], v: ViewState, hold: readonly [number, number]): void {
-    const gl = this.gl;
-    const iw = this.inkWidth(v);
-    const b = this.startBody(v, hold);
-    const set = (d: Drawable): void => {
-      this.put(b, d);
-      gl.bindVertexArray(d.mesh.body);
-    };
-    // shadows on the ground first, each pixel once
-    if (list.some((d) => d.shadow)) {
-      gl.uniform1i(b.u('uMode'), 2);
-      gl.uniform3f(b.u('uIsle'), ...this.isle);
-      gl.uniform1f(b.u('uHull'), 0);
-      gl.uniform4f(b.u('uFlatten'), ...(v.cam ?? FRONT).sun, 1);
-      gl.enable(gl.BLEND);
-      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      gl.enable(gl.STENCIL_TEST);
-      gl.stencilFunc(gl.EQUAL, 0, 0xff);
-      gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR);
-      gl.depthMask(false);
-      gl.disable(gl.CULL_FACE);
-      for (const d of list) {
-        if (!d.shadow) continue;
-        set(d);
-        gl.drawElements(gl.TRIANGLES, d.mesh.count, gl.UNSIGNED_INT, 0);
-      }
-      gl.enable(gl.CULL_FACE);
-      gl.depthMask(true);
-      gl.disable(gl.STENCIL_TEST);
-      gl.disable(gl.BLEND);
-      gl.uniform4f(b.u('uFlatten'), 0, 1, 0, 0);
+    gl.cullFace(gl.BACK);
+    gl.useProgram(this.depthP.p);
+    if (paint) gl.colorMask(false, false, false, false);
+    for (let i = 0; i < list.length; i++) this.bare(list[i]!.mesh);
+    if (paint) {
+      gl.colorMask(true, true, true, true);
+      gl.useProgram(this.level.p);
+      gl.uniform2f(this.level.hold, HOLD_WORLD[0], HOLD_WORLD[1]);
+      for (let i = 0; i < list.length; i++) this.levelOf(list[i]!.mesh);
+      gl.useProgram(this.body.still.p);
+      gl.uniform2f(this.body.still.hold, HOLD_WORLD[0], HOLD_WORLD[1]);
+      for (let i = 0; i < list.length; i++) this.restOf(list[i]!.mesh);
     }
-    for (const d of list) {
-      set(d);
-      gl.uniform1i(b.u('uMode'), 1);
-      gl.uniform1f(b.u('uHull'), iw);
-      gl.cullFace(gl.FRONT);
-      gl.drawElements(gl.TRIANGLES, d.mesh.count, gl.UNSIGNED_INT, 0);
-      gl.uniform1i(b.u('uMode'), 0);
-      gl.uniform1f(b.u('uHull'), 0);
-      gl.cullFace(gl.BACK);
-      gl.drawElements(gl.TRIANGLES, d.mesh.count, gl.UNSIGNED_INT, 0);
-    }
-    const l = this.startLines(v);
-    for (const d of list) {
-      if (!d.mesh.lineCount) continue;
-      this.put(l, d);
-      this.lines(d.mesh);
-    }
-  }
-  private startLines(v: ViewState): Prog {
-    const gl = this.gl;
-    const l = this.lineP;
-    this.view(l, v);
-    gl.uniform1f(l.u('uLine'), this.inkWidth(v));
-    gl.uniform1f(l.u('uVeil'), 1);
+    gl.cullFace(gl.FRONT);
+    gl.useProgram(this.hull.still.p);
+    for (let i = 0; i < list.length; i++) this.outlineOf(list[i]!.mesh);
     gl.disable(gl.CULL_FACE);
-    return l;
+    gl.useProgram(this.line.still.p);
+    for (let i = 0; i < list.length; i++) this.marksOf(list[i]!.mesh);
   }
-  private lines(m: GpuMesh): void {
-    const gl = this.gl;
-    gl.bindVertexArray(m.line);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, m.lineCount);
+  /** … and its ink lines */
+  private parkInk(): void {
+    this.startInk();
+    this.gl.useProgram(this.line.still.p);
+    for (let i = 0; i < this.solid.length; i++) this.inkOf(this.solid[i]!.mesh);
+    this.endInk();
   }
-
-  /** the depth of a list and nothing else, its ink too when wanted */
-  private depthOf(list: readonly Drawable[], v: ViewState, ink: boolean): void {
+  /** ink has soft edges: it is laid over what is there, and hides nothing */
+  private startInk(): void {
     const gl = this.gl;
-    const iw = this.inkWidth(v);
-    const b = this.body;
-    this.view(b, v);
-    gl.uniform4f(b.u('uFlatten'), 0, 1, 0, 0);
-    gl.enable(gl.CULL_FACE);
-    // the ink shader is the short one
-    gl.uniform1i(b.u('uMode'), 1);
-    for (const d of list) {
-      this.put(b, d);
-      gl.bindVertexArray(d.mesh.body);
-      gl.uniform1f(b.u('uHull'), 0);
-      gl.cullFace(gl.BACK);
-      gl.drawElements(gl.TRIANGLES, d.mesh.count, gl.UNSIGNED_INT, 0);
-      if (!ink) continue;
-      gl.uniform1f(b.u('uHull'), iw);
-      gl.cullFace(gl.FRONT);
-      gl.drawElements(gl.TRIANGLES, d.mesh.count, gl.UNSIGNED_INT, 0);
-    }
-    if (!ink) return;
-    const l = this.startLines(v);
-    for (const d of list) {
-      if (!d.mesh.lineCount) continue;
-      this.put(l, d);
-      this.lines(d.mesh);
-    }
-  }
-
-  /** a crown somebody stands behind, or something that fades: its outer surface only, laid thinly over what is there */
-  private veil(d: Drawable, v: ViewState, hold: readonly [number, number], paint: number, ink: number): void {
-    const gl = this.gl;
-    gl.colorMask(false, false, false, false);
-    this.depthOf([d], v, false);
-    gl.colorMask(true, true, true, true);
-    const b = this.startBody(v, hold);
-    this.put(b, d);
-    gl.bindVertexArray(d.mesh.body);
+    gl.disable(gl.CULL_FACE);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    gl.uniform1i(b.u('uMode'), 0);
-    gl.uniform1f(b.u('uHull'), 0);
-    gl.uniform1f(b.u('uVeil'), paint);
+    gl.depthMask(false);
+  }
+  private endInk(): void {
+    const gl = this.gl;
+    gl.disable(gl.BLEND);
+    gl.depthMask(true);
+  }
+
+  /** the bones of a whole list, one after the other */
+  private bones(list: readonly Drawable[]): void {
+    const n = list.length * BONE_SIZE;
+    const gl = this.gl;
+    gl.bindBuffer(gl.UNIFORM_BUFFER, this.boneBuf);
+    if (n > this.boneData.length) {
+      this.boneData = new Float32Array(Math.max(32 * BONE_SIZE, n * 2));
+      gl.bufferData(gl.UNIFORM_BUFFER, this.boneData.byteLength, gl.DYNAMIC_DRAW);
+    }
+    const o = this.boneData;
+    let at = 0;
+    for (let i = 0; i < list.length; i++) {
+      const { model: m, bones: b } = list[i]!;
+      for (let k = 0; k < MAX_BONES; k++)
+        for (let r = 0; r < 3; r++) {
+          if (!b) {
+            o[at++] = m[r]!;
+            o[at++] = m[4 + r]!;
+            o[at++] = m[8 + r]!;
+            o[at++] = m[12 + r]!;
+            continue;
+          }
+          const m0 = m[r]!;
+          const m1 = m[4 + r]!;
+          const m2 = m[8 + r]!;
+          const j = k * 16;
+          o[at++] = m0 * b[j]! + m1 * b[j + 1]! + m2 * b[j + 2]!;
+          o[at++] = m0 * b[j + 4]! + m1 * b[j + 5]! + m2 * b[j + 6]!;
+          o[at++] = m0 * b[j + 8]! + m1 * b[j + 9]! + m2 * b[j + 10]!;
+          o[at++] = m0 * b[j + 12]! + m1 * b[j + 13]! + m2 * b[j + 14]! + m[12 + r]!;
+        }
+    }
+    gl.bufferSubData(gl.UNIFORM_BUFFER, 0, o, 0, n);
+  }
+  /** the next model is the i-th of the list */
+  private take(i: number): void {
+    const gl = this.gl;
+    gl.bindBufferRange(gl.UNIFORM_BUFFER, 1, this.boneBuf, i * BONE_SIZE * 4, BONE_SIZE * 4);
+  }
+
+  /** everything that moves by itself */
+  private people(list: readonly Drawable[], hold: readonly [number, number]): void {
+    const n = list.length;
+    if (!n) return;
+    const gl = this.gl;
+    this.bones(list);
+    // shadows on the ground first: where they are, then each of those pixels once
+    gl.disable(gl.CULL_FACE);
+    gl.useProgram(this.cast.p);
+    gl.enable(gl.STENCIL_TEST);
+    gl.stencilFunc(gl.ALWAYS, 1, 0xff);
+    gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+    gl.colorMask(false, false, false, false);
+    gl.depthMask(false);
+    // a mat is as high as the shade: a little nearer, or at rest (one depth for a pixel) half of it would be missing there
+    gl.enable(gl.POLYGON_OFFSET_FILL);
+    gl.polygonOffset(-1, -4);
+    let any = false;
+    for (let i = 0; i < n; i++) {
+      const d = list[i]!;
+      if (!d.shadow || d.fade) continue;
+      any = true;
+      this.take(i);
+      this.bare(d.mesh);
+    }
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+    gl.colorMask(true, true, true, true);
+    if (any) {
+      gl.stencilFunc(gl.EQUAL, 1, 0xff);
+      // (nothing written here: with that, the card would work out the shade of the whole ground before it looks)
+      gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+      gl.disable(gl.DEPTH_TEST);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.useProgram(this.shade.p);
+      gl.bindVertexArray(this.empty);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.disable(gl.BLEND);
+      gl.enable(gl.DEPTH_TEST);
+    }
+    gl.depthMask(true);
+    gl.disable(gl.STENCIL_TEST);
+    gl.enable(gl.CULL_FACE);
     gl.cullFace(gl.BACK);
-    gl.drawElements(gl.TRIANGLES, d.mesh.count, gl.UNSIGNED_INT, 0);
-    gl.uniform1i(b.u('uMode'), 1);
-    gl.uniform1f(b.u('uHull'), this.inkWidth(v));
-    gl.uniform1f(b.u('uVeil'), ink);
+    gl.useProgram(this.body.bones.p);
+    gl.uniform2f(this.body.bones.hold, hold[0], hold[1]);
+    let ghost = this.washOut(this.body.bones, 0, -1);
+    for (let i = 0; i < n; i++) {
+      const d = list[i]!;
+      if (d.fade) continue;
+      this.take(i);
+      ghost = this.washOut(this.body.bones, d.ghost ?? 0, ghost);
+      this.paintOf(d.mesh);
+    }
     gl.cullFace(gl.FRONT);
-    // inside the crown each ball had its own outline: only where nothing was inked yet
+    gl.useProgram(this.hull.bones.p);
+    ghost = this.washOut(this.hull.bones, 0, -1);
+    for (let i = 0; i < n; i++) {
+      const d = list[i]!;
+      if (d.fade || !d.mesh.near.round) continue;
+      this.take(i);
+      ghost = this.washOut(this.hull.bones, d.ghost ?? 0, ghost);
+      this.outlineOf(d.mesh);
+    }
+    this.startInk();
+    gl.useProgram(this.line.bones.p);
+    ghost = this.washOut(this.line.bones, 0, -1);
+    for (let i = 0; i < n; i++) {
+      const { fade, mesh, ghost: g } = list[i]!;
+      if (fade || !(mesh.inkCount + mesh.markCount)) continue;
+      this.take(i);
+      ghost = this.washOut(this.line.bones, g ?? 0, ghost);
+      this.marksOf(mesh);
+      this.inkOf(mesh);
+    }
+    this.endInk();
+  }
+  /** what of them comes or goes just now, over everything else */
+  private faded(list: readonly Drawable[]): void {
+    for (let i = 0; i < list.length; i++) {
+      const d = list[i]!;
+      if (!d.fade || d.fade >= 1) continue;
+      this.take(i);
+      this.fading(d, 1 - d.fade);
+    }
+  }
+  private washOut(p: Prog, ghost: number, was: number): number {
+    if (ghost !== was) this.gl.uniform2f(p.ghost, ghost, 1);
+    return ghost;
+  }
+
+  /** something that fades: its outer surface only, laid thinly over what is there */
+  private fading(d: Drawable, left: number): void {
+    const gl = this.gl;
+    const { body, hull, line } = this;
+    gl.enable(gl.CULL_FACE);
+    gl.cullFace(gl.BACK);
+    gl.useProgram(body.bones.p);
+    gl.uniform2f(body.bones.ghost, d.ghost ?? 0, left);
+    gl.colorMask(false, false, false, false);
+    this.paintOf(d.mesh);
+    gl.colorMask(true, true, true, true);
+    this.thinly(d.mesh, body.bones, hull.bones, line.bones, d.ghost ?? 0, left, left);
+  }
+
+  /** a crown somebody stands behind, thin around them */
+  private veil(d: Drawable, t: Thin): void {
+    const gl = this.gl;
+    gl.enable(gl.CULL_FACE);
+    gl.cullFace(gl.BACK);
+    gl.useProgram(this.depthP.p);
+    gl.colorMask(false, false, false, false);
+    this.bare(d.mesh);
+    gl.colorMask(true, true, true, true);
+    gl.useProgram(this.washedBody.p);
+    gl.uniform2f(this.washedBody.hold, HOLD_WORLD[0], HOLD_WORLD[1]);
+    this.holes(this.washedBody, t, VEIL_PAINT);
+    gl.useProgram(this.washedHull.p);
+    this.holes(this.washedHull, t, VEIL_INK);
+    gl.useProgram(this.washedLine.p);
+    this.holes(this.washedLine, t, VEIL_INK);
+    this.thinly(d.mesh, this.washedBody, this.washedHull, this.washedLine, 0, 1, 1);
+  }
+  private holes(p: Prog, t: Thin, left: number): void {
+    const gl = this.gl;
+    gl.uniform4fv(p.holes, t.holes);
+    gl.uniform1i(p.holeN, t.n);
+    gl.uniform1f(p.thin, left);
+  }
+  /** its depth is there already */
+  private thinly(m: GpuMesh, body: Prog, hull: Prog, line: Prog, ghost: number, paint: number, ink: number): void {
+    const gl = this.gl;
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.useProgram(body.p);
+    gl.uniform2f(body.ghost, ghost, paint);
+    this.paintOf(m);
+    // inside a crown each ball had its own outline: only where nothing was inked yet
+    gl.cullFace(gl.FRONT);
     gl.depthFunc(gl.LESS);
-    gl.drawElements(gl.TRIANGLES, d.mesh.count, gl.UNSIGNED_INT, 0);
+    gl.useProgram(hull.p);
+    gl.uniform2f(hull.ghost, ghost, ink);
+    this.outlineOf(m);
     gl.depthFunc(gl.LEQUAL);
-    if (d.mesh.lineCount) {
-      const l = this.startLines(v);
-      this.put(l, d);
-      gl.uniform1f(l.u('uVeil'), ink);
-      this.lines(d.mesh);
+    gl.disable(gl.CULL_FACE);
+    if (m.inkCount + m.markCount) {
+      gl.useProgram(line.p);
+      gl.uniform2f(line.ghost, ghost, ink);
+      this.marksOf(m);
+      this.inkOf(m);
     }
     gl.disable(gl.BLEND);
   }
 
-  private resolve(to: WebGLFramebuffer): void {
+  private begin(w: number, h: number): void {
     const gl = this.gl;
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.msFb);
-    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, to);
-    gl.blitFramebuffer(0, 0, this.w, this.h, 0, 0, this.w, this.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
-  }
-
-  private begin(): void {
-    const gl = this.gl;
-    this.vw = this.w;
-    this.vh = this.h;
+    this.vw = w;
+    this.vh = h;
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.sunTex);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.noise);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.msFb);
-    gl.viewport(0, 0, this.w, this.h);
+    gl.viewport(0, 0, w, h);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.depthMask(true);
+    gl.frontFace(gl.CCW);
     gl.disable(gl.BLEND);
     gl.disable(gl.STENCIL_TEST);
-    gl.clearColor(0, 0, 0, 0);
+    gl.clearColor(this.paper[0], this.paper[1], this.paper[2], this.paper[3]);
     gl.clearDepth(1);
     gl.clearStencil(0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
   }
+  private ground(paper: string | undefined): void {
+    const p = paper ?? '';
+    if (p === this.paperOf) return;
+    this.paperOf = p;
+    const [r, g, b] = p ? rgb(p) : [0, 0, 0];
+    this.paper[0] = r;
+    this.paper[1] = g;
+    this.paper[2] = b;
+    this.paper[3] = p ? 1 : 0;
+  }
 
-  /** draw one picture (w × h device px) into `this.canvas` */
-  render(w: number, h: number, v: ViewState, people: readonly Drawable[], how: Shown = {}): void {
+  /**
+   * Draws one picture (w × h device px) into `this.canvas`. What of the canvas it fills, from its
+   * lower left corner: less than all only with `how.share`; null: there is no picture.
+   */
+  render(w: number, h: number, v: ViewState, all: readonly Drawable[], how: Shown = {}): { readonly w: number; readonly h: number } | null {
     const gl = this.gl;
-    if (this.lost || !this.still || w < 1 || h < 1) return;
+    if (this.lost || !this.still || w < 1 || h < 1) return null;
     this.resize(w, h, true);
+    this.ground(how.paper);
     const c = v.cam ?? FRONT;
-    this.sunMap(c);
-    const thin = (i: number): number => how.veils?.[i] ?? 0;
-    const solid = this.solid;
-    solid.length = 0;
-    solid.push({ mesh: this.still, model: IDENT });
-    let key = `${v.x}|${v.y}|${v.scale}|${v.dpr}|${c.yaw}|${c.pitch}`;
-    this.crowns.forEach((d, i) => {
-      if (thin(i) > 0) key += `|${i}`;
-      else solid.push(d);
-    });
+    this.afar = v.scale <= NEARBY * v.dpr;
+    this.sunMap(c, v.scale);
+    this.eye(v, w, h, how.fine);
+    const { solid, crowns, seen: people } = this;
+    solid.length = people.length = 0;
+    solid.push(this.still);
+    let washed = 0;
+    for (let i = 0; i < crowns.length; i++) {
+      const b = crowns[i]!.mesh.ball;
+      if (!this.inSight(b[0], b[1], b[2], b[3] + INK_OUT, v, w, h)) continue;
+      if (how.thin?.[i]?.n) washed += 2 ** i;
+      else solid.push(crowns[i]!);
+    }
+    for (let i = 0; i < all.length; i++) {
+      const at = all[i]!.model;
+      if (this.inSight(at[12]!, at[13]!, at[14]!, REACH, v, w, h)) people.push(all[i]!);
+    }
     if (how.moving) {
-      this.begin();
-      this.drawSet(solid, v, HOLD_WORLD);
+      const k = how.share ?? 1;
+      this.begin(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)));
+      this.park(true);
+      this.people(people, HOLD_MODEL);
+      // the lines of the park last: they run over people behind them, with soft edges
+      this.parkInk();
     } else {
-      if (key !== this.keptKey) {
-        this.begin();
-        this.drawSet(solid, v, HOLD_WORLD);
+      const o = this.keptOf;
+      if (o.x !== v.x || o.y !== v.y || o.scale !== v.scale || o.dpr !== v.dpr || o.yaw !== c.yaw || o.pitch !== c.pitch || o.crowns !== washed || o.paper !== this.paperOf) {
+        this.begin(w, h);
+        this.park(true);
+        this.parkInk();
         this.resolve(this.keptFb);
         // … and its depth with the ink, so that people behind something never paint over its outline
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.depFb);
         gl.clear(gl.DEPTH_BUFFER_BIT);
-        this.depthOf(solid, v, true);
-        this.keptKey = key;
+        this.park(false);
+        // here a line is as wide as it is
+        this.eyeData[22] = 0;
+        this.sendEye();
+        gl.disable(gl.CULL_FACE);
+        gl.useProgram(this.line.still.p);
+        for (let i = 0; i < solid.length; i++) this.inkOf(solid[i]!.mesh);
+        this.eye(v, w, h, how.fine);
+        o.x = v.x;
+        o.y = v.y;
+        o.scale = v.scale;
+        o.dpr = v.dpr;
+        o.yaw = c.yaw;
+        o.pitch = c.pitch;
+        o.crowns = washed;
+        o.paper = this.paperOf;
       }
-      this.begin();
+      this.begin(w, h);
       gl.depthFunc(gl.ALWAYS);
       gl.disable(gl.CULL_FACE);
       gl.useProgram(this.keptP.p);
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, this.depTex);
-      gl.activeTexture(gl.TEXTURE0);
+      gl.activeTexture(gl.TEXTURE2);
       gl.bindTexture(gl.TEXTURE_2D, this.keptCol);
-      gl.uniform1i(this.keptP.u('uCol'), 0);
-      gl.uniform1i(this.keptP.u('uDepth'), 1);
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, this.depTex);
       gl.bindVertexArray(this.empty);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.depthFunc(gl.LEQUAL);
+      this.people(people, HOLD_MODEL);
     }
-    const whole = people.some((d) => d.fade) ? people.filter((d) => !d.fade) : people;
-    if (whole.length) this.drawSet(whole, v, HOLD_MODEL);
-    if (whole !== people) for (const d of people) if (d.fade && d.fade < 1) this.veil(d, v, HOLD_MODEL, 1 - d.fade, 1 - d.fade);
-    this.crowns.forEach((d, i) => {
-      const k = Math.min(1, thin(i));
-      if (k > 0) this.veil(d, v, HOLD_WORLD, 1 + (VEIL_PAINT - 1) * k, 1 + (VEIL_INK - 1) * k);
-    });
-    this.present();
+    this.faded(people);
+    if (washed) for (let i = 0; i < crowns.length; i++) if (Math.floor(washed / 2 ** i) % 2) this.veil(crowns[i]!, how.thin![i]!);
+    if (!how.unseen) this.present();
+    this.part.w = this.vw;
+    this.part.h = this.vh;
+    return this.part;
   }
 
   /**
@@ -820,30 +1363,42 @@ export class Gpu {
   sheet(w: number, h: number, tiles: readonly Tile[]): void {
     if (this.lost || w < 1 || h < 1) return;
     this.resize(w, h, false);
-    this.begin();
+    this.afar = false;
+    this.ground(undefined);
+    this.begin(w, h);
     for (const t of tiles) {
-      this.vw = t.w;
-      this.vh = t.h;
       this.gl.viewport(t.x, h - t.y - t.h, t.w, t.h);
-      this.drawSet(t.list, t.view, HOLD_NONE);
+      this.eye(t.view, t.w, t.h);
+      this.people(t.list, HOLD_NONE);
+      this.faded(t.list);
     }
     this.present();
   }
 
+  private resolve(to: WebGLFramebuffer | null): void {
+    const gl = this.gl;
+    const [w, h] = [this.vw, this.vh];
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.msFb);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, to);
+    gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+  }
   /** the finished picture into the canvas */
   private present(): void {
     const gl = this.gl;
-    this.resolve(this.outFb);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, this.w, this.h);
-    gl.disable(gl.DEPTH_TEST);
-    gl.disable(gl.CULL_FACE);
-    gl.useProgram(this.copyP.p);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.outCol);
-    gl.uniform1i(this.copyP.u('uCol'), 0);
-    gl.bindVertexArray(this.empty);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (this.direct === null) {
+      // asked once: not every driver smooths straight into the canvas
+      while (gl.getError() !== gl.NO_ERROR && !gl.isContextLost());
+      this.resolve(null);
+      this.direct = gl.getError() === gl.NO_ERROR;
+      if (!this.direct) this.colour((this.outFb = gl.createFramebuffer()), (this.outCol = gl.createTexture()));
+    } else if (this.direct) this.resolve(null);
+    if (!this.direct) {
+      const [w, h] = [this.vw, this.vh];
+      this.resolve(this.outFb);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.outFb);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+      gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    }
     gl.bindVertexArray(null);
   }
 
@@ -854,3 +1409,4 @@ export class Gpu {
     this.gl.getExtension('WEBGL_lose_context')?.loseContext();
   }
 }
+

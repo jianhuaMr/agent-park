@@ -1,7 +1,7 @@
 /** Everything in the park that stands still, and the ducks (pure models, no GPU). */
 import { mixHex } from '../../core/palette';
 import { mulberry32 } from '../../core/rng';
-import { LINE, Mesher, PAINT, VERT, type MeshData } from '../render/mesher';
+import { AFAR, around, LINE, Mesher, PAINT, VERT, type MeshData } from '../render/mesher';
 import { cross, dot, norm, type V3 } from '../render/math';
 import { BASKET, BENCHES, BLANKETS, edge, GATE, PATH, PATH2, POND, ROUND, TABLE, toLine, TREE, type ParkMap, type Pt, type TreeDef } from '../world/map';
 
@@ -31,15 +31,21 @@ const smooth = (pts: readonly Pt[], per = 8): Pt[] => {
 /** counter-clockwise seen from above with x right, z toward the viewer */
 const loop = (n: number, f: (a: number, i: number) => Pt): Pt[] => Array.from({ length: n }, (_, i) => f((-i / n) * Math.PI * 2, i));
 
+/** corners of the lawn */
+const rims = (map: ParkMap): number => (map.kind === 'park' ? 96 : 48);
+/** the i-th corner of the lawn; `s` = 1: on its edge, less inside */
+function rimAt(map: ParkMap, i: number, s: number): Pt {
+  const n = rims(map);
+  const a = (-(i % n) / n) * Math.PI * 2;
+  const pw = (v: number): number => Math.sign(v) * Math.pow(Math.abs(v), map.e);
+  const k = s * (1 + Math.sin(a * 5 + 1) * 0.008 + Math.sin(a * 9) * 0.006);
+  return [pw(Math.cos(a)) * map.A * k, pw(Math.sin(a)) * map.B * k];
+}
+
 function island(m: Mesher, map: ParkMap, rnd: () => number): void {
-  const n = map.kind === 'park' ? 96 : 48;
+  const n = rims(map);
   const wob = Array.from({ length: n }, () => rnd());
-  const at = (i: number, s: number): Pt => {
-    const a = (-(i % n) / n) * Math.PI * 2;
-    const pw = (v: number): number => Math.sign(v) * Math.pow(Math.abs(v), map.e);
-    const k = s * (1 + Math.sin(a * 5 + 1) * 0.008 + Math.sin(a * 9) * 0.006);
-    return [pw(Math.cos(a)) * map.A * k, pw(Math.sin(a)) * map.B * k];
-  };
+  const at = (i: number, s: number): Pt => rimAt(map, i, s);
   const S = map.kind === 'park' ? 1 : 0.42;
   m.paint = PAINT.lawn;
   for (let i = 0; i < n; i++) {
@@ -61,18 +67,19 @@ function island(m: Mesher, map: ParkMap, rnd: () => number): void {
   const mid = (i: number): number => (-0.62 - wob[(i + 7) % n]! * 0.09) * S;
   const low = (i: number): number => (-0.98 - wob[(i * 5) % n]! * 0.3) * S;
   layer(1, () => 0, 0.999, lip, C.lip);
-  layer(0.996, lip, 0.985, mid, C.soil);
+  // one skin from the grass down: where a layer stood back, paper shone through beside its line
+  layer(0.999, lip, 0.985, mid, C.soil);
   layer(0.985, mid, 0.95, low, C.soil2);
   const ring = (s: number, y: (i: number) => number): V3[] => Array.from({ length: n + 1 }, (_, i): V3 => [at(i, s)[0], y(i), at(i, s)[1]]);
-  m.line(ring(1, () => 0), 1.2);
-  m.line(ring(1, lip), 0.8, '#5d6b45');
-  m.line(ring(0.987, mid), 0.7, '#80604a');
+  m.line(ring(1, () => 0), 1.2, undefined, 0, true);
+  m.line(ring(0.999, lip), 0.8, '#5d6b45');
+  m.line(ring(0.985, mid), 0.7, '#80604a');
   m.line(ring(0.95, low), 1.2);
   for (let i = 0; i < n; i += 3) {
     if (wob[i]! < 0.45) continue;
     const [x, z] = at(i, 0.992);
     const y = (-0.3 - wob[i]! * 0.2) * S;
-    m.ball(x, y, z, 0.1 * (0.6 + S * 0.5), 0.07 * (0.6 + S * 0.5), 0.1 * (0.6 + S * 0.5), C.stone2, { nLon: 8, nLat: 6 });
+    m.ball(x, y, z, 0.1 * (0.6 + S * 0.5), 0.07 * (0.6 + S * 0.5), 0.1 * (0.6 + S * 0.5), C.stone2, round(0.11));
   }
   rock(map, at, n, low);
 }
@@ -115,23 +122,43 @@ function rock(map: ParkMap, at: (i: number, s: number) => Pt, n: number, low: (i
   for (let i = 0; i < k; i++) m.tri([0, deep(0, 0.74), 0], last[(i + 1) % k]!, last[i]!, cols[6]!);
   // ink under each ledge, where one layer ends and the next begins
   rows.forEach((row, r) => r && m.line([...row, row[0]!], r % 2 ? 0.9 : 0.6, r % 2 ? '#5d4c42' : '#80604a'));
-  // roots: out of the cliff, over the first ledges, the tips hanging free
-  const roots = map.kind === 'park' ? 9 : 4;
+  // roots: out of the cliff and over the ledges in one long bend, with a thinner one that leaves it half way
+  const roots = map.kind === 'park' ? 8 : 4;
+  const along = (i: number, s: number): Pt => {
+    const [p, q, t] = [at(Math.floor(i + n) % n, s), at(Math.floor(i + n + 1) % n, s), i - Math.floor(i)];
+    return [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+  };
+  m.outline = 0.6;
   for (let r = 0; r < roots; r++) {
-    const i = Math.floor(((r + 0.3 + far() * 0.4) / roots) * n);
-    const w = (map.kind === 'park' ? 0.075 : 0.035) * (0.8 + far() * 0.5);
-    const pt = (s: number, q: number, side: number): V3 => {
-      const [x, z] = at(i + side, s);
-      return [x, deep(s, q), z];
+    const from = ((r + 0.3 + far() * 0.4) / roots) * n;
+    const w = map.B * 0.0085 * (0.85 + far() * 0.4);
+    const way = (far() < 0.5 ? -1 : 1) * (n / 48);
+    const long = 0.8 + far() * 0.35;
+    // how far around, how far in, how deep: t = 0 in the cliff, 1 = the tip
+    const pt = (t: number, off: number): V3 => {
+      const s = 0.945 - 0.23 * long * t;
+      const [x, z] = along(from + way * (Math.sin(t * 2.6) * 0.8 + off), s);
+      return [x, deep(s, 0.02 + 0.74 * Math.sin((Math.min(1, t * 1.15) * Math.PI) / 2)), z];
     };
-    const way = [pt(0.93, 0.0, 0), pt(0.85, 0.62, 0), pt(0.775, 0.86, 1), pt(0.735, 0.93, 1)];
-    for (let q = 0; q < 3; q++) m.limb(way[q]!, way[q + 1]!, w * (1 - q * 0.28), w * (0.72 - q * 0.26), C.trunk, 7);
+    const hose = (t0: number, t1: number, w0: number, off: number): void => {
+      const u = Array.from({ length: 13 }, (_, j) => j / 12);
+      m.hose(u.map((t) => pt(t0 + (t1 - t0) * t, off * t ** 1.3)), u.map((t) => w0 * (1 - 0.75 * t)), '#b08c6c', around(w0));
+    };
+    hose(0, 1, w, 0);
+    hose(0.4, 0.85, w * 0.55, -(1 + far() * 0.6));
   }
+  m.outline = 1;
 }
 
-function ribbon(m: Mesher, pts: readonly Pt[], w: number, y: number, rnd: () => number): void {
-  const L: V3[] = [];
-  const R: V3[] = [];
+/** a way over the lawn: sand between two uneven edges, ending where the lawn ends */
+interface Way {
+  L: Pt[];
+  R: Pt[];
+  y: number;
+}
+function wayAlong(map: ParkMap, pts: readonly Pt[], w: number, y: number, rnd: () => number): Way {
+  const L: Pt[] = [];
+  const R: Pt[] = [];
   pts.forEach((p, i) => {
     const a = pts[Math.max(0, i - 1)]!;
     const b = pts[Math.min(pts.length - 1, i + 1)]!;
@@ -139,14 +166,102 @@ function ribbon(m: Mesher, pts: readonly Pt[], w: number, y: number, rnd: () => 
     const nx = -(b[1] - a[1]) / l;
     const nz = (b[0] - a[0]) / l;
     const k = w / 2 + (rnd() - 0.5) * 0.09;
-    L.push([p[0] + nx * k, y, p[1] + nz * k]);
-    R.push([p[0] - nx * k, y, p[1] - nz * k]);
+    L.push([p[0] + nx * k, p[1] + nz * k]);
+    R.push([p[0] - nx * k, p[1] - nz * k]);
   });
-  for (let i = 0; i + 1 < pts.length; i++) {
-    m.quad(L[i]!, L[i + 1]!, R[i + 1]!, R[i]!, C.sand);
+  // where it leaves the island it goes a little further, and is cut off at the edge
+  for (const S of [L, R])
+    for (const [end, next] of [[0, 1], [S.length - 1, S.length - 2]] as const) {
+      const [p, q] = [S[end]!, S[next]!];
+      if (edge(map, p[0], p[1]) < 0.94) continue;
+      const l = Math.hypot(p[0] - q[0], p[1] - q[1]);
+      S[end] = [p[0] + ((p[0] - q[0]) / l) * 0.4, p[1] + ((p[1] - q[1]) / l) * 0.4];
+    }
+  return { L, R, y };
+}
+/** the sand between its edges, and the edges, but not across the way it runs into */
+function ribbon(m: Mesher, map: ParkMap, { L, R, y }: Way, other: Way): void {
+  // at the end of the lawn it lies flat: nothing stands out over its edge
+  const up = (p: Pt): V3 => {
+    const t = Math.max(0, Math.min(1, (edge(map, p[0], p[1]) - 0.9) / 0.08));
+    return [p[0], y + (0.003 - y) * t * t * (3 - 2 * t), p[1]];
+  };
+  for (let i = 0; i + 1 < L.length; i++) {
+    const cut = onLawn(map, [L[i]!, L[i + 1]!, R[i + 1]!, R[i]!]).map(up);
+    for (let k = 1; k + 1 < cut.length; k++) m.tri(cut[0]!, cut[k]!, cut[k + 1]!, C.sand);
   }
-  m.line(L, 0.7, '#b9a684');
-  m.line(R, 0.7, '#b9a684');
+  for (const S of [L, R]) {
+    let run: V3[] = [];
+    const end = (): void => {
+      if (run.length > 1) m.line(run, 0.7, '#b9a684');
+      run = [];
+    };
+    for (let i = 0; i + 1 < S.length; i++) {
+      const [a, b] = [S[i]!, S[i + 1]!];
+      const at = (t: number): Pt => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+      const stops = [0, ...meetings(a, b, other), 1];
+      for (let k = 0; k + 1 < stops.length; k++) {
+        const [t0, t1] = [stops[k]!, stops[k + 1]!];
+        const cut = onWay(other, at((t0 + t1) / 2)) ? [] : onLawn(map, [at(t0), at(t1)]);
+        if (cut.length < 2) {
+          end();
+          continue;
+        }
+        if (!run.length) run.push(up(cut[0]!));
+        run.push(up(cut[1]!));
+      }
+    }
+    end();
+  }
+}
+const turnOf = (a: Pt, b: Pt, p: Pt): number => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+/** where on the way from `a` (0) to `b` (1) the edges of `w` are crossed, in order */
+function meetings(a: Pt, b: Pt, w: Way): number[] {
+  const out: number[] = [];
+  for (const S of [w.L, w.R])
+    for (let i = 0; i + 1 < S.length; i++) {
+      const [c, d] = [S[i]!, S[i + 1]!];
+      if (turnOf(a, b, c) > 0 === turnOf(a, b, d) > 0) continue;
+      const [e, f] = [turnOf(c, d, a), turnOf(c, d, b)];
+      if (e > 0 !== f > 0) out.push(e / (e - f));
+    }
+  return out.sort((x, y) => x - y);
+}
+function onWay(w: Way, p: Pt): boolean {
+  const within = (a: Pt, b: Pt, c: Pt): boolean => {
+    const [u, v, x] = [turnOf(a, b, p), turnOf(b, c, p), turnOf(c, a, p)];
+    return (u >= 0 && v >= 0 && x >= 0) || (u <= 0 && v <= 0 && x <= 0);
+  };
+  for (let i = 0; i + 1 < w.L.length; i++) if (within(w.L[i]!, w.L[i + 1]!, w.R[i + 1]!) || within(w.L[i]!, w.R[i + 1]!, w.R[i]!)) return true;
+  return false;
+}
+/** what of a flat piece (or of a line: two points) lies on the lawn */
+function onLawn(map: ParkMap, piece: readonly Pt[]): Pt[] {
+  let out = [...piece];
+  if (piece.every((p) => edge(map, p[0], p[1]) < 0.95)) return out;
+  const n = rims(map);
+  const [cx, cz] = [0, 1].map((k) => piece.reduce((s, p) => s + p[k as 0 | 1], 0) / piece.length) as [number, number];
+  for (let i = 0; i < n; i++) {
+    const a = rimAt(map, i, 1);
+    const b = rimAt(map, i + 1, 1);
+    if (Math.hypot((a[0] + b[0]) / 2 - cx, (a[1] + b[1]) / 2 - cz) > 1.2) continue;
+    // the lawn is on the side of the origin
+    const side = (p: Pt): number => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+    const s0 = Math.sign(side([0, 0]));
+    const next: Pt[] = [];
+    out.forEach((p, k) => {
+      const d = side(p) * s0;
+      if (d >= 0) next.push(p);
+      if (out.length === 2 && k === 1) return;
+      const q = out[(k + 1) % out.length]!;
+      const e = side(q) * s0;
+      if (d >= 0 === e >= 0) return;
+      const t = d / (d - e);
+      next.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
+    });
+    out = next;
+  }
+  return out;
 }
 
 /** the side the park was painted from (toward the viewer of the opening view) */
@@ -157,12 +272,21 @@ const FRONT: V3 = norm([Math.SQRT1_2 * Math.cos((34 * Math.PI) / 180), Math.sin(
  */
 let far = mulberry32(711);
 let extra = new Mesher(far);
+/** how round the model is that is made just now: 0, or `AFAR` (mesher.ts) */
+let bend = 0;
 /** like `m.at`, for both models */
 const at2 = (m: Mesher, x: number, y: number, z: number, fn: () => void, ry = 0, s = 1): void => {
   m.at(x, y, z, () => extra.at(x, y, z, fn, ry, 0, 0, s), ry, 0, 0, s);
 };
 const mark = (m: Mesher, n: number): void => {
   m.bone = extra.bone = n;
+};
+/** … and to its trunk, its limbs and what hangs in it: they go thin with the leaves, or a stump would stand in the thin place; but only leaves hide somebody */
+const HANG = 0.5;
+/** corners of a ball of this radius */
+const round = (r: number): { nLon: number; nLat: number } => {
+  const n = around(r);
+  return { nLon: n, nLat: Math.max(6, Math.ceil(n / 2)) };
 };
 
 type Bump = (theta: number, phi: number) => number;
@@ -214,12 +338,22 @@ function leafMarks(m: Mesher, c: V3, r: number, count: number, col: string, size
   }
 }
 
-function crown(m: Mesher, balls: readonly (readonly [number, number, number, number])[], cols: readonly string[], vein: string, marks: number): void {
+type Balls = readonly (readonly [number, number, number, number])[];
+/** the balls of a crown a point lies in, as bits; `k` times their size */
+function within(balls: Balls, p: V3, k: number): number {
+  let bits = 0;
+  balls.forEach((b, i) => {
+    if (Math.hypot(p[0] - b[0], (p[1] - b[1]) / 0.9, p[2] - b[2]) < b[3] * k) bits |= 1 << i;
+  });
+  return bits;
+}
+
+function crown(m: Mesher, balls: Balls, cols: readonly string[], vein: string, marks: number): void {
   let cy = 0;
   for (const b of balls) cy += b[1] / balls.length;
   balls.forEach((b, i) => {
     const bump: Bump = (t, p) => 1 + Math.sin(p * 5 + i) * Math.sin(t * 5 + i * 2) * 0.03;
-    m.ball(b[0], b[1], b[2], b[3], b[3] * 0.9, b[3], cols[i % cols.length]!, { nLon: 18, nLat: 11, lean: { c: [0, cy - 0.3, 0], k: 0.55 }, bump });
+    m.ball(b[0], b[1], b[2], b[3], b[3] * 0.9, b[3], cols[i % cols.length]!, { ...round(b[3]), lean: { c: [0, cy - 0.3, 0], k: 0.55 }, bump, inside: (p) => within(balls, p, 0.93) & ~(1 << i) });
     leafMarks(m, [b[0], b[1], b[2]], b[3], Math.round(marks * b[3] * b[3]), vein, 0.085, bump);
   });
 }
@@ -228,28 +362,27 @@ function crown(m: Mesher, balls: readonly (readonly [number, number, number, num
 function tree(m: Mesher, t: TreeDef, top: number): void {
   at2(m, t.x, 0, t.z, () => {
     if (t.kind === 'pine') {
-      m.tube([{ y: 0, rx: 0.15 }, { y: 0.7, rx: 0.11 }], C.trunk, { n: 9 });
+      mark(m, top + HANG);
+      m.tube([{ y: 0, rx: 0.15 }, { y: 0.7, rx: 0.11 }], C.trunk, { n: around(0.15) });
       mark(m, top);
       for (let i = 0; i < 4; i++) {
         const y = 0.5 + i * 0.55;
         const r = 0.98 - i * 0.2;
-        m.tube([{ y, rx: r * 0.93 }, { y: y + 0.09, rx: r }, { y: y + 0.45, rx: r * 0.58 }, { y: y + 0.86, rx: 0.05 + (3 - i) * 0.05 }], i % 2 ? C.pine : C.pine2, { n: 14 });
-        for (let k = 0; k < 7; k++) {
-          const a = 0.785 + (k - 3) * 0.4 + m.rnd() * 0.2;
-          const q = r * 0.86;
-          m.line([[Math.sin(a) * q, y + 0.24, Math.cos(a) * q], [Math.sin(a + 0.06) * (q + 0.07), y + 0.13, Math.cos(a + 0.06) * (q + 0.07)]], 0.9, '#50755d');
-        }
-        for (let k = 0; k < 9; k++) {
-          const a = 0.785 + Math.PI + (k - 4) * 0.33 + far() * 0.1;
-          const q = r * 0.86;
-          extra.line([[Math.sin(a) * q, y + 0.24, Math.cos(a) * q], [Math.sin(a + 0.06) * (q + 0.07), y + 0.13, Math.cos(a + 0.06) * (q + 0.07)]], 0.9, '#50755d');
-        }
+        m.tube([{ y, rx: r * 0.93 }, { y: y + 0.09, rx: r }, { y: y + 0.45, rx: r * 0.58 }, { y: y + 0.86, rx: 0.05 + (3 - i) * 0.05 }], i % 2 ? C.pine : C.pine2, { n: around(r) });
+        // a needle lies on the skirt, or it would stand off where the tree ends
+        const needle = (a: number): V3[] => [[a, 0.24], [a + 0.04, 0.17]].map(([b, h]): V3 => {
+          const q = r * (1 - (0.42 * (h! - 0.09)) / 0.36) + 0.008;
+          return [Math.sin(b!) * q, y + h!, Math.cos(b!) * q];
+        });
+        for (let k = 0; k < 7; k++) m.line(needle(0.785 + (k - 3) * 0.4 + m.rnd() * 0.2), 0.9, '#50755d');
+        for (let k = 0; k < 9; k++) extra.line(needle(0.785 + Math.PI + (k - 4) * 0.33 + far() * 0.1), 0.9, '#50755d');
       }
       mark(m, 0);
       return;
     }
+    mark(m, top + HANG);
     if (t.kind === 'birch') {
-      m.limb([0, 0, 0], [0.05, 2.2, 0], 0.11, 0.07, C.birch);
+      m.limb([0, 0, 0], [0.05, 2.2, 0], 0.11, 0.07, C.birch, around(0.11));
       for (let k = 0; k < 7; k++) m.line([[0.07, 0.25 + k * 0.23, 0.09], [0.115 - (k % 2) * 0.05, 0.26 + k * 0.23, 0.05 + (k % 2) * 0.05]], 1.6, '#6a5c52');
       for (let k = 0; k < 9; k++) {
         const a = 2.6 + ((k * 2.1) % 3.4);
@@ -263,9 +396,9 @@ function tree(m: Mesher, t: TreeDef, top: number): void {
       return;
     }
     const pink = t.kind === 'blossom';
-    m.limb([0, 0, 0], [0.04, 1.15, 0], 0.17, 0.12, C.trunk);
-    m.limb([0.02, 0.85, 0], [0.4, 1.45, 0.1], 0.08, 0.05, C.trunk);
-    m.limb([0.02, 0.8, 0], [-0.38, 1.4, 0.1], 0.08, 0.05, C.trunk);
+    m.limb([0, 0, 0], [0.04, 1.15, 0], 0.17, 0.12, C.trunk, around(0.17));
+    m.limb([0.02, 0.85, 0], [0.4, 1.45, 0.1], 0.08, 0.05, C.trunk, around(0.08));
+    m.limb([0.02, 0.8, 0], [-0.38, 1.4, 0.1], 0.08, 0.05, C.trunk, around(0.08));
     mark(m, top);
     crown(
       m,
@@ -284,37 +417,77 @@ function tree(m: Mesher, t: TreeDef, top: number): void {
 /** which way the little door looks: away from the opening view */
 const DOOR = Math.PI * 1.25;
 
-/** somebody small lives in the big tree */
+/** the trunk of the big tree, from its root up: height, radius */
+const TRUNK: readonly Pt[] = [[0.2, 0.52], [0.42, 0.4], [1.1, 0.32], [2.0, 0.3], [2.6, 0.33]];
+/** … it leans a little: how far its middle is off, at each of these heights */
+const LEAN = [0, 0, 0, 0.05, 0.08];
+function bark(y: number): number {
+  let i = 0;
+  while (i + 2 < TRUNK.length && TRUNK[i + 1]![0] < y) i++;
+  const [a, b] = [TRUNK[i]!, TRUNK[i + 1]!];
+  return a[1] + ((b[1] - a[1]) * (y - a[0])) / (b[0] - a[0]);
+}
+
+/** a line in the bark, from one height to another */
+const furrow = (a: number, y0: number, y1: number): V3[] =>
+  [0, 0.25, 0.5, 0.75, 1].map((t): V3 => {
+    const y = y0 + (y1 - y0) * t;
+    const r = bark(y) + 0.004;
+    return [Math.sin(a) * r + 0.05 * Math.max(0, (y - 1.1) / 0.9), y, Math.cos(a) * r];
+  });
+
+/** somebody small lives in the big tree: a frame that grows out of the bark, and a door as round as the trunk */
 function littleDoor(): void {
   const m = extra;
-  // an arch standing up: x to the side, -z up, y toward whoever stands in front of it
-  const arch = (w: number, h: number): Pt[] => [[-w, 0], [w, 0], ...Array.from({ length: 9 }, (_, i): Pt => [Math.cos((i / 8) * Math.PI) * w, -(h - w) - Math.sin((i / 8) * Math.PI) * w])];
-  m.at(Math.sin(DOOR) * 0.3, 0.25, Math.cos(DOOR) * 0.3, () => {
-    m.at(0, 0, 0, () => {
-      m.prism(arch(0.185, 0.5), 0, 0.2, C.wood2, C.wood2, 1);
-      m.prism(arch(0.138, 0.445), 0.2, 0.206, '#9dbdbb', '#9dbdbb', 0.9);
-      for (const x of [-0.047, 0.047]) m.line([[x, 0.208, 0], [x, 0.208, -0.43]], 0.7, '#6f918f');
-      m.ball(0.094, 0.216, -0.19, 0.02, 0.016, 0.02, '#fbf4e8', { nLon: 8, nLat: 5 });
-    }, 0, Math.PI / 2);
-    m.box(0, 0.02, 0.28, 0.34, 0.05, 0.16, C.stone, { ink: 0.9 });
-  }, DOOR);
+  // x to the side, h up from its foot, d out of the bark
+  const on = (x: number, h: number, d: number): V3 => {
+    const y = 0.25 + h;
+    const a = DOOR + x / 0.4;
+    const r = bark(y) + d;
+    return [Math.sin(a) * r, y, Math.cos(a) * r];
+  };
+  // up the right side, over the arch, down the left: w wide on each side, h high
+  const STEPS = 8;
+  const arch = (w: number, h: number): Pt[] => {
+    const up = Array.from({ length: STEPS }, (_, i): Pt => [w, ((h - w) * i) / STEPS]);
+    const over = Array.from({ length: 2 * STEPS + 1 }, (_, i): Pt => [Math.cos((i / (2 * STEPS)) * Math.PI) * w, h - w + Math.sin((i / (2 * STEPS)) * Math.PI) * w]);
+    return [...up, ...over, ...up.map(([x, y]): Pt => [-x, y]).reverse()];
+  };
+  const row = (w: number, h: number, d: number): V3[] => arch(w, h).map(([x, y]) => on(x, y, d));
+  // the frame, from the bark to the door
+  m.skin([row(0.192, 0.507, -0.015), row(0.185, 0.5, 0.024), row(0.172, 0.486, 0.034), row(0.148, 0.456, 0.034), row(0.138, 0.445, 0.024), row(0.136, 0.443, 0)], C.wood2);
+  m.line(row(0.188, 0.503, 0.012), 1);
+  m.line(row(0.138, 0.445, 0.02), 0.9);
+  // the door: from side to side, foot to top
+  const inner = arch(0.137, 0.444);
+  const half = (inner.length - 1) / 2;
+  const across = (k: number): V3[] => Array.from({ length: 7 }, (_, i) => on((-1 + i / 3) * inner[k]![0], inner[k]![1], 0.008));
+  m.skin(Array.from({ length: half + 1 }, (_, k) => across(k)), '#9dbdbb');
+  for (const x of [-0.047, 0.047]) m.line(Array.from({ length: 7 }, (_, i) => on(x, (i / 6) * 0.43, 0.012)), 0.7, '#6f918f');
+  m.at(...on(0.094, 0.19, 0.026), () => m.ball(0, 0, 0, 0.02, 0.02, 0.02, '#fbf4e8', { nLon: 12, nLat: 8 }));
+  m.at(Math.sin(DOOR) * 0.6, 0.27, Math.cos(DOOR) * 0.6, () => m.box(0, 0, 0, 0.34, 0.05, 0.16, C.stone, { ink: 0.9 }), DOOR);
 }
+
+const BIG: Balls = [
+  [0, 3.9, 0, 1.45], [1.35, 3.45, 0.1, 1.0], [-1.3, 3.5, 0.2, 1.02], [0.25, 3.3, 1.2, 0.95], [-0.3, 3.5, -1.2, 1.0], [0.85, 4.3, 0.5, 0.95],
+  [-0.85, 4.4, 0.35, 0.95], [0.05, 4.95, 0.05, 0.95], [1.0, 3.2, 1.0, 0.66], [-0.95, 3.15, 1.0, 0.68], [1.0, 3.7, -0.9, 0.85]
+];
 
 /** the big tree in the middle of the plaza, with a bench around it */
 function bigTree(m: Mesher): void {
   const R = TREE.plaza;
-  m.prism(loop(48, (a) => [TREE.x + Math.cos(a) * R, TREE.z + Math.sin(a) * R]), 0.0, 0.028, C.sand, '#cfc0a2', 0.9);
+  m.prism(loop(72, (a) => [TREE.x + Math.cos(a) * R, TREE.z + Math.sin(a) * R]), 0.0, 0.028, C.sand, '#cfc0a2', 0.9);
   for (let k = 0; k < 2; k++) {
     const r = R - 0.3 - k * 0.62;
-    m.line(loop(49, (a) => [TREE.x + Math.cos(a * (49 / 48)) * r, TREE.z + Math.sin(a * (49 / 48)) * r]).map((p): V3 => [p[0], 0.031, p[1]]), 0.7, '#c9b796');
+    m.line(loop(73, (a) => [TREE.x + Math.cos(a * (73 / 72)) * r, TREE.z + Math.sin(a * (73 / 72)) * r]).map((p): V3 => [p[0], 0.031, p[1]]), 0.7, '#c9b796');
   }
   for (let k = 0; k < 28; k++) {
     const a = (k / 28) * Math.PI * 2;
     m.line([[TREE.x + Math.cos(a) * (R - 0.3), 0.031, TREE.z + Math.sin(a) * (R - 0.3)], [TREE.x + Math.cos(a) * R, 0.031, TREE.z + Math.sin(a) * R]], 0.6, '#c9b796');
   }
   at2(m, TREE.x, 0, TREE.z, () => {
-    m.tube([{ y: 0.02, rx: 0.86 }, { y: 0.24, rx: 0.86 }], C.stone, { n: 28, edge: 1 });
-    m.tube([{ y: 0.241, rx: 0.76 }, { y: 0.25, rx: 0.76 }], '#97b277', { n: 28 });
+    m.tube([{ y: 0.02, rx: 0.86 }, { y: 0.24, rx: 0.86 }], C.stone, { n: around(0.86), edge: 1 });
+    m.tube([{ y: 0.241, rx: 0.76 }, { y: 0.25, rx: 0.76 }], '#97b277', { n: around(0.76) });
     // ring bench: planks on short legs
     const n = 30;
     for (let i = 0; i < n; i++) {
@@ -323,44 +496,37 @@ function bigTree(m: Mesher): void {
       m.prism([[Math.cos(a0) * 1.02, Math.sin(a0) * 1.02], [Math.cos(a0) * 1.46, Math.sin(a0) * 1.46], [Math.cos(a1) * 1.46, Math.sin(a1) * 1.46], [Math.cos(a1) * 1.02, Math.sin(a1) * 1.02]], 0.36, 0.42, i % 3 ? C.wood : mixHex(C.wood, '#ffffff', 0.12), C.wood2, 0.7);
       if (i % 5 === 0) m.box(Math.cos(a0) * 1.25, 0.18, Math.sin(a0) * 1.25, 0.09, 0.36, 0.09, C.dark, { ink: 0.8 });
     }
-    m.tube([{ y: 0.2, rx: 0.52 }, { y: 0.42, rx: 0.4 }, { y: 1.1, rx: 0.32 }, { y: 2.0, rx: 0.3, cx: 0.05 }, { y: 2.6, rx: 0.33, cx: 0.08 }], C.trunk, { n: 14 });
-    for (const [x, z] of [[0.45, 0.3], [0.1, 0.52], [-0.4, 0.38], [0.5, -0.2]] as const) m.limb([x * 0.4, 0.5, z * 0.4], [x * 1.15, 0.24, z * 1.15], 0.13, 0.05, C.trunk);
-    m.limb([0.1, 2.0, 0], [1.05, 2.9, 0.15], 0.18, 0.1, C.trunk);
-    m.limb([0, 2.0, 0], [-0.95, 2.95, 0.25], 0.18, 0.1, C.trunk);
-    m.limb([0.05, 2.1, 0.05], [0.2, 2.95, 0.85], 0.15, 0.09, C.trunk);
+    mark(m, 1 + HANG);
+    m.tube(TRUNK.map(([y, rx], i) => ({ y, rx, cx: LEAN[i]! })), C.trunk, { n: around(0.5) });
+    for (const [x, z] of [[0.45, 0.3], [0.1, 0.52], [-0.4, 0.38], [0.5, -0.2]] as const) m.limb([x * 0.4, 0.5, z * 0.4], [x * 1.15, 0.24, z * 1.15], 0.13, 0.05, C.trunk, around(0.13));
+    m.limb([0.1, 2.0, 0], [1.05, 2.9, 0.15], 0.18, 0.1, C.trunk, around(0.18));
+    m.limb([0, 2.0, 0], [-0.95, 2.95, 0.25], 0.18, 0.1, C.trunk, around(0.18));
+    m.limb([0.05, 2.1, 0.05], [0.2, 2.95, 0.85], 0.15, 0.09, C.trunk, around(0.15));
     for (let k = 0; k < 9; k++) {
       const a = 0.2 + k * 0.17;
-      m.line([[Math.sin(a) * 0.36, 0.7 + (k % 3) * 0.12, Math.cos(a) * 0.36], [Math.sin(a) * 0.325, 1.15 + (k % 4) * 0.2, Math.cos(a) * 0.325]], 1, '#775a46', 0.7);
+      m.line(furrow(a, 0.7 + (k % 3) * 0.12, 1.15 + (k % 4) * 0.2), 1, '#775a46', 0.7);
     }
     for (let k = 0; k < 11; k++) {
       const a = 2.5 + k * 0.27;
       if (Math.abs(a - DOOR) < 0.5) continue;
-      extra.line([[Math.sin(a) * 0.36, 0.7 + (k % 3) * 0.12, Math.cos(a) * 0.36], [Math.sin(a) * 0.325 + 0.015, 1.15 + (k % 4) * 0.2, Math.cos(a) * 0.325]], 1, '#775a46', 0.7);
+      extra.line(furrow(a, 0.7 + (k % 3) * 0.12, 1.15 + (k % 4) * 0.2), 1, '#775a46', 0.7);
     }
-    for (const [a, l] of [[DOOR - 0.72, 0.6], [DOOR + 0.78, 0.56], [DOOR + 1.5, 0.5]] as const) extra.limb([Math.sin(a) * 0.22, 0.52, Math.cos(a) * 0.22], [Math.sin(a) * l, 0.24, Math.cos(a) * l], 0.13, 0.05, C.trunk);
+    for (const [a, l] of [[DOOR - 0.72, 0.6], [DOOR + 0.78, 0.56], [DOOR + 1.5, 0.5]] as const) extra.limb([Math.sin(a) * 0.22, 0.52, Math.cos(a) * 0.22], [Math.sin(a) * l, 0.24, Math.cos(a) * l], 0.13, 0.05, C.trunk, around(0.13));
     littleDoor();
     mark(m, 1);
-    crown(
-      m,
-      [
-        [0, 3.9, 0, 1.45], [1.35, 3.45, 0.1, 1.0], [-1.3, 3.5, 0.2, 1.02], [0.25, 3.3, 1.2, 0.95], [-0.3, 3.5, -1.2, 1.0], [0.85, 4.3, 0.5, 0.95],
-        [-0.85, 4.4, 0.35, 0.95], [0.05, 4.95, 0.05, 0.95], [1.0, 3.2, 1.0, 0.66], [-0.95, 3.15, 1.0, 0.68], [1.0, 3.7, -0.9, 0.85]
-      ],
-      [C.leaf, C.leaf2, C.leaf, C.leaf3, C.leaf2],
-      C.mark,
-      24
-    );
-    mark(m, 0);
+    crown(m, BIG, [C.leaf, C.leaf2, C.leaf, C.leaf3, C.leaf2], C.mark, 24);
     // paper lanterns in the tree
+    mark(m, 1 + HANG);
     [[1.45, 2.55, 0.75, '#fbf4e8'], [0.75, 2.2, 1.45, '#eec4c4'], [-0.75, 2.3, 1.3, '#bcd6dc'], [1.9, 2.75, -0.1, '#d6cbe4']].forEach(([x, y, z, col]) => {
       const p = [x as number, y as number, z as number] as const;
       m.line([[p[0], p[1] + 0.13, p[2]], [p[0] * 0.98, p[1] + 0.75, p[2] * 0.98]], 0.8);
-      m.ball(p[0], p[1], p[2], 0.15, 0.17, 0.15, col as string, { nLon: 14, nLat: 9 });
+      m.ball(p[0], p[1], p[2], 0.15, 0.17, 0.15, col as string, round(0.16));
     });
     for (const [x, y, z, col] of [[-1.25, 2.62, -0.95, '#eec4c4'], [-0.2, 2.45, -1.5, '#fbf4e8'], [0.95, 2.85, -1.05, '#bcd6dc']] as const) {
       extra.line([[x, y + 0.13, z], [x * 0.98, y + 0.75, z * 0.98]], 0.8);
-      extra.ball(x, y, z, 0.15, 0.17, 0.15, col, { nLon: 14, nLat: 9 });
+      extra.ball(x, y, z, 0.15, 0.17, 0.15, col, round(0.16));
     }
+    mark(m, 0);
   });
 }
 
@@ -398,13 +564,13 @@ function longTable(m: Mesher): void {
 
 function roundTable(m: Mesher, x: number, z: number): void {
   m.at(x, 0, z, () => {
-    m.tube([{ y: 0, rx: 0.32 }, { y: 0.06, rx: 0.3 }, { y: 0.09, rx: 0.08 }, { y: 0.7, rx: 0.08 }], C.wood2, { n: 14 });
-    m.tube([{ y: 0.7, rx: 0.68 }, { y: 0.76, rx: 0.68 }], C.white, { n: 28, edge: 1 });
+    m.tube([{ y: 0, rx: 0.32 }, { y: 0.06, rx: 0.3 }, { y: 0.09, rx: 0.08 }, { y: 0.7, rx: 0.08 }], C.wood2, { n: around(0.32) });
+    m.tube([{ y: 0.7, rx: 0.68 }, { y: 0.76, rx: 0.68 }], C.white, { n: around(0.68), edge: 1 });
     for (const a of [-2.36, 2.75, -1.2, 0.8]) {
       const r = 0.98;
       m.at(Math.sin(a) * r, 0, Math.cos(a) * r, () => {
-        m.tube([{ y: 0, rx: 0.15 }, { y: 0.34, rx: 0.13 }], '#a9bfb2', { n: 12 });
-        m.tube([{ y: 0.34, rx: 0.215 }, { y: 0.42, rx: 0.215 }], '#c5d6c9', { n: 16, edge: 0.7 });
+        m.tube([{ y: 0, rx: 0.15 }, { y: 0.34, rx: 0.13 }], '#a9bfb2', { n: around(0.15) });
+        m.tube([{ y: 0.34, rx: 0.215 }, { y: 0.42, rx: 0.215 }], '#c5d6c9', { n: around(0.215), edge: 0.7 });
       });
     }
     mug(m, 0.05, 0.76, 0.03, '#e8c3c3');
@@ -454,20 +620,25 @@ function blanket(m: Mesher, b: { x: number; z: number; turn: number }, k: number
 }
 
 function pond(m: Mesher, rnd: () => number): void {
-  const pts = loop(40, (a) => {
+  const shore = (a: number): Pt => {
     const k = 1 + Math.sin(a * 2 + 0.6) * 0.07 + Math.sin(a * 3) * 0.05;
     return [POND.x + Math.cos(a) * POND.rx * k, POND.z + Math.sin(a) * POND.rz * k];
-  });
+  };
   m.paint = PAINT.water;
-  m.prism(pts, 0.012, 0.012, C.water, C.water, 1);
+  m.prism(loop(80, shore), 0.012, 0.012, C.water, C.water, 1);
   m.paint = PAINT.thing;
-  pts.forEach((p, i) => {
+  loop(40, shore).forEach((p, i) => {
     if (i % 2 && rnd() < 0.45) return;
     const s = 0.11 + rnd() * 0.09;
-    m.ball(p[0], 0.03, p[1], s * 1.25, s * 0.72, s, rnd() < 0.5 ? C.stone : C.stone2, { nLon: 9, nLat: 6 });
+    m.ball(p[0], 0.03, p[1], s * 1.25, s * 0.72, s, rnd() < 0.5 ? C.stone : C.stone2, round(s * 1.25));
   });
   for (const [x, z, r] of [[-0.7, -0.6, 0.2], [-0.35, -0.95, 0.14], [0.55, 0.95, 0.19], [-0.95, 0.4, 0.15]] as const) {
-    m.prism(loop(14, (a, i) => (i === 0 ? [POND.x + x, POND.z + z] : [POND.x + x + Math.cos(a) * r, POND.z + z + Math.sin(a) * r])), 0.014, 0.03, '#8fb884', '#759d6c', 0.8);
+    // a leaf with a slit
+    const pad = Array.from({ length: 26 }, (_, i): Pt => {
+      const a = -((1 + (i / 25) * 12) / 14) * Math.PI * 2;
+      return [POND.x + x + Math.cos(a) * r, POND.z + z + Math.sin(a) * r];
+    });
+    m.prism([[POND.x + x, POND.z + z], ...pad], 0.014, 0.03, '#8fb884', '#759d6c', 0.8);
   }
   m.ball(POND.x - 0.7, 0.07, POND.z - 0.6, 0.075, 0.055, 0.075, '#f6d5d8', { nLon: 9, nLat: 6 });
   for (const [x, z, w] of [[0.3, -0.5, 0.35], [-0.2, 0.7, 0.3], [0.9, 0.2, 0.25]] as const) m.line([[POND.x + x - w / 2, 0.018, POND.z + z + w / 2], [POND.x + x, 0.018, POND.z + z + 0.03], [POND.x + x + w / 2, 0.018, POND.z + z - w / 2]], 1.1, '#f4fbfa', 0.6);
@@ -496,7 +667,7 @@ function gate(m: Mesher, rnd: () => number): void {
   at2(m, GATE.x, 0, GATE.z, () => {
     for (const z of [-0.85, 0.85]) {
       m.box(0, 1.05, z, 0.14, 2.1, 0.14, C.white, { ink: 1 });
-      m.ball(0, 0.04, z, 0.24, 0.13, 0.22, C.leaf, { nLon: 10, nLat: 7 });
+      m.ball(0, 0.04, z, 0.24, 0.13, 0.22, C.leaf, round(0.24));
     }
     m.box(0, 2.12, 0, 0.16, 0.1, 2.1, C.white, { ink: 1 });
     m.box(0, 1.86, 0, 0.08, 0.07, 1.7, C.white, { ink: 0.9 });
@@ -504,25 +675,40 @@ function gate(m: Mesher, rnd: () => number): void {
       const u = i / 14;
       const z = -1.0 + u * 2.0;
       const drop = u < 0.12 || u > 0.88 ? 0.25 : 0;
-      m.ball((rnd() - 0.5) * 0.12, 2.24 - drop + rnd() * 0.08, z, 0.15 + rnd() * 0.06, 0.13, 0.16, i % 2 ? C.leaf : C.leaf2, { nLon: 10, nLat: 7 });
+      m.ball((rnd() - 0.5) * 0.12, 2.24 - drop + rnd() * 0.08, z, 0.15 + rnd() * 0.06, 0.13, 0.16, i % 2 ? C.leaf : C.leaf2, round(0.18));
       if (i % 2) m.ball(0.13, 2.26 - drop, z, 0.055, 0.05, 0.055, i % 4 === 1 ? '#f0c0c6' : C.white, { nLon: 8, nLat: 5 });
       if (i % 2) extra.ball(-0.15, 2.25 - drop, z + 0.05, 0.055, 0.05, 0.055, i % 4 === 1 ? C.white : '#f0c0c6', { nLon: 8, nLat: 5 });
     }
   }, -Math.PI / 2);
 }
 
-function bunting(m: Mesher, a: V3, b: V3, sag: number, n: number): void {
+/** between the two beams of the gate and the leaves on them: a chink so narrow that its light on the ground is only a row of dots */
+export function shutMesh(map: ParkMap): MeshData | undefined {
+  if (map.kind !== 'park') return undefined;
+  const m = new Mesher(mulberry32(3));
+  at2(m, GATE.x, 0, GATE.z, () => m.box(0, 1.99, 0, 0.07, 0.24, 1.7, C.white, { ink: 0 }), -Math.PI / 2);
+  return m.build();
+}
+
+/** `leaves`: what of it is among them, at `foot`, belongs to the crown */
+function bunting(m: Mesher, a: V3, b: V3, sag: number, n: number, leaves: Balls, foot: V3): void {
   const at = (t: number): V3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t - sag * 4 * t * (1 - t), a[2] + (b[2] - a[2]) * t];
-  m.line(Array.from({ length: 21 }, (_, i) => at(i / 20)), 1);
+  const whose = (p: V3): void => mark(m, within(leaves, [p[0] - foot[0], p[1] - foot[1], p[2] - foot[2]], 1) ? 1 + HANG : 0);
+  for (let i = 0; i < 20; i++) {
+    whose(at((i + 0.5) / 20));
+    m.line([at(i / 20), at((i + 1) / 20)], 1);
+  }
   const cols = ['#e8b4b4', '#fbf6ea', '#a9c8d4', '#c9bfdf', '#b7d1b0'];
   for (let i = 0; i < n; i++) {
     const p = at((i + 0.3) / n);
     const q = at((i + 0.8) / n);
     const t: V3 = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2 - 0.24, (p[2] + q[2]) / 2];
+    whose(t);
     m.tri(p, q, t, cols[i % 5]!);
     m.tri(q, p, t, cols[i % 5]!);
     m.line([p, t, q], 0.8);
   }
+  mark(m, 0);
 }
 
 function meadow(m: Mesher, map: ParkMap, rnd: () => number): void {
@@ -538,7 +724,12 @@ function meadow(m: Mesher, map: ParkMap, rnd: () => number): void {
     const z = (rnd() * 2 - 1) * map.B;
     if (!free(x, z, 0.1)) continue;
     const h = 0.09 + rnd() * 0.07;
-    for (const d of [-0.05, 0, 0.055]) m.line([[x + d * 0.4, 0, z - d * 0.4], [x + d * 1.4, h * (d ? 0.8 : 1), z - d * 1.4]], 1.1, rnd() < 0.5 ? '#7f9c62' : '#8caa6c');
+    for (const d of [-0.05, 0, 0.055]) {
+      // one blade leans towards the opening view and one away from it, along the line of sight: the same three
+      // strokes from there, and three from every other side as well
+      const t = -Math.sign(d) * Math.min(0.065, h * 0.45);
+      m.line([[x + d * 0.4, 0, z - d * 0.4], [x + d * 1.4 + t * FRONT[0], h * (d ? 0.8 : 1) + t * FRONT[1], z - d * 1.4 + t * FRONT[2]]], 1.1, rnd() < 0.5 ? '#7f9c62' : '#8caa6c');
+    }
   }
   // flowers grow in little groups, mostly near the edge
   const groups = park ? 34 : 6;
@@ -574,6 +765,8 @@ function bush(m: Mesher, x: number, z: number, s: number, flower?: string): void
 /** a tree crown: its model stands where it belongs (draw it as it is); x, y, z, r = the ball around it */
 export interface Crown {
   mesh: MeshData;
+  /** what carries it and hangs in it: drawn and thinned with it */
+  hang: MeshData;
   x: number;
   y: number;
   z: number;
@@ -602,11 +795,11 @@ export function joined(a: MeshData, b: MeshData): MeshData {
     out.set(q, p.length);
     return out;
   };
-  return { verts: add(a.verts, b.verts), lines: add(a.lines, b.lines) };
+  return { verts: add(a.verts, b.verts), lines: add(a.lines, b.lines), ...((a.afar || b.afar) && { afar: add(a.afar ?? a.verts, b.afar ?? b.verts) }) };
 }
-const split = (d: MeshData, n: number): MeshData => ({ verts: pick(d.verts, VERT, 14, n), lines: pick(d.lines, LINE, 11, n) });
+const split = (d: MeshData, n: number): MeshData => ({ verts: pick(d.verts, VERT, 14, n), lines: pick(d.lines, LINE, 11, n), ...(d.afar && { afar: pick(d.afar, VERT, 14, n) }) });
 
-function ballAround(mesh: MeshData): Crown {
+function ballAround(mesh: MeshData, hang: MeshData): Crown {
   const v = mesh.verts;
   const lo = [Infinity, Infinity, Infinity];
   const hi = [-Infinity, -Infinity, -Infinity];
@@ -617,23 +810,31 @@ function ballAround(mesh: MeshData): Crown {
   const [x, y, z] = lo.map((a, k) => (a + hi[k]!) / 2) as [number, number, number];
   let r = 0;
   for (let i = 0; i < v.length; i += VERT) r = Math.max(r, Math.hypot(v[i]! - x, v[i + 1]! - y, v[i + 2]! - z));
-  return { mesh, x, y, z, r };
+  return { mesh, hang, x, y, z, r };
 }
 
 const made = new WeakMap<ParkMap, { still: MeshData; crowns: Crown[] }>();
 function world(map: ParkMap): { still: MeshData; crowns: Crown[] } {
   let w = made.get(map);
   if (!w) {
-    far = mulberry32(711);
-    extra = new Mesher(far);
-    const near = build(map);
-    const all = joined(near, extra.build());
-    extra = new Mesher(far);
+    const all = { ...both(map, 0), afar: both(map, AFAR).verts };
     const n = map.trees.length + (map.kind === 'park' ? 1 : 0);
-    w = { still: split(all, 0), crowns: Array.from({ length: n }, (_, i) => ballAround(split(all, i + 1))) };
+    w = { still: split(all, 0), crowns: Array.from({ length: n }, (_, i) => ballAround(split(all, i + 1), split(all, i + 1 + HANG))) };
     made.set(map, w);
   }
   return w;
+}
+
+/** the front as it always was, and what only shows from elsewhere */
+function both(map: ParkMap, flat: number): MeshData {
+  bend = flat;
+  far = mulberry32(711);
+  extra = new Mesher(far, bend);
+  const front = build(map);
+  const all = joined(front, extra.build());
+  bend = 0;
+  extra = new Mesher(far);
+  return all;
 }
 
 /** everything that stands still, without the tree crowns */
@@ -644,12 +845,14 @@ export const crownMeshes = (map: ParkMap): Crown[] => world(map).crowns;
 
 function build(map: ParkMap): MeshData {
   const rnd = mulberry32(2024);
-  const m = new Mesher(rnd);
+  const m = new Mesher(rnd, bend);
   island(m, map, rnd);
   map.trees.forEach((t, i) => tree(m, t, i + (map.kind === 'park' ? 2 : 1)));
   if (map.kind === 'park') {
-    ribbon(m, smooth(PATH2), 0.85, 0.014, rnd);
-    ribbon(m, smooth(PATH), 1.15, 0.02, rnd);
+    const side = wayAlong(map, smooth(PATH2), 0.85, 0.014, rnd);
+    const main = wayAlong(map, smooth(PATH), 1.15, 0.02, rnd);
+    ribbon(m, map, side, main);
+    ribbon(m, map, main, side);
     bigTree(m);
     longTable(m);
     for (const c of ROUND) roundTable(m, c.x, c.z);
@@ -661,15 +864,15 @@ function build(map: ParkMap): MeshData {
     const pole: V3 = [6.4, 2.9, -4.3];
     m.tube([{ y: 0, rx: 0.06 }, { y: 2.95, rx: 0.045 }].map((r) => ({ ...r, cx: pole[0], cz: pole[2] })), C.white, { n: 9 });
     m.ball(pole[0], 3.0, pole[2], 0.08, 0.08, 0.08, '#e8b4b4', { nLon: 9, nLat: 7 });
-    bunting(m, [TREE.x + 1.2, 3.0, TREE.z + 0.5], pole, 0.65, 17);
+    bunting(m, [TREE.x + 1.2, 3.0, TREE.z + 0.5], pole, 0.65, 17, BIG, [TREE.x, 0, TREE.z]);
     for (const [x, z, s, f] of [
       [-4.6, -7.4, 0.9, '#fbf6ee'], [0.4, -7.7, 0.95, undefined], [6.2, -7.5, 1, '#f0c0c6'], [-8.9, 1.2, 0.8, undefined], [-8.6, -5.4, 0.7, undefined], [8.9, -1.5, 0.75, '#fbf6ee'], [7.9, 5.4, 0.7, undefined], [-2.4, 7.9, 0.7, '#cbbfe4']
     ] as const) bush(m, x, z, s, f);
-    for (const [x, z, s] of [[-4.2, -6.9, 0.3], [8.3, 3.6, 0.34], [8.55, 4.15, 0.2], [-8.4, 6.0, 0.28], [4.9, 7.6, 0.26]] as const) m.ball(x, s * 0.3, z, s * 1.2, s * 0.75, s, C.stone, { nLon: 12, nLat: 8, bump: (t, p) => 1 + Math.sin(p * 3) * Math.sin(t * 4) * 0.07 });
+    for (const [x, z, s] of [[-4.2, -6.9, 0.3], [8.3, 3.6, 0.34], [8.55, 4.15, 0.2], [-8.4, 6.0, 0.28], [4.9, 7.6, 0.26]] as const) m.ball(x, s * 0.3, z, s * 1.2, s * 0.75, s, C.stone, { ...round(s * 1.2), bump: (t, p) => 1 + Math.sin(p * 3) * Math.sin(t * 4) * 0.07 });
   } else {
     bush(m, 1.2, -2.0, 0.42, '#f0c0c6');
     bush(m, -2.1, 0.95, 0.36);
-    m.ball(0.9, 0.05, 2.2, 0.16, 0.1, 0.13, C.stone, { nLon: 10, nLat: 7 });
+    m.ball(0.9, 0.05, 2.2, 0.16, 0.1, 0.13, C.stone, round(0.16));
   }
   meadow(m, map, rnd);
   return m.build();

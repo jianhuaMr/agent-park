@@ -9,9 +9,10 @@ import type { Appearance } from '../../core/appearance';
 import { ACCESSORY_COLORS, HAIR_COLORS, PANTS_COLORS, SHIRT_COLORS, SHOE_COLORS, SKIN_TONES } from '../../core/appearance';
 import { mixHex } from '../../core/palette';
 import { mulberry32 } from '../../core/rng';
-import { INK, Mesher, type MeshData } from '../render/mesher';
+import { AFAR, INK, Mesher, type MeshData } from '../render/mesher';
 import { apply, cross, dot, mul, norm, sub, trs, type M4, type V3 } from '../render/math';
 import { MAX_BONES } from '../render/bones';
+import { atOnce } from '../later';
 import { folderOn, PROP_TINTS, sandwichOn } from './props';
 
 export const B = { hip: 0, torso: 1, head: 2, eyes: 3, armL: 4, foreL: 5, armR: 6, foreR: 7, thighL: 8, shinL: 9, thighR: 10, shinR: 11, laptop: 12, paper: 13, mug: 14, thing: 15 } as const;
@@ -501,9 +502,17 @@ function openBook(m: Mesher, cover: string): void {
 }
 
 /** the model of a look; `helper` = a subagent (smaller scale is the caller's, badge is ours) */
-export function personMesh(a: Appearance): MeshData {
+export const personMesh = (a: Appearance): MeshData => atOnce(personSteps(a));
+/** … piece by piece (later.ts) */
+export function* personSteps(a: Appearance): Generator<void, MeshData> {
+  const near = yield* shape(a, 0);
+  yield;
+  const { verts } = yield* shape(a, AFAR);
+  return { ...near, afar: verts };
+}
+function* shape(a: Appearance, bend: number): Generator<void, MeshData> {
   const rnd = mulberry32(a.seed ^ 0x51a7);
-  const m = new Mesher(rnd);
+  const m = new Mesher(rnd, bend);
   const skin = mixHex(SKIN_TONES[a.skin]![0], '#fff3e4', 0.08);
   const hairC = soft(a.hair === 4 ? '#c57a4c' : a.hair === 5 ? '#dcc795' : HAIR_COLORS[a.hair]![0]);
   const shirt = soft(SHIRT_FIX[a.shirt] ?? SHIRT_COLORS[a.shirt]![0]);
@@ -537,6 +546,7 @@ export function personMesh(a: Appearance): MeshData {
   }
   m.limb([0, 0.37, 0], [0, 0.46, 0], 0.056, 0.056, skin, 8);
 
+  yield;
   for (const s of [1, -1]) {
     m.bone = s > 0 ? B.armL : B.armR;
     m.limb([0, 0.0, 0], [0, -UPPER * (long ? 1 : 0.62), 0], 0.066, long ? 0.054 : 0.063, shirt, 10);
@@ -552,6 +562,7 @@ export function personMesh(a: Appearance): MeshData {
     m.ball(0, -SHIN + 0.0, 0.045, 0.068, 0.056, 0.115, shoe, { nLon: 12, nLat: 7 });
   }
 
+  yield;
   // head
   m.bone = B.head;
   m.ball(0, 0.255, 0, 0.272, 0.262, 0.258, skin, { nLon: 20, nLat: 13 });
@@ -571,7 +582,9 @@ export function personMesh(a: Appearance): MeshData {
   m.line([[-0.05, 0.148, lip], [-0.022, 0.134, lip], [0.022, 0.134, lip], [0.05, 0.148, lip]], 1.5, a.beard ? '#54302b' : '#7c3f38', 0.4);
   const brow = a.hairStyle === 'bald' ? '#6b5145' : mixHex(hairC, INK, 0.5);
   for (const s of [1, -1]) m.line([[0.06 * s, 0.312, 0.25], [0.1 * s, 0.324, 0.238], [0.14 * s, 0.31, 0.22]], 1.4, brow, 0.4);
+  yield;
   hair(m, a, hairC);
+  yield;
   accessory(m, a, acc);
 
   m.bone = B.eyes; // origin = the middle of the face, so that blinking closes toward the eye line

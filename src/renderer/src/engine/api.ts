@@ -74,6 +74,10 @@ export interface EngineEvents {
   openDepartment: (departmentId: string) => void;
   /** (WP12) the user clicked the desk of a person who is not in the office */
   openStaff: (staffId: string) => void;
+  /** (v0.1.1, park) the camera came to its main view (front, everything in the picture) or left it */
+  view: (home: boolean) => void;
+  /** (v0.1.1, park) the user let go of whom the camera followed, on the canvas itself */
+  follow: (id: AgentId | null) => void;
 }
 
 export interface OfficeEngine {

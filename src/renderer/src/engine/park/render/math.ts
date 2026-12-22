@@ -103,14 +103,13 @@ export function mul(a: M4, b: M4, out: M4 = new Float32Array(16)): M4 {
   return out;
 }
 /** translate, then rotate y, x, z (applied to a point: z first), then scale */
-export function trs(x: number, y: number, z: number, ry = 0, rx = 0, rz = 0, s = 1, sy = s): M4 {
+export function trs(x: number, y: number, z: number, ry = 0, rx = 0, rz = 0, s = 1, sy = s, o: M4 = new Float32Array(16)): M4 {
   const cy = Math.cos(ry);
   const sny = Math.sin(ry);
   const cx = Math.cos(rx);
   const snx = Math.sin(rx);
   const cz = Math.cos(rz);
   const snz = Math.sin(rz);
-  const o = new Float32Array(16);
   o[0] = (cy * cz + sny * snx * snz) * s;
   o[1] = cx * snz * s;
   o[2] = (-sny * cz + cy * snx * snz) * s;

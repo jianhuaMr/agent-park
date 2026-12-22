@@ -295,6 +295,7 @@ export class Stage {
     const sent = [];
     const state = (o.hands ?? []).map(() => ({ down: false, up: false }));
     let sentAt = 0;
+    let heard = 0;
     for (;;) {
       const ms = performance.now() - t0;
       if (ms > o.ms) break;
@@ -317,6 +318,8 @@ export class Stage {
           sent.push(this.mouse('mouseMoved', h.path(t), held));
         }
       });
+      // one that fails is told at the end, as a broken scene; it must not take the whole run with it
+      for (; heard < sent.length; heard++) sent[heard]?.catch(() => undefined);
       await new Promise((r) => setImmediate(r));
     }
     await Promise.all(sent);

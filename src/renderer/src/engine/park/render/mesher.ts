@@ -19,6 +19,8 @@ export const PAINT = { thing: 0, lawn: 1, water: 2, unlit: 3 } as const;
 export interface MeshData {
   verts: Float32Array;
   lines: Float32Array;
+  /** the same surfaces with fewer corners (`AFAR`), for a look from further away; the lines are the same ones */
+  afar?: Float32Array;
 }
 
 export interface Ring {
@@ -29,13 +31,52 @@ export interface Ring {
   cz?: number;
 }
 export type Col = string | V3;
+const ZERO: V3 = [0, 0, 0];
 const C = (c: Col): V3 => (typeof c === 'string' ? rgb(c) : c);
 
 export const INK = '#3b342f';
+/** a line whose number is larger than this ends the ground */
+export const RIM = 5000;
+
+/** how far a round thing may be flattened between two corners, metres: under a px from as close as one gets */
+const BEND = 0.003;
+/** so many corners make something of this radius round, however close one looks */
+export const around = (r: number): number => Math.max(8, corners(r, BEND));
+const corners = (r: number, bend: number): number => Math.ceil(Math.PI / Math.acos(1 - Math.min(0.4, bend / r)));
+/**
+ * Up to `NEARBY` CSS px a metre, that is while the whole island is in sight, `AFAR` metres are as many
+ * px as `BEND` is from the closest: with corners for that, everything is as round there as here.
+ * Otherwise the island would be made of triangles smaller than a pixel, and those cost a small
+ * graphics chip more than all the paint.
+ */
+export const NEARBY = 70;
+export const AFAR = (BEND * 260) / NEARBY;
+
+/** a list of numbers that grows */
+class Pile {
+  data: Float32Array;
+  n = 0;
+  constructor(size: number) {
+    this.data = new Float32Array(size);
+  }
+  /** where the next `more` numbers go */
+  next(more: number): number {
+    const at = this.n;
+    this.n += more;
+    if (this.n > this.data.length) {
+      const old = this.data;
+      this.data = new Float32Array(Math.max(this.n, old.length * 2));
+      this.data.set(old);
+    }
+    return at;
+  }
+}
+/** the corners of one round surface, each worked out once */
+const net = new Pile(64 * VERT);
 
 export class Mesher {
-  private readonly v: number[] = [];
-  private readonly l: number[] = [];
+  private readonly v = new Pile(4096 * VERT);
+  private readonly l = new Pile(256 * LINE);
   private m: M4 = ident();
   private readonly stack: M4[] = [];
   bone = 0;
@@ -47,7 +88,16 @@ export class Mesher {
   inkColor: Col = INK;
   private seed = 1;
 
-  constructor(readonly rnd: () => number = Math.random) {}
+  /** `bend`: how far round things may be flattened (`AFAR`); 0: they get the corners they ask for */
+  constructor(
+    readonly rnd: () => number = Math.random,
+    private readonly bend = 0
+  ) {}
+  /** so many corners instead of `n` around something of radius `r`; bumps bend more tightly than what they are on */
+  private some(n: number, r: number, bumpy = false): number {
+    if (!this.bend) return n;
+    return Math.min(n, Math.max(5, corners(r * Math.hypot(this.m[0]!, this.m[1]!, this.m[2]!), bumpy ? this.bend / 2 : this.bend)));
+  }
 
   /** run `fn` with everything it adds placed at (x, y, z), turned and scaled */
   at(x: number, y: number, z: number, fn: () => void, ry = 0, rx = 0, rz = 0, s = 1, sy = s): this {
@@ -58,11 +108,39 @@ export class Mesher {
     return this;
   }
 
-  private vert(p: V3, n: V3, h: V3, c: V3, flat: number, outline: number): void {
+  private vert(p: V3, n: V3, h: V3, c: V3, flat: number, outline: number, to = this.v): void {
     const a = apply(this.m, p[0], p[1], p[2]);
     const nn = applyDir(this.m, n[0], n[1], n[2]);
     const hh = h[0] || h[1] || h[2] ? applyDir(this.m, h[0], h[1], h[2]) : h;
-    this.v.push(a[0], a[1], a[2], nn[0], nn[1], nn[2], hh[0], hh[1], hh[2], c[0], c[1], c[2], flat, outline, this.bone, this.paint);
+    const i = to.next(VERT);
+    const o = to.data;
+    o[i] = a[0];
+    o[i + 1] = a[1];
+    o[i + 2] = a[2];
+    o[i + 3] = nn[0];
+    o[i + 4] = nn[1];
+    o[i + 5] = nn[2];
+    o[i + 6] = hh[0];
+    o[i + 7] = hh[1];
+    o[i + 8] = hh[2];
+    o[i + 9] = c[0];
+    o[i + 10] = c[1];
+    o[i + 11] = c[2];
+    o[i + 12] = flat;
+    o[i + 13] = outline;
+    o[i + 14] = this.bone;
+    o[i + 15] = this.paint;
+  }
+  /** a corner of the net once more, as part of a triangle; `c`: in another colour */
+  private again(k: number, c?: V3): void {
+    const i = this.v.next(VERT);
+    const o = this.v.data;
+    const from = net.data;
+    for (let j = 0, at = k * VERT; j < VERT; j++) o[i + j] = from[at + j]!;
+    if (!c) return;
+    o[i + 9] = c[0];
+    o[i + 10] = c[1];
+    o[i + 11] = c[2];
   }
 
   tri(a: V3, b: V3, c: V3, col: Col): void {
@@ -77,16 +155,33 @@ export class Mesher {
     this.tri(a, b, c, col);
     this.tri(a, c, d, col);
   }
+  /** a smooth surface through rows of points: along a row to the right, from row to row up, seen from its front. No outline */
+  skin(rows: readonly (readonly V3[])[], col: Col): void {
+    const n = rows[0]!.length;
+    const c = C(col);
+    const p = (k: number, i: number): V3 => rows[Math.max(0, Math.min(rows.length - 1, k))]![Math.max(0, Math.min(n - 1, i))]!;
+    net.n = 0;
+    for (let k = 0; k < rows.length; k++)
+      for (let i = 0; i < n; i++) this.vert(p(k, i), norm(cross(sub(p(k, i + 1), p(k, i - 1)), sub(p(k + 1, i), p(k - 1, i)))), ZERO, c, 0, 0, net);
+    for (let k = 0; k + 1 < rows.length; k++)
+      for (let i = 0; i + 1 < n; i++) for (const q of [k * n + i, k * n + i + 1, (k + 1) * n + i + 1, k * n + i, (k + 1) * n + i + 1, (k + 1) * n + i]) this.again(q);
+  }
 
-  /** an ink line; `w` in CSS px, thinner toward the ends when `taper` */
-  line(pts: readonly V3[], w = this.ink, col: Col = this.inkColor, taper = 0): void {
+  /**
+   * An ink line; `w` in CSS px, thinner toward the ends when `taper`. `rim`: where the ground ends:
+   * seen from low down the ground in front of it would hide the lower half of the stroke.
+   */
+  line(pts: readonly V3[], w = this.ink, col: Col = this.inkColor, taper = 0, rim = false): void {
     const k = C(col);
     const n = pts.length - 1;
+    // the pen presses as hard at the end of one piece as where the next begins (gpu.ts: a piece is 3 long)
+    this.seed = (this.seed * 1.37 + 0.71) % 97;
     const width = (i: number): number => (taper ? w * (1 - taper * Math.abs((2 * i) / n - 1) ** 2) : w);
     for (let i = 0; i < n; i++) {
       const a = apply(this.m, ...pts[i]!);
       const b = apply(this.m, ...pts[i + 1]!);
-      this.l.push(a[0], a[1], a[2], b[0], b[1], b[2], k[0], k[1], k[2], width(i), width(i + 1), this.bone, (this.seed = (this.seed * 1.37 + 0.71) % 97));
+      const o = this.l.next(LINE);
+      this.l.data.set([a[0], a[1], a[2], b[0], b[1], b[2], k[0], k[1], k[2], width(i), width(i + 1), this.bone, this.seed + i * 3 + (rim ? RIM : 0)], o);
     }
   }
 
@@ -136,38 +231,46 @@ export class Mesher {
 
   /** round solid along y through rings; colour per ring height */
   tube(rings: readonly Ring[], col: Col | ((y: number) => Col), opts: { n?: number; capTop?: boolean; capBottom?: boolean; edge?: number } = {}): void {
-    const n = opts.n ?? 12;
+    const n = this.some(opts.n ?? 12, rings.reduce((r, k) => Math.max(r, k.rx, k.rz ?? 0), 0));
+    // the last step round ends exactly where the first began
+    const turn = (i: number): number => ((i % n) / n) * Math.PI * 2;
     const at = (r: Ring, i: number): V3 => {
-      const a = (i / n) * Math.PI * 2;
+      const a = turn(i);
       return [(r.cx ?? 0) + Math.cos(a) * r.rx, r.y, (r.cz ?? 0) + Math.sin(a) * (r.rz ?? r.rx)];
     };
     const nor = (k: number, i: number): V3 => {
-      const a = (i / n) * Math.PI * 2;
+      const r = rings[k]!;
+      // a ring that is only a point: the tip
+      if (r.rx < 1e-6) return [0, k ? 1 : -1, 0];
+      const a = turn(i);
       const lo = rings[Math.max(0, k - 1)]!;
       const hi = rings[Math.min(rings.length - 1, k + 1)]!;
       const slope = (lo.rx - hi.rx) / Math.max(1e-4, hi.y - lo.y);
-      return norm([Math.cos(a) * (rings[k]!.rz ?? rings[k]!.rx), slope * Math.min(rings[k]!.rx, 1) || 0, Math.sin(a) * rings[k]!.rx].map((v, j) => (j === 1 ? v * 1 : v)) as unknown as V3);
+      return norm([Math.cos(a) * (r.rz ?? r.rx), slope * Math.min(r.rx, 1) || 0, Math.sin(a) * r.rx]);
     };
+    const o = this.outline;
+    net.n = 0;
+    for (let k = 0; k < rings.length; k++)
+      for (let i = 0; i < n; i++) {
+        const q = nor(k, i);
+        this.vert(at(rings[k]!, i), q, q, ZERO, 0, o, net);
+      }
     for (let k = 0; k + 1 < rings.length; k++) {
       const A = rings[k]!;
       const B = rings[k + 1]!;
       const c = C(typeof col === 'function' ? col((A.y + B.y) / 2) : col);
       for (let i = 0; i < n; i++) {
-        const n00 = nor(k, i);
-        const n01 = nor(k, i + 1);
-        const n10 = nor(k + 1, i);
-        const n11 = nor(k + 1, i + 1);
-        const p00 = at(A, i);
-        const p01 = at(A, i + 1);
-        const p10 = at(B, i);
-        const p11 = at(B, i + 1);
-        const o = this.outline;
-        this.vert(p00, n00, n00, c, 0, o);
-        this.vert(p11, n11, n11, c, 0, o);
-        this.vert(p01, n01, n01, c, 0, o);
-        this.vert(p00, n00, n00, c, 0, o);
-        this.vert(p10, n10, n10, c, 0, o);
-        this.vert(p11, n11, n11, c, 0, o);
+        const j = (i + 1) % n;
+        const [a0, a1, b0, b1] = [k * n + i, k * n + j, (k + 1) * n + i, (k + 1) * n + j];
+        if (A.rx >= 1e-6) {
+          this.again(a0, c);
+          this.again(b1, c);
+          this.again(a1, c);
+        }
+        if (B.rx < 1e-6) continue;
+        this.again(a0, c);
+        this.again(b0, c);
+        this.again(b1, c);
       }
     }
     const cap = (r: Ring, up: number): void => {
@@ -202,7 +305,8 @@ export class Mesher {
   /**
    * An ellipsoid. `limit(phi)` (radians from the top, phi = 0 toward +z) keeps only a cap: hair, hats.
    * `bump(theta, phi)` scales the radius. `lean` pulls the shading normal toward the direction from a
-   * common centre, so a crown of many balls is shaded as one mass.
+   * common centre, so a crown of many balls is shaded as one mass. `inside(p)`: the numbers (bits) of
+   * the other balls this point is well inside of: what lies in one of them is never seen, and left out.
    */
   ball(
     cx: number,
@@ -212,14 +316,23 @@ export class Mesher {
     ry: number,
     rz: number,
     col: Col,
-    opts: { nLon?: number; nLat?: number; limit?: (phi: number) => number; bump?: (theta: number, phi: number) => number; lean?: { c: V3; k: number } } = {}
+    opts: { nLon?: number; nLat?: number; limit?: (phi: number) => number; bump?: (theta: number, phi: number) => number; lean?: { c: V3; k: number }; inside?: (p: V3) => number } = {}
   ): void {
-    const nLon = opts.nLon ?? 14;
-    const nLat = opts.nLat ?? 9;
+    const nLon = this.some(opts.nLon ?? 14, Math.max(rx, rz), !!opts.bump);
+    // from top to bottom is half of the way around
+    const nLat = Math.ceil(this.some((opts.nLat ?? 9) * 2, Math.max(rx, ry, rz), !!opts.bump) / 2);
     const c = C(col);
+    // at the very top (and bottom) all directions meet in one point, however bumpy it is around it
+    let tip = 1;
+    if (opts.bump) {
+      tip = 0;
+      for (let i = 0; i < nLon; i++) tip += opts.bump(0, (i / nLon) * Math.PI * 2) / nLon;
+    }
     const P = (i: number, j: number): V3 => {
-      const phi = (i / nLon) * Math.PI * 2;
+      const phi = ((i % nLon) / nLon) * Math.PI * 2;
       const th = (j / nLat) * (opts.limit ? opts.limit(phi > Math.PI ? phi - Math.PI * 2 : phi) : Math.PI);
+      if (j === 0) return [cx, cy + ry * tip, cz];
+      if (j === nLat && !opts.limit) return [cx, cy - ry * (opts.bump ? opts.bump(Math.PI, 0) : 1), cz];
       const k = opts.bump ? opts.bump(th, phi) : 1;
       return [cx + Math.sin(phi) * Math.sin(th) * rx * k, cy + Math.cos(th) * ry * k, cz + Math.cos(phi) * Math.sin(th) * rz * k];
     };
@@ -230,27 +343,64 @@ export class Mesher {
       const d = norm(sub(p, L.c));
       return norm([h[0] + (d[0] - h[0]) * L.k, h[1] + (d[1] - h[1]) * L.k, h[2] + (d[2] - h[2]) * L.k]);
     };
-    const put = (p: V3): void => {
-      const h = hull(p);
-      this.vert(p, shade(p, h), h, c, 0, this.outline);
-    };
+    net.n = 0;
+    const lost: number[] = [];
+    for (let j = 0; j <= nLat; j++)
+      for (let i = 0; i < nLon; i++) {
+        const p = P(i, j);
+        const h = hull(p);
+        this.vert(p, shade(p, h), h, c, 0, this.outline, net);
+        lost.push(opts.inside ? opts.inside(p) : 0);
+      }
     for (let j = 0; j < nLat; j++) {
       for (let i = 0; i < nLon; i++) {
-        const a = P(i, j);
-        const b = P(i, j + 1);
-        const d = P(i + 1, j + 1);
-        const e = P(i + 1, j);
-        if (j > 0) {
-          put(a);
-          put(d);
-          put(e);
+        const next = (i + 1) % nLon;
+        const [a, b, d, e] = [j * nLon + i, (j + 1) * nLon + i, (j + 1) * nLon + next, j * nLon + next];
+        if (j > 0 && !(lost[a]! & lost[d]! & lost[e]!)) {
+          this.again(a);
+          this.again(d);
+          this.again(e);
         }
-        if (j < nLat - 1 || opts.limit) {
-          put(a);
-          put(b);
-          put(d);
+        if ((j < nLat - 1 || opts.limit) && !(lost[a]! & lost[b]! & lost[d]!)) {
+          this.again(a);
+          this.again(b);
+          this.again(d);
         }
       }
+    }
+  }
+
+  /** a bent thing through points, so thick at each of them; closed with a small tip at both ends */
+  hose(pts: readonly V3[], thick: readonly number[], col: Col, sides = 9): void {
+    const n = this.some(sides, Math.max(...thick));
+    const c = C(col);
+    const last = pts.length - 1;
+    const way = (k: number): V3 => norm(sub(pts[Math.min(last, k + 1)]!, pts[Math.max(0, k - 1)]!));
+    net.n = 0;
+    // each ring is turned as little as can be against the one before: nothing twists
+    let e: V3 = Math.abs(way(0)[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
+    for (let k = 0; k <= last; k++) {
+      const d = way(k);
+      const s = e[0] * d[0] + e[1] * d[1] + e[2] * d[2];
+      e = norm([e[0] - d[0] * s, e[1] - d[1] * s, e[2] - d[2] * s]);
+      const u = cross(e, d);
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2;
+        const q: V3 = [0, 1, 2].map((j) => e[j]! * Math.cos(a) + u[j]! * Math.sin(a)) as [number, number, number];
+        this.vert([0, 1, 2].map((j) => pts[k]![j]! + q[j]! * thick[k]!) as [number, number, number], q, q, c, 0, this.outline, net);
+      }
+    }
+    for (const k of [0, last]) {
+      const d = way(k);
+      const out = k ? 1 : -1;
+      const tip = d.map((x) => x * out) as [number, number, number];
+      this.vert([0, 1, 2].map((j) => pts[k]![j]! + tip[j]! * thick[k]! * 0.7) as [number, number, number], tip, tip, c, 0, this.outline, net);
+    }
+    const [from, to] = [(last + 1) * n, (last + 1) * n + 1];
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      for (const q of [from, i, j, to, last * n + j, last * n + i]) this.again(q);
+      for (let k = 0; k < last; k++) for (const q of [k * n + i, (k + 1) * n + j, k * n + j, k * n + i, (k + 1) * n + i, (k + 1) * n + j]) this.again(q);
     }
   }
 
@@ -268,12 +418,12 @@ export class Mesher {
       () =>
         this.tube(
           [
-            { y: -ra, rx: ra * 0.12 },
+            { y: -ra, rx: 0 },
             { y: -ra * q, rx: ra * q },
             { y: 0, rx: ra },
             { y: len, rx: rb },
             { y: len + rb * q, rx: rb * q },
-            { y: len + rb, rx: rb * 0.12 }
+            { y: len + rb, rx: 0 }
           ],
           col,
           { n, capTop: false, capBottom: false }
@@ -284,6 +434,6 @@ export class Mesher {
   }
 
   build(): MeshData {
-    return { verts: new Float32Array(this.v), lines: new Float32Array(this.l) };
+    return { verts: this.v.data.slice(0, this.v.n), lines: this.l.data.slice(0, this.l.n) };
   }
 }
