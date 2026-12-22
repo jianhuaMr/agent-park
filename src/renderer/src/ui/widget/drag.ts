@@ -2,7 +2,7 @@
  * Drag-to-move for the widget window: the window itself moves under the pointer, so deltas are
  * taken in screen coordinates and sent (once per frame) with `dragWidget`; on release main snaps
  * to edges and stores the placement (`endWidgetDrag`). A press that moved less than the
- * threshold stays a click.
+ * threshold stays a click; a click and then a drag are no double click.
  */
 export const DRAG_THRESHOLD = 3;
 
@@ -74,12 +74,18 @@ export function attachDrag(el: HTMLElement, opts: DragOptions): DragHandle {
     opts.end();
     opts.onEnd?.();
   };
+  // the browser calls it one however far the second press went
+  const onDouble = (e: Event): void => {
+    if (Date.now() < suppressUntil) e.stopImmediatePropagation();
+  };
+  el.addEventListener('dblclick', onDouble, { capture: true });
   el.addEventListener('pointerdown', onDown);
   el.addEventListener('pointermove', onMove);
   el.addEventListener('pointerup', onUp);
   el.addEventListener('pointercancel', onUp);
   return {
     detach() {
+      el.removeEventListener('dblclick', onDouble, { capture: true });
       el.removeEventListener('pointerdown', onDown);
       el.removeEventListener('pointermove', onMove);
       el.removeEventListener('pointerup', onUp);
