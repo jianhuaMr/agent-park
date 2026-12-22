@@ -5,8 +5,8 @@
  */
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
-import { collectPageErrors, launchApp, SCREENSHOT_DIR, waitForUi, type LaunchedApp } from './helpers';
+import type { Page } from '@playwright/test';
+import { SCREENSHOT_DIR, collectPageErrors, expect, launchApp, test, waitForUi, type LaunchedApp } from './helpers';
 
 let app: LaunchedApp | undefined;
 

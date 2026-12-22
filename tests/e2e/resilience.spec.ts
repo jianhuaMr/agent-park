@@ -9,11 +9,10 @@
  *   - a startup part that fails (here: staff.json is a folder) does not stop the rest; the
  *     self-check says so in one line; uncaught errors in the main process are logged, not fatal.
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
-import { BASE_SETTINGS, launchApp, SCREENSHOT_DIR, waitForLog, waitForUi, type LaunchedApp } from './helpers';
+import type { Page } from '@playwright/test';
+import { BASE_SETTINGS, SCREENSHOT_DIR, expect, launchApp, tempRoot, test, waitForLog, waitForUi, type LaunchedApp } from './helpers';
 
 let app: LaunchedApp | undefined;
 
@@ -230,7 +229,7 @@ test('a render error shows the panel with "重试"; the widget goes on; only the
 });
 
 test('a failing startup part does not stop the app; the self-check names it; uncaught main errors are logged, not fatal', async () => {
-  const base = mkdtempSync(join(tmpdir(), 'agent-park-e2e-'));
+  const base = tempRoot();
   // a folder where staff.json should be: it can never be read (EISDIR), also as root
   mkdirSync(join(base, 'userData', 'staff.json'), { recursive: true });
   writeFileSync(join(base, 'userData', 'settings.json'), JSON.stringify({ ...BASE_SETTINGS }, null, 2));

@@ -7,9 +7,9 @@
  */
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import type { FeedItem } from '../../src/shared/types';
-import { agentsOf, collectPageErrors, HTTP_HOOKS, launchApp, openPanelIfDrawer, postJson, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
+import { HTTP_HOOKS, agentsOf, collectPageErrors, expect, launchApp, openPanelIfDrawer, postJson, test, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
 let app: LaunchedApp | undefined;
 

@@ -1,22 +1,38 @@
 /**
- * Launch the BUILT app (out/) with Playwright's Electron driver in an isolated sandbox:
- * temp userData + temp CLAUDE_CONFIG_DIR, E2E mode, --no-sandbox (containers run as root).
+ * Launch the BUILT app (out/) with Playwright's Electron driver in a sandbox of its own:
  *
  *   const app = await launchApp();
  *   const page = await app.mainWindow();
  *   ...
  *   await app.close();
+ *
+ * The rule of all window tests (scripts/lib/app-sandbox.mjs, proved by tests/unit/scripts/appSandbox.test.ts
+ * and e2eRules.test.ts): an app installed on the same computer is never touched. `launchApp` is the only way
+ * a spec starts the app, and it gives every start its own temp folder, home folder and free port. `test`
+ * comes from here too: after each test, passed or failed, it closes whatever that test started.
  */
-import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
-import { createServer, type AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
+import { _electron as electron, expect, test as base, type ElectronApplication, type Locator, type Page } from '@playwright/test';
+import {
+  checkSettings,
+  endProcess,
+  inTemp,
+  isRunId,
+  killTree,
+  makeRoot,
+  newRunId,
+  openSandbox,
+  removeRoot,
+  RUN_SWITCH
+} from '../../scripts/lib/app-sandbox.mjs';
 import type { OfficeAPI } from '../../src/shared/ipc';
 import { DEFAULT_HOOK_PORT } from '../../src/shared/settings';
 import type { AgentSnapshot, Settings } from '../../src/shared/types';
+
+export { expect };
 
 export const PROJECT_ROOT = resolve(import.meta.dirname, '../..');
 export const SCREENSHOT_DIR = join(PROJECT_ROOT, 'artifacts', 'screenshots');
@@ -31,18 +47,6 @@ export const BASE_SETTINGS: Partial<Settings> = { onboardingDone: true, demoMode
 /** Precise mode over http, not installed yet. The default port stands for the free one `launchApp` finds. */
 export const HTTP_HOOKS: Settings['hooks'] = { enabled: false, port: DEFAULT_HOOK_PORT, token: '', transport: 'http' };
 
-/** A port nobody listens on. */
-export async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((resolvePromise, reject) => {
-    probe.once('error', reject);
-    probe.listen(0, '127.0.0.1', resolvePromise);
-  });
-  const { port } = probe.address() as AddressInfo;
-  await new Promise<void>((resolvePromise) => probe.close(() => resolvePromise()));
-  return port;
-}
-
 export interface LaunchedApp {
   electronApp: ElectronApplication;
   /** temp root containing `userData/` and `claude/` */
@@ -50,17 +54,23 @@ export interface LaunchedApp {
   userDataDir: string;
   /** CLAUDE_CONFIG_DIR given to the app (create `projects/...` jsonl files here) */
   claudeConfigDir: string;
+  /** HOME, USERPROFILE … of the app: a folder of this start, never the user's */
+  homeDir: string;
+  /** the port that takes the place of the default one */
+  hookPort: number;
   /** main-process stdout+stderr lines captured after launch (early lines may be missing: use `mainLogs`) */
   logs: string[];
   mainWindow(): Promise<Page>;
+  /** ends the app; an error when it does not end by itself (it is ended all the same) */
   close(): Promise<void>;
 }
 
 export interface LaunchOptions {
+  /** only what scripts/lib/app-sandbox.mjs allows; folders have to be temp folders */
   env?: Record<string, string>;
   /** keep the temp dir after close (debugging, or to relaunch with `tmpDir`) */
   keepTmp?: boolean;
-  /** reuse the temp root of an earlier launch (same userData + config dir); nothing is seeded */
+  /** reuse the temp root of an earlier launch (same userData + config dir) or a `tempRoot`; nothing is seeded */
   tmpDir?: string;
   /** seed `<userData>/settings.json` with BASE_SETTINGS + these (fresh temp root only); null: no file */
   settings?: Partial<Settings> | null;
@@ -76,40 +86,90 @@ export function softwareGl(): string[] {
   return process.env.CI && process.platform !== 'darwin' ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [];
 }
 
+/**
+ * What the person running the tests asks for, for all of them:
+ *   AGENT_PARK_E2E_SCALE=1.25        draw as on a display with this scale factor
+ *   AGENT_PARK_E2E_NO_OCCLUSION=1    see scripts/lib/no-occlusion.cjs (verdict SWITCH of scripts/lock-probe.mjs)
+ */
+export function requestedArgs(env: NodeJS.ProcessEnv = process.env): { before: string[]; after: string[] } {
+  const scale = Number(env.AGENT_PARK_E2E_SCALE || NaN);
+  if (env.AGENT_PARK_E2E_SCALE && !(scale >= 1 && scale <= 3)) throw new Error('AGENT_PARK_E2E_SCALE is a scale factor from 1 to 3');
+  return {
+    before: env.AGENT_PARK_E2E_NO_OCCLUSION === '1' ? ['-r', join(PROJECT_ROOT, 'scripts', 'lib', 'no-occlusion.cjs')] : [],
+    after: Number.isFinite(scale) ? [`--force-device-scale-factor=${scale}`] : []
+  };
+}
+
 /** Access `window.office` inside `page.evaluate` callbacks (node-side typing). */
 export type OfficeWindow = { office: OfficeAPI };
 
+/* ---------------------------------- what a test has started ---------------------------------- */
+
+/** the mark of this run on every app it starts: scripts/run-e2e.mjs ends what is left with it */
+const RUN = isRunId(process.env.AGENT_PARK_E2E_RUN) ? process.env.AGENT_PARK_E2E_RUN : newRunId();
+const apps = new Set<LaunchedApp>();
+const programs = new Set<ChildProcess>();
+/** temp folders made here, also those a test wanted to keep for its next start */
+const roots = new Set<string>();
+
+/** A temp folder for a test: to fill before the first start (`tmpDir`), or for other tools' data. Goes with the test. */
+export function tempRoot(name = 'e2e'): string {
+  const root = makeRoot(name);
+  roots.add(root);
+  return root;
+}
+
+/** Start a program for a test; it is ended with the test when it is still running then. */
+export function startProgram(command: string, args: string[], options: SpawnOptions = {}): ChildProcess {
+  const child = spawn(command, args, { windowsHide: true, ...options });
+  programs.add(child);
+  child.once('exit', () => programs.delete(child));
+  child.once('error', () => programs.delete(child));
+  return child;
+}
+
+async function closeEverything(): Promise<void> {
+  const problems: string[] = [];
+  for (const app of [...apps]) await app.close().catch((err: unknown) => problems.push(err instanceof Error ? err.message : String(err)));
+  for (const child of [...programs]) killTree(child);
+  programs.clear();
+  for (const root of [...roots]) {
+    if (!removeRoot(root)) console.warn(`[e2e] could not remove ${root}`);
+    roots.delete(root);
+  }
+  if (problems.length > 0) throw new Error(problems.join('\n'));
+}
+
+/**
+ * Playwright's `test`, with one thing added that no spec can leave out: when a test is over, however it
+ * ended, the apps and programs it started are closed (after its own `afterEach`).
+ */
+export const test = base.extend<{ closesWhatItStarted: void }>({
+  closesWhatItStarted: [
+    async ({}, use) => {
+      try {
+        await use();
+      } finally {
+        await closeEverything();
+      }
+    },
+    // time of its own: a test that ran out of time still gets its windows closed
+    { auto: true, timeout: 90_000 }
+  ]
+});
+
 export async function launchApp(opts: LaunchOptions = {}): Promise<LaunchedApp> {
-  const tmpDir = opts.tmpDir ?? mkdtempSync(join(tmpdir(), 'agent-park-e2e-'));
-  const userDataDir = join(tmpDir, 'userData');
-  const claudeConfigDir = join(tmpDir, 'claude');
-  mkdirSync(join(claudeConfigDir, 'projects'), { recursive: true });
+  checkSettings(opts.settings);
+  const tmpDir = opts.tmpDir ?? tempRoot();
+  const { userData, claude, home, port, env } = await openSandbox(tmpDir, opts.env);
   if (!opts.tmpDir && opts.settings !== null) {
-    mkdirSync(userDataDir, { recursive: true });
-    writeFileSync(join(userDataDir, 'settings.json'), JSON.stringify({ ...BASE_SETTINGS, ...opts.settings }, null, 2));
+    writeFileSync(join(userData, 'settings.json'), JSON.stringify({ ...BASE_SETTINGS, ...opts.settings }, null, 2));
   }
 
-  const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
-  // never pick up a dev server or node-mode leftovers; NODE_OPTIONS flags often aren't supported by Electron
-  delete env.ELECTRON_RENDERER_URL;
-  delete env.ELECTRON_RUN_AS_NODE;
-  delete env.NODE_OPTIONS;
-  // folders of other tools on the machine running the tests: only a spec may name some
-  delete env.CODEX_HOME;
-  delete env.AGENT_PARK_AGY_HOME;
-  Object.assign(env, {
-    AGENT_OFFICE_E2E: '1',
-    AGENT_OFFICE_USER_DATA: userDataDir,
-    CLAUDE_CONFIG_DIR: claudeConfigDir,
-    // an installed app may be running on this computer: it listens on the default port
-    AGENT_OFFICE_E2E_HOOK_PORT: String(await freePort()),
-    ...opts.env
-  });
-
+  const asked = requestedArgs();
   const electronApp = await electron.launch({
     // the project root: Electron reads package.json "main" (out/main/index.js), name and version
-    args: [PROJECT_ROOT, '--no-sandbox', ...softwareGl(), ...(opts.args ?? [])],
+    args: [...asked.before, PROJECT_ROOT, '--no-sandbox', `${RUN_SWITCH}${RUN}`, ...softwareGl(), ...asked.after, ...(opts.args ?? [])],
     cwd: PROJECT_ROOT,
     env
   });
@@ -122,11 +182,36 @@ export async function launchApp(opts: LaunchOptions = {}): Promise<LaunchedApp> 
     });
   }
 
+  let closing: Promise<void> | undefined;
+  const close = async (): Promise<void> => {
+    // closed from afterEach after a failure: the main window's facts go to the log first
+    let info: ReturnType<typeof test.info> | undefined;
+    try {
+      info = test.info();
+    } catch {
+      info = undefined;
+    }
+    if (info && info.status !== info.expectedStatus) {
+      console.log(`[e2e] main window after "${info.title}" ${info.status}: ${JSON.stringify(await mainWindowFacts(launched))}`);
+    }
+    const answered = electronApp.close().catch(() => undefined);
+    const how = await endProcess(proc, () => answered);
+    await Promise.race([answered, new Promise((r) => setTimeout(r, 3_000).unref())]);
+    apps.delete(launched);
+    // Windows may hold files a moment longer; leftovers must not fail a passed test
+    if (!opts.keepTmp) {
+      if (!removeRoot(tmpDir)) console.warn(`[e2e] could not remove ${tmpDir}`);
+      roots.delete(tmpDir);
+    }
+    if (how === 'killed' || how === 'stuck') throw new Error(`the app did not quit by itself (${how})`);
+  };
   const launched: LaunchedApp = {
     electronApp,
     tmpDir,
-    userDataDir,
-    claudeConfigDir,
+    userDataDir: userData,
+    claudeConfigDir: claude,
+    homeDir: home,
+    hookPort: port,
     logs,
     async mainWindow() {
       // the widget window can open first when it is enabled at startup: pick the main page by URL
@@ -140,32 +225,65 @@ export async function launchApp(opts: LaunchOptions = {}): Promise<LaunchedApp> 
       await page.waitForLoadState('domcontentloaded');
       return page;
     },
-    async close() {
-      try {
-        // closed from afterEach after a failure: the main window's facts go to the log first
-        let info: ReturnType<typeof test.info> | undefined;
-        try {
-          info = test.info();
-        } catch {
-          info = undefined;
-        }
-        if (info && info.status !== info.expectedStatus) {
-          console.log(`[e2e] main window after "${info.title}" ${info.status}: ${JSON.stringify(await mainWindowFacts(launched))}`);
-        }
-        await electronApp.close();
-      } finally {
-        // Windows may hold files a moment longer; leftovers must not fail a passed test
-        if (!opts.keepTmp) {
-          try {
-            rmSync(tmpDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
-          } catch (err) {
-            console.warn(`[e2e] could not remove ${tmpDir}: ${String(err)}`);
-          }
-        }
-      }
-    }
+    close: () => (closing ??= close())
   };
+  apps.add(launched);
+
+  try {
+    await checkSandbox(launched);
+    await keepClipboard(launched);
+  } catch (err) {
+    await launched.close().catch(() => undefined);
+    throw err;
+  }
   return launched;
+}
+
+/** the app really works in the folders it was given: anything else ends it at once */
+async function checkSandbox(app: LaunchedApp): Promise<void> {
+  let at = '';
+  // the app's own code may still be loading when Playwright has its first answer
+  for (let i = 0; i < 100; i++) {
+    at = await app.electronApp.evaluate(({ app: a }) => a.getPath('userData'));
+    if (inTemp(at) && resolve(at).toLowerCase() === resolve(app.userDataDir).toLowerCase()) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error('the app does not use the data folder of the test: it was closed');
+}
+
+/* --------------------------------------- the clipboard --------------------------------------- */
+
+/**
+ * There is one clipboard for the whole computer. On a CI machine the app copies to it as it does for
+ * people; on a computer somebody works on, what it copies is kept in the app instead.
+ */
+async function keepClipboard(app: LaunchedApp): Promise<void> {
+  if (process.env.CI) return;
+  const kept = await app.electronApp.evaluate(({ clipboard }) => {
+    const g = globalThis as unknown as { __copied?: string[] };
+    const copied = (g.__copied = [] as string[]);
+    const keep = (text: string): Promise<void> => {
+      copied.push(String(text));
+      return Promise.resolve();
+    };
+    try {
+      clipboard.writeText = keep;
+    } catch {
+      /* read-only: said below */
+    }
+    if (clipboard.writeText === keep) return true;
+    delete g.__copied;
+    return false;
+  });
+  if (!kept) console.warn('[e2e] what the app copies goes to the real clipboard of this computer');
+}
+
+/** The text the app copied last ('' when none). */
+export function copiedText(app: LaunchedApp): Promise<string> {
+  return app.electronApp.evaluate(({ clipboard }) => {
+    const { __copied } = globalThis as unknown as { __copied?: string[] };
+    return __copied ? (__copied.at(-1) ?? '') : clipboard.readText();
+  });
 }
 
 /**
@@ -220,6 +338,16 @@ export async function hideMainWindow(app: LaunchedApp, page: Page): Promise<void
       ?.hide();
   });
   await expect.poll(() => page.evaluate(() => (globalThis as unknown as { document: { hidden: boolean } }).document.hidden)).toBe(true);
+}
+
+/** The main window back after `hideMainWindow`; it does not take the keyboard away from anybody. */
+export async function showMainWindow(app: LaunchedApp, page: Page): Promise<void> {
+  await app.electronApp.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()
+      .find((w) => !w.isDestroyed() && w.webContents.getURL().includes('index.html'))
+      ?.showInactive();
+  });
+  await expect.poll(() => page.evaluate(() => (globalThis as unknown as { document: { hidden: boolean } }).document.hidden)).toBe(false);
 }
 
 /** Renderer console errors + uncaught page errors from now on. */
@@ -293,7 +421,7 @@ export function statusHistory(log: AgentLogEntry[], id: string): string[] {
  */
 export function replay(app: LaunchedApp, src: string, extraArgs: string[] = []): Promise<void> {
   return new Promise((resolvePromise, reject) => {
-    const child = spawn(
+    const child = startProgram(
       process.execPath,
       [join(PROJECT_ROOT, 'scripts', 'replay.mjs'), '--src', src, '--config', app.claudeConfigDir, '--quiet', ...extraArgs],
       { cwd: PROJECT_ROOT, stdio: ['ignore', 'ignore', 'pipe'] }
@@ -504,11 +632,13 @@ export function sceneState(page: Page, which: SceneWindow = 'main'): Promise<Sce
       hovered: string | null;
       followId: string | null;
       scaleOpt: number | 'auto';
+      /** the park's engine; the people of the queue have no camera */
+      getPose?(): { scale: number | 'auto' };
       paused: boolean;
       reduced: boolean;
       paintedAt: number;
       getScale(): number;
-      paint(): void;
+      paint(...args: unknown[]): void;
       __paints?: number;
     }
     const g = globalThis as unknown as Record<string, Engine | undefined>;
@@ -517,9 +647,9 @@ export function sceneState(page: Page, which: SceneWindow = 'main'): Promise<Sce
     if (e.__paints === undefined) {
       const paint = e.paint;
       e.__paints = 0;
-      e.paint = function (this: Engine): void {
+      e.paint = function (this: Engine, ...args: unknown[]): void {
         this.__paints!++;
-        paint.call(this);
+        paint.apply(this, args);
       };
     }
     return {
@@ -536,7 +666,7 @@ export function sceneState(page: Page, which: SceneWindow = 'main'): Promise<Sce
       hovered: e.hovered,
       followId: e.followId,
       zoom: e.getScale(),
-      auto: e.scaleOpt === 'auto',
+      auto: (e.getPose ? e.getPose().scale : e.scaleOpt) === 'auto',
       paused: e.paused,
       reducedMotion: e.reduced,
       paints: e.__paints,
@@ -550,37 +680,37 @@ export async function personOf(page: Page, id: string, which: SceneWindow = 'mai
 }
 
 /**
- * A point of the page where a click meets this person (not a speech bubble or somebody in
- * front). Null: not on the picture, or covered.
+ * A point of the page where a click meets this person (not their words, nor somebody or something in
+ * front, nor a button over the canvas). Null: not on the picture, or covered.
  */
 export function personPoint(page: Page, id: string): Promise<{ x: number; y: number } | null> {
   return page.evaluate((who) => {
-    interface Hit {
-      id: string;
+    interface Box {
       x: number;
       y: number;
-      w: number;
-      h: number;
-      bubble: boolean;
-      depth: number;
+      width: number;
+      height: number;
+    }
+    interface El {
+      getBoundingClientRect(): Box;
     }
     const g = globalThis as unknown as {
-      devicePixelRatio: number;
-      __aoEngine?: { hits: Hit[] };
-      document: { querySelector(s: string): { getBoundingClientRect(): { x: number; y: number } } | null };
+      __aoEngine?: {
+        agentScreenRect(id: string): Box | null;
+        pick(x: number, y: number): { kind: string; id?: string; bubble?: boolean } | null;
+      };
+      document: { querySelector(s: string): El | null; elementFromPoint(x: number, y: number): El | null };
     };
-    const hits = g.__aoEngine?.hits ?? [];
     const canvas = g.document.querySelector('[data-testid="office-canvas"]');
-    const own = hits.find((h) => h.id === who && !h.bubble);
-    if (!own || !canvas) return null;
+    const box = g.__aoEngine?.agentScreenRect(who);
+    if (!g.__aoEngine || !box || !canvas) return null;
     const at = canvas.getBoundingClientRect();
-    const d = Math.max(1, g.devicePixelRatio);
     for (const [fx, fy] of [[0.5, 0.6], [0.5, 0.4], [0.5, 0.8], [0.3, 0.6], [0.7, 0.6], [0.3, 0.3], [0.7, 0.3], [0.5, 0.15]] as const) {
-      const x = own.x + own.w * fx;
-      const y = own.y + own.h * fy;
-      let top: Hit | null = null;
-      for (const h of hits) if (x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h && (!top || h.depth >= top.depth)) top = h;
-      if (top === own) return { x: at.x + x / d, y: at.y + y / d };
+      const x = at.x + box.x + box.width * fx;
+      const y = at.y + box.y + box.height * fy;
+      if (g.document.elementFromPoint(x, y) !== canvas) continue;
+      const hit = g.__aoEngine.pick(x, y);
+      if (hit?.kind === 'person' && hit.id === who && !hit.bubble) return { x, y };
     }
     return null;
   }, id);

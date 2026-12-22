@@ -2,8 +2,7 @@
  * Settings persistence: changes made in the settings dialog (UI language → English, demo
  * mode → on) survive quitting and relaunching with the same userData.
  */
-import { expect, test } from '@playwright/test';
-import { launchApp, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
+import { expect, launchApp, test, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
 let first: LaunchedApp | undefined;
 let app: LaunchedApp | undefined;

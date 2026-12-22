@@ -7,12 +7,13 @@
  * (helpers.ts), which works in E2E runs only.
  */
 import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import {
-  FIXTURES,
   agentsOf,
   closeRosterDrawer,
   collectPageErrors,
+  expect,
+  FIXTURES,
   launchApp,
   personOf,
   personPoint,
@@ -21,6 +22,7 @@ import {
   setWindowSize,
   shot,
   showRoster,
+  test,
   waitForLog,
   waitForUi,
   type LaunchedApp,
