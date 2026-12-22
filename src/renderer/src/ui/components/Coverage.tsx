@@ -19,6 +19,8 @@ export function Coverage({ compact }: { compact?: boolean }): React.JSX.Element 
           <li>{t('cov.sees.ide')}</li>
           <li>{t('cov.sees.sdk')}</li>
           <li>{t('cov.sees.desktop')}</li>
+          <li>{t('cov.sees.codex')}</li>
+          <li>{t('cov.sees.antigravity')}</li>
         </ul>
       </section>
       <section className="ao-coverage-col is-no">
@@ -40,6 +42,7 @@ export function Coverage({ compact }: { compact?: boolean }): React.JSX.Element 
         <ul>
           <li>{t('cov.precision.off')}</li>
           <li>{t('cov.precision.on')}</li>
+          <li>{t('cov.precision.others')}</li>
         </ul>
       </section>
     </div>

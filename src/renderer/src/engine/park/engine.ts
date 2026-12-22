@@ -19,7 +19,7 @@ import { personMesh, HEAD_TOP, P, setBones } from './art/person';
 import { duckMesh, sceneryMesh } from './art/scenery';
 import { MAX_BONES } from './render/bones';
 import { Gpu, type Drawable, type GpuMesh, type ViewState } from './render/gpu';
-import { FONT, drawBubble, drawName, measureBubble, type LabelBox } from './render/labels';
+import { drawBubble, drawMark, drawName, measureBubble, type LabelBox } from './render/labels';
 import { clamp, fromPicture, toPicture, trs } from './render/math';
 import type { MeshData } from './render/mesher';
 import { ParkSim, type Actor, type Resident } from './sim/sim';
@@ -55,6 +55,8 @@ export class ParkEngine implements OfficeEngine {
   /** models by look; the ones nobody wears any more are dropped (helpers come and go all day) */
   private readonly meshes = new Map<string, { data: MeshData; gpu: GpuMesh }>();
   private readonly bones = new Map<AgentId, Float32Array>();
+  /** where each bubble went last time (column, row of the search): it moves only for a clear gain */
+  private readonly bubbleAt = new Map<AgentId, string>();
   private readonly handlers = new Map<keyof EngineEvents, Set<Handler>>();
   private readonly offs: (() => void)[] = [];
   private readonly now: () => number;
@@ -188,7 +190,10 @@ export class ParkEngine implements OfficeEngine {
     const me = this.me?.present && !this.widget ? { id: ME_ID, snap: meSnapshot({ name: this.me.name, seed: this.me.seed ?? ME_SEED, present: true }) } : null;
     this.sim.set(this.agents, residents, me, now, this.ready);
     if (this.reduced) this.sim.settle();
-    for (const id of [...this.bones.keys()]) if (!this.sim.actors.has(id)) this.bones.delete(id);
+    for (const id of [...this.bones.keys()]) if (!this.sim.actors.has(id)) {
+      this.bones.delete(id);
+      this.bubbleAt.delete(id);
+    }
     if (this.followId && !this.sim.actors.has(this.followId)) this.followId = null;
     if (this.meshes.size > this.sim.actors.size + 24) this.dropMeshes();
     this.wake();
@@ -445,7 +450,8 @@ export class ParkEngine implements OfficeEngine {
 
   private labels(): void {
     const c = this.ctx;
-    const d = this.view.dpr;
+    // the largest widget is read from further away
+    const d = this.view.dpr * (this.widget && typeof this.scaleOpt === 'number' && this.scaleOpt >= 3 ? 1.2 : 1);
     const now = this.now();
     this.hits.length = 0;
     const boxes: LabelBox[] = [];
@@ -460,14 +466,26 @@ export class ParkEngine implements OfficeEngine {
       .filter((a): a is Actor => a !== undefined)
       .sort((a, b) => Number(b.id === this.hovered) - Number(a.id === this.hovered));
     const speaking = new Set<Actor>();
+    // drawn last in the widget: they step out of the way of every bubble
+    const short: [Actor, LabelBox][] = [];
+    const draw: { y: number; f: () => void }[] = [];
     let room = this.widget ? 2 : 14;
     // the short form: who needs the user is never only a gesture
     const sign = (a: Actor, p: LabelBox): void => {
       if (!needsMe(a.level)) return;
-      const name = this.widget ? '' : a.snap.displayName;
-      const s = measureBubble(c, name, '', a.level, d, true);
-      const b = { x: this.widget ? p.x + p.w * 0.62 : p.x + p.w / 2 - s.w / 2, y: Math.max(2 * d, p.y - s.h * (this.widget ? 0.35 : 1.1)), ...s };
-      drawBubble(c, b, 0, 0, name, '', a.level, d, true);
+      let b: LabelBox;
+      if (this.widget) {
+        // a round mark on the head's corner, never on the face and under everybody's bubbles
+        const w = clamp(0.24 * this.view.scale, 13 * d, 20 * d);
+        b = { x: Math.min(p.x + p.w - w * 0.55, this.w - w - 2 * d), y: Math.max(2 * d, p.y - w * 0.3), w, h: w };
+        for (const q of boxes) if (meets(b, q, 1 * d)) b.y = Math.max(b.y, q.y + q.h + 2 * d);
+        drawMark(c, b, a.level, d);
+      } else {
+        const name = a.snap.displayName;
+        const s = measureBubble(c, name, '', a.level, d, true);
+        b = { x: p.x + p.w / 2 - s.w / 2, y: Math.max(2 * d, p.y - s.h * 1.1), ...s };
+        drawBubble(c, b, 0, 0, name, '', a.level, d, true);
+      }
       this.hits.push({ id: a.id, ...b, bubble: true, delivered: false, depth: 1e3 });
       speaking.add(a);
     };
@@ -480,16 +498,25 @@ export class ParkEngine implements OfficeEngine {
     for (const a of speak) {
       const p = person.get(a)!;
       if (room <= 0) {
-        sign(a, p);
+        if (this.widget) short.push([a, p]);
+        else sign(a, p);
         continue;
       }
       const hot = needsMe(a.level) || a.id === this.hovered || a.id === this.selected;
       const line = a.level === 'delivered' && !hot ? engineStrings(this.locale).toReview : a.level === 'unconfirmed' && !hot ? '' : a.level === 'calm' ? a.snap.status === 'resting' ? statusLabel('resting', this.locale) : engineStrings(this.locale).idle : levelLine(a.level, a.who, now, this.locale).replace(/ · /g, ' ');
-      const text = clipUnits(line, this.widget ? 24 : 34);
-      const m = measureBubble(c, a.snap.displayName, text, a.level, d, this.widget);
+      let name = this.widget ? clipUnits(a.snap.displayName, 14) : a.snap.displayName;
+      // the widget says only what it is ("等你授权"); what exactly is on the hover card
+      const say = this.widget && needsMe(a.level) ? line.split(/[：:]/)[0]! : line;
+      let text = clipUnits(say, this.widget ? 24 : 34);
+      let m = measureBubble(c, name, text, a.level, d, this.widget);
+      // too wide for the smallest widget: the name gives way first, the state last
+      for (let n = 12; this.widget && n >= 6 && m.w > this.w - 10 * d; n -= 2) m = measureBubble(c, (name = clipUnits(a.snap.displayName, n)), text, a.level, d, true);
+      for (let n = 22; this.widget && n >= 6 && m.w > this.w - 10 * d; n -= 2) m = measureBubble(c, name, (text = clipUnits(say, n)), a.level, d, true);
       const b: LabelBox = { x: clamp(p.x + p.w / 2 - m.w / 2, 4 * d, Math.max(4 * d, this.w - m.w - 6 * d)), y: p.y - m.h - 9 * d, ...m };
       if (a.level === 'waiting' || a.level === 'maybeWaiting') b.y -= 0.1 * this.view.scale;
-      for (let i = 0; i < 12; i++) {
+      const free = this.widget ? null : this.freePlace(a, b, person, boxes, d);
+      if (free) Object.assign(b, free);
+      else for (let i = 0; i < 12; i++) {
         const o = boxes.find((q) => meets(b, q, 3 * d));
         if (!o) break;
         b.y = o.y - b.h - 5 * d;
@@ -498,7 +525,7 @@ export class ParkEngine implements OfficeEngine {
       // no room left above (the widget): better one bubble less than one over another
       if (boxes.some((q) => meets(b, q, 0))) {
         if (this.widget) {
-          sign(a, p);
+          short.push([a, p]);
           continue;
         }
         b.y = p.y + p.h + 4 * d;
@@ -506,23 +533,15 @@ export class ParkEngine implements OfficeEngine {
       boxes.push(b);
       room--;
       speaking.add(a);
-      drawBubble(c, b, p.x + p.w / 2, p.y - 1 * d, a.snap.displayName, text, a.level, d, this.widget);
+      const [say1, say2] = [name, text];
+      draw.push({ y: b.y, f: () => drawBubble(c, b, p.x + p.w / 2, p.y - 1 * d, say1, say2, a.level, d, this.widget) });
       this.hits.push({ id: a.id, ...b, bubble: true, delivered: a.level === 'delivered', depth: 1e3 });
     }
-    if (this.widget) {
-      const f = this.sim.folded;
-      if (f.length) {
-        const S = engineStrings(this.locale);
-        const count = (l: string): number => f.filter((e) => e.level === l).length;
-        const [w, x, m] = [count('waiting'), count('error'), count('maybeWaiting')];
-        const text = `+${f.length}${w ? ` ${S.foldedNeed(w)}` : x ? ` ${S.foldedError(x)}` : m ? ` ${S.foldedMaybe(m)}` : ''}`;
-        c.font = `700 ${12 * d}px ${FONT}`;
-        const b = drawName(c, text, this.w - c.measureText(text).width / 2 - 8 * d, this.h - 12 * d, d, { bold: true });
-        // it stands for the most urgent of them: a click opens that person's card
-        this.hits.push({ id: f[0]!.agent.id, ...b, bubble: false, delivered: false, depth: 1e3 });
-      }
-      return;
-    }
+    // from the top down, so that no tail runs over somebody's words
+    for (const q of draw.sort((q, r) => q.y - r.y)) q.f();
+    for (const [a, p] of short) sign(a, p);
+    // the widget has no names, and the folded people are a chip of its page (ui/widget/forms.tsx)
+    if (this.widget) return;
     for (const a of all) {
       if (speaking.has(a) || a.kind === 'me') continue;
       const near = a.id === this.hovered || a.id === this.selected;
@@ -536,6 +555,35 @@ export class ParkEngine implements OfficeEngine {
       if (!near && boxes.some((q) => meets(box, q, 0))) continue;
       boxes.push(drawName(c, a.snap.displayName, x, y, d, { muted: a.kind === 'resident' }));
     }
+  }
+
+  /** the nearest free place for a bubble that hides nobody's face; null when all are taken */
+  private freePlace(a: Actor, b: LabelBox, person: Map<Actor, LabelBox>, boxes: LabelBox[], d: number): { x: number; y: number } | null {
+    const heads = [...person].filter(([q]) => q !== a && !q.leaving).map(([q, p]) => ({ x: p.x, y: p.y, w: p.w, h: p.h * 0.5, weight: q.kind === 'resident' ? 2.5 : 4 }));
+    const last = this.bubbleAt.get(a.id);
+    let best: { x: number; y: number; key: string; cost: number } | null = null;
+    for (let row = 0; row <= 16; row++) {
+      const y = b.y - row * 0.25 * (b.h + 5 * d);
+      if (y < 4 * d) break;
+      for (const col of [0, -0.15, 0.15, -0.3, 0.3, -0.45, 0.45]) {
+        const x = clamp(b.x + col * b.w, 4 * d, Math.max(4 * d, this.w - b.w - 6 * d));
+        if (boxes.some((q) => x < q.x + q.w + 3 * d && q.x < x + b.w + 3 * d && y < q.y + q.h + 3 * d && q.y < y + b.h + 3 * d)) continue;
+        const key = `${col},${row}`;
+        let cost = row * 0.22 + Math.abs(col) * 1.6 - (key === last ? 0.7 : 0);
+        const tail = clamp(b.x + b.w / 2, x + 12 * d, x + b.w - 12 * d);
+        for (const q of heads) {
+          // right above somebody else's head it would read as their words
+          const gap = q.y - (y + b.h);
+          if (tail > q.x - 6 * d && tail < q.x + q.w + 6 * d && gap > -4 * d && gap < 34 * d && row > 0) cost += 5;
+          const ox = Math.min(x + b.w, q.x + q.w) - Math.max(x, q.x);
+          const oy = Math.min(y + b.h, q.y + q.h) - Math.max(y, q.y);
+          if (ox > 0 && oy > 0) cost += (q.weight * ox * oy) / (q.w * Math.min(q.h, b.h));
+        }
+        if (!best || cost < best.cost) best = { x, y, key, cost };
+      }
+    }
+    if (best) this.bubbleAt.set(a.id, best.key);
+    return best && { x: best.x, y: best.y };
   }
 
   // ------------------------------------------------------------------ input

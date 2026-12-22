@@ -654,11 +654,11 @@ export interface InstallerStatus {
 }
 
 /**
- * (v0.3.0) status() without a token: the office's settings file could not be read this run, so it
+ * (v0.3.0) status() without a token: Agent Park's settings file could not be read this run, so it
  * cannot tell whether entries of its shape are the current install or leftovers.
  */
 export const HOOKS_TOKEN_UNKNOWN =
-  "HOOKS_TOKEN_UNKNOWN: the office's settings file could not be read, so it cannot tell whether the hooks in settings.json are its current ones. Restart the app once the file can be read.";
+  "HOOKS_TOKEN_UNKNOWN: Agent Park's settings file could not be read, so it cannot tell whether the hooks in settings.json are its current ones. Restart the app once the file can be read.";
 
 export interface WriteOutcome {
   changed: boolean;

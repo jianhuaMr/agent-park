@@ -56,7 +56,7 @@ export class ToolLayer extends WaitLayer {
     const activity = tool.activity;
     this.noteDelegation(a, id, name, e);
 
-    if (this.dialect.isQuestionTool(name)) {
+    if (this.dialectOf(a).isQuestionTool(name)) {
       // the CLI shows the question and blocks until the user answers
       this.setWaiting(a, { reason: 'question', certain: true, message: tool.summary }, e.at, live, name, id, false, undefined, e.source);
     } else if (a.status !== 'waiting') {
@@ -75,7 +75,7 @@ export class ToolLayer extends WaitLayer {
 
   /** a delegation call (dialect): remember it to link the subagent it starts */
   protected noteDelegation(a: AgentState, id: string, name: string, e: Extract<NormalizedEvent, { type: 'tool.start' }>): void {
-    if (!this.dialect.isDelegationTool(name)) return;
+    if (!this.dialectOf(a).isDelegationTool(name)) return;
     const input = (e.input && typeof e.input === 'object' ? e.input : {}) as Record<string, unknown>;
     const d: Delegation = { toolUseId: id, at: e.at };
     const desc = str(input.description);

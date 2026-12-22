@@ -3,7 +3,9 @@
  */
 import { cleanMeName, defaultDndSettings, defaultMeSettings, hhmmMinutes, type DndSettings, type MeSettings } from './me';
 import { sanitizeAppearance } from './staff';
-import type { BoardDisplayRef, Settings } from './types';
+import { PROVIDERS } from './provider';
+import type { BoardDisplayRef, Settings, SourceSettings } from './types';
+import { DEFAULT_WIDGET_FORM, widgetFormOf } from './widgetForms';
 
 export const DEFAULT_HOOK_PORT = 47831;
 
@@ -22,7 +24,7 @@ export function defaultSettings(): Settings {
     notifications: { waiting: true, finished: false },
     sound: false,
     reducedMotion: false,
-    widget: { enabled: false, alwaysOnTop: true, clickThrough: true, scale: 2, form: 'office', placed: false, rosterMax: 8, awayDigest: true },
+    widget: { enabled: false, alwaysOnTop: true, clickThrough: true, scale: 2, form: DEFAULT_WIDGET_FORM, placed: false, awayDigest: true },
     hooks: { enabled: false, port: DEFAULT_HOOK_PORT, token: '', transport: 'auto' },
     launchAtLogin: false,
     nicknames: {},
@@ -31,8 +33,22 @@ export function defaultSettings(): Settings {
     board: { enabled: false },
     me: defaultMeSettings(),
     dnd: defaultDndSettings(),
-    place: 'park'
+    place: 'park',
+    sources: defaultSourceSettings()
   };
+}
+
+/** Every tool is shown until the person switches it off (also for settings files from before the switches). */
+export function defaultSourceSettings(): SourceSettings {
+  return { claude: true, codex: true, antigravity: true };
+}
+
+/** merge a partial into `base`; anything but a boolean keeps the base value */
+export function sanitizeSourceSettings(input: unknown, base: SourceSettings = defaultSourceSettings()): SourceSettings {
+  const x = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+  const out = { ...base };
+  for (const p of PROVIDERS) out[p] = bool(x[p], base[p]);
+  return out;
 }
 
 function num(v: unknown, def: number, min: number, max: number): number {
@@ -109,7 +125,7 @@ export function sanitizeSettings(input: unknown, base: Settings = defaultSetting
           offsetY: num(pl.offsetY, 0, -100000, 100000)
         }
       : d.widget.placement;
-  const form = w.form === 'office' || w.form === 'roster' || w.form === 'pill' ? w.form : d.widget.form;
+  const form = widgetFormOf(w.form, d.widget.form);
   const focusUntil =
     'focusUntil' in w ? (typeof w.focusUntil === 'number' && Number.isFinite(w.focusUntil) ? w.focusUntil : undefined) : d.widget.focusUntil;
   const b = (i.board && typeof i.board === 'object' ? i.board : {}) as Record<string, unknown>;
@@ -148,7 +164,6 @@ export function sanitizeSettings(input: unknown, base: Settings = defaultSetting
       form,
       placed: bool(w.placed, d.widget.placed),
       placement,
-      rosterMax: Math.round(num(w.rosterMax, d.widget.rosterMax, 3, 12)),
       focusUntil,
       awayDigest: bool(w.awayDigest, d.widget.awayDigest)
     },
@@ -165,6 +180,7 @@ export function sanitizeSettings(input: unknown, base: Settings = defaultSetting
     board: { enabled: bool(b.enabled, d.board?.enabled ?? false), ...(boardDisplay ? { display: boardDisplay } : {}) },
     me: sanitizeMeSettings(i.me, d.me ?? defaultMeSettings()),
     dnd: sanitizeDndSettings(i.dnd, d.dnd ?? defaultDndSettings()),
-    place: i.place === 'office' || i.place === 'park' ? i.place : (d.place ?? 'park')
+    place: i.place === 'office' || i.place === 'park' ? i.place : (d.place ?? 'park'),
+    sources: sanitizeSourceSettings(i.sources, d.sources ?? defaultSourceSettings())
   };
 }

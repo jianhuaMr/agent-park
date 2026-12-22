@@ -95,7 +95,7 @@ function ToastItem({ toast }: { toast: Toast }): React.JSX.Element {
         aria-label={t('toast.dismiss')}
         title={t('toast.dismiss')}
       >
-        <Icon name="close" size={7} />
+        <Icon name="close" size={12} />
       </button>
     </div>
   );

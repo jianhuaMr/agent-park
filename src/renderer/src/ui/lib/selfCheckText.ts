@@ -6,7 +6,8 @@
  */
 import { sourceI18nKey, sourceOf } from '@shared/sources';
 import { hookEventTotal, hookRejectedTotal, sessionsScanCutShort, STARTUP_STEPS, type SelfCheck, type StartupIssue, type SelfCheckDir, type SelfCheckEntrance, type SelfCheckHookCounts, type SelfCheckLights } from '@shared/selfCheck';
-import type { Locale } from '@shared/types';
+import { PROVIDER_PRODUCT } from '@shared/provider';
+import type { Locale, SourceStatus } from '@shared/types';
 import { formatRelativeTime } from '../../i18n/format';
 import { signalFactsFromSelfCheck, signalLevel } from '@shared/signal';
 import { signalText } from './signalText';
@@ -16,6 +17,13 @@ import type { MessageKey, TFunction } from '../../i18n';
 export function startupLine(issue: StartupIssue, t: TFunction): string {
   const key = STARTUP_STEPS.includes(issue.step) ? (`sc.startup.${issue.step}` as MessageKey) : 'sc.startup.other';
   return `${t(key)} (${issue.error})`;
+}
+
+/** "找到了, 3 个会话" / "没找到" / "找到了, 已关闭" */
+export function sourceLine(s: SourceStatus, t: TFunction): string {
+  const found = s.exists ? t('sc.cli.found') : t('sc.cli.notFound');
+  if (!s.enabled) return `${found}, ${t('sc.sources.off')}`;
+  return s.exists ? `${found}, ${t('sc.sources.sessions', { n: s.sessionCount })}` : found;
 }
 
 export const LIGHT_KEYS: readonly (keyof SelfCheckLights)[] = ['sessions', 'entrypoints', 'live', 'waiting'];
@@ -120,6 +128,10 @@ export function selfCheckText(sc: SelfCheck, t: TFunction, locale: Locale, now: 
   lines.push(`${t('sc.text.lights')}:`);
   for (const k of LIGHT_KEYS) {
     lines.push(`  ${t(`sc.light.${k}` as MessageKey)} = ${t(`sc.state.${sc.lights[k]}` as MessageKey)} · ${lightLine(k, sc, t, locale, now)}`);
+  }
+  if (sc.sources) {
+    lines.push(`${t('sc.section.sources')}:`);
+    for (const s of sc.sources) lines.push(`  ${PROVIDER_PRODUCT[s.provider]}: ${sourceLine(s, t)}`);
   }
   lines.push(`${t('sc.section.dirs')}:`);
   if (sc.dirs.length === 0) lines.push(`  ${t('sc.none')}`);

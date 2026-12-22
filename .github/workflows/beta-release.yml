@@ -1,0 +1,91 @@
+# Beta release: the whole CI on this commit, then exactly the installer that CI installed, started
+# and uninstalled goes to a GitHub pre-release `v<version of package.json>`.
+# Started by hand (Actions → Beta release → Run workflow) or by pushing the tag `v<version>`.
+# A version is published once: when its release exists (or, started by hand, its tag) the run
+# stops before anything is built. Uses only the run's own token, no secrets.
+name: Beta release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+concurrency:
+  group: beta-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: May this version be published?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Only from main
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::release only from main"; exit 1; }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BY_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          set -euo pipefail
+          version="$(node scripts/release-notes.mjs version)"
+          node scripts/release-notes.mjs check "$version"
+          if [ -n "$BY_TAG" ] && [ "$BY_TAG" != "v$version" ]; then
+            echo "::error::the tag is $BY_TAG but package.json says $version"; exit 1
+          fi
+          if gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::v$version is already published; raise the version instead"; exit 1
+          fi
+          if [ -z "$BY_TAG" ] && gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$version" >/dev/null 2>&1; then
+            echo "::error::the tag v$version exists already; raise the version instead"; exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  ci:
+    name: CI
+    needs: check
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    name: Publish the tested installer
+    needs: [check, ci]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: installer-windows
+          path: installer
+      - name: Create the pre-release
+        run: |
+          set -euo pipefail
+          file="installer/Agent-Park-$VERSION-setup.exe"
+          test -f "$file"
+          (cd installer && sha256sum "Agent-Park-$VERSION-setup.exe") | tee SHA256SUMS.txt
+          # the part for users; the list of commits stays in CHANGELOG.md
+          node scripts/release-notes.mjs notes "$VERSION" | sed '/^### 开发记录/,$d' > notes.md
+          # fails when the release exists: nothing published is ever replaced
+          gh release create "v$VERSION" "$file" SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "Agent Park v$VERSION 内测版" --notes-file notes.md

@@ -51,6 +51,14 @@ export interface LaunchOptions {
   args?: string[];
 }
 
+/**
+ * The park needs WebGL 2, and the cloud's Linux and Windows machines have no graphics card: there
+ * (and only there) Chromium is told to paint in software. A local run uses the machine as it is.
+ */
+export function softwareGl(): string[] {
+  return process.env.CI && process.platform !== 'darwin' ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [];
+}
+
 /** Access `window.office` inside `page.evaluate` callbacks (node-side typing). */
 export type OfficeWindow = { office: OfficeAPI };
 
@@ -70,6 +78,9 @@ export async function launchApp(opts: LaunchOptions = {}): Promise<LaunchedApp> 
   delete env.ELECTRON_RENDERER_URL;
   delete env.ELECTRON_RUN_AS_NODE;
   delete env.NODE_OPTIONS;
+  // folders of other tools on the machine running the tests: only a spec may name some
+  delete env.CODEX_HOME;
+  delete env.AGENT_PARK_AGY_HOME;
   Object.assign(env, {
     AGENT_OFFICE_E2E: '1',
     AGENT_OFFICE_USER_DATA: userDataDir,
@@ -79,7 +90,7 @@ export async function launchApp(opts: LaunchOptions = {}): Promise<LaunchedApp> 
 
   const electronApp = await electron.launch({
     // the project root: Electron reads package.json "main" (out/main/index.js), name and version
-    args: [PROJECT_ROOT, '--no-sandbox', ...(opts.args ?? [])],
+    args: [PROJECT_ROOT, '--no-sandbox', ...softwareGl(), ...(opts.args ?? [])],
     cwd: PROJECT_ROOT,
     env
   });
@@ -124,7 +135,14 @@ export async function launchApp(opts: LaunchOptions = {}): Promise<LaunchedApp> 
         }
         await electronApp.close();
       } finally {
-        if (!opts.keepTmp) rmSync(tmpDir, { recursive: true, force: true });
+        // Windows may hold files a moment longer; leftovers must not fail a passed test
+        if (!opts.keepTmp) {
+          try {
+            rmSync(tmpDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+          } catch (err) {
+            console.warn(`[e2e] could not remove ${tmpDir}: ${String(err)}`);
+          }
+        }
       }
     }
   };
@@ -378,7 +396,6 @@ export async function showRoster(page: Page): Promise<Locator> {
   return list;
 }
 
-/** Close the narrow layout's roster drawer (it and its scrim cover the office canvas); no-op otherwise. */
 /**
  * On a small display (the macOS CI runner's 1024×768) the side panel is a drawer, closed until
  * asked for; open it so what lives in the panel (the roster, 【今天】) can be looked at. No-op when
@@ -390,9 +407,155 @@ export async function openPanelIfDrawer(page: Page): Promise<void> {
   await expect(page.locator('.ao-panel')).toHaveCount(1);
 }
 
+/** Close the narrow layout's roster drawer (it and its scrim cover the park); no-op otherwise. */
 export async function closeRosterDrawer(page: Page): Promise<void> {
   const drawer = page.locator('.ao-panel.is-drawer');
   if ((await drawer.count()) === 0) return;
   await page.getByTestId('toggle-panel').click();
   await expect(drawer).toHaveCount(0);
+}
+
+/* ----------------------------------- the painted scene ----------------------------------- */
+
+export type SceneWindow = 'main' | 'widget' | 'board';
+
+/** one person of the scene, as the engine places them */
+export interface ScenePerson {
+  id: string;
+  kind: 'agent' | 'resident' | 'me';
+  /** what the figure says (shared/attention.ts) */
+  level: string;
+  /** the place they are at; null while they walk */
+  spot: string | null;
+  /** the seat that is theirs; null: none */
+  home: string | null;
+  walking: boolean;
+  /** on the way out through the gate */
+  leaving: boolean;
+}
+
+export interface SceneState {
+  people: ScenePerson[];
+  selected: string | null;
+  hovered: string | null;
+  followId: string | null;
+  zoom: number;
+  /** the whole park is fitted to the window */
+  auto: boolean;
+  paused: boolean;
+  reducedMotion: boolean;
+  /** pictures painted since this was first asked for */
+  paints: number;
+  /** a picture has been painted at all */
+  painted: boolean;
+}
+
+/**
+ * What the scene of a window shows, read off the engine object that the page exposes in E2E runs
+ * (`?e2e=1`, src/renderer/src/ui/lib/e2e.ts). Null: no engine yet.
+ */
+export function sceneState(page: Page, which: SceneWindow = 'main'): Promise<SceneState | null> {
+  return page.evaluate((w) => {
+    interface Actor {
+      id: string;
+      kind: 'agent' | 'resident' | 'me';
+      level: string;
+      spot: { id: string } | null;
+      home: { id: string } | null;
+      way: unknown[];
+      leaving: boolean;
+    }
+    interface Engine {
+      sim: { actors: Map<string, Actor> };
+      selected: string | null;
+      hovered: string | null;
+      followId: string | null;
+      scaleOpt: number | 'auto';
+      paused: boolean;
+      reduced: boolean;
+      paintedAt: number;
+      getScale(): number;
+      paint(): void;
+      __paints?: number;
+    }
+    const g = globalThis as unknown as Record<string, Engine | undefined>;
+    const e = g[w === 'main' ? '__aoEngine' : w === 'widget' ? '__aoWidgetEngine' : '__aoBoardEngine'];
+    if (!e?.sim?.actors) return null;
+    if (e.__paints === undefined) {
+      const paint = e.paint;
+      e.__paints = 0;
+      e.paint = function (this: Engine): void {
+        this.__paints!++;
+        paint.call(this);
+      };
+    }
+    return {
+      people: [...e.sim.actors.values()].map((a) => ({
+        id: a.id,
+        kind: a.kind,
+        level: a.level,
+        spot: a.spot?.id ?? null,
+        home: a.home?.id ?? null,
+        walking: a.way.length > 0,
+        leaving: a.leaving
+      })),
+      selected: e.selected,
+      hovered: e.hovered,
+      followId: e.followId,
+      zoom: e.getScale(),
+      auto: e.scaleOpt === 'auto',
+      paused: e.paused,
+      reducedMotion: e.reduced,
+      paints: e.__paints,
+      painted: e.paintedAt > 0
+    };
+  }, which);
+}
+
+export async function personOf(page: Page, id: string, which: SceneWindow = 'main'): Promise<ScenePerson | null> {
+  return (await sceneState(page, which))?.people.find((p) => p.id === id) ?? null;
+}
+
+/**
+ * A point of the page where a click meets this person (not a speech bubble or somebody in
+ * front). Null: not on the picture, or covered.
+ */
+export function personPoint(page: Page, id: string): Promise<{ x: number; y: number } | null> {
+  return page.evaluate((who) => {
+    interface Hit {
+      id: string;
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      bubble: boolean;
+      depth: number;
+    }
+    const g = globalThis as unknown as {
+      devicePixelRatio: number;
+      __aoEngine?: { hits: Hit[] };
+      document: { querySelector(s: string): { getBoundingClientRect(): { x: number; y: number } } | null };
+    };
+    const hits = g.__aoEngine?.hits ?? [];
+    const canvas = g.document.querySelector('[data-testid="office-canvas"]');
+    const own = hits.find((h) => h.id === who && !h.bubble);
+    if (!own || !canvas) return null;
+    const at = canvas.getBoundingClientRect();
+    const d = Math.max(1, g.devicePixelRatio);
+    for (const [fx, fy] of [[0.5, 0.6], [0.5, 0.4], [0.5, 0.8], [0.3, 0.6], [0.7, 0.6], [0.3, 0.3], [0.7, 0.3], [0.5, 0.15]] as const) {
+      const x = own.x + own.w * fx;
+      const y = own.y + own.h * fy;
+      let top: Hit | null = null;
+      for (const h of hits) if (x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h && (!top || h.depth >= top.depth)) top = h;
+      if (top === own) return { x: at.x + x / d, y: at.y + y / d };
+    }
+    return null;
+  }, id);
+}
+
+/** It is 11 in the morning for this page: people without a session are in the park by day only. */
+export function atDaytime(page: Page): Promise<void> {
+  return page.evaluate(() => {
+    Date.prototype.getHours = () => 11;
+  });
 }

@@ -17,10 +17,11 @@ import { KindIcon } from './KindIcon';
 import { localizeError } from '../lib/errors';
 import { resumeCommand } from '../lib/platform';
 import { canResumeInTerminal, handleWhereKey } from '../lib/handleWhere';
-import { AgentAvatar, Avatar, Badge, OriginBadge, SectionTitle, StatusPill } from './common';
+import { AgentAvatar, Avatar, Badge, OriginBadge, ProviderMark, SectionTitle, StatusPill } from './common';
 import { Icon, type IconName } from './Icon';
 import { useStaffReadOnly } from './TeamPanel';
 import { Markdown } from './Markdown';
+import { PROVIDER_LABEL, providerOf } from '@shared/provider';
 import { sourceI18nKey, sourceOf } from '@shared/sources';
 import { unconfirmedText } from '../widget/model';
 import { awaitingToolEntry, latestError, statusLineKey, toolRowNote, toolRowState } from '../lib/timeline';
@@ -99,8 +100,8 @@ function LatestDeliveryCard({ agent: a }: { agent: AgentSnapshot }): React.JSX.E
       <span className="ao-detail-dlv-text">
         <b title={name}>{name}</b>
         <span>
-          {current ? t('wdg.level.delivered') : t('dlv.latest')} · {formatClock(at)}
-          {current?.durationSec ? ` · ${t('dlv.took', { duration: formatDuration(current.durationSec * 1000, locale) })}` : ''}
+          {current ? t('wdg.level.delivered') : t('dlv.latest')} {formatClock(at)}
+          {current?.durationSec ? `${locale === 'en' ? ', ' : '，'}${t('dlv.took', { duration: formatDuration(current.durationSec * 1000, locale) })}` : ''}
         </span>
       </span>
       <button type="button" className="ao-btn sm primary" onClick={open} data-testid="detail-delivery-open">
@@ -152,7 +153,7 @@ function DetailHeader({ agent: a, locale }: { agent: AgentSnapshot; locale: Loca
   const openProfile = staff ? (): void => officeActions().openPanel({ kind: 'profile', staffId: staff.id }) : undefined;
 
   const permKey = a.permissionMode ? (`perm.${a.permissionMode}` as MessageKey) : null;
-  const permLabel = permKey && ['default', 'acceptEdits', 'plan', 'bypassPermissions'].includes(a.permissionMode ?? '') ? t(permKey) : a.permissionMode;
+  const permLabel = permKey && ['default', 'acceptEdits', 'plan', 'bypassPermissions'].includes(a.permissionMode ?? '') ? t(permKey) : providerOf(a.sessionId) === 'claude' ? a.permissionMode : undefined; // the other tools' own words say nothing here
 
   return (
     <div className="ao-detail-head">
@@ -226,13 +227,13 @@ function DetailHeader({ agent: a, locale }: { agent: AgentSnapshot; locale: Loca
         {staff && openProfile ? (
           <div className="ao-detail-who">
             <span>{staff.title}</span>
-            <span className="ao-pf-sep">·</span>
             <button type="button" className="ao-link-btn" onClick={openProfile} data-testid="detail-profile-link">
               {t('detail.openProfile')}
             </button>
           </div>
         ) : null}
         <div className="ao-detail-meta">
+          <ProviderMark sessionId={a.sessionId} />
           <span className="ao-meta-item" title={a.project.cwd}>
             <Icon name="folder" size={14} />
             {a.project.name}
@@ -243,10 +244,12 @@ function DetailHeader({ agent: a, locale }: { agent: AgentSnapshot; locale: Loca
               {a.project.gitBranch}
             </span>
           ) : null}
-          <span className="ao-meta-item" title={t('detail.source')} data-testid="agent-source">
-            <Icon name="widget" size={14} />
-            {t(sourceI18nKey(sourceOf(a)) as MessageKey, { raw: a.entrypoint ?? '' })}
-          </span>
+          {sourceOf(a) === 'unknown' ? null : (
+            <span className="ao-meta-item" title={t('detail.source')} data-testid="agent-source">
+              <Icon name="widget" size={14} />
+              {t(sourceI18nKey(sourceOf(a)) as MessageKey, { raw: a.entrypoint ?? '' })}
+            </span>
+          )}
           {a.model ? (
             <span className="ao-meta-item" title={t('detail.model')}>
               <Icon name="chip" size={14} />
@@ -462,9 +465,19 @@ function UnconfirmedCard({ agent: a, locale }: { agent: AgentSnapshot; locale: L
 }
 
 /** (WP9) "开启精准模式后，这里会是确定的。" with a link to the hooks settings, when they are off */
-function PreciseHint(): React.JSX.Element | null {
+function PreciseHint({ agent }: { agent: AgentSnapshot }): React.JSX.Element | null {
   const t = useT();
   const off = useOffice((s) => s.env?.hooks.installed === false);
+  const tool = providerOf(agent.sessionId);
+  // precise mode exists for Claude Code only: say so instead of offering it
+  if (tool !== 'claude') {
+    return (
+      <p className="ao-hint" data-testid="guess-only-hint">
+        <Icon name="info" size={14} />
+        {t('detail.guessOnly', { tool: PROVIDER_LABEL[tool] })}
+      </p>
+    );
+  }
   if (!off) return null;
   return (
     <p className="ao-hint" data-testid="precise-hint">
@@ -516,7 +529,7 @@ function WaitingCard({ agent: a, locale }: { agent: AgentSnapshot; locale: Local
         <Icon name="info" size={14} />
         {w && !w.certain ? `${t('detail.uncertain')} ${t(handleWhereKey(a))}` : t(handleWhereKey(a))}
       </p>
-      {w && !w.certain ? <PreciseHint /> : null}
+      {w && !w.certain ? <PreciseHint agent={a} /> : null}
     </Card>
   );
 }
@@ -629,7 +642,7 @@ function StatsCard({ agent: a }: { agent: AgentSnapshot }): React.JSX.Element {
       <div className="ao-counter-grid">
         {counters.map(([k, v, icon]) => (
           <div key={k} className={`ao-counter-cell${k === 'stats.errors' && v > 0 ? ' is-bad' : ''}`}>
-            <Icon name={icon} size={7} />
+            <Icon name={icon} size={11} />
             <span className="ao-stat-label">{t(k)}</span>
             <b>{formatCount(v)}</b>
           </div>
@@ -843,7 +856,7 @@ function TimelineRow({
               <span className="tl-dur">
                 {running ? formatDuration(now - tool.startedAt, locale) : tool.endedAt && !denied ? formatDuration(tool.endedAt - tool.startedAt, locale) : ''}
               </span>
-              {isError ? <Icon name="warning" size={7} className="tl-err" /> : null}
+              {isError ? <Icon name="warning" size={11} className="tl-err" /> : null}
               {outcome ? (
                 <span className={`tl-outcome${denied ? ' is-denied' : isError ? ' is-error' : ''}`} data-testid="tl-outcome">
                   {outcome}

@@ -1,6 +1,6 @@
 /**
- * "Continue in terminal": builds `cd <cwd> && claude --resume <sessionId>` and opens it in
- * a terminal window. Pure command building + an executor over an injectable `spawn`.
+ * "Continue in terminal": builds `cd <cwd> && claude --resume <sessionId>` (or the command of the
+ * session's own tool, src/shared/resume.ts) and opens it in a terminal window. Pure command building + an executor over an injectable `spawn`.
  *
  *   macOS   : a short `.command` script in a private folder under the app's userData
  *             (`<userData>/resume`), opened in Terminal with `open -a Terminal` — no
@@ -12,11 +12,14 @@ import { spawn as nodeSpawn } from 'node:child_process';
 import { readdirSync, statSync, unlinkSync } from 'node:fs';
 import { chmod, mkdir, unlink, writeFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
+import { nativeSessionId, providerOf } from '@shared/provider';
+import { resumeArgs, resumeProgram } from '@shared/resume';
 
 const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 
+/** The id the tool itself knows (our `codex:` / `agy:` prefix aside) is a plain token. */
 export function isSafeSessionId(id: string): boolean {
-  return SESSION_ID_RE.test(id);
+  return SESSION_ID_RE.test(nativeSessionId(id));
 }
 
 /** POSIX single-quoting: safe for any string. */
@@ -31,13 +34,14 @@ export function quotePath(path: string, platform: NodeJS.Platform): string {
 }
 
 /**
- * `claude --resume <id>`; with `claudePath` (the CLI the app located, macOS/Linux) that path,
- * single-quoted, instead of a bare `claude`.
+ * `claude --resume <id>`, `codex resume <id>` or `agy --conversation <id>`; with `claudePath` (the
+ * CLI the app located, macOS/Linux) a Claude session runs that path, single-quoted, instead of a
+ * bare `claude`.
  */
 export function resumeInvocation(sessionId: string, claudePath?: string): string {
   if (!isSafeSessionId(sessionId)) throw new Error(`invalid session id: ${sessionId}`);
-  const exe = claudePath && claudePath.trim() ? shellSingleQuote(claudePath) : 'claude';
-  return `${exe} --resume ${sessionId}`;
+  const own = providerOf(sessionId) === 'claude' && claudePath && claudePath.trim() ? claudePath : undefined;
+  return `${own ? shellSingleQuote(own) : resumeProgram(sessionId)} ${resumeArgs(sessionId)}`;
 }
 
 /** The command a user can paste into their shell to resume the session. */
@@ -61,9 +65,9 @@ export const RESUME_CLI_VAR = 'AGENT_OFFICE_RESUME_CLI';
  */
 export function resumeInnerCommand(shell: 'posix' | 'fish', sessionId: string, hasClaudePath: boolean): string {
   if (!isSafeSessionId(sessionId)) throw new Error(`invalid session id: ${sessionId}`);
-  const exe = hasClaudePath ? `"$${RESUME_CLI_VAR}"` : 'claude';
+  const exe = hasClaudePath && providerOf(sessionId) === 'claude' ? `"$${RESUME_CLI_VAR}"` : resumeProgram(sessionId);
   const cd = shell === 'fish' ? `cd "$${RESUME_DIR_VAR}"; and` : `cd -- "$${RESUME_DIR_VAR}" &&`;
-  return `${cd} ${exe} --resume ${sessionId}; exec "$SHELL" -l`;
+  return `${cd} ${exe} ${resumeArgs(sessionId)}; exec "$SHELL" -l`;
 }
 
 /**
@@ -76,12 +80,12 @@ export function resumeInnerCommand(shell: 'posix' | 'fish', sessionId: string, h
  * command only expands those variables (see resumeInnerCommand). The session id is validated.
  */
 export function buildResumeScript(cwd: string, sessionId: string, claudePath?: string): string {
-  const cli = claudePath && claudePath.trim() ? claudePath : undefined;
+  const cli = providerOf(sessionId) === 'claude' && claudePath && claudePath.trim() ? claudePath : undefined;
   const posixInner = shellSingleQuote(resumeInnerCommand('posix', sessionId, !!cli));
   const fishInner = shellSingleQuote(resumeInnerCommand('fish', sessionId, !!cli));
   return [
     '#!/bin/zsh',
-    '# Agent Park: continue a Claude Code session in its project folder (this file is deleted shortly).',
+    '# Agent Park: continue a session in its project folder (this file is deleted shortly).',
     `cd -- ${shellSingleQuote(cwd)} || exit 1`,
     `export ${RESUME_DIR_VAR}="$PWD"`,
     ...(cli ? [`export ${RESUME_CLI_VAR}=${shellSingleQuote(cli)}`] : []),
@@ -112,7 +116,7 @@ export function resumeScriptDir(userData: string): string {
   return join(userData, 'resume');
 }
 
-const SCRIPT_NAME_RE = /^resume-[A-Za-z0-9][A-Za-z0-9_-]{0,127}\.command$/;
+const SCRIPT_NAME_RE = /^resume-[A-Za-z0-9][A-Za-z0-9_-]{0,140}\.command$/;
 
 /**
  * (v0.3.0) How old a script must be before the clean-up on quit deletes it. `open -a Terminal`
@@ -184,13 +188,13 @@ export function terminalLaunchCandidates(
   opts: { claudePath?: string; scriptDir?: string } = {}
 ): LaunchSpec[] {
   if (!isSafeSessionId(sessionId)) throw new Error(`invalid session id: ${sessionId}`);
-  const resume = `claude --resume ${sessionId}`;
+  const resume = resumeInvocation(sessionId);
   if (platform === 'darwin') {
     // `open -a Terminal` runs a `.command` file in a new Terminal window: LaunchServices, no Apple
     // Events, so no Automation permission. `open` exits 0 once Terminal accepted the file.
     // Without a script folder (userData) there is nothing to write into: no candidate.
     if (!opts.scriptDir) return [];
-    const path = posix.join(opts.scriptDir, `resume-${sessionId}.command`);
+    const path = posix.join(opts.scriptDir, `resume-${sessionId.replace(':', '-')}.command`);
     const claudePath = 'claudePath' in opts ? opts.claudePath : resumeClaudePath;
     return [
       {

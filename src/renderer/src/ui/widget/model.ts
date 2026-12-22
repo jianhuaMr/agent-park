@@ -1,24 +1,18 @@
 /**
- * Pure logic of the widget UI (docs/WIDGET.md §1–§7): which employees get a card, the "+N"
- * card, the pill text, one-line status / short durations, hover and digest contents, poses.
+ * Pure logic of the widget UI (docs/WIDGET.md §1–§7): the "+N" chip,
+ * the pill text, one-line status / short durations, hover and digest contents, poses.
  * No React / DOM, unit-tested (tests/unit/renderer/ui/widgetModel.test.ts).
  */
 import { buildRoster, countAttention, needsMe, type AttentionCounts, type AttentionLevel, type RosterEntry } from '@shared/attention';
-import { deliveryKind, type AgentId, type AgentSnapshot, type Delivery, type Locale, type WidgetAnchor, type WidgetForm } from '@shared/types';
+import { deliveryKind, type AgentId, type AgentSnapshot, type Delivery, type Locale, type WidgetAnchor } from '@shared/types';
 import { awayDigestIds } from '@shared/collab';
 import { KIND_PRIORITY, type DeliveryKind } from '@shared/delivery';
 import type { FigurePose } from '../../engine/api';
+import { WIDGET_MAP } from '../../engine/park/world/map';
 import { activityPhrase, agentPhrase, lastSeenPhrase, maybePhrase, waitingPhrase } from '../../i18n/agentText';
 import { formatDuration } from '../../i18n/format';
 import { translate, translateCount } from '../../i18n';
 import { statusLabel } from '@shared/tools';
-
-export const FORM_ORDER: readonly WidgetForm[] = ['office', 'roster', 'pill'];
-
-/** Double-click on empty space: office → roster → pill → office. */
-export function nextForm(form: WidgetForm): WidgetForm {
-  return FORM_ORDER[(FORM_ORDER.indexOf(form) + 1) % FORM_ORDER.length] ?? 'office';
-}
 
 export function isFocusOn(focusUntil: number | undefined, now: number): boolean {
   return typeof focusUntil === 'number' && focusUntil > now;
@@ -26,15 +20,18 @@ export function isFocusOn(focusUntil: number | undefined, now: number): boolean 
 
 /* ------------------------------------------------------------------ geometry */
 
-/** Roster card (CSS px at the default size) and pill metrics, docs/WIDGET.md §2. */
-export const CARD = { width: 72, height: 92, gap: 4 } as const;
-export const PILL = { height: 36, minWidth: 180, hotWidth: 300 } as const;
 /** Overlay card widths (CSS px). */
 export const OVERLAY_WIDTH = { hover: 248, quick: 272, away: 288, pillList: 300 } as const;
 
-/** Roster / pill zoom per widget size setting (1..3). The office form uses the engine scale. */
+/** People the mini park has a place for; the others are folded into its "+N" chip. */
+export const PARK_PLACES = WIDGET_MAP.desks.length;
+
+/**
+ * Status bar zoom per widget size setting (1..3). The drawn forms scale themselves.
+ * Not below 0.9: the smallest words (11 px) must stay readable.
+ */
 export function domZoom(scale: number): number {
-  return scale <= 1 ? 0.85 : scale >= 3 ? 1.25 : 1;
+  return scale <= 1 ? 0.9 : scale >= 3 ? 1.25 : 1;
 }
 
 export function anchorIsBottom(a: WidgetAnchor): boolean {
@@ -56,7 +53,7 @@ export function overlayOffset(targetCenter: number, cardW: number, bodyW: number
   return anchorIsRight(anchor) ? room - left : left;
 }
 
-/* ------------------------------------------------------------------ roster */
+/* ------------------------------------------------------------------ the people without a place */
 
 export interface MoreCard {
   /** hidden entries */
@@ -68,23 +65,34 @@ export interface MoreCard {
   counts: AttentionCounts;
 }
 
-export interface RosterLayout {
-  shown: RosterEntry[];
-  more: MoreCard | null;
+export function moreOf(rest: readonly RosterEntry[]): MoreCard {
+  const counts = countAttention(rest);
+  return { count: rest.length, needsMe: counts.needsMe, maybe: counts.maybeWaiting, counts };
+}
+
+/** One state and how many people have it: a mark, and words when there is room for them. */
+export interface CountPart {
+  level: AttentionLevel;
+  n: number;
+  text: string;
 }
 
 /**
- * Cards for the roster: entries in attention order (needs-me first, never folded away while
- * there is room), at most `max` cards; when there are more, the last slot becomes a "+N" card
- * (so 20 people with max 8 → 8 cards + "+12").
+ * The mini park's "+N" chip: who needs the user first (most urgent in words, the others as mark
+ * and number); without anybody, what is worth knowing (deliveries, silent people); an empty list
+ * = everyone works or rests, the chip stays quiet.
  */
-export function rosterLayout(entries: readonly RosterEntry[], max: number): RosterLayout {
-  const cap = Math.max(1, Math.floor(max));
-  if (entries.length <= cap) return { shown: [...entries], more: null };
-  const shown = entries.slice(0, cap);
-  const rest = entries.slice(cap);
-  const counts = countAttention(rest);
-  return { shown, more: { count: rest.length, needsMe: counts.needsMe, maybe: counts.maybeWaiting, counts } };
+export function foldedParts(more: MoreCard, locale: Locale): CountPart[] {
+  const c = more.counts;
+  const part = (level: 'waiting' | 'error' | 'maybeWaiting' | 'delivered' | 'unconfirmed', text: string): CountPart[] => (c[level] > 0 ? [{ level, n: c[level], text }] : []);
+  if (more.needsMe > 0) {
+    return [
+      ...part('waiting', translate(locale, 'wdg.pill.waiting', { n: c.waiting })),
+      ...part('error', translateCount(locale, 'wdg.pill.error', c.error)),
+      ...part('maybeWaiting', translate(locale, 'wdg.pill.maybe', { n: c.maybeWaiting }))
+    ];
+  }
+  return [...part('delivered', translate(locale, 'wdg.pill.delivered', { n: c.delivered })), ...part('unconfirmed', translate(locale, 'wdg.pill.unconfirmed', { n: c.unconfirmed }))];
 }
 
 /**
@@ -264,32 +272,12 @@ export function statusLine(e: Pick<RosterEntry, 'level' | 'agent' | 'urgentChild
 }
 
 /**
- * (WP9) The level word of a widget tag or an empty roster time row: the legend word, and for a
+ * (WP9) The level word of a widget tag or an empty time row: the legend word, and for a
  * calm person the same word as the name tag, list, detail and tray — 休息中 when resting, else 空闲.
  */
 export function levelWord(e: Pick<RosterEntry, 'level' | 'agent'>, locale: Locale): string {
   if (e.level === 'calm' && e.agent.status === 'resting') return statusLabel('resting', locale);
   return translate(locale, `wdg.level.${e.level}`);
-}
-
-/**
- * The short line of a 72 px roster card: what matters at a glance (the hover card has the
- * details) — "等你授权" rather than "等你授权 Bash", "遇到了错误" rather than the API message.
- */
-export function cardLine(e: Pick<RosterEntry, 'level' | 'agent' | 'urgentChild'>, now: number, locale: Locale): string {
-  const ref = refAgent(e);
-  switch (e.level) {
-    case 'waiting':
-      return translate(locale, `wdg.card.${ref.waiting?.reason ?? 'unknown'}` as 'wdg.card.unknown');
-    case 'maybeWaiting':
-      return translate(locale, 'wdg.card.maybe');
-    case 'error':
-      return translate(locale, 'wdg.card.error');
-    case 'unconfirmed':
-      return translate(locale, 'wdg.card.unconfirmed');
-    default:
-      return statusLine(e, now, locale);
-  }
 }
 
 /** Card time row: how long it waits / works, or when it delivered. */
@@ -341,26 +329,30 @@ export function waitingDetail(a: AgentSnapshot, locale: Locale): string | null {
 
 export interface PillText {
   hot: boolean;
-  /** main text, e.g. "2 人等你 · 1 人出错" or "5 人工作中 · 2 份交付" */
+  /** the whole text, e.g. "2 人等你 · 1 人出错" or "5 人工作中 · 2 份交付" */
   text: string;
+  /** the same, state by state, most important first (empty: nobody is there) */
+  parts: CountPart[];
 }
 
 export function pillText(c: AttentionCounts, locale: Locale): PillText {
+  if (c.total === 0) return { hot: false, text: translate(locale, 'widget.empty'), parts: [] };
+  const parts: CountPart[] = [];
+  const add = (level: AttentionLevel, n: number, text: string): void => {
+    if (n > 0) parts.push({ level, n, text });
+  };
   if (c.needsMe > 0) {
     // (WP9) certain and guessed waits are counted and worded apart (TRUST.md §2.4)
-    const parts: string[] = [];
-    if (c.waiting > 0) parts.push(translate(locale, 'wdg.pill.waiting', { n: c.waiting }));
-    if (c.maybeWaiting > 0) parts.push(translate(locale, 'wdg.pill.maybe', { n: c.maybeWaiting }));
-    if (c.error > 0) parts.push(translateCount(locale, 'wdg.pill.error', c.error));
-    return { hot: true, text: parts.join(' · ') };
+    add('waiting', c.waiting, translate(locale, 'wdg.pill.waiting', { n: c.waiting }));
+    add('maybeWaiting', c.maybeWaiting, translate(locale, 'wdg.pill.maybe', { n: c.maybeWaiting }));
+    add('error', c.error, translateCount(locale, 'wdg.pill.error', c.error));
+  } else {
+    add('working', c.working, translate(locale, 'wdg.pill.working', { n: c.working }));
+    add('delivered', c.delivered, translate(locale, 'wdg.pill.delivered', { n: c.delivered }));
+    add('unconfirmed', c.unconfirmed, translate(locale, 'wdg.pill.unconfirmed', { n: c.unconfirmed }));
+    if (parts.length === 0) add('calm', c.calm, translate(locale, 'wdg.pill.calm', { n: c.calm }));
   }
-  if (c.total === 0) return { hot: false, text: translate(locale, 'widget.empty') };
-  const parts: string[] = [];
-  if (c.working > 0) parts.push(translate(locale, 'wdg.pill.working', { n: c.working }));
-  if (c.delivered > 0) parts.push(translate(locale, 'wdg.pill.delivered', { n: c.delivered }));
-  if (c.unconfirmed > 0) parts.push(translate(locale, 'wdg.pill.unconfirmed', { n: c.unconfirmed }));
-  if (parts.length === 0) parts.push(translate(locale, 'wdg.pill.calm', { n: c.calm }));
-  return { hot: false, text: parts.join(' · ') };
+  return { hot: c.needsMe > 0, text: parts.map((p) => p.text).join(' · '), parts };
 }
 
 /* ------------------------------------------------------------------ away digest */

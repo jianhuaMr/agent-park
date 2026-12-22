@@ -1,5 +1,5 @@
 /**
- * Widget UI states for screenshots in the browser mock (`widget.html?mock=w5&form=roster&hover=0`).
+ * Widget UI states for screenshots in the browser mock (`widget.html?mock=w5&form=queue&hover=0`).
  * Only read when `window.office` is the browser mock — never inside Electron.
  *   hover=<i>     hover card on the i-th employee (attention order)
  *   quick=<i>     quick card on the i-th employee

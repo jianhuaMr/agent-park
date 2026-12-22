@@ -182,7 +182,7 @@ const STATUS_LABEL: Record<Locale, Record<AgentStatus, string>> = {
     idle: '空闲',
     resting: '休息中',
     error: '出错了',
-    offline: '已下班'
+    offline: '已收工'
   },
   en: {
     working: 'Working',
@@ -191,7 +191,7 @@ const STATUS_LABEL: Record<Locale, Record<AgentStatus, string>> = {
     idle: 'Idle',
     resting: 'Resting',
     error: 'Error',
-    offline: 'Offline'
+    offline: 'Off work'
   }
 };
 

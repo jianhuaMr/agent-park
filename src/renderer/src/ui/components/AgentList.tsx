@@ -6,7 +6,7 @@ import { formatRelativeTime } from '../../i18n/format';
 import { buildGroups, toneLabel, toneOf, type ListGroup } from '../../store/selectors';
 import { officeActions, officeStore, useOffice } from '../../store/store';
 import { useNow, useT } from '../hooks';
-import { AgentAvatar, OriginBadge, StatusDot } from './common';
+import { AgentAvatar, OriginBadge, ProviderMark, StatusDot } from './common';
 import { Icon } from './Icon';
 import { THEME_COLOR, THEME_ICON } from '../lib/themes';
 
@@ -72,7 +72,7 @@ export function AgentList({ compact }: { compact: boolean }): React.JSX.Element 
           />
           {search ? (
             <button type="button" className="ao-search-clear" onClick={() => officeActions().setSearch('')} aria-label={t('list.clearSearch')}>
-              <Icon name="close" size={7} />
+              <Icon name="close" size={10} />
             </button>
           ) : (
             <kbd>/</kbd>
@@ -234,6 +234,7 @@ const AgentRow = memo(function AgentRow({
         <div className="ao-row-top">
           <span className="ao-row-name">{a.displayName}</span>
           {a.kind === 'subagent' ? <span className="ao-badge origin-intern">{t('kind.subagent')}</span> : <OriginBadge origin={a.origin} />}
+          {a.kind === 'main' ? <ProviderMark sessionId={a.sessionId} /> : null}
           {compact ? <span className="ao-row-phrase-inline">{phrase}</span> : null}
           <span className="ao-row-time" title={new Date(a.lastActivityAt).toLocaleString()}>
             {when}

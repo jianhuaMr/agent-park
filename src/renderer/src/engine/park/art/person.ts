@@ -246,7 +246,10 @@ function hair(m: Mesher, a: Appearance, col: string): void {
       break;
     case 'ponytail':
       cap(0.98, 1.65, 2.05);
-      m.limb([0, 0.36, -0.27], [0, 0.12, -0.38], 0.085, 0.045, col);
+      // high and to one side: seen from the front as well
+      m.ball(0.155, 0.39, -0.205, 0.05, 0.05, 0.05, mixHex(col, INK, 0.35), { nLon: 9, nLat: 6 });
+      m.limb([0.185, 0.39, -0.24], [0.25, 0.29, -0.3], 0.055, 0.07, col, 10);
+      m.limb([0.25, 0.29, -0.3], [0.255, 0.1, -0.28], 0.07, 0.025, col, 10);
       break;
     case 'curly': {
       cap(0.95, 1.75, 2.1);
@@ -306,13 +309,16 @@ function accessory(m: Mesher, a: Appearance, acc: string): void {
       m.at(0, 0.375, -0.014, () => m.tube([{ y: -0.04, rx: 0.292, rz: 0.284 }, { y: 0.0, rx: 0.306, rz: 0.298 }, { y: 0.045, rx: 0.292, rz: 0.284 }], mixHex(acc, '#ffffff', 0.25), { n: 20, capTop: false, capBottom: false }));
       m.ball(0, 0.6, -0.014, 0.06, 0.055, 0.06, '#f3ede0', { nLon: 10, nLat: 7 });
       break;
-    case 'bow':
-      m.at(0.15, 0.47, 0.06, () => {
+    case 'bow': {
+      // on top of the hair, also of thick hair
+      const r = a.hairStyle === 'curly' ? 0.37 : a.hairStyle === 'bald' ? 0.28 : a.hairStyle === 'bob' ? 0.335 : 0.32;
+      m.at(r * 0.52, 0.263 + r * 0.8, r * 0.3, () => {
         m.ball(0.065, 0, 0, 0.07, 0.05, 0.03, acc, { nLon: 9, nLat: 6 });
         m.ball(-0.065, 0, 0, 0.07, 0.05, 0.03, acc, { nLon: 9, nLat: 6 });
         m.ball(0, 0, 0.015, 0.027, 0.03, 0.028, acc, { nLon: 8, nLat: 5 });
       }, 0.4, 0, -0.5);
       break;
+    }
     default:
   }
 }

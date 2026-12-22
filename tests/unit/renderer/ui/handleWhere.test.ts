@@ -22,6 +22,16 @@ describe('handleWhere', () => {
     for (const e of [undefined, 'claude-desktop', 'claude-vscode', 'sdk-ts', 'remote_mobile']) expect(zh(e)).not.toContain('终端');
   });
 
+  it('names the tool the session runs in', () => {
+    const at = (sessionId: string, entrypoint: string) => translate('zh-CN', handleWhereKey({ origin: 'cli', sessionId, entrypoint }));
+    expect(at('codex:x', 'codex-app')).toBe('在 Codex 里处理。');
+    expect(at('codex:x', 'codex-exec')).toBe('在 Codex 里处理。');
+    expect(at('codex:x', 'codex-cli')).toBe('回到运行这个会话的终端里处理。');
+    expect(at('agy:x', 'agy-cli')).toBe('回到运行这个会话的终端里处理。');
+    expect(canResumeInTerminal({ origin: 'cli', kind: 'main', entrypoint: 'codex-cli' })).toBe(true);
+    expect(canResumeInTerminal({ origin: 'cli', kind: 'main', entrypoint: 'codex-exec' })).toBe(false);
+  });
+
   it('continue in terminal: main CLI sessions only', () => {
     expect(canResumeInTerminal({ origin: 'cli', kind: 'main', entrypoint: 'cli' })).toBe(true);
     expect(canResumeInTerminal({ origin: 'cli', kind: 'main', entrypoint: 'claude-desktop' })).toBe(false);

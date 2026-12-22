@@ -1,12 +1,11 @@
 /**
  * (WP12) A person's profile (docs/OFFICE.md §1.3) — a colleague you know, not a data sheet:
  *
- *   [avatar]  花花 · 文档助理                    [改名] [换装]
- *             文档部（handbook）· 2 号工位
- *   已陪你工作 36 天 · 完成 128 项任务
- *   最近 7 天：3 份文档 · 2 张表格
+ *   [avatar]  花花  文档助理                    [改名] [换装]
+ *             文档部（handbook）
+ *   已陪你工作 36 天   完成 128 项任务
+ *   最近 7 天：3 份文档，2 张表格
  *   最近完成  icon 12月对账表.xlsx   今天 14:02   [打开]
- *   习惯：喜欢站在窗边 · 走路轻快 · 休息时爱看书
  *   记录始于 2026-12-17
  *
  * Every number is the directory's (`StaffInfo`): days with activity, turns that ended normally,
@@ -15,7 +14,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import type { DeliveryKind } from '@shared/delivery';
-import { deskIndexOf, PERMANENT_AREAS, type DeliveryRecord, type StaffInfo } from '@shared/staff';
+import { type DeliveryRecord, type StaffInfo } from '@shared/staff';
 import type { Locale } from '@shared/types';
 import { formatClock, formatDateTime } from '../../i18n/format';
 import type { MessageKey, TFunction } from '../../i18n';
@@ -27,7 +26,7 @@ import { openRecordDelivery } from '../lib/deliveries';
 import { THEME_COLOR, THEME_ICON } from '../lib/themes';
 import { Avatar } from './common';
 import { Icon } from './Icon';
-import { StaffReadOnlyNote, useStaffReadOnly } from './TeamPanel';
+import { presenceText, StaffReadOnlyNote, useStaffReadOnly } from './TeamPanel';
 import { KindIcon } from './KindIcon';
 import { Modal } from './Modal';
 
@@ -39,19 +38,7 @@ export function countPhrase(t: TFunction, locale: Locale, kind: DeliveryKind, n:
 export function countsLine(t: TFunction, locale: Locale, counts: Partial<Record<DeliveryKind, number>>): string {
   return KIND_ORDER.filter((k) => (counts[k] ?? 0) > 0)
     .map((k) => countPhrase(t, locale, k, counts[k] ?? 0))
-    .join(' · ');
-}
-
-/** "喜欢站在窗边 · 走路轻快 · 休息时爱看书" */
-export function habitsLine(t: TFunction, s: Pick<StaffInfo, 'traits'>): string {
-  const tr = s.traits;
-  // OFFICE.md §1.4: the habits line includes the signature desk item
-  return [
-    t(`trait.break.${tr.breakSpot}` as MessageKey),
-    t(`trait.walk.${tr.walk}` as MessageKey),
-    t(`trait.rest.${tr.restHabit}` as MessageKey),
-    t(`trait.sig.${tr.signature}` as MessageKey)
-  ].join(' · ');
+    .join(locale === 'en' ? ', ' : '，');
 }
 
 function whenLabel(at: number, now: number, t: TFunction): string {
@@ -86,11 +73,6 @@ export function ProfilePanel({ staffId, level }: { staffId: string; level: 1 | 2
   const agent = agentOfStaff(agents, staff);
   const presence = presenceOf(staff, agent, now);
   const intern = staff.kind === 'intern';
-  const desk = intern
-    ? t('pf.noDesk')
-    : dept && dept.area !== undefined && dept.area < PERMANENT_AREAS && deskIndexOf(staff.slot) !== undefined
-      ? t('pf.desk', { n: staff.slot + 1 })
-      : t('pf.sharedDesk');
   const deptLabel = dept ? (dept.name !== dept.folderName ? (locale === 'en' ? `${dept.name} (${dept.folderName})` : `${dept.name}（${dept.folderName}）`) : dept.name) : '';
   const week = weekCounts(staff, now);
   const weekText = countsLine(t, locale, week.counts);
@@ -124,14 +106,11 @@ export function ProfilePanel({ staffId, level }: { staffId: string; level: 1 | 2
                 {deptLabel}
               </button>
             ) : null}
-            <span className="ao-pf-desk">{desk}</span>
           </div>
           <div className="ao-pf-presence">
             <span className={`ao-presence is-${presence.presence}${presence.level ? ` lv-${presence.level}` : ''}`} data-testid="profile-presence">
               <i />
-              {presence.presence === 'onDuty' && presence.level
-                ? `${t('team.onDuty')} · ${t(`wdg.level.${presence.level}` as MessageKey)}`
-                : t(`team.${presence.presence}` as MessageKey)}
+              {presenceText(t, presence)}
             </span>
             {agent && agent.status !== 'offline' ? (
               <button
@@ -165,7 +144,6 @@ export function ProfilePanel({ staffId, level }: { staffId: string; level: 1 | 2
 
       <p className="ao-pf-tenure" data-testid="profile-tenure">
         <span>{staff.workDays === 1 ? t('pf.days1') : t('pf.days', { n: staff.workDays })}</span>
-        <span className="ao-pf-dot">·</span>
         <span>{intern ? t('pf.reports', { n: staff.tasksDone }) : staff.tasksDone === 1 ? t('pf.tasks1') : t('pf.tasks', { n: staff.tasksDone })}</span>
       </p>
 
@@ -175,7 +153,7 @@ export function ProfilePanel({ staffId, level }: { staffId: string; level: 1 | 2
           <dd data-testid="profile-week" title={week.atLeast ? t('pf.weekHint') : undefined}>
             {week.total === 0 ? <span className="ao-dim">{t('pf.weekNone')}</span> : week.atLeast ? t('pf.atLeast', { what: weekText }) : weekText}
             {/* the records start inside the week: say so, the numbers cover less than 7 days */}
-            {weekCutShort(start, now) ? <span className="ao-dim"> · {t('pf.weekSince', { date: localDate(start).slice(5).replace('-', '/') })}</span> : null}
+            {weekCutShort(start, now) ? <span className="ao-dim">{locale === 'en' ? ', ' : '，'}{t('pf.weekSince', { date: localDate(start).slice(5).replace('-', '/') })}</span> : null}
           </dd>
           {allTime ? (
             <>
@@ -201,10 +179,6 @@ export function ProfilePanel({ staffId, level }: { staffId: string; level: 1 | 2
         </section>
       )}
 
-      <p className="ao-pf-habits">
-        <b>{t('pf.habits')}</b>
-        {habitsLine(t, staff)}
-      </p>
       <p className="ao-pf-since" title={t('pf.sinceHint')} data-testid="profile-since">
         {t('pf.since', { date: since })}
       </p>
@@ -313,7 +287,6 @@ function NameLine({ staff, readOnly }: { staff: StaffInfo; readOnly: boolean }):
           <Icon name="pencil" size={14} />
         </button>
       )}
-      <span className="ao-pf-sep">·</span>
       <button
         type="button"
         className="ao-pf-title"

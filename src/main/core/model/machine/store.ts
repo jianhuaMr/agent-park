@@ -40,8 +40,8 @@ export class RegistryStore {
   protected readonly acks?: DeliveryAcks;
   protected readonly staff?: StaffHooks;
   protected readonly verifier?: DeliveryVerifier;
-  /** what the session source's tool names and permission modes mean */
-  protected readonly dialect: SourceDialect;
+  /** what the tool names and permission modes of a session's source mean */
+  private readonly dialectFor: (sessionId: string) => SourceDialect;
 
   protected locale: Locale;
   protected thresholds: RegistryThresholds;
@@ -94,7 +94,8 @@ export class RegistryStore {
   constructor(opts: AgentRegistryOptions = {}) {
     this.clock = opts.now ?? (() => Date.now());
     this.platform = opts.platform ?? 'linux';
-    this.dialect = opts.dialect ?? CLAUDE_CODE_DIALECT;
+    const dialect = opts.dialect ?? CLAUDE_CODE_DIALECT;
+    this.dialectFor = opts.dialectFor ?? (() => dialect);
     this.updateIntervalMs = opts.updateIntervalMs ?? 100;
     this.timers = opts.timers ?? {
       setTimeout: (fn, ms) => setTimeout(fn, ms),
@@ -108,6 +109,11 @@ export class RegistryStore {
     this.thresholds = { ...DEFAULT_THRESHOLDS, ...(opts.thresholds ?? {}) };
     this.nicknames = { ...(opts.nicknames ?? {}) };
     this.resetDay(this.clock());
+  }
+
+  /** the words of the tool this person's session belongs to */
+  protected dialectOf(a: AgentState): SourceDialect {
+    return this.dialectFor(a.ref.sessionId);
   }
 
   /** Emit pending changes now (normally throttled to <= 10Hz). */

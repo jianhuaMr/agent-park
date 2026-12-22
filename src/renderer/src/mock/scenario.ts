@@ -4,6 +4,8 @@
  * timelines, a feed backlog, env info, roles and a realistic hooks preview.
  * Deterministic given `now`.
  */
+import { PROVIDERS } from '@shared/provider';
+import type { SourceSettings } from '@shared/types';
 import type {
   AgentActivity,
   AgentOrigin,
@@ -456,6 +458,62 @@ export function buildCast({ now, origin = 'cli' }: CastOptions): AgentSnapshot[]
     )
   );
 
+  // 11 — 枫叶: a Codex person, perhaps waiting (its record does not say so: a guess)
+  agents.push(
+    makeFakeAgent(
+      {
+        id: 'codex:sess-maple',
+        displayName: '枫叶',
+        origin: cli,
+        project: { ...PROJECTS.analytics },
+        title: '给导出脚本加上重试',
+        lastPrompt: '导出脚本偶尔会超时，给它加上重试。',
+        lastText: '重试已经加好，正在跑一遍导出确认。',
+        model: 'gpt-5-codex',
+        permissionMode: 'on-request',
+        status: 'waiting',
+        activity: 'running',
+        statusSince: ago(70_000),
+        turnStartedAt: ago(5 * m),
+        currentTool: tool('Bash', { command: 'python export.py --all', description: 'python export.py --all' }, ago(70_000)),
+        waiting: { reason: 'permission', certain: false },
+        usage: { input: 14_200, output: 3_900, cacheRead: 160_000, cacheWrite: 0 },
+        counters: { toolCalls: 12, edits: 2, commands: 6, errors: 0, turns: 1 },
+        createdAt: ago(18 * m),
+        lastActivityAt: ago(70_000),
+        entrypoint: 'codex-cli'
+      },
+      now
+    )
+  );
+
+  // 12 — 小禾: an Antigravity person, reading
+  agents.push(
+    makeFakeAgent(
+      {
+        id: 'agy:sess-sprig',
+        displayName: '小禾',
+        origin: cli,
+        project: { ...PROJECTS.docs },
+        title: '检查手册里的失效链接',
+        lastPrompt: '把手册里打不开的链接找出来，列一张清单。',
+        lastText: '已经看完前三章，找到 4 个失效链接。',
+        model: 'gemini-3-pro',
+        status: 'working',
+        activity: 'reading',
+        statusSince: ago(3 * m),
+        turnStartedAt: ago(3 * m),
+        currentTool: tool('Read', { file_path: `${PROJECTS.docs.cwd}/chapter-4.md` }, ago(4_000)),
+        usage: { input: 8_600, output: 1_700, cacheRead: 74_000, cacheWrite: 0 },
+        counters: { toolCalls: 9, edits: 0, commands: 0, errors: 0, turns: 1 },
+        createdAt: ago(9 * m),
+        lastActivityAt: ago(4_000),
+        entrypoint: 'agy-cli'
+      },
+      now
+    )
+  );
+
   return agents;
 }
 
@@ -557,7 +615,7 @@ export function buildFeedBacklog(cast: AgentSnapshot[], now: number): FeedItem[]
 
 /* ------------------------------------------------------------------ env / roles / hooks */
 
-export function buildEnv(opts: { cliFound: boolean; hooksInstalled: boolean; platform: string; appVersion: string; extraDirs: string[] }): ClaudeEnvInfo {
+export function buildEnv(opts: { cliFound: boolean; hooksInstalled: boolean; platform: string; appVersion: string; extraDirs: string[]; sources?: SourceSettings }): ClaudeEnvInfo {
   const winish = opts.platform === 'win32';
   return {
     cliFound: opts.cliFound,
@@ -576,7 +634,11 @@ export function buildEnv(opts: { cliFound: boolean; hooksInstalled: boolean; pla
       lastEventAt: opts.hooksInstalled ? Date.now() - 40_000 : undefined
     },
     platform: opts.platform,
-    appVersion: opts.appVersion
+    appVersion: opts.appVersion,
+    sources: PROVIDERS.map((provider) => {
+      const enabled = opts.sources?.[provider] ?? true;
+      return { provider, enabled, exists: true, sessionCount: enabled ? { claude: 27, codex: 6, antigravity: 2 }[provider] : 0 };
+    })
   };
 }
 

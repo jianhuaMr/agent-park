@@ -6,6 +6,7 @@
 
 import { primaryKind, type DeliveryItem, type DeliveryKind } from './delivery';
 export type { DeliveryItem, DeliveryKind } from './delivery';
+import type { WidgetForm } from './widgetForms';
 
 /** Unique id of an agent in the office.
  *  main session:  `${sessionId}`
@@ -402,6 +403,18 @@ export interface ClaudeEnvInfo {
   hooks: HooksStatus;
   platform: string;
   appVersion: string;
+  /** the show / hide shortcut could not be registered (another app holds it); absent: it works */
+  globalShortcutTaken?: boolean;
+  /** the tools the park can show, in list order; absent: an older main process */
+  sources?: SourceStatus[];
+}
+
+/** One tool on this computer: is its folder there, is it switched on, how many sessions are followed. */
+export interface SourceStatus {
+  provider: import('./provider').Provider;
+  enabled: boolean;
+  exists: boolean;
+  sessionCount: number;
 }
 
 /* ---------------------------- settings ---------------------------- */
@@ -409,13 +422,8 @@ export interface ClaudeEnvInfo {
 export type LocaleSetting = 'auto' | 'zh-CN' | 'en';
 export type Locale = 'zh-CN' | 'en';
 
-/**
- * (WP8) The widget's three forms (docs/WIDGET.md §2):
- * - 'office' — the mini office island: watch the team work, live thoughts in bubbles
- * - 'roster' — a row of employee cards for a screen corner: everyone at a glance
- * - 'pill'   — a minimal status capsule: only "does anyone need me?"
- */
-export type WidgetForm = 'office' | 'roster' | 'pill';
+/** The widget's forms (docs/WIDGET.md §2), listed in ./widgetForms.ts. */
+export type { WidgetForm };
 
 /** Screen corner the widget is anchored to: it grows / shrinks away from that corner. */
 export type WidgetAnchor = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
@@ -437,14 +445,12 @@ export interface WidgetSettings {
   scale: number;
   /** legacy (<= 0.1.5) absolute bounds; migrated to `placement` on first use */
   bounds?: { x: number; y: number; width: number; height: number };
-  /** (WP8) current form; default 'office' (first enable picks by display count, see WIDGET.md §8) */
+  /** current form; default 'queue' */
   form: WidgetForm;
   /** (WP8) false until the user (or the first-enable default) chose a form / position */
   placed: boolean;
   /** (WP8) where the widget sits; the window size comes from the form + content */
   placement?: WidgetPlacement;
-  /** (WP8) roster form: max cards before the "+N" card (3..12, default 8) */
-  rosterMax: number;
   /** (WP8) focus mode until this epoch ms: ambient animation stops, only "needs me" moves */
   focusUntil?: number;
   /** (WP8) show the "while you were away" card when the user comes back after >= 5 min idle */
@@ -528,7 +534,12 @@ export interface Settings {
   dnd?: import('./me').DndSettings;
   /** (v0.3.0) the place shown by the main window, the widget's mini office and the board alike; absent = 'office' */
   place?: Place;
+  /** whose sessions the park shows (Settings → Connections); absent = all */
+  sources?: SourceSettings;
 }
+
+/** One switch per tool: off = its sessions are not read and its people are not shown. */
+export type SourceSettings = Record<import('./provider').Provider, boolean>;
 
 /** In-app auto-update state (electron-updater; Windows NSIS installer and Linux AppImage only). */
 export type UpdateState = 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'none' | 'error';

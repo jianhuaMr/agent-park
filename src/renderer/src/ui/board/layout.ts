@@ -18,6 +18,8 @@ export const STRIP_MIN_BOTTOM = 96;
 export const STRIP_MIN_RIGHT = 240;
 /** CSS px: the overlay strip's height */
 export const STRIP_OVERLAY_H = 96;
+/** CSS px: a band below needs no more than this; on a tall display the scene gets the rest */
+export const STRIP_MAX_BOTTOM = 360;
 
 export interface LayoutRect {
   x: number;
@@ -52,11 +54,13 @@ export function boardLayout(cssW: number, cssH: number, dpr: number): BoardLayou
   const cx = (canvasW: number): number => Math.round((canvasW - offW) / 2);
   const cy = (canvasH: number): number => Math.round((canvasH - offH) / 2);
   if (leftH >= STRIP_MIN_BOTTOM * r) {
+    const stripH = Math.min(leftH, Math.round(STRIP_MAX_BOTTOM * r));
+    const sceneH = devH - stripH;
     return {
       k,
-      office: css(cx(devW), 0, offW, offH),
-      canvas: css(0, 0, devW, offH),
-      strip: { mode: 'bottom', ...css(0, offH, devW, leftH) }
+      office: css(cx(devW), cy(sceneH), offW, offH),
+      canvas: css(0, 0, devW, sceneH),
+      strip: { mode: 'bottom', ...css(0, sceneH, devW, stripH) }
     };
   }
   if (leftW >= STRIP_MIN_RIGHT * r) {

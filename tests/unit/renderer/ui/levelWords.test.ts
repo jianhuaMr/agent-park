@@ -39,7 +39,6 @@ const SURFACES: Record<string, string[]> = {
     tr('wdg.level.waiting'),
     tr('top.waiting'),
     tr('toast.waiting'),
-    tr('wdg.card.unknown'),
     tr('wdg.pill.waiting'),
     tr('wdg.more.needs'),
     tr('wdg.more.allNeed'),
@@ -47,7 +46,6 @@ const SURFACES: Record<string, string[]> = {
   ],
   maybeWaiting: [
     tr('wdg.level.maybeWaiting'),
-    tr('wdg.card.maybe'),
     tr('top.maybe'),
     tr('toast.maybeWaiting'),
     tr('tl.statusMaybe'),
@@ -63,7 +61,6 @@ const SURFACES: Record<string, string[]> = {
   error: [
     statusLabel('error', L),
     tr('wdg.level.error'),
-    tr('wdg.card.error'),
     tr('top.error'),
     tr('toast.error'),
     ...[1, 2].flatMap((n) => [
@@ -87,7 +84,6 @@ const SURFACES: Record<string, string[]> = {
   idle: [statusLabel('idle', L), tr('wdg.level.calm'), tr('top.idle'), tr('wdg.pill.calm'), tr('wdg.more.calm'), S.idle],
   unconfirmed: [
     tr('wdg.level.unconfirmed'),
-    tr('wdg.card.unconfirmed'),
     tr('top.unconfirmed'),
     tr('wdg.pill.unconfirmed'),
     tr('wdg.more.unconfirmed'),

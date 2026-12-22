@@ -4,6 +4,7 @@
  * lights on top (green / amber / grey = no data yet), then the facts behind them, counts only,
  * and a button that copies the same facts as plain text (ui/lib/selfCheckText.ts).
  */
+import { PROVIDER_PRODUCT } from '@shared/provider';
 import { useCallback, useEffect, useState } from 'react';
 import type { SelfCheck as SelfCheckData, SelfCheckEntrance, SelfCheckHookCounts } from '@shared/selfCheck';
 import { hookEventTotal, hookRejectedTotal } from '@shared/selfCheck';
@@ -12,7 +13,7 @@ import type { MessageKey } from '../../i18n';
 import { officeActions, useOffice } from '../../store/store';
 import { useNow, useT } from '../hooks';
 import { localizeError } from '../lib/errors';
-import { dirLine, dirName, entranceName, LIGHT_KEYS, lightLine, selfCheckText, startupLine } from '../lib/selfCheckText';
+import { dirLine, dirName, entranceName, LIGHT_KEYS, lightLine, selfCheckText, sourceLine, startupLine } from '../lib/selfCheckText';
 import { signalFactsFromSelfCheck, signalLevel } from '@shared/signal';
 import { signalText } from '../lib/signalText';
 import { Icon } from './Icon';
@@ -159,6 +160,19 @@ export function SelfCheck(): React.JSX.Element {
               </li>
             ))}
           </ul>
+
+          {data.sources ? (
+            <section data-testid="selfcheck-sources">
+              <h4>{t('sc.section.sources')}</h4>
+              <ul className="ao-sc-dirs">
+                {data.sources.map((s) => (
+                  <li key={s.provider} data-provider={s.provider}>
+                    {PROVIDER_PRODUCT[s.provider]} <span className="ao-dim-small">{sourceLine(s, t)}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
 
           <div className="ao-sc-grid">
             <section>

@@ -4,6 +4,7 @@ import {
   displayForPlacement,
   displayForRect,
   firstPlacement,
+  formPlacement,
   initialWidgetSize,
   migrateLegacyBounds,
   placementFromRect,
@@ -117,6 +118,27 @@ describe('snap on drag end', () => {
   });
 });
 
+describe('switching the form', () => {
+  const p = { displayId: 1, anchor: 'bottom-right' as const, offsetX: 16, offsetY: 16 };
+  it('the queue stands on the taskbar, the other forms keep their margin; the anchored side never moves', () => {
+    const at = (form: 'queue' | 'office' | 'pill') => rectFromPlacement(formPlacement(form, p), initialWidgetSize(form, 2), PRIMARY.workArea);
+    for (let i = 0; i < 20; i++) {
+      expect(at('queue').y + at('queue').height).toBe(1040);
+      expect(at('office').y + at('office').height).toBe(1024);
+      for (const f of ['queue', 'office', 'pill'] as const) {
+        const r = at(f);
+        expect(r.x + r.width).toBe(1904);
+        expect(r.x >= 0 && r.y >= 0).toBe(true);
+      }
+    }
+    expect(p.offsetY).toBe(16);
+  });
+  it('a queue the user put elsewhere stays there', () => {
+    expect(formPlacement('queue', { ...p, offsetY: 200 }).offsetY).toBe(200);
+    expect(formPlacement('queue', { ...p, anchor: 'top-left' as const }).offsetY).toBe(16);
+  });
+});
+
 describe('display unplugged / plugged back', () => {
   const placement = { displayId: 2, anchor: 'bottom-right' as const, offsetX: 16, offsetY: 16 };
   it('falls back to the same corner of the primary display, and returns when the display is back', () => {
@@ -135,21 +157,15 @@ describe('display unplugged / plugged back', () => {
 });
 
 describe('first enable and migration', () => {
-  it('several displays: mini office on a secondary display; one display: roster on the primary', () => {
-    expect(firstPlacement([PRIMARY, SECOND], 1)).toEqual({
-      placement: { displayId: 2, anchor: 'bottom-right', offsetX: 16, offsetY: 16 },
-      form: 'office'
-    });
-    expect(firstPlacement([PRIMARY], 1)).toEqual({
-      placement: { displayId: 1, anchor: 'bottom-right', offsetX: 16, offsetY: 16 },
-      form: 'roster'
-    });
+  it('the bottom-right corner, on a secondary display when there is one', () => {
+    expect(firstPlacement([PRIMARY, SECOND], 1)).toEqual({ displayId: 2, anchor: 'bottom-right', offsetX: 16, offsetY: 16 });
+    expect(firstPlacement([PRIMARY], 1)).toEqual({ displayId: 1, anchor: 'bottom-right', offsetX: 16, offsetY: 16 });
   });
 
   it('resolvePlacement: first run persists form + placement; stored placement is used as is', () => {
     const first = resolvePlacement({ placed: false, form: 'office' }, [PRIMARY], 1);
-    expect(first.form).toBe('roster');
-    expect(first.patch).toEqual({ placed: true, placement: first.placement, form: 'roster' });
+    expect(first.form).toBe('queue');
+    expect(first.patch).toEqual({ placed: true, placement: first.placement, form: 'queue' });
 
     const stored = { displayId: 2, anchor: 'top-left' as const, offsetX: 0, offsetY: 0 };
     expect(resolvePlacement({ placed: true, form: 'pill', placement: stored }, [PRIMARY], 1)).toEqual({ placement: stored, form: 'pill' });
@@ -173,14 +189,11 @@ describe('first enable and migration', () => {
 
 describe('first placement and board mode (v0.3.0)', () => {
   it('avoids the display the board is on', () => {
-    expect(firstPlacement([PRIMARY, SECOND], 1, 2)).toEqual({
-      placement: { displayId: 1, anchor: 'bottom-right', offsetX: 16, offsetY: 16 },
-      form: 'roster'
-    });
+    expect(firstPlacement([PRIMARY, SECOND], 1, 2)).toEqual({ displayId: 1, anchor: 'bottom-right', offsetX: 16, offsetY: 16 });
     const third: DisplayArea = { id: 3, workArea: { x: -1280, y: 0, width: 1280, height: 1000 } };
-    expect(firstPlacement([PRIMARY, SECOND, third], 1, 2).placement.displayId).toBe(3);
+    expect(firstPlacement([PRIMARY, SECOND, third], 1, 2).displayId).toBe(3);
     // the board on the primary display: the widget still takes a second display
-    expect(firstPlacement([PRIMARY, SECOND], 1, 1).placement.displayId).toBe(2);
+    expect(firstPlacement([PRIMARY, SECOND], 1, 1).displayId).toBe(2);
     expect(resolvePlacement({ placed: false, form: 'office' }, [PRIMARY, SECOND], 1, 2).placement.displayId).toBe(1);
   });
 });

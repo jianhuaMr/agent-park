@@ -182,8 +182,9 @@ function buildWidget(): ParkMap {
     return { id: `w${i}`, x: s * Math.SQRT1_2 + back, z: -s * Math.SQRT1_2 + back, yaw: TO_VIEWER - k * 0.08, seat: 'ground' };
   });
   const m: ParkMap = {
-    kind: 'widget', A: 2.75, B: 2.75, e: 1, bounds: [-2.95, -1.98, 2.95, 1.52], desks, teams: [], me: null, ask: [], leisure: [], naps: [], gate: null,
-    trees: [{ x: -2.15, z: -0.15, kind: 'round', s: 0.42 }, { x: 0.35, z: -2.2, kind: 'blossom', s: 0.36 }], circles: [], rects: [], lawn: () => desks[0]!
+    kind: 'widget', A: 2.75, B: 2.75, e: 1, bounds: [-2.95, -1.98, 2.95, 1.66], desks, teams: [], me: null, ask: [], leisure: [], naps: [], gate: null,
+    // at the sides: whole inside the picture, and out of the way of the bubbles in the middle
+    trees: [{ x: -1.95, z: 1.2, kind: 'round', s: 0.4 }, { x: 1.2, z: -1.95, kind: 'blossom', s: 0.38 }], circles: [], rects: [], lawn: () => desks[0]!
   };
   m.lawn = lawnSpots(m);
   return m;

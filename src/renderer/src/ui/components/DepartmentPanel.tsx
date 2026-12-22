@@ -1,40 +1,24 @@
 /**
- * (WP12) Department settings (docs/OFFICE.md §1.7, §3.4): its name (empty = the folder name),
- * theme (auto or one of six), its spot in the office (a 2×2 minimap: clicking a spot swaps with
- * the department there) and whether the spot is kept. Saved through `departments:edit`.
+ * (WP12) Department settings: its name (empty = the folder name) and theme (auto or one of six).
+ * Saved through `departments:edit`. The park has no rooms, so there is no spot to choose.
  */
 import { useState } from 'react';
-import { DEPARTMENT_THEMES, PERMANENT_AREAS, type DepartmentInfo, type DepartmentTheme } from '@shared/staff';
+import { DEPARTMENT_THEMES, type DepartmentInfo, type DepartmentTheme } from '@shared/staff';
 import type { DepartmentPatch } from '@shared/ipc';
 import type { MessageKey } from '../../i18n';
-import { departmentById, sortDepartments, staffInDepartment } from '../../store/staff';
+import { departmentById, staffInDepartment } from '../../store/staff';
 import { officeActions, useOffice } from '../../store/store';
 import { useT } from '../hooks';
 import { localizeError } from '../lib/errors';
 import { THEME_COLOR, THEME_ICON } from '../lib/themes';
-import { Switch } from './common';
 import { Icon } from './Icon';
 import { Modal } from './Modal';
-import { areaText, StaffReadOnlyNote, useStaffReadOnly } from './TeamPanel';
+import { StaffReadOnlyNote, useStaffReadOnly } from './TeamPanel';
 
-/** (WP12) a demo department lives in memory only (main: ids start with 'demo-', DEMO_PREFIX) */
-export function isDemoDepartment(d: Pick<DepartmentInfo, 'id'>): boolean {
-  return d.id.startsWith('demo-');
-}
-
-/**
- * (WP12) A demo department never takes a spot a real department holds (main refuses that with
- * staff:demo-area), so that cell is closed; a spot held by another demo department or free stays
- * open.
- */
-export function demoCellBlocked(d: Pick<DepartmentInfo, 'id'>, holder: Pick<DepartmentInfo, 'id'> | undefined): boolean {
-  return isDemoDepartment(d) && holder !== undefined && holder.id !== d.id && !isDemoDepartment(holder);
-}
-
-/** The patch for the fields that changed (area is applied on click, not here). */
+/** The patch for the fields that changed */
 export function departmentPatch(
-  d: Pick<DepartmentInfo, 'name' | 'folderName' | 'theme' | 'themeSource' | 'pinned'>,
-  draft: { name: string; theme: DepartmentTheme | 'auto'; pinned: boolean }
+  d: Pick<DepartmentInfo, 'name' | 'folderName' | 'theme' | 'themeSource'>,
+  draft: { name: string; theme: DepartmentTheme | 'auto' }
 ): DepartmentPatch {
   const patch: DepartmentPatch = {};
   const name = draft.name.trim();
@@ -42,7 +26,6 @@ export function departmentPatch(
   if (name !== current) patch.name = name === '' || name === d.folderName ? null : name;
   const theme = d.themeSource === 'auto' ? 'auto' : d.theme;
   if (draft.theme !== theme) patch.theme = draft.theme;
-  if (draft.pinned !== d.pinned) patch.pinned = draft.pinned;
   return patch;
 }
 
@@ -67,14 +50,11 @@ function DepartmentForm({ d, level }: { d: DepartmentInfo; level: 1 | 2 }): Reac
   const dir = useOffice((s) => s.staff);
   const [name, setName] = useState(d.name === d.folderName ? '' : d.name);
   const [theme, setTheme] = useState<DepartmentTheme | 'auto'>(d.themeSource === 'auto' ? 'auto' : d.theme);
-  const [pinned, setPinned] = useState(d.pinned);
   const [busy, setBusy] = useState(false);
   const readOnly = useStaffReadOnly();
   const close = (): void => officeActions().closePanel();
   const people = staffInDepartment(dir, d.id).filter((s) => s.kind === 'staff').length;
-  const others = sortDepartments(dir?.departments ?? []).filter((x) => x.id !== d.id);
-  const holderOf = (area: number): DepartmentInfo | undefined => (d.area === area ? d : others.find((x) => x.area === area));
-  const patch = departmentPatch(d, { name, theme, pinned });
+  const patch = departmentPatch(d, { name, theme });
   const dirty = Object.keys(patch).length > 0;
 
   const fail = (err: unknown): void => officeActions().pushToast({ level: 'error', text: localizeError(err, locale) });
@@ -90,27 +70,6 @@ function DepartmentForm({ d, level }: { d: DepartmentInfo; level: 1 | 2 }): Reac
       officeActions().setStaff(next);
       officeActions().pushToast({ level: 'success', text: t('dept.saved') });
       close();
-    } catch (err) {
-      fail(err);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  // without a spot of its own, there is nothing to swap: whoever holds the target spot goes to
-  // the temporary group (main: departments:edit), and the hint and the toast say so
-  const noSpot = d.area === undefined || d.area >= PERMANENT_AREAS;
-  const moveTo = async (area: number): Promise<void> => {
-    if (d.area === area || busy) return;
-    const bumped = noSpot ? holderOf(area) : undefined;
-    setBusy(true);
-    try {
-      const next = await window.office.editDepartment(d.id, { area });
-      officeActions().setStaff(next);
-      officeActions().pushToast({
-        level: 'success',
-        text: bumped ? t('dept.movedBump', { area: areaText(t, area), name: bumped.name }) : t('dept.moved', { area: areaText(t, area) })
-      });
     } catch (err) {
       fail(err);
     } finally {
@@ -164,7 +123,7 @@ function DepartmentForm({ d, level }: { d: DepartmentInfo; level: 1 | 2 }): Reac
             </span>
           ) : (
             <span className="ao-field-hint ao-mono-small" title={d.cwd}>
-              {t('dept.folder')} · {d.cwd}
+              {d.cwd}
             </span>
           )}
         </label>
@@ -202,66 +161,6 @@ function DepartmentForm({ d, level }: { d: DepartmentInfo; level: 1 | 2 }): Reac
           </div>
         </div>
 
-        <div className="ao-field">
-          <span className="ao-label">{t('dept.area')}</span>
-          {d.temporary ? (
-            <p className="ao-hint">{t('dept.temporary')}</p>
-          ) : (
-            <>
-              <div className="ao-dept-map" data-testid="dept-map">
-                {Array.from({ length: PERMANENT_AREAS }, (_, area) => {
-                  const holder = holderOf(area);
-                  const here = holder?.id === d.id;
-                  const realHolds = demoCellBlocked(d, holder);
-                  return (
-                    <button
-                      key={area}
-                      type="button"
-                      className={`ao-dept-cell${here ? ' is-here' : ''}${holder ? '' : ' is-free'}${holder?.pinned && !here ? ' is-pinned' : ''}`}
-                      disabled={busy || here || realHolds || (holder?.pinned === true && !here)}
-                      onClick={() => void moveTo(area)}
-                      title={
-                        realHolds && holder
-                          ? t('dept.realHolds', { name: holder.name })
-                          : noSpot && holder && !here
-                            ? t('dept.bumpHint', { name: holder.name })
-                            : areaText(t, area)
-                      }
-                      data-testid={`dept-cell-${area}`}
-                    >
-                      <span className="ao-dept-cell-area">{areaText(t, area)}</span>
-                      {holder ? (
-                        <span className="ao-dept-cell-name">
-                          <span style={{ color: THEME_COLOR[holder.theme] }}>
-                            <Icon name={THEME_ICON[holder.theme]} size={14} />
-                          </span>
-                          {holder.name}
-                          {holder.pinned ? <Icon name="pin" size={7} /> : null}
-                        </span>
-                      ) : (
-                        <span className="ao-dept-cell-name is-free">{t('dept.areaFree')}</span>
-                      )}
-                      {here ? <span className="ao-dept-cell-here">{t('dept.here')}</span> : null}
-                    </button>
-                  );
-                })}
-              </div>
-              <p className="ao-field-hint" data-testid="dept-area-hint">
-                {noSpot ? t('dept.areaHintNoSpot') : t('dept.areaHint')}
-              </p>
-            </>
-          )}
-        </div>
-
-        {d.temporary ? null : (
-          <div className="ao-dept-pin" data-testid="dept-pinned">
-            <span className="ao-dept-pin-text">
-              <span className="ao-label">{t('dept.pinned')}</span>
-              <span className="ao-field-hint">{t('dept.pinnedHint')}</span>
-            </span>
-            <Switch checked={pinned} onChange={setPinned} label={t('dept.pinned')} />
-          </div>
-        )}
       </div>
       </fieldset>
     </Modal>

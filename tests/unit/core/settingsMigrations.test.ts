@@ -208,10 +208,15 @@ describe('settings store migration', () => {
     expect(SETTINGS_SCHEMA_KEY in asOld).toBe(false);
     // everything 0.2.1 knows keeps the value this version wrote
     const now = s.get() as unknown as Record<string, unknown>;
-    for (const k of Object.keys(oldDefaults).filter((x) => x !== 'dispatch')) expect(asOld[k], k).toEqual(now[k]);
+    for (const k of Object.keys(oldDefaults).filter((x) => x !== 'dispatch' && x !== 'widget')) expect(asOld[k], k).toEqual(now[k]);
+    // (the little queue is a form 0.2.1 does not have: it shows its default one; its card limit is gone here)
+    const { rosterMax, ...oldWidget } = asOld.widget as Record<string, unknown>;
+    expect(rosterMax).toBe(8);
+    expect(s.get().widget.form).toBe('queue');
+    expect(oldWidget).toEqual({ ...s.get().widget, form: 'office' });
     // and 0.2.1 writes back what it loaded; this version reads that again without loss
     const back = await open(settingsFile(asOld));
-    expect(back.get()).toEqual(s.get());
+    expect(back.get()).toEqual({ ...s.get(), widget: { ...s.get().widget, form: 'office' } });
   });
 
   it('downgrade with "me" and do-not-disturb set: 0.2.1 loads the file and drops both; coming back starts them at their defaults', async () => {

@@ -8,6 +8,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { WidgetAnchor, WidgetForm, WidgetPlacement } from '@shared/types';
+import { DEFAULT_WIDGET_FORM } from '@shared/widgetForms';
 
 export interface Rect {
   x: number;
@@ -300,26 +301,31 @@ export function sanitizeWidgetSize(width: unknown, height: unknown, area: Rect):
 export function initialWidgetSize(form: WidgetForm, scale: number): Size {
   if (form === 'office') return widgetSize(scale);
   if (form === 'pill') return { width: 200, height: 36 };
-  return { width: 240, height: 92 };
+  return { width: 300, height: 166 };
 }
 
 /**
- * First enable (`placed === false`, docs/WIDGET.md §8): with several displays the mini office in
- * the bottom-right corner of a secondary display; with one display the roster in the
- * bottom-right corner of the primary display (above the taskbar: work area). (v0.3.0) Never the
- * display the board is shown on (`avoidId`, docs/BOARD.md): the board would cover it.
+ * Where a form really stands for a stored placement. The people of the queue stand on the taskbar:
+ * at the bottom edge the usual margin is dropped, so their ground rests on the work area. The stored
+ * placement does not change, so the other forms keep their margin after a switch.
+ */
+export function formPlacement<P extends Pick<WidgetPlacement, 'anchor' | 'offsetY'>>(form: WidgetForm, p: P): P {
+  return form === 'queue' && isBottom(p.anchor) && p.offsetY > 0 && p.offsetY <= WIDGET_MARGIN ? { ...p, offsetY: 0 } : p;
+}
+
+/**
+ * First enable (`placed === false`, docs/WIDGET.md §8): the bottom-right corner of a secondary
+ * display when there is one, else of the primary display (above the taskbar: work area). (v0.3.0)
+ * Never the display the board is shown on (`avoidId`, docs/BOARD.md): the board would cover it.
  */
 export function firstPlacement(
   displays: readonly DisplayArea[],
   primaryId: number,
   avoidId?: number
-): { placement: WidgetPlacement; form: WidgetForm } {
+): WidgetPlacement {
   const secondary = displays.find((d) => d.id !== primaryId && d.id !== avoidId);
   const target = secondary ?? displayForPlacement(undefined, displays, primaryId).display;
-  return {
-    placement: { displayId: target.id, anchor: 'bottom-right', offsetX: WIDGET_MARGIN, offsetY: WIDGET_MARGIN },
-    form: secondary ? 'office' : 'roster'
-  };
+  return { displayId: target.id, anchor: 'bottom-right', offsetX: WIDGET_MARGIN, offsetY: WIDGET_MARGIN };
 }
 
 /** Legacy (<= 0.1.5) absolute bounds -> placement on the display they are on. */
@@ -355,12 +361,10 @@ export function resolvePlacement(
     const placement = migrateLegacyBounds(w.bounds, displays, primaryId);
     return { placement, form: w.form, patch: { placed: true, placement } };
   }
-  if (w.placed) {
-    const placement = { ...firstPlacement(displays, primaryId, avoidId).placement };
-    return { placement, form: w.form, patch: { placed: true, placement } };
-  }
-  const first = firstPlacement(displays, primaryId, avoidId);
-  return { placement: first.placement, form: first.form, patch: { placed: true, placement: first.placement, form: first.form } };
+  const placement = firstPlacement(displays, primaryId, avoidId);
+  if (w.placed) return { placement, form: w.form, patch: { placed: true, placement } };
+  // never placed: the stored form is only an older default, nobody chose it
+  return { placement, form: DEFAULT_WIDGET_FORM, patch: { placed: true, placement, form: DEFAULT_WIDGET_FORM } };
 }
 
 /** Debounce helper (trailing). */
