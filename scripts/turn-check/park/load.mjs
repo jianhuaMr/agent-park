@@ -13,6 +13,11 @@ registerHooks({
       const at = fileURLToPath(new URL(spec, context.parentURL));
       for (const p of [`${at}.ts`, join(at, 'index.ts')]) if (existsSync(p)) return { url: pathToFileURL(p).href, format: 'module', shortCircuit: true };
     }
+    // the short names of the project (tsconfig): only what the main process shares
+    if (spec.startsWith('@shared/') && context.parentURL?.includes('/src/')) {
+      const p = fileURLToPath(new URL(`src/shared/${spec.slice(8)}.ts`, `${context.parentURL.split('/src/')[0]}/`));
+      if (existsSync(p)) return { url: pathToFileURL(p).href, format: 'module', shortCircuit: true };
+    }
     return next(spec, context);
   },
   load(url, context, next) {

@@ -153,22 +153,25 @@
     }
     return null;
   };
+  /** a model of nothing in the place of this one */
+  const nothing = (m) => ({ ...m, near: { ...m.near, count: 0 }, afar: { ...m.afar, count: 0 }, inkCount: 0, markCount: 0 });
   /** the picture with a tree crown left out: number `i`, as the engine keeps them; null: it keeps none */
   const crown = (i, look) => {
     const g = e().gpu;
     const d = g?.crowns?.[i];
     if (!d) return null;
-    const m = d.model;
+    // the still park is drawn without looking at a place of its own: the crown itself has to be empty
+    const m = d.mesh;
     const again = () => {
       if (g.keptOf) g.keptOf.scale = 0;
       paint();
     };
-    d.model = Float32Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -90, 0, 1]);
+    d.mesh = nothing(m);
     try {
       again();
       return look();
     } finally {
-      d.model = m;
+      d.mesh = m;
       again();
     }
   };
@@ -205,7 +208,7 @@
     const [b, k, r] = [box(), dpr(), (e().tags.heads?.[0]?.w ?? 0) / 2];
     return list.map((t) => ({ box: { x: b.x + t.b.x / k, y: b.y + t.b.y / k, w: t.b.w / k, h: t.b.h / k }, brief: t.brief, head: { x: b.x + (t.ex.at + r) / k, y: b.y + (t.ey.at + r) / k, r: r / k }, id: t.a.id, says: t.say && t.talk.at > 0.05 ? t.text : '', level: t.level, name: t.call.at > 0.05 || (t.say && t.talk.at > 0.05) ? t.a.snap.displayName : '', away: t.away || t.edge.at > 0.05, strong: t.edge.at}));
   };
-  window.__park = { e, tags, sim, box, to, ground, props, actors, plain, me, pixels, changed, paint, without, drawn, person, faces, body, crown, spy, taps, around, view, heard: [] };
+  window.__park = { e, tags, sim, box, to, ground, props, actors, plain, me, pixels, changed, paint, without, drawn, person, faces, body, crown, nothing, spy, taps, around, view, heard: [] };
   // what the engine tells the page, from now on
   if (typeof e().on === 'function') for (const n of ['select', 'follow', 'activate', 'openDelivery', 'openStaff', 'view', 'hover', 'pointerOverContent', 'gathered']) e().on(n, (v) => window.__park.heard.push([n, v]));
 })();

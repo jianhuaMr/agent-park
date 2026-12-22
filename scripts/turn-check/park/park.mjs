@@ -45,6 +45,10 @@ export class Park {
     if (!o.live) await s.stage.freeze();
     return s;
   }
+  /** on the browser's own clock, now: a live page stands still once it was frozen */
+  get real() {
+    return !!this.o.live && !this.stage.clocked;
+  }
   close() {
     return this.stage.close();
   }
@@ -118,7 +122,8 @@ export class Park {
     await new Promise((r) => setTimeout(r, 60));
     await this.stage.rest(200);
     if (!!(await this.me()) !== here) await this.eval(`(() => { const e = __park.e(); if (e.me) e.setMe({ ...e.me, present: ${here} }); })()`);
-    await this.skip(12_000);
+    // from my seat to the gate it is a long way
+    for (let i = 0; i < 8 && (i < 2 || !!(await this.me()) !== here); i++) await this.skip(6000);
     need(!!(await this.me()) === here, here ? 'I do not come back' : 'I do not go away');
   }
 
@@ -184,7 +189,7 @@ export class Park {
 
   /** time goes by, 12 pictures a second: only for waiting @param {number} ms */
   async wait(ms) {
-    if (this.o.live) await sleep(ms);
+    if (this.real) await sleep(ms);
     else await this.stage.play({ hz: 12, ms });
   }
   /**
@@ -193,7 +198,7 @@ export class Park {
    * @param {number} ms @param {string} [js] @returns {Promise<any[]>}
    */
   async skip(ms, js) {
-    if (this.o.live) return sleep(ms).then(() => []);
+    if (this.real) return sleep(ms).then(() => []);
     if (!this.stage.clocked) await this.stage.freeze();
     const from = /** @type {number} */ (this.stage.now);
     const n = Math.round((ms * 30) / 1000);
@@ -207,7 +212,7 @@ export class Park {
   async until(js, most, every = 250) {
     for (let t = 0; t < most * 1000; t += every) {
       if (await this.eval(`!!(${js})`)) return t / 1000;
-      if (this.o.live) await sleep(every);
+      if (this.real) await sleep(every);
       else await this.stage.play({ hz: 60, ms: every });
     }
     return (await this.eval(`!!(${js})`)) ? most : Infinity;
