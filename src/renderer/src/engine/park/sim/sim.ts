@@ -369,6 +369,10 @@ export class ParkSim implements Stage, Host {
     for (const q of this.feet) if (Math.hypot(q.x - s.x, q.z - s.z) < FEET) return true;
     return false;
   }
+  /** the row of flags of this seat would come up through somebody who stands there for a while */
+  private rowOnFeet(seat: Spot): boolean {
+    return this.feet.some((q) => this.plays.flags.crosses(seat, q.x, q.z));
+  }
   /** a free place out of a list, never one that belongs to somebody else; `last`: rather not these */
   private take(list: readonly Spot[], used: Set<string>, last?: ReadonlySet<string>): Spot | null {
     let some: Spot | null = null;
@@ -409,18 +413,21 @@ export class ParkSim implements Stage, Host {
   private static deskKey(a: Actor): string {
     return a.snap.staffId ?? a.id;
   }
-  /** everybody without a place at a table gets the one they had before, if it is free; the others keep off the rest of those */
+  /**
+   * Everybody without a place at a table gets the one they had before, if it is free. The others keep off
+   * the rest of those while there is room, and off the seats whose flags would come up through somebody
+   */
   private seats(people: readonly { a: Actor }[], used: Set<string>): void {
-    const theirs = new Set<string>();
+    const last = new Set<string>();
     for (const r of this.residents) {
       const s = this.desks.get(staffIdOfResident(r.id) ?? r.id);
-      if (s) theirs.add(s.id);
+      if (s) last.add(s.id);
     }
     const need: Actor[] = [];
     for (const { a } of people) {
       const had = this.desks.get(ParkSim.deskKey(a));
       if (this.teamOf.has(a.id)) {
-        if (had) theirs.add(had.id);
+        if (had) last.add(had.id);
         continue;
       }
       if (a.home) continue;
@@ -433,7 +440,8 @@ export class ParkSim implements Stage, Host {
       used.add(had.id);
       a.home = had;
     }
-    for (const a of need) a.home = this.take(this.map.desks, used, theirs) ?? this.lawn(a.id, used);
+    if (need.length) for (const s of this.map.desks) if (this.rowOnFeet(s)) last.add(s.id);
+    for (const a of need) a.home = this.take(this.map.desks, used, last) ?? this.lawn(a.id, used);
     for (const { a } of people) if (a.home) this.desks.set(ParkSim.deskKey(a), a.home);
   }
 
@@ -506,7 +514,9 @@ export class ParkSim implements Stage, Host {
       }
       for (const { a, e } of people) {
         if (!e.children.length || this.teamOf.has(a.id)) continue;
-        const k = this.map.teams.findIndex((t, i) => !teamUsed.has(i) && !t.some((s) => this.onFeet(s)));
+        const free = (t: readonly Spot[], i: number): boolean => !teamUsed.has(i) && !t.some((s) => this.onFeet(s));
+        let k = this.map.teams.findIndex((t, i) => free(t, i) && !this.rowOnFeet(t[0]!));
+        if (k < 0) k = this.map.teams.findIndex(free);
         if (k < 0) continue;
         teamUsed.add(k);
         this.teamOf.set(a.id, { k, until: Infinity });

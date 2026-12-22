@@ -15,7 +15,7 @@ import { Ducks, pondLap } from './ducks';
 import { FLAG_SCALE, FlagRows, POP_S } from './flags';
 import { habitPose, JOIN_MS, MAX_STROLLERS, pauseMs, quietMs, strollPoints } from './life';
 import { Flight } from './lift';
-import { hiddenFaces, PHOTO_MAX, photoSpots, type Shape } from './photo';
+import { hiddenFaces, PHOTO_MAX, PHOTO_PITCH_MIN, photoSpots, type Shape } from './photo';
 import { detour, planeAt, planeSeconds, type PlaneAt } from './plane';
 import { crownOf, Nature, onPond, Picnic, pop, PropList, Smoke, SMOKE_SLOW_MS } from './props';
 import type { Actor } from './sim';
@@ -62,6 +62,7 @@ export interface Play {
   k: number;
   pose: PoseName | null;
 }
+const shapeOf = (a: Actor): Shape => ({ x: a.x, z: a.z, hip: a.pose[P.hipY]!, scale: a.scale });
 const play = (kind: Play['kind'], at: number, more: Partial<Play> = {}): Play => ({ kind, spot: null, at, part: 0, until: 0, pts: [], k: 0, pose: null, ...more });
 
 interface Plane {
@@ -503,10 +504,18 @@ export class Plays {
     }
     this.h.head(a);
   }
+  /** a row of flags is there, or will be when somebody at their seat makes a list */
+  private inFlags(x: number, z: number): boolean {
+    for (const a of this.h.actors.values()) {
+      const seat = a.kind === 'agent' && !a.leaving ? this.h.own(a) : null;
+      if (seat && this.flags.crosses(seat, x, z)) return true;
+    }
+    return false;
+  }
   /** nobody is there or on the way there, and nothing is put down there */
   private clearOf(x: number, z: number, but: Actor | null, r: number): boolean {
     const near = (s: { x: number; z: number } | null): boolean => s !== null && Math.hypot(s.x - x, s.z - z) < r;
-    if (near(DROP)) return false;
+    if (near(DROP) || this.inFlags(x, z)) return false;
     for (const o of this.h.actors.values()) {
       if (o === but || o.leaving) continue;
       // also not on the places somebody comes back to
@@ -587,16 +596,17 @@ export class Plays {
   private around(me: Actor): Spot[] {
     const out: Spot[] = [];
     this.stands++;
-    for (const r of [0.95, 1.35, 1.8]) {
+    // a second time in between, for those who found no room
+    for (const turned of [0, 0.4]) for (const r of [0.95, 1.35, 1.8]) {
       for (const d of [0.95, -0.95, 1.75, -1.75, 0.15, 2.5, -2.5, Math.PI]) {
-        const a = me.yaw + d;
+        const a = me.yaw + d + turned;
         const x = me.x + Math.sin(a) * r;
         const z = me.z + Math.cos(a) * r;
         if (out.length >= RING || !this.h.paths.isOpen(x, z) || !this.h.paths.clear([x, z], [me.x, me.z]) || out.some((s) => Math.hypot(s.x - x, s.z - z) < 0.66)) continue;
         const near = (s: { x: number; z: number }): boolean => Math.hypot(s.x - x, s.z - z) < KEEP;
         // everybody has a place, or one they come back to; only those beside me before are given up
         const theirs = (s: Spot | null): boolean => s !== null && !s.id.startsWith('ask') && near(s);
-        let ok = !near(DROP);
+        let ok = !near(DROP) && !this.inFlags(x, z);
         for (const o of this.h.actors.values()) if (o !== me && !o.leaving && (theirs(this.h.own(o)) || theirs(o.spot) || theirs(o.to) || theirs(o.goal) || (!o.spot && o.level !== 'waiting' && near(o)))) ok = false;
         if (ok) out.push({ id: `askme${this.stands}_${out.length}`, x, z, yaw: Math.atan2(me.x - x, me.z - z), seat: 'stand' });
       }
@@ -829,7 +839,19 @@ export class Plays {
     // not into somebody who stays where they are, nor onto a place somebody comes back to meanwhile
     const others = [...this.h.actors.values()].filter((o) => !o.leaving && !who.includes(o));
     const near = (s: { x: number; z: number } | null, x: number, z: number): boolean => s !== null && Math.hypot(s.x - x, s.z - z) < 0.52;
-    const spots = photoSpots(who.length, yaw, this.h.paths, (x, z) => !others.some((o) => near(o.to, x, z) || near(o.goal, x, z) || near(this.h.own(o), x, z)));
+    const taken = (x: number, z: number): boolean => others.some((o) => near(o.to, x, z) || near(o.goal, x, z) || near(this.h.own(o), x, z));
+    const stand = (free: (x: number, z: number) => boolean): { spots: Spot[]; hidden: number } => {
+      const spots = photoSpots(who.length, yaw, this.h.paths, free);
+      const shapes = spots.map((s): Shape => ({ x: s.x, z: s.z, hip: 0.6, scale: 1 }));
+      return { spots, hidden: hiddenFaces(shapes, others.filter((o) => !o.outside).map(shapeOf), yaw, PHOTO_PITCH_MIN) };
+    };
+    // also not in a row of flags, unless somebody's face is hidden because of that: the faces come first
+    let best = stand((x, z) => !taken(x, z) && !this.inFlags(x, z));
+    if (best.hidden) {
+      const plain = stand((x, z) => !taken(x, z));
+      if (plain.hidden < best.hidden) best = plain;
+    }
+    const { spots } = best;
     // me in the middle, and everybody else where they have the shortest way
     const left = [...who];
     for (const spot of spots) {
@@ -876,9 +898,8 @@ export class Plays {
     }
   }
   hiddenFaces(yaw: number, pitch: number): number {
-    const shape = (a: Actor): Shape => ({ x: a.x, z: a.z, hip: a.pose[P.hipY]!, scale: a.scale });
     const who = this.photo?.who ?? [];
-    return hiddenFaces(who.map(shape), [...this.h.actors.values()].filter((a) => !a.outside && !who.includes(a)).map(shape), yaw, pitch);
+    return hiddenFaces(who.map(shapeOf), [...this.h.actors.values()].filter((a) => !a.outside && !who.includes(a)).map(shapeOf), yaw, pitch);
   }
   /** the clock was set back by `ms`: what was to happen in a minute still happens in a minute */
   shift(ms: number): void {

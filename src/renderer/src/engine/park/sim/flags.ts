@@ -1,5 +1,6 @@
 /** The little row of flags beside a seat: one per step of the task list (pure). */
 import type { AgentId, AgentSnapshot } from '../../../../../shared/types';
+import { clamp } from '../render/math';
 import { BLANKETS, DROP, edge, GATE, TREE, type ParkMap, type Pt, type Spot } from '../world/map';
 
 export const MAX_FLAGS = 8;
@@ -10,6 +11,8 @@ const NARROWEST = 0.735;
 const TIGHTER = [1, 0.88, 0.76];
 export const FLAG_SCALE = 0.72;
 export const POP_S = 0.55;
+/** the middle of a person stays this far from a row */
+const ASIDE = 0.21;
 /** places on the lawn that are likely enough to be taken */
 const LAWN = 14;
 
@@ -50,6 +53,8 @@ export class FlagRows {
   private readonly seats: Spot[];
   /** the places of the map where people have lists: their rows are worked out ahead */
   private readonly ahead: Spot[];
+  /** seats somebody has whose rows are not worked out: nobody is to stand there when a list comes */
+  private readonly soon = new Set<Spot>();
   constructor(private readonly map: ParkMap) {
     const park = map.kind === 'park';
     this.seats = [...map.desks, ...(map.me ? [map.me] : []), ...map.teams.flat(), ...map.leisure, ...map.naps, ...(park ? Array.from({ length: LAWN }, (_, i) => map.lawn(i)) : [])];
@@ -78,11 +83,17 @@ export class FlagRows {
     return this.seats.every((s) => s === own || Math.hypot(x - s.x, z - s.z) > 0.36);
   }
 
-  /** works out the place of one row if somebody's is missing; `rest`: nothing else goes on, one for later will do. False: nothing to do */
+  /** works out the place of one row if somebody's is missing, or will be; `rest`: nothing else goes on, one for later will do. False: nothing to do */
   work(rest: boolean): boolean {
     for (const s of this.sets.values()) {
       if (s.row || !s.seat) continue;
       s.row = this.rowOf(s.seat);
+      return true;
+    }
+    for (const s of this.soon) {
+      this.soon.delete(s);
+      if (this.rows.has(s.id)) continue;
+      this.rowOf(s);
       return true;
     }
     if (!rest) return false;
@@ -154,6 +165,7 @@ export class FlagRows {
 
   /** the row of a person at their seat; null: this person shows none now */
   sync(id: AgentId, a: AgentSnapshot, seat: Spot | null, t: number): void {
+    if (seat && !this.rows.has(seat.id)) this.soon.add(seat);
     const todos = a.todos;
     const was = this.sets.get(id);
     if (!todos?.length) {
@@ -178,6 +190,14 @@ export class FlagRows {
   }
   drop(gone: (id: AgentId) => boolean): void {
     for (const id of this.sets.keys()) if (gone(id)) this.sets.delete(id);
+  }
+  /** whether somebody at (x, z) would stand in the row of this seat, however many sticks there are now */
+  crosses(seat: Spot, x: number, z: number): boolean {
+    const q = this.rows.get(seat.id);
+    if (!q) return false;
+    const half = ((MAX_FLAGS - 1) / 2) * q.gap;
+    const o = clamp((x - q.x) * q.dx + (z - q.z) * q.dz, -half, half);
+    return Math.hypot(q.x + q.dx * o - x, q.z + q.dz * o - z) < ASIDE;
   }
   /** stick `i` of `total` */
   place(row: Row, total: number, i: number): Pt {

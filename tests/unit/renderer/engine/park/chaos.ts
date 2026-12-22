@@ -206,6 +206,8 @@ export function chaos({ people: n, seconds, hz, seed, calm = false, reduced = fa
     const [gx, gz] = PARK_MAP.gate!.outside;
     if (!reduced && !plays.held) for (const a of shown) if (!all.includes(a) && dist(a, { x: gx, z: gz }) > 0.3) bad('vanishes', `${a.id} ${a.x.toFixed(1)} ${a.z.toFixed(1)}`);
     shown = all.filter((a) => !a.outside);
+    const props = w.props();
+    const sticks = props.filter((p) => p.kind === 'flag' || p.kind === 'stick');
     for (const a of all) {
       const say = `${a.id} ${a.level} ${a.play?.kind ?? '-'} at ${a.spot?.id ?? '-'} to ${a.to?.id ?? '-'}`;
       const held = plays.held?.a === a;
@@ -219,6 +221,7 @@ export function chaos({ people: n, seconds, hz, seed, calm = false, reduced = fa
       // head and shoulders go to the side softly, whatever happens
       const side = a.pose[P.headY]! + a.pose[P.torsoY]!;
       if (!reduced && !l.outside && Math.abs(side - l.side) > 2.2 * (1 - Math.exp(-16 * dt))) bad('a head snaps around', `${say} ${(side - l.side).toFixed(2)}`);
+      if ((a.spot?.id === 'mine' || a.spot?.id.startsWith('askme')) && sticks.some((p) => dist(p, a) < 0.2)) bad('stands in the flags', say);
       if (a.y < 0 || a.y > 0.6 || (a.y > 0 && !a.air)) bad('floats', `${say} ${a.y}`);
       const up = a.air && !held ? l.up + dt : 0;
       if (up > 3 || (reduced && up > 0)) bad('does not come down', say);
@@ -256,7 +259,7 @@ export function chaos({ people: n, seconds, hz, seed, calm = false, reduced = fa
     if (all.filter((a) => a.to?.id.startsWith('ask')).length > 8) bad('more than eight wait beside me', '');
     if (plays.planes.length > 3 || ((calm || reduced) && plays.planes.length)) bad('too many planes', `${plays.planes.length}`);
     if (moves && !sim.moving) bad('moves and says it does not', '');
-    for (const p of w.props()) if (!Object.values(p).every((v) => typeof v !== 'number' || Number.isFinite(v)) || p.y < -0.5 || p.fade < 0) bad('a thing with bad numbers', p.kind);
+    for (const p of props) if (!Object.values(p).every((v) => typeof v !== 'number' || Number.isFinite(v)) || p.y < -0.5 || p.fade < 0) bad('a thing with bad numbers', p.kind);
   };
 
   // ---------------------------------------------------------------- time

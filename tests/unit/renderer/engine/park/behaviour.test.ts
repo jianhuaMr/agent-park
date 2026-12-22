@@ -1144,6 +1144,64 @@ describe('rows of flags', () => {
   });
 });
 
+describe('nobody stands in a row of flags', () => {
+  const lists = (n: number): Agents => many(n).map((a) => agent(a.id, { ...steps(4, 8), staffId: a.id }));
+  const ask = (n: number): Agents => many(n, 'w').map((a) => agent(a.id, { ...waiting, staffId: a.id }));
+  const nearest = (w: World, a: { x: number; z: number }): number => Math.min(9, ...w.props().filter((p) => p.kind === 'flag' || p.kind === 'stick').map((p) => dist(p, a)));
+  it('neither who waits beside me nor I, wherever I am sent', () => {
+    let full = 0;
+    let n = 0;
+    for (let x = -7; x <= 7; x += 0.8) for (let z = -6; z <= 7; z += 0.8) {
+      const w = new World([...lists(12), ...ask(6)]);
+      w.run(1);
+      if (!w.sim.walkMe(x, z)) continue;
+      w.sim.settle();
+      expect(w.me.spot!.id).toBe('mine');
+      const { ring } = (w.sim as unknown as { plays: { ring: { id: string; x: number; z: number }[] } }).plays;
+      for (const p of [w.me, ...ring]) expect(nearest(w, p), `${x.toFixed(1)} ${z.toFixed(1)}`).toBeGreaterThanOrEqual(0.2);
+      for (const p of ring) for (const q of ring) if (p !== q) expect(dist(p, q)).toBeGreaterThanOrEqual(0.55);
+      n++;
+      if (ring.length === 8) full++;
+    }
+    // and there is still room for eight nearly everywhere
+    expect(full / n).toBeGreaterThan(0.8);
+  });
+  it('a click on a flag: I stand at the nearest free point beside the row', () => {
+    const w = new World(lists(12));
+    w.run(1);
+    for (const f of [...w.props('flag'), ...w.props('stick')]) {
+      expect(w.sim.walkMe(f.x, f.z)).toBe(true);
+      expect(nearest(w, w.me.to!)).toBeGreaterThanOrEqual(0.2);
+      expect(dist(w.me.to!, f)).toBeLessThan(1.6);
+    }
+  });
+  it('nor does a row come up through somebody: the list comes later, or its owner does', () => {
+    const plain = many(12).map((a) => agent(a.id, { staffId: a.id }));
+    let taken = 0;
+    for (const first of [plain, plain.slice(0, 2)]) for (let i = 0; i < 40; i++) {
+      const s = PARK_MAP.desks[i % 10]!;
+      const w = new World([...first, ...ask(6)]);
+      // nothing goes on: the rows are found
+      w.run(3);
+      w.sim.walkMe(s.x + Math.sin(i * 0.7) * 1.1, s.z + Math.cos(i * 0.7) * 1.1);
+      w.sim.settle();
+      w.set([...lists(6 + (first === plain ? 6 : 0)), ...ask(6)]);
+      w.sim.settle();
+      if (all(w).some((a) => a.spot?.id.startsWith('askme'))) taken++;
+      for (const a of all(w)) if (a === w.me || a.spot?.id.startsWith('askme')) expect(nearest(w, a), `${i} ${a.spot!.id}`).toBeGreaterThanOrEqual(0.2);
+    }
+    expect(taken).toBe(80);
+  });
+  it('nor who stands for the photo, unless a face would be hidden because of that', () => {
+    for (let i = 0; i < 48; i++) {
+      const w = new World(lists(12));
+      w.run(1);
+      w.sim.gather(true, (i / 48) * Math.PI * 2);
+      for (const a of all(w)) if (a.play?.kind === 'photo') expect(nearest(w, a.to!), `${i}`).toBeGreaterThanOrEqual(0.2);
+    }
+  });
+});
+
 describe('coming to rest', () => {
   it('whoever arrives still has to sit down, also when they come from the right side: no pause before it', () => {
     let came = 0;
