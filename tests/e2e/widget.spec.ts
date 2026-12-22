@@ -248,6 +248,8 @@ test('form switch in Settings: form + card room, anchored corner unchanged; the 
 });
 
 test('switching the form 20 times leaves no GPU context and no loop behind', async () => {
+  // without a graphics card every switch takes seconds
+  test.setTimeout(240_000);
   app = await launchApp({ settings: { demoMode: 'on', widget: QUEUE_WIDGET } });
   const main = await app.mainWindow();
   await waitForUi(main);
@@ -324,7 +326,7 @@ test('clicking an employee with a delivery acknowledges it; the away digest show
 
   // back after 32 minutes away → the away digest card
   await electronApp.evaluate(() => (globalThis as unknown as MainGlobals).__aoSimulateReturn?.(32 * 60_000));
-  await expect(widget.getByTestId('widget-away')).toBeVisible();
+  // one look: the card leaves by itself after 10 s
   await expect(widget.getByTestId('widget-away')).toContainText('32');
 
   expect(widgetErrors).toEqual([]);

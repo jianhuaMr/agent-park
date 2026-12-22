@@ -31,8 +31,13 @@ permissions:
 
 jobs:
   test:
-    name: Linux — typecheck, unit + E2E tests
+    name: Linux — typecheck, unit + E2E tests (${{ matrix.part }}/3)
     runs-on: ubuntu-latest
+    # the window tests are slow without a graphics card: three runners share them
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -61,13 +66,13 @@ jobs:
         run: npm run build
 
       - name: E2E tests (Playwright + Electron under Xvfb)
-        run: xvfb-run -a -s "-screen 0 1920x1080x24" npm run test:e2e -- --no-build
+        run: xvfb-run -a -s "-screen 0 1920x1080x24" npm run test:e2e -- --no-build --shard=${{ matrix.part }}/3
 
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: screenshots
+          name: screenshots-${{ matrix.part }}
           path: artifacts/screenshots/
           if-no-files-found: ignore
 
@@ -75,14 +80,14 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-test-results
+          name: playwright-test-results-${{ matrix.part }}
           path: test-results/
           if-no-files-found: ignore
 
   windows:
-    name: Windows — tests, installer, installed app
+    name: Windows — unit tests, installer, installed app
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
@@ -107,12 +112,6 @@ jobs:
         id: build
         run: npm run build
 
-      # The runner has a desktop session, so the windows are real ones
-      - name: E2E tests (Playwright + Electron)
-        run: npm run test:e2e -- --no-build
-
-      # Runs even when E2E failed: what is wrong with the installer is worth knowing too. The job
-      # still fails then, and beta-release.yml publishes nothing.
       - name: Make the installer
         id: package
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -143,11 +142,43 @@ jobs:
           path: artifacts/screenshots/
           if-no-files-found: ignore
 
+  windows-e2e:
+    name: Windows — E2E tests (${{ matrix.part }}/3)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Make sure the Electron binary is installed
+        run: node node_modules/electron/install.js
+
+      - name: Build
+        run: npm run build
+
+      # The runner has a desktop session, so the windows are real ones
+      - name: E2E tests (Playwright + Electron)
+        run: npm run test:e2e -- --no-build --shard=${{ matrix.part }}/3
+
       - name: Upload Playwright traces (failures only)
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-test-results-windows
+          name: playwright-test-results-windows-${{ matrix.part }}
           path: test-results/
           if-no-files-found: ignore
 
