@@ -1,6 +1,7 @@
 /** Feet, poses and faces: nobody glides, nothing leaps, nobody hides anybody. All people made up. */
 import { describe, expect, it } from 'vitest';
-import { P, poseAt, newPose } from '../../../../../src/renderer/src/engine/park/art/person';
+import { B, P, poseAt, newPose, setBones } from '../../../../../src/renderer/src/engine/park/art/person';
+import { MAX_BONES } from '../../../../../src/renderer/src/engine/park/render/bones';
 import { turn } from '../../../../../src/renderer/src/engine/park/render/math';
 import { habitPose } from '../../../../../src/renderer/src/engine/park/sim/life';
 import { PHOTO_PITCH_MIN } from '../../../../../src/renderer/src/engine/park/sim/photo';
@@ -14,6 +15,28 @@ const foot = (a: Actor, i: 0 | 1): { x: number; y: number; z: number } => {
   const [s, c] = [Math.sin(a.yaw), Math.cos(a.yaw)];
   const [x, z] = [a.pose[P.flx + i * 3]! * a.scale, a.pose[P.flz + i * 3]! * a.scale];
   return { x: a.x + x * c + z * s, y: a.y + a.pose[P.fly + i * 3]!, z: a.z - x * s + z * c };
+};
+/** the same feet as they are drawn: where the bones of the legs end. A leg that is too short for the pose does not get there */
+const SHIN = 0.28;
+const bones = new Float32Array(MAX_BONES * 16);
+const drawn = (a: Actor): { x: number; z: number }[] => {
+  setBones(bones, a.pose);
+  const [s, c] = [Math.sin(a.yaw), Math.cos(a.yaw)];
+  return [B.shinL, B.shinR].map((b) => {
+    const [x, , z] = [0, 1, 2].map((q) => (bones[b * 16 + 12 + q]! - bones[b * 16 + 4 + q]! * SHIN) * a.scale) as [number, number, number];
+    return { x: a.x + x * c + z * s, z: a.z - x * s + z * c };
+  });
+};
+/** follows the drawn feet of somebody, step by step: how far the one that is down has come from where it was put */
+const slides = (): ((a: Actor) => number) => {
+  let [down, at] = [-1, { x: 0, z: 0 }];
+  return (a) => {
+    const [l, r] = [a.pose[P.fly]!, a.pose[P.fry]!];
+    const low = l === r ? down : l < r ? 0 : 1;
+    const f = drawn(a);
+    if (low !== down || low < 0) [down, at] = [low, f[Math.max(0, low)]!];
+    return dist(f[Math.max(0, low)]!, at);
+  };
 };
 /** the largest move of a hand against the hips, a foot or the hips from one picture to the next */
 const PARTS = [[P.hlx, P.hly, P.hlz], [P.hrx, P.hry, P.hrz], [P.flx, P.fly, P.flz], [P.frx, P.fry, P.frz], [P.hipY]];
@@ -59,6 +82,103 @@ describe('feet', () => {
       expect(steps).toBeLessThan(metres * 9);
     }
   }, 30_000);
+  it('are drawn where they stand also when I am sent sharply elsewhere on the way: the body gets slower for it', () => {
+    const ways = [[[0.3, 4.1], [4, 6.2]], [[4, 6.2], [-3.9, 6.2]]] as const;
+    let back = 0;
+    for (const deg of [60, 90, 120, 150, 180]) {
+      for (const [from, to] of ways) {
+        for (const at of [0.4, 0.48, 0.56, 0.64, 0.72, 0.8]) {
+          for (const side of [-1, 1]) {
+            const ends = [60, 144].map((hz) => {
+              const w = new World([]);
+              w.run(1);
+              w.sim.walkMe(from[0], from[1]);
+              w.until(() => w.me.v > 0);
+              w.until(() => w.me.v === 0);
+              w.sim.walkMe(to[0], to[1]);
+              w.run(at, undefined, 1 / hz);
+              const a = w.me;
+              const top = a.v;
+              const [x, z] = a.way[0]!;
+              const old = Math.atan2(x - a.x, z - a.z);
+              const dir = old + (side * deg * Math.PI) / 180;
+              const start = { x: a.x, z: a.z };
+              w.sim.walkMe(a.x + Math.sin(dir) * 2.5, a.z + Math.cos(dir) * 2.5);
+              const slid = slides();
+              let was = { x: a.x, z: a.z };
+              let [vx, vz] = [Math.sin(old) * top, Math.cos(old) * top];
+              let [t, slow, quick, on] = [0, 0, 0, 0];
+              w.run(1, () => {
+                t += 1 / hz;
+                expect(slid(a), `${deg} ${side} ${at} at ${hz}`).toBeLessThan(0.04);
+                // never from full speed one way to full speed another way from one picture to the next (4.2 m/s for straight back)
+                const [wx, wz] = [(a.x - was.x) * hz, (a.z - was.z) * hz];
+                expect(Math.hypot(wx - vx, wz - vz), `${deg} ${side} ${at} at ${hz}`).toBeLessThan(3.1);
+                [vx, vz, was] = [wx, wz, { x: a.x, z: a.z }];
+                if (a.v < top * 0.9) slow = t;
+                else if (slow && !quick) quick = t;
+                on = Math.max(on, (a.x - start.x) * Math.sin(old) + (a.z - start.z) * Math.cos(old));
+              }, 1 / hz);
+              return { top, slow, quick, on };
+            });
+            for (const e of ends) if (deg === 180 && e.top > 2) {
+              // a stop and a start, each as short as ever, and not far beyond the point
+              back++;
+              expect(e.quick).toBeGreaterThan(0.3);
+              expect(e.quick).toBeLessThan(0.5);
+              expect(e.on).toBeLessThan(0.25);
+            }
+          }
+        }
+      }
+    }
+    expect(back).toBeGreaterThan(20);
+  }, 30_000);
+  it('… and in a busy park, wherever everybody is sent', () => {
+    for (const hz of [60, 144]) {
+      const w = new World(many(9), true, ['r0', 'r1', 'r2']);
+      w.run(3, undefined, 1 / hz);
+      const by = new Map<Actor, (a: Actor) => number>();
+      const news = [waiting, idle, failed, {}];
+      let [k, metres] = [0, 0];
+      w.run(120, () => {
+        k++;
+        if (k % Math.round(hz * 1.5) === 0) w.now_(`a0${(k * 5) % 9}`, (k / hz) % 4 < 1 ? delivered(w.now) : news[k % 4]!);
+        if (k % Math.round(hz * 0.7) === 0) {
+          const q = (k / hz) * 2.4;
+          if (k % 5) w.sim.walkMe(w.me.x + Math.sin(q) * 2.5, w.me.z + Math.cos(q) * 2.5);
+          else w.sim.recallMe();
+        }
+        for (const a of w.sim.actors.values()) {
+          if (a.outside) continue;
+          if (!by.has(a)) by.set(a, slides());
+          expect(by.get(a)!(a), `${a.id} ${k} at ${hz}`).toBeLessThan(0.04);
+          metres += a.v / hz;
+        }
+      }, 1 / hz);
+      expect(metres).toBeGreaterThan(300);
+    }
+  }, 30_000);
+  it('a corner of the way they are on is walked at full speed, wherever a step ends', () => {
+    // a step that ends well before the corner, just before it, on it or behind it
+    for (const hz of [60, 144]) for (const rest of [0.012, 0.0009, 0.0005, 0, -0.0005, -0.006]) {
+      const w = new World([]);
+      w.run(1);
+      w.sim.walkMe(0.3, 4.1);
+      w.until(() => w.me.v > 0);
+      w.until(() => w.me.v === 0);
+      w.sim.walkMe(-3.9, 6.2);
+      w.run(0.5, undefined, 1 / hz);
+      const a = w.me;
+      expect(a.v).toBeGreaterThan(2.05);
+      const far = (a.v / hz) * 6 + rest;
+      const [x, z] = [a.x + Math.sin(a.course) * far, a.z + Math.cos(a.course) * far];
+      // to the side, at a right angle
+      a.way = [[x, z], [x + Math.cos(a.course) * 1.5, z - Math.sin(a.course) * 1.5]];
+      w.run(0.3, () => expect(a.v, `${rest} at ${hz}`).toBeGreaterThan(2.05), 1 / hz);
+      expect(a.way.length).toBe(1);
+    }
+  });
   it('come to stand where the pose has them, and the picture is still then', () => {
     const w = new World([agent('a')]);
     w.run(3);
