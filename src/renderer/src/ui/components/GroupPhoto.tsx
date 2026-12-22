@@ -10,11 +10,10 @@ import { officeActions, useOffice } from '../../store/store';
 import { useT } from '../hooks';
 import { cardText, photoName } from '../lib/photoCard';
 import { shoot } from '../lib/photoShot';
+import { startShutter } from '../lib/shutter';
 import { Icon } from './Icon';
 import '../photo.css';
 
-/** somebody may be held up on the way: the shutter opens all the same */
-const READY_AFTER_MS = 8000;
 /** the picture is being looked at: after this long everybody goes back to their seats */
 const REST_AFTER_MS = 60_000;
 /** nobody touched anything: the photo ends by itself, people are not kept standing */
@@ -44,12 +43,12 @@ export function GroupPhoto({ engineRef }: { engineRef: RefObject<OfficeEngine | 
       setReady(true);
       return () => setReady(false);
     }
-    const off = engine.on('gathered', setReady);
-    const id = setTimeout(() => setReady(true), READY_AFTER_MS);
+    const shutter = startShutter(setReady);
+    const off = engine.on('gathered', shutter.gathered);
     engine.gather(true);
     return () => {
       off();
-      clearTimeout(id);
+      shutter.stop();
       setReady(false);
       // another engine may be on the canvas by now, and this one gone
       if (engineRef.current === engine) engine.gather?.(false);

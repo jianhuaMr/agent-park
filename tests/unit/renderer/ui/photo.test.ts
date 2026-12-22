@@ -1,11 +1,12 @@
 /** The group photo without its looks: the steps, what the store does around them, and one shot. */
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentSnapshot } from '@shared/types';
 import { makeFakeAgent, statsOf } from '../../../../src/renderer/src/mock/fakeAgents';
 import { PHOTO_OFF, photoStep, photoWithoutPark, type PhotoState } from '../../../../src/renderer/src/store/photo';
 import { createOfficeStore } from '../../../../src/renderer/src/store/store';
 import type { CardText } from '../../../../src/renderer/src/ui/lib/photoCard';
 import { shoot } from '../../../../src/renderer/src/ui/lib/photoShot';
+import { READY_AFTER_MS, startShutter } from '../../../../src/renderer/src/ui/lib/shutter';
 
 const blob = new Blob(['x']);
 const POSING: PhotoState = { mode: 'posing' };
@@ -49,6 +50,57 @@ describe('the steps', () => {
       expect(photoStep(SHOWN, { type }, true)).toBe(SHOWN);
       expect(photoStep(PHOTO_OFF, { type }, true)).toBe(PHOTO_OFF);
     }
+  });
+});
+
+describe('the shutter', () => {
+  const start = () => {
+    vi.useFakeTimers();
+    const heard: boolean[] = [];
+    return { heard, s: startShutter((open) => heard.push(open)) };
+  };
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('opens when everybody is there, else after a while', () => {
+    const a = start();
+    a.s.gathered(true);
+    expect(a.heard).toEqual([true]);
+    vi.advanceTimersByTime(READY_AFTER_MS * 2);
+    expect(a.heard).toEqual([true]);
+    const b = start();
+    vi.advanceTimersByTime(READY_AFTER_MS - 1);
+    expect(b.heard).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(b.heard).toEqual([true]);
+  });
+
+  it('"not any more" shuts it, however often, and never for good', () => {
+    const { heard, s } = start();
+    for (let i = 0; i < 3; i++) {
+      vi.advanceTimersByTime(READY_AFTER_MS);
+      s.gathered(false);
+    }
+    expect(heard).toEqual([true, false, true, false, true, false]);
+    vi.advanceTimersByTime(READY_AFTER_MS);
+    expect(heard.at(-1)).toBe(true);
+  });
+
+  it('"not yet" said again and again does not put the moment off', () => {
+    const { heard, s } = start();
+    for (let t = 0; t < READY_AFTER_MS; t += 500) {
+      s.gathered(false);
+      vi.advanceTimersByTime(500);
+    }
+    expect(heard).toEqual([true]);
+  });
+
+  it('after the end nothing is said any more', () => {
+    const { heard, s } = start();
+    s.stop();
+    vi.advanceTimersByTime(READY_AFTER_MS * 2);
+    expect(heard).toEqual([]);
   });
 });
 
