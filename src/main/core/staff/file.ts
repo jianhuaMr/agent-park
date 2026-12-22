@@ -11,6 +11,7 @@
 import { DEPARTMENT_THEMES, sanitizeAppearance, type AppearanceOverride, type DeliveryRecord, type DepartmentTheme } from '@shared/staff';
 import { deliveryKindOf, type DeliveryItem, type DeliveryKind } from '@shared/delivery';
 import type { Locale } from '@shared/types';
+import { sanitizeHandedIn, type HandedIn } from './today';
 
 export const STAFF_FILE = 'staff.json';
 export const STAFF_FILE_VERSION = 1;
@@ -84,6 +85,8 @@ export interface StaffFile {
   countedFloor?: number;
   /** cwd -> project key, so a known folder binds synchronously (no flash of a wrong name) */
   cwdKeys: Record<string, string>;
+  /** (v0.1.1) the turns of one day that handed in files (today.ts); absent from older files */
+  handedIn?: HandedIn;
 }
 
 export const RECENT_MAX = 10;
@@ -299,6 +302,11 @@ export function parseStaffFileReport(content: string): { file: StaffFile; droppe
   for (const [k, key] of map(raw.cwdKeys)) {
     const t = text(key, PATH_MAX);
     if (k.length <= PATH_MAX && t) file.cwdKeys[k] = t;
+    else dropped++;
+  }
+  if (raw.handedIn !== undefined) {
+    const handedIn = sanitizeHandedIn(raw.handedIn);
+    if (handedIn) file.handedIn = handedIn;
     else dropped++;
   }
   return { file, dropped };

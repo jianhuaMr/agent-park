@@ -64,9 +64,11 @@ export interface StaffHooks {
   identify(agent: AgentPresence, arriving?: boolean): AgentIdentity | undefined;
   /** an event of `id` at `at` (work days) */
   activity(id: AgentId, at: number): void;
-  /** would a turn of `id` ending at `endedAt` still be counted? (else nothing is verified for it) */
+  /** would a turn of `id` ending at `endedAt` still be counted, for its person or for today? (else nothing is verified for it) */
   wantsTurn(id: AgentId, endedAt: number): boolean;
   turnDone(o: TurnOutcome): void;
+  /** (v0.1.1) turns of today that handed in at least one verified file; absent: not known */
+  handedInToday?(): number;
 }
 
 export interface DeliveryVerifyRequest {

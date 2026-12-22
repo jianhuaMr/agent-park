@@ -123,6 +123,9 @@ export class WorkLayer extends StatusLayer {
             ...(revision ? { revision: true } : {})
           })
         );
+        // today's count may have moved, also for a turn that is not shown any more
+        this.statsDirty = true;
+        this.scheduleFlush();
       }
       if (!show || this.agents.get(a.id) !== a || a.work !== w || w.verifyGen !== gen || a.status === 'offline') return;
       if (w.publishedAt === at && a.delivery?.at !== at) return; // seen in the meantime

@@ -343,7 +343,12 @@ export class RegistryStore {
   }
 
   stats(): OfficeStats {
-    return statsOf(this.agents.values(), this.today);
+    const s = statsOf(this.agents.values(), this.today);
+    this.staffCall(() => {
+      const n = this.staff?.handedInToday?.();
+      if (n !== undefined) s.today.finished = n;
+    });
+    return s;
   }
 
   protected snapshot(a: AgentState): AgentSnapshot {
