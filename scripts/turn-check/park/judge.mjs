@@ -16,6 +16,7 @@ import * as me from './me.mjs';
 import * as lifts from './lifts.mjs';
 import * as things from './things.mjs';
 import * as planes from './planes.mjs';
+import * as photo from './photo.mjs';
 
 /** @typedef {import('./sim.mjs').Read} Read */
 /**
@@ -31,7 +32,7 @@ import * as planes from './planes.mjs';
 /** @typedef {{ rows: string, run: (c: Ctx) => Promise<void> }} Piece */
 
 /** @type {{ PIECES: Piece[], SPOILS: Record<string, string> }[]} */
-const FILES = [alive, flags, handle, steps, things, me, lifts, planes];
+const FILES = [alive, flags, handle, steps, things, me, lifts, planes, photo];
 /** @type {Piece[]} */
 const PIECES = FILES.flatMap((f) => f.PIECES);
 /** spoilt versions that belong to the engine or the page: text of a function of the engine, run in the page @type {Record<string, string>} */
