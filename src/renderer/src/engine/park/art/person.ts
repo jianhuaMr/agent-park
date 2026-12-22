@@ -1,0 +1,417 @@
+/**
+ * The park's people: one model per look, moved by its bones (pure, no GPU).
+ *
+ * A pose is a short list of numbers (hip height, turns, where hands and feet are); the limbs find
+ * their own bend. Poses are blended toward the wanted one, so sitting down, raising a hand or
+ * picking up a document needs no animation of its own.
+ */
+import type { Appearance } from '../../core/appearance';
+import { ACCESSORY_COLORS, HAIR_COLORS, PANTS_COLORS, SHIRT_COLORS, SHOE_COLORS, SKIN_TONES } from '../../core/appearance';
+import { mixHex } from '../../core/palette';
+import { mulberry32 } from '../../core/rng';
+import { INK, Mesher, type MeshData } from '../render/mesher';
+import { apply, cross, dot, mul, norm, sub, trs, type M4, type V3 } from '../render/math';
+import { MAX_BONES } from '../render/bones';
+
+export const B = { hip: 0, torso: 1, head: 2, eyes: 3, armL: 4, foreL: 5, armR: 6, foreR: 7, thighL: 8, shinL: 9, thighR: 10, shinR: 11, laptop: 12, paper: 13, mug: 14 } as const;
+
+const UPPER = 0.2;
+const FORE = 0.2;
+const THIGH = 0.3;
+const SHIN = 0.28;
+const SHOULDER: V3 = [0.185, 0.36, 0];
+const HIP_X = 0.088;
+const NECK = 0.42;
+/** height of the top of the head above the hip when upright (labels) */
+export const HEAD_TOP = NECK + 0.56;
+
+/** gouache versions of the wardrobe colours; amber stays reserved for "someone waits for you" */
+const SHIRT_FIX: Record<number, string> = { 1: '#c98267', 3: '#ddd0a4', 14: '#b08d70' };
+const ACC_FIX: Record<number, string> = { 1: '#c07a62', 3: '#d8cda6' };
+const soft = (hex: string): string => mixHex(hex, '#efe6d8', 0.14);
+
+/** index into the pose list */
+export const P = {
+  hipY: 0, hipZ: 1, torsoX: 2, torsoY: 3, torsoZ: 4, headX: 5, headY: 6, headZ: 7,
+  hlx: 8, hly: 9, hlz: 10, hrx: 11, hry: 12, hrz: 13,
+  flx: 14, fly: 15, flz: 16, frx: 17, fry: 18, frz: 19,
+  kneeOut: 20, blink: 21, laptop: 22, laptopY: 23, laptopZ: 24, paper: 25, mug: 26, size: 27
+} as const;
+export type Pose = Float32Array;
+export const newPose = (): Pose => new Float32Array(P.size);
+
+export type PoseName = 'stand' | 'walk' | 'type' | 'think' | 'read' | 'raise' | 'error' | 'hold' | 'still' | 'rest' | 'nap' | 'mug';
+export type SeatKind = 'stand' | 'bench' | 'table' | 'ground';
+
+const S = Math.sin;
+
+/** the wanted pose at time t (s); `ph` = walking phase (rad), `k` = the person's own rhythm */
+export function poseAt(out: Pose, name: PoseName, seat: SeatKind, t: number, ph: number, k: number): Pose {
+  out.fill(0);
+  const p = out;
+  p[P.blink] = (t * 0.27 + k) % 1 < 0.03 ? 0.12 : 1;
+  const breathe = S(t * 1.7 + k * 9) * 0.006;
+  // legs
+  if (seat === 'ground') {
+    p[P.hipY] = 0.13;
+    p[P.flx] = -0.1; p[P.fly] = 0.07; p[P.flz] = 0.25;
+    p[P.frx] = 0.1; p[P.fry] = 0.07; p[P.frz] = 0.3;
+    p[P.kneeOut] = 1;
+  } else if (seat === 'stand') {
+    p[P.hipY] = 0.6;
+    p[P.flx] = 0.1; p[P.frx] = -0.1;
+    p[P.fly] = p[P.fry] = 0.05;
+  } else {
+    p[P.hipY] = 0.52;
+    p[P.flx] = 0.1; p[P.frx] = -0.1;
+    p[P.fly] = p[P.fry] = 0.06;
+    p[P.flz] = 0.3; p[P.frz] = 0.26;
+  }
+  const hy = p[P.hipY]!;
+  // hands at rest: beside the body, or in the lap
+  const hand = (l: V3, r: V3): void => {
+    p[P.hlx] = l[0]; p[P.hly] = l[1]; p[P.hlz] = l[2];
+    p[P.hrx] = r[0]; p[P.hry] = r[1]; p[P.hrz] = r[2];
+  };
+  if (seat === 'stand') hand([0.25, hy + 0.0, 0.05], [-0.25, hy + 0.0, 0.05]);
+  else hand([0.1, hy + 0.1, 0.24], [-0.1, hy + 0.1, 0.24]);
+  p[P.torsoX] = breathe;
+  p[P.headX] = -breathe;
+  const deskY = seat === 'table' ? 0.79 : seat === 'ground' ? 0.27 : 0.68;
+  const deskZ = seat === 'table' ? 0.47 : seat === 'ground' ? 0.4 : 0.36;
+  p[P.laptopY] = deskY;
+  p[P.laptopZ] = deskZ;
+  switch (name) {
+    case 'walk': {
+      const a = S(ph);
+      const c = Math.cos(ph);
+      p[P.hipY] = 0.6 + Math.abs(c) * 0.022;
+      p[P.flz] = a * 0.21; p[P.fly] = 0.05 + Math.max(0, c) * 0.11;
+      p[P.frz] = -a * 0.21; p[P.fry] = 0.05 + Math.max(0, -c) * 0.11;
+      hand([0.24, 0.64 + Math.abs(a) * 0.04, -a * 0.2], [-0.24, 0.64 + Math.abs(a) * 0.04, a * 0.2]);
+      p[P.torsoX] = 0.06; p[P.torsoY] = -a * 0.1; p[P.headY] = a * 0.07;
+      break;
+    }
+    case 'type': {
+      const q = t * 11 + k * 20;
+      p[P.laptop] = 1;
+      p[P.torsoX] = 0.1; p[P.headX] = 0.13 + S(t * 0.7 + k * 5) * 0.03; p[P.headY] = S(t * 0.45 + k * 7) * 0.09;
+      hand([0.085, deskY + 0.045 + Math.max(0, S(q)) * 0.03, deskZ - 0.07], [-0.085, deskY + 0.045 + Math.max(0, S(q + 2.2)) * 0.03, deskZ - 0.07]);
+      break;
+    }
+    case 'think': {
+      p[P.laptop] = 1;
+      p[P.torsoX] = 0.05; p[P.headX] = -0.12 + S(t * 0.6 + k) * 0.03; p[P.headZ] = -0.13; p[P.headY] = 0.2 + S(t * 0.4 + k * 3) * 0.1;
+      hand([0.08, deskY + 0.045, deskZ - 0.12], [-0.1, hy + NECK + 0.04, 0.24]);
+      break;
+    }
+    case 'read': {
+      p[P.paper] = 1; p[P.laptop] = seat === 'table' ? 1 : 0;
+      p[P.torsoX] = 0.03; p[P.headX] = 0.2; p[P.headY] = S(t * 0.8 + k * 4) * 0.12;
+      hand([0.13, hy + 0.33, 0.3], [-0.13, hy + 0.33, 0.3]);
+      break;
+    }
+    case 'raise': {
+      const w = S(t * 4.2 + k) * 0.05;
+      p[P.torsoZ] = 0.05; p[P.headX] = -0.08; p[P.headZ] = 0.05;
+      hand([p[P.hlx]!, p[P.hly]!, p[P.hlz]!], [-0.43 + w, hy + SHOULDER[1] + 0.37, 0.05]);
+      break;
+    }
+    case 'error': {
+      p[P.laptop] = seat === 'stand' ? 0 : 1;
+      p[P.headX] = 0.16; p[P.headZ] = 0.12 + S(t * 1.6) * 0.02; p[P.torsoX] = 0.05;
+      hand([0.08, seat === 'stand' ? hy : deskY + 0.045, seat === 'stand' ? 0.05 : deskZ - 0.12], [-0.3 + S(t * 6) * 0.012, hy + NECK + 0.22, 0.05]);
+      break;
+    }
+    case 'hold': {
+      p[P.paper] = 1; p[P.laptop] = seat === 'table' ? 1 : 0;
+      p[P.headX] = -0.05; p[P.headZ] = -0.05;
+      hand([0.13, hy + 0.3, 0.27], [-0.13, hy + 0.3, 0.27]);
+      break;
+    }
+    case 'still':
+      p[P.laptop] = seat === 'stand' ? 0 : 1;
+      p[P.torsoX] = 0.03; p[P.headX] = 0.07; p[P.blink] = 1;
+      break;
+    case 'nap':
+      p[P.torsoX] = 0.1; p[P.headX] = 0.34 + S(t * 1.1 + k) * 0.03; p[P.headZ] = 0.16; p[P.blink] = 0.1;
+      break;
+    case 'mug': {
+      const sip = Math.max(0, S(t * 0.5 + k * 11) - 0.86) * 7;
+      p[P.mug] = 1; p[P.headY] = S(t * 0.33 + k * 5) * 0.35; p[P.headX] = -0.05 * sip;
+      hand([p[P.hlx]!, p[P.hly]!, p[P.hlz]!], [-0.1, hy + 0.22 + sip * 0.17, 0.27 - sip * 0.02]);
+      break;
+    }
+    case 'rest':
+    case 'stand':
+      p[P.headY] = S(t * 0.33 + k * 5) * 0.32;
+      break;
+  }
+  return p;
+}
+
+/** a limb bone: from joint `o` along `d` (its mesh hangs down -y) */
+function limbBone(o: V3, d: V3, fwd: V3): M4 {
+  const y: V3 = [-d[0], -d[1], -d[2]];
+  const f = dot(fwd, y);
+  let z: V3 = [fwd[0] - y[0] * f, fwd[1] - y[1] * f, fwd[2] - y[2] * f];
+  if (Math.hypot(...z) < 0.05) z = cross([1, 0, 0], y);
+  z = norm(z);
+  const x = cross(y, z);
+  return new Float32Array([x[0], x[1], x[2], 0, y[0], y[1], y[2], 0, z[0], z[1], z[2], 0, o[0], o[1], o[2], 1]);
+}
+
+/** two bones from `s` to reach `t`; the joint bends toward `pole` */
+function reach(s: V3, t: V3, a: number, b: number, pole: V3, fwd: V3): [M4, M4] {
+  let d = sub(t, s);
+  const len = Math.min(Math.max(Math.hypot(...d), 0.04), (a + b) * 0.998);
+  d = norm(d);
+  const c = (a * a + len * len - b * b) / (2 * a * len);
+  const h = Math.sqrt(Math.max(0, 1 - c * c)) * a;
+  const k = dot(pole, d);
+  const side = norm([pole[0] - d[0] * k, pole[1] - d[1] * k, pole[2] - d[2] * k]);
+  const m: V3 = [s[0] + d[0] * c * a + side[0] * h, s[1] + d[1] * c * a + side[1] * h, s[2] + d[2] * c * a + side[2] * h];
+  const e: V3 = [s[0] + d[0] * len, s[1] + d[1] * len, s[2] + d[2] * len];
+  return [limbBone(s, norm(sub(m, s)), fwd), limbBone(m, norm(sub(e, m)), fwd)];
+}
+
+const GONE = trs(0, -50, 0, 0, 0, 0, 0.0001);
+
+/** fill `bones` (MAX_BONES matrices) from a pose */
+export function setBones(bones: Float32Array, p: Pose): void {
+  const put = (i: number, m: M4): void => bones.set(m, i * 16);
+  const hip = trs(0, p[P.hipY]!, p[P.hipZ]!);
+  const torso = mul(hip, trs(0, 0.02, 0, p[P.torsoY]!, p[P.torsoX]!, p[P.torsoZ]!));
+  const head = mul(torso, trs(0, NECK, 0, p[P.headY]!, p[P.headX]!, p[P.headZ]!));
+  put(B.hip, hip);
+  put(B.torso, torso);
+  put(B.head, head);
+  put(B.eyes, mul(head, trs(0, 0.245, 0, 0, 0, 0, 1, Math.max(0.08, p[P.blink]!))));
+  const sl = apply(torso, SHOULDER[0], SHOULDER[1], SHOULDER[2]);
+  const sr = apply(torso, -SHOULDER[0], SHOULDER[1], SHOULDER[2]);
+  const hr: V3 = [p[P.hrx]!, p[P.hry]!, p[P.hrz]!];
+  const up = hr[1] > sr[1] + 0.1;
+  const L = reach(sl, [p[P.hlx]!, p[P.hly]!, p[P.hlz]!], UPPER, FORE, [0.7, -0.6, -0.5], [0, 0.3, 1]);
+  const R = reach(sr, hr, UPPER, FORE, up ? [-1, -0.1, -0.1] : [-0.7, -0.6, -0.5], [0, 0.3, 1]);
+  put(B.armL, L[0]);
+  put(B.foreL, L[1]);
+  put(B.armR, R[0]);
+  put(B.foreR, R[1]);
+  const o = p[P.kneeOut]!;
+  const hipL = apply(hip, HIP_X, 0, 0);
+  const hipR = apply(hip, -HIP_X, 0, 0);
+  const lL = reach(hipL, [p[P.flx]!, p[P.fly]!, p[P.flz]!], THIGH, SHIN, [o * 1.2, 0.5, 1 - o * 0.5], [o * 0.4, 0.2, 1]);
+  const lR = reach(hipR, [p[P.frx]!, p[P.fry]!, p[P.frz]!], THIGH, SHIN, [-o * 1.2, 0.5, 1 - o * 0.5], [-o * 0.4, 0.2, 1]);
+  put(B.thighL, lL[0]);
+  put(B.shinL, lL[1]);
+  put(B.thighR, lR[0]);
+  put(B.shinR, lR[1]);
+  const s = (v: number): number => (v > 0.98 ? 1 : v);
+  put(B.laptop, p[P.laptop]! > 0.03 ? trs(0, p[P.laptopY]!, p[P.laptopZ]!, 0, 0, 0, s(p[P.laptop]!)) : GONE);
+  put(B.paper, p[P.paper]! > 0.03 ? trs((p[P.hlx]! + p[P.hrx]!) / 2, (p[P.hly]! + p[P.hry]!) / 2 + 0.07, (p[P.hlz]! + p[P.hrz]!) / 2 + 0.03, 0, -0.35, 0, s(p[P.paper]!)) : GONE);
+  put(B.mug, p[P.mug]! > 0.03 ? trs(p[P.hrx]!, p[P.hry]! + 0.02, p[P.hrz]! + 0.06, 0, 0, 0, s(p[P.mug]!)) : GONE);
+  for (let i = B.mug + 1; i < MAX_BONES; i++) put(i, GONE);
+}
+
+function hair(m: Mesher, a: Appearance, col: string): void {
+  const c = 0.255;
+  const cap = (front: number, side: number, back: number, r = 1.07): void =>
+    m.ball(0, c + 0.008, -0.012, 0.272 * r, 0.268 * r, 0.262 * r, col, {
+      nLon: 24,
+      nLat: 8,
+      limit: (phi) => {
+        const q = Math.abs(phi) / Math.PI;
+        const s = q < 0.5 ? front + (side - front) * Math.min(1, Math.max(0, (q - 0.2) / 0.16)) : side + (back - side) * ((q - 0.5) / 0.5);
+        return s + Math.sin(phi * 5 + 0.6) * (q < 0.3 ? 0.055 : 0);
+      }
+    });
+  const hat = a.accessory === 'cap' || a.accessory === 'beanie';
+  switch (a.hairStyle) {
+    case 'bald':
+      return;
+    case 'long':
+      cap(1.0, 1.95, 2.2);
+      m.ball(0, 0.06, -0.15, 0.235, 0.27, 0.12, col, { nLon: 16, nLat: 8 });
+      m.ball(0.225, 0.13, -0.03, 0.06, 0.19, 0.09, col, { nLon: 10, nLat: 7 });
+      m.ball(-0.225, 0.13, -0.03, 0.06, 0.19, 0.09, col, { nLon: 10, nLat: 7 });
+      break;
+    case 'bob':
+      cap(1.02, 2.15, 2.25, 1.1);
+      m.ball(0.21, 0.14, 0.0, 0.085, 0.13, 0.14, col, { nLon: 10, nLat: 7 });
+      m.ball(-0.21, 0.14, 0.0, 0.085, 0.13, 0.14, col, { nLon: 10, nLat: 7 });
+      break;
+    case 'bun':
+      cap(0.98, 1.65, 2.05);
+      if (!hat) m.ball(0, 0.56, -0.06, 0.115, 0.1, 0.11, col, { nLon: 12, nLat: 8 });
+      break;
+    case 'ponytail':
+      cap(0.98, 1.65, 2.05);
+      m.limb([0, 0.36, -0.27], [0, 0.12, -0.38], 0.085, 0.045, col);
+      break;
+    case 'curly': {
+      cap(0.95, 1.75, 2.1);
+      const n = hat ? 0 : 13;
+      for (let i = 0; i < n; i++) {
+        const u = (i * 2.399) % (Math.PI * 2);
+        const th = 0.25 + (i / n) * 1.25;
+        if (Math.cos(u) > 0.35 && th > 0.95) continue;
+        m.ball(Math.sin(u) * Math.sin(th) * 0.24, c + Math.cos(th) * 0.25, Math.cos(u) * Math.sin(th) * 0.23 - 0.02, 0.098, 0.092, 0.098, col, { nLon: 9, nLat: 6 });
+      }
+      break;
+    }
+    case 'spiky': {
+      cap(0.92, 1.6, 1.95);
+      if (hat) break;
+      const spike = (x: number, y: number, z: number, rx: number, rz: number): void => {
+        m.at(x, y, z, () => m.tube([{ y: 0, rx: 0.085 }, { y: 0.09, rx: 0.05 }, { y: 0.17, rx: 0.006 }], col, { n: 8, capTop: false, capBottom: false }), 0, rx, rz);
+      };
+      spike(0, 0.47, 0.08, 0.55, 0); spike(0.11, 0.47, 0.02, 0.25, -0.5); spike(-0.11, 0.47, 0.02, 0.25, 0.5);
+      spike(0.04, 0.5, -0.07, -0.25, -0.2); spike(-0.08, 0.47, -0.12, -0.5, 0.3); spike(0.12, 0.42, -0.12, -0.5, -0.6);
+      break;
+    }
+    default:
+      cap(0.94, 1.55, 1.95);
+      if (!hat) m.ball(0.06, 0.475, 0.1, 0.15, 0.065, 0.13, col, { nLon: 12, nLat: 7 });
+  }
+}
+
+function accessory(m: Mesher, a: Appearance, acc: string): void {
+  const ring = (x: number, r: number): V3[] => Array.from({ length: 15 }, (_, i): V3 => [x + Math.cos((i / 14) * 6.2832) * r, 0.243 + Math.sin((i / 14) * 6.2832) * r, 0.268]);
+  switch (a.accessory) {
+    case 'glasses':
+    case 'shades':
+      if (a.accessory === 'shades') for (const x of [0.098, -0.098]) m.ball(x, 0.243, 0.245, 0.07, 0.052, 0.03, '#3a3a46', { nLon: 12, nLat: 6 });
+      else for (const x of [0.098, -0.098]) m.line(ring(x, 0.066), 1.25, '#4a4038');
+      m.line([[-0.03, 0.25, 0.272], [0.03, 0.25, 0.272]], 1.2, '#4a4038');
+      m.line([[0.164, 0.25, 0.262], [0.27, 0.262, 0.03]], 1.1, '#4a4038');
+      m.line([[-0.164, 0.25, 0.262], [-0.27, 0.262, 0.03]], 1.1, '#4a4038');
+      break;
+    case 'headphones': {
+      let last: V3 | null = null;
+      for (let i = 0; i <= 10; i++) {
+        const u = (i / 10) * Math.PI;
+        const p: V3 = [Math.cos(u) * 0.3, 0.26 + Math.sin(u) * 0.31, -0.01];
+        if (last) m.limb(last, p, 0.024, 0.024, acc, 7);
+        last = p;
+      }
+      for (const x of [0.29, -0.29]) m.ball(x, 0.24, 0, 0.05, 0.095, 0.085, acc, { nLon: 10, nLat: 7 });
+      break;
+    }
+    case 'cap':
+      m.ball(0, 0.275, -0.012, 0.3, 0.29, 0.292, acc, { nLon: 20, nLat: 6, limit: () => 1.22 });
+      m.at(0, 0.375, 0.2, () => m.ball(0, 0, 0.09, 0.2, 0.022, 0.16, acc, { nLon: 16, nLat: 6 }), 0, 0.16);
+      break;
+    case 'beanie':
+      m.ball(0, 0.265, -0.014, 0.302, 0.315, 0.294, acc, { nLon: 20, nLat: 6, limit: () => 1.2 });
+      m.at(0, 0.375, -0.014, () => m.tube([{ y: -0.04, rx: 0.292, rz: 0.284 }, { y: 0.0, rx: 0.306, rz: 0.298 }, { y: 0.045, rx: 0.292, rz: 0.284 }], mixHex(acc, '#ffffff', 0.25), { n: 20, capTop: false, capBottom: false }));
+      m.ball(0, 0.6, -0.014, 0.06, 0.055, 0.06, '#f3ede0', { nLon: 10, nLat: 7 });
+      break;
+    case 'bow':
+      m.at(0.15, 0.47, 0.06, () => {
+        m.ball(0.065, 0, 0, 0.07, 0.05, 0.03, acc, { nLon: 9, nLat: 6 });
+        m.ball(-0.065, 0, 0, 0.07, 0.05, 0.03, acc, { nLon: 9, nLat: 6 });
+        m.ball(0, 0, 0.015, 0.027, 0.03, 0.028, acc, { nLon: 8, nLat: 5 });
+      }, 0.4, 0, -0.5);
+      break;
+    default:
+  }
+}
+
+/** the model of a look; `helper` = a subagent (smaller scale is the caller's, badge is ours) */
+export function personMesh(a: Appearance): MeshData {
+  const rnd = mulberry32(a.seed ^ 0x51a7);
+  const m = new Mesher(rnd);
+  const skin = mixHex(SKIN_TONES[a.skin]![0], '#fff3e4', 0.08);
+  const hairC = soft(a.hair === 4 ? '#c57a4c' : a.hair === 5 ? '#dcc795' : HAIR_COLORS[a.hair]![0]);
+  const shirt = soft(SHIRT_FIX[a.shirt] ?? SHIRT_COLORS[a.shirt]![0]);
+  const pants = soft(PANTS_COLORS[a.pants]![0]);
+  const shoe = soft(SHOE_COLORS[a.shoes]![0]);
+  const acc = soft(ACC_FIX[a.accColor] ?? ACCESSORY_COLORS[a.accColor]![0]);
+  const style = Math.floor(rnd() * 4); // 0 tee, 1 long sleeves, 2 stripes, 3 hoodie
+  const light = mixHex(shirt, '#ffffff', 0.45);
+  const long = style !== 0;
+
+  m.bone = B.hip;
+  m.tube([{ y: -0.085, rx: 0.12, rz: 0.1 }, { y: -0.04, rx: 0.168, rz: 0.132 }, { y: 0.05, rx: 0.165, rz: 0.13 }], pants, { n: 14 });
+
+  m.bone = B.torso;
+  m.tube(
+    [
+      { y: -0.02, rx: 0.178, rz: 0.142 }, { y: 0.05, rx: 0.186, rz: 0.146 }, { y: 0.12, rx: 0.186, rz: 0.146 }, { y: 0.19, rx: 0.184, rz: 0.142 },
+      { y: 0.26, rx: 0.18, rz: 0.136 }, { y: 0.33, rx: 0.165, rz: 0.124 }, { y: 0.385, rx: 0.125, rz: 0.1 }, { y: 0.415, rx: 0.07, rz: 0.066 }
+    ],
+    (y) => (style === 2 && Math.round(y / 0.07) % 2 === 0 ? light : shirt),
+    { n: 16 }
+  );
+  if (style === 3) {
+    m.ball(0, 0.375, -0.06, 0.155, 0.065, 0.12, mixHex(shirt, '#40343a', 0.12), { nLon: 14, nLat: 7 });
+    m.line([[0.05, 0.36, 0.112], [0.055, 0.26, 0.143]], 1, '#fbf6ea');
+    m.line([[-0.05, 0.36, 0.112], [-0.055, 0.25, 0.143]], 1, '#fbf6ea');
+  }
+  if (a.intern) {
+    m.line([[0.09, 0.4, 0.07], [0.05, 0.28, 0.135], [0, 0.19, 0.15], [-0.05, 0.28, 0.135], [-0.09, 0.4, 0.07]], 1.5, '#5f8fb0');
+    m.box(0, 0.145, 0.155, 0.085, 0.1, 0.012, '#fdfaf2', { ink: 0.8 });
+  }
+  m.limb([0, 0.37, 0], [0, 0.46, 0], 0.056, 0.056, skin, 8);
+
+  for (const s of [1, -1]) {
+    m.bone = s > 0 ? B.armL : B.armR;
+    m.limb([0, 0.0, 0], [0, -UPPER * (long ? 1 : 0.62), 0], 0.066, long ? 0.054 : 0.063, shirt, 10);
+    if (!long) m.limb([0, -0.08, 0], [0, -UPPER, 0], 0.046, 0.044, skin, 8);
+    m.bone = s > 0 ? B.foreL : B.foreR;
+    if (long) m.limb([0, 0, 0], [0, -FORE * 0.68, 0], 0.054, 0.05, shirt, 10);
+    m.limb([0, long ? -0.12 : 0, 0], [0, -FORE + 0.02, 0], long ? 0.036 : 0.044, 0.036, skin, 8);
+    m.ball(0, -FORE, 0, 0.052, 0.055, 0.05, skin, { nLon: 9, nLat: 7 });
+    m.bone = s > 0 ? B.thighL : B.thighR;
+    m.limb([0, 0, 0], [0, -THIGH, 0], 0.088, 0.07, pants, 10);
+    m.bone = s > 0 ? B.shinL : B.shinR;
+    m.limb([0, 0, 0], [0, -SHIN + 0.055, 0], 0.07, 0.058, pants, 10);
+    m.ball(0, -SHIN + 0.0, 0.045, 0.068, 0.056, 0.115, shoe, { nLon: 12, nLat: 7 });
+  }
+
+  // head
+  m.bone = B.head;
+  m.ball(0, 0.255, 0, 0.272, 0.262, 0.258, skin, { nLon: 20, nLat: 13 });
+  if (a.hairStyle !== 'long' && a.hairStyle !== 'bob' && a.accessory !== 'headphones') for (const x of [0.268, -0.268]) m.ball(x, 0.225, 0, 0.034, 0.05, 0.036, skin, { nLon: 8, nLat: 6 });
+  m.outline = 0;
+  for (const x of [0.165, -0.165]) m.ball(x, 0.172, 0.194, 0.046, 0.026, 0.022, mixHex(skin, '#e0705f', 0.36), { nLon: 8, nLat: 5 });
+  m.ball(0, 0.205, 0.257, 0.022, 0.017, 0.016, mixHex(skin, '#c0604a', 0.28), { nLon: 7, nLat: 5 });
+  m.outline = 1;
+  if (a.beard) {
+    m.ball(0, 0.1, 0.045, 0.2, 0.12, 0.2, hairC, { nLon: 16, nLat: 8 });
+  }
+  m.line([[-0.05, 0.148, 0.254], [-0.022, 0.134, 0.262], [0.022, 0.134, 0.262], [0.05, 0.148, 0.254]], 1.5, a.beard ? '#54302b' : '#7c3f38', 0.4);
+  const brow = a.hairStyle === 'bald' ? '#6b5145' : mixHex(hairC, INK, 0.5);
+  for (const s of [1, -1]) m.line([[0.06 * s, 0.312, 0.25], [0.1 * s, 0.324, 0.238], [0.14 * s, 0.31, 0.22]], 1.4, brow, 0.4);
+  hair(m, a, hairC);
+  accessory(m, a, acc);
+
+  m.bone = B.eyes; // origin = the middle of the face, so that blinking closes toward the eye line
+  m.outline = 0;
+  m.paint = 3;
+  for (const x of [0.098, -0.098]) {
+    m.ball(x, 0, 0.236, 0.029, 0.04, 0.02, '#33292a', { nLon: 10, nLat: 7 });
+    m.ball(x + 0.01, 0.015, 0.254, 0.009, 0.011, 0.006, '#ffffff', { nLon: 7, nLat: 5 });
+  }
+  m.paint = 0;
+  m.outline = 1;
+
+  m.bone = B.laptop;
+  m.box(0, 0.008, 0, 0.36, 0.018, 0.25, '#d9dadb', { top: '#c9cbd0', ink: 0.9 });
+  m.quad([-0.14, 0.0185, -0.07], [-0.14, 0.0185, 0.07], [0.14, 0.0185, 0.07], [0.14, 0.0185, -0.07], '#8c8f9b');
+  m.at(0, 0.016, 0.125, () => {
+    m.box(0, 0.12, 0.004, 0.36, 0.235, 0.014, '#e4e3df', { ink: 0.9 });
+    m.quad([0.155, 0.02, -0.0045], [-0.155, 0.02, -0.0045], [-0.155, 0.222, -0.0045], [0.155, 0.222, -0.0045], '#7fb0c4');
+    m.outline = 0;
+    m.ball(0, 0.125, 0.011, 0.022, 0.022, 0.004, '#8fb09a', { nLon: 9, nLat: 6 });
+    m.outline = 1;
+  }, 0, 0.3);
+
+  m.bone = B.paper;
+  m.box(0, 0.06, 0, 0.24, 0.31, 0.012, '#fffdf6', { ink: 1 });
+  for (let i = 0; i < 4; i++) for (const z of [0.0075, -0.0075]) m.line([[-0.08, 0.15 - i * 0.05, z], [i === 3 ? 0.01 : 0.08, 0.15 - i * 0.05, z]], 1, '#7b93ad');
+
+  m.bone = B.mug;
+  m.tube([{ y: -0.05, rx: 0.042 }, { y: 0.05, rx: 0.046 }], '#f6f1e6', { n: 12, edge: 0.8 });
+  return m.build();
+}

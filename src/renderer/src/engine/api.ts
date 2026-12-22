@@ -51,6 +51,11 @@ export interface EngineOptions {
    * read-only board); default true
    */
   pointerInput?: boolean;
+  /**
+   * (v0.3.0) the scene can no longer be drawn (the park: the graphics context is gone for good);
+   * the owner makes another engine on a fresh canvas
+   */
+  onFailed?: () => void;
 }
 
 export interface EngineEvents {
