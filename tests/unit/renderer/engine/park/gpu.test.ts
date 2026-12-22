@@ -3,6 +3,8 @@
  * in one call, each at its own place, and nobody else is drawn with them.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { appearanceFor } from '../../../../../src/renderer/src/engine/core/appearance';
+import { newPose, P, personMesh, poseAt, setBones } from '../../../../../src/renderer/src/engine/park/art/person';
 import { propMesh } from '../../../../../src/renderer/src/engine/park/art/props';
 import { MAX_BONES } from '../../../../../src/renderer/src/engine/park/render/bones';
 import { Gpu, type Drawable, type GpuMesh } from '../../../../../src/renderer/src/engine/park/render/gpu';
@@ -14,6 +16,8 @@ interface Call {
   vao: unknown;
   /** corners of the model, or lines × things */
   count: number;
+  /** the first of them */
+  from: number;
   many: number;
   /** of `count` lines each is repeated so often, and counted by the program in steps of so many */
   every: number;
@@ -35,7 +39,7 @@ function card(): WebGL2RenderingContext {
   let uMany = 1;
   let [asked, when, then] = [false, '', ''];
   const divisor = new Map<unknown, number>();
-  const draw = (lines: boolean, count: number, many: number): void => void calls.push({ lines, vao, count, many, every: divisor.get(vao) ?? 0, uMany, first, data, stencil: asked ? `${when} ${then}` : '' });
+  const draw = (lines: boolean, count: number, many: number, bytes = 0): void => void calls.push({ lines, vao, count, from: bytes / 2, many, every: divisor.get(vao) ?? 0, uMany, first, data, stencil: asked ? `${when} ${then}` : '' });
   const does: Record<string, (...a: never[]) => unknown> = {
     getParameter: () => 4,
     getError: () => 'NO_ERROR',
@@ -56,8 +60,8 @@ function card(): WebGL2RenderingContext {
       if (from + size > room) bad.push(`${from} + ${size} of ${room}`);
       first = from / 48;
     },
-    drawElements: (_m: unknown, count: number) => draw(false, count, 1),
-    drawElementsInstanced: (_m: unknown, count: number, _t: unknown, _o: number, many: number) => draw(false, count, many),
+    drawElements: (_m: unknown, count: number, _t: unknown, at: number) => draw(false, count, 1, at),
+    drawElementsInstanced: (_m: unknown, count: number, _t: unknown, at: number, many: number) => draw(false, count, many, at),
     drawArraysInstanced: (_m: unknown, _f: number, _c: number, many: number) => draw(true, many, 1)
   };
   return new Proxy({} as WebGL2RenderingContext, {
@@ -149,6 +153,28 @@ describe('equal things', () => {
   it('are nobody at all in an empty picture', () => {
     const gpu = new Gpu();
     expect(drawn(gpu, [])).toEqual([]);
+  });
+});
+
+describe('somebody with free hands', () => {
+  it('is drawn without what is held now and then, and with it as soon as it is there', () => {
+    const gpu = new Gpu();
+    const mesh = gpu.mesh(personMesh(appearanceFor(7, 'main')));
+    const of = (o: Partial<Record<keyof typeof P, number>>): Call[] => {
+      const pose = poseAt(newPose(), 'stand', 'stand', 1, 0, 0.3);
+      for (const [k, v] of Object.entries(o)) pose[P[k as keyof typeof P]] = v;
+      const d = person(mesh, 0);
+      setBones(d.bones!, pose);
+      return drawn(gpu, [d]);
+    };
+    const { near, inkCount, markCount, heldLines } = mesh;
+    const whole = [[0, near.count], [0, near.count], [0, near.round], [0, markCount], [0, inkCount]];
+    const seen = (c: Call): number[] => [c.from, c.count];
+    expect(of({ folder: 1 }).map(seen)).toEqual(whole);
+    expect(of({ mug: 0.05 }).map(seen)).toEqual(whole);
+    const [first, last] = near.held;
+    const most = near.count - first - last;
+    expect(of({}).map(seen)).toEqual([[first, most], [first, most], [first, near.round - first], [0, markCount - heldLines[1]], [0, inkCount - heldLines[0]]]);
   });
 });
 
