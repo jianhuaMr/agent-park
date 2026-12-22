@@ -3,10 +3,10 @@
  * the same computer, its port, its data and the folders of the tools it watches are out of reach, and
  * only what was started here is ended.
  */
-import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
-import { existsSync, mkdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync, type ChildProcess, type SpawnOptions } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   checkSettings,
@@ -14,8 +14,10 @@ import {
   freePort,
   inTemp,
   INSTALLED_PORT,
+  isInstalled,
   isRunning,
   killTree,
+  knowsTheRule,
   makeRoot,
   needTemp,
   newRunId,
@@ -189,6 +191,62 @@ describe('folders', () => {
     expect(existsSync(inside)).toBe(true);
     expect(removeRoot(r)).toBe(true);
     expect(existsSync(r)).toBe(false);
+  });
+});
+
+describe('the program', () => {
+  /** a packaged build that does nothing: no program in its files */
+  const build = (main: string, beside: string[] = []): string => {
+    const dir = join(root(), 'win-unpacked');
+    mkdirSync(join(dir, 'resources'), { recursive: true });
+    writeFileSync(join(dir, 'resources', 'app.asar'), main);
+    for (const f of ['Agent Park.exe', ...beside]) writeFileSync(join(dir, f), '');
+    return join(dir, 'Agent Park.exe');
+  };
+  const RULE = 'x env.AGENT_OFFICE_E2E_HOOK_PORT x';
+
+  it('is installed when it lies among the installed ones or next to its uninstaller', () => {
+    const exe = build(RULE);
+    expect(isInstalled(exe)).toBe(false);
+    expect(isInstalled(exe, [join(exe, '..', '..')])).toBe(true);
+    expect(isInstalled(exe, [`${join(exe, '..')}-beside`])).toBe(false);
+    expect(isInstalled(build(RULE, ['Uninstall Agent Park.exe']))).toBe(true);
+    const programs = process.platform === 'win32' ? process.env.ProgramFiles! : process.platform === 'darwin' ? '/Applications' : '/opt';
+    expect(isInstalled(join(programs, 'Agent Park', 'agent-park'))).toBe(true);
+  });
+
+  it('knows the rule when its code does; what cannot be looked into does not', () => {
+    expect(knowsTheRule(build(RULE))).toBe(true);
+    expect(knowsTheRule(build('AGENT_OFFICE_E2E and nothing about a port'))).toBe(false);
+    const setup = join(root(), 'Agent-Park-setup.exe');
+    writeFileSync(setup, RULE);
+    expect(knowsTheRule(setup)).toBe(false);
+    expect(knowsTheRule('/work/node_modules/electron/dist/electron')).toBe(true);
+    // the variable is the app's own: a new name there needs one here
+    expect(readFileSync(resolve(import.meta.dirname, '../../../src/main/e2e.ts'), 'utf8')).toContain('env.AGENT_OFFICE_E2E_HOOK_PORT');
+  });
+
+  it('smoke-packaged refuses before it starts anything or makes a folder', () => {
+    const smoke = (exe: string, ...args: string[]): { status: number | null; stderr: string } => {
+      const { CI: _, ...env } = process.env;
+      return spawnSync(process.execPath, [resolve(import.meta.dirname, '../../../scripts/smoke-packaged.mjs'), exe, ...args], { env, encoding: 'utf8', timeout: 20_000 });
+    };
+    const folders = (): string[] => readdirSync(tmpdir()).filter((f) => f.startsWith('agent-park-smoke-'));
+    const before = folders();
+    const data = root();
+    writeFileSync(join(data, 'settings.json'), JSON.stringify({ hooks: { enabled: true, port: DEFAULT_HOOK_PORT + 1 } }));
+    const cases: Array<[[string, ...string[]], RegExp]> = [
+      [[build(RULE, ['Uninstall Agent Park.exe'])], /an installed app/],
+      [[build('older')], /not a build that is known/],
+      [[build(RULE), '--user-data', homedir()], /temp folder/],
+      [[build(RULE), '--user-data', data], /next to/]
+    ];
+    for (const [args, why] of cases) {
+      const r = smoke(...args);
+      expect(r.stderr).toMatch(why);
+      expect(r.status, r.stderr).toBe(2);
+    }
+    expect(folders()).toEqual(before);
   });
 });
 

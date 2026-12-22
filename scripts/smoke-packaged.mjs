@@ -25,8 +25,11 @@
  * Isolation (lib/app-sandbox.mjs, the same rule as for tests/e2e): the app runs in E2E mode
  * (AGENT_OFFICE_E2E=1) with a data folder, a CLAUDE_CONFIG_DIR and a home folder of its own and a
  * free port, so it reads and writes nothing outside one temp directory, watches no real ~/.claude
- * and starts no external program. The temp directory is removed at the end. With `--user-data` the
- * data folder is the one given: outside CI only a temp folder, never the one of an installed app.
+ * and starts no external program. The temp directory is removed at the end. Outside CI, on a computer
+ * somebody uses, it refuses before anything starts:
+ *   - an installed app, and a build from before the rule (it would not keep to it);
+ *   - with `--user-data`, a folder outside the temp folder, or settings with a port next to the one an
+ *     installed app uses.
  *
  * Assertions, in order (the first failure ends the run with exit code 1):
  *  1. the main process logs its boot line (`[agent-park] booted`, printed in E2E mode);
@@ -48,7 +51,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, wri
 import { get } from 'node:http';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { endProcess, makeRoot, needTemp, openSandbox, removeRoot } from './lib/app-sandbox.mjs';
+import { checkSeeded, endProcess, makeRoot, needTemp, needTestable, openSandbox, removeRoot } from './lib/app-sandbox.mjs';
 
 const BOOT_LINE = /\[agent-park\] booted/;
 const DEVTOOLS_LINE = /DevTools listening on ws:\/\/[^:]+:(\d+)\//;
@@ -250,9 +253,15 @@ function captureScreen(file) {
  * @returns {Promise<number>} exit code
  */
 export async function smoke({ app, seconds, demo, park, shot, desktopShot, userData: givenData, extra }) {
-  // the upgrade check opens the real data folder, on a throw-away machine
-  if (givenData && !process.env.CI) needTemp(resolve(givenData), '--user-data');
   const exe = resolveExecutable(app);
+  // CI is a throw-away machine: there the app is installed, an older one as well, and its real data folder used
+  if (!process.env.CI) {
+    needTestable(exe);
+    if (givenData) {
+      needTemp(resolve(givenData), '--user-data');
+      checkSeeded(resolve(givenData));
+    }
+  }
   const root = makeRoot('smoke');
   const own = await openSandbox(root);
   const userData = givenData ? resolve(givenData) : own.userData;
@@ -428,5 +437,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     console.error(`[smoke] ${err instanceof Error ? err.message : String(err)}`);
     process.exit(2);
   }
-  process.exit(await smoke(opts));
+  try {
+    process.exit(await smoke(opts));
+  } catch (err) {
+    // refused, before anything was started
+    console.error(`[smoke] ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(2);
+  }
 }

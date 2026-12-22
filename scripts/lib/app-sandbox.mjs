@@ -11,13 +11,14 @@
  *  - only processes started here are ended, and only folders made here are deleted.
  *
  * The app's own part of the rule: AGENT_OFFICE_E2E=1 leaves the login item, the system-wide shortcut,
- * the single-instance lock and the home folder alone, and starts no other program.
+ * the single-instance lock, the system's notifications and the home folder alone, and starts no other
+ * program. A build from before that rule does not know it: needTestable() turns it away.
  *
  * No Playwright in here: tests/unit/scripts/appSandbox.test.ts proves the rule without starting anything.
  */
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -106,6 +107,49 @@ export function removeRoot(root) {
 
 /** @param {string} root */
 export const sandboxDirs = (root) => ({ userData: join(root, 'userData'), claude: join(root, 'claude'), home: join(root, 'home') });
+
+/* ----------------------------------------- program ----------------------------------------- */
+
+/** where programs are installed @returns {string[]} */
+function programFolders() {
+  const { LOCALAPPDATA, ProgramFiles, 'ProgramFiles(x86)': x86, ProgramW6432 } = process.env;
+  if (process.platform === 'win32') return [LOCALAPPDATA ? join(LOCALAPPDATA, 'Programs') : join(homedir(), 'AppData', 'Local', 'Programs'), ProgramFiles, x86, ProgramW6432].filter((p) => p !== undefined);
+  return process.platform === 'darwin' ? ['/Applications', join(homedir(), 'Applications')] : ['/opt', '/usr'];
+}
+
+/**
+ * Whether a program is an installed one: it lies where programs are installed, or its uninstaller lies
+ * next to it.
+ * @param {string} exe @param {string[]} [folders]
+ */
+export function isInstalled(exe, folders = programFolders()) {
+  const file = real(exe);
+  const dir = dirname(file);
+  if (existsSync(dir) && readdirSync(dir).some((f) => /^uninstall\b.*\.exe$/i.test(f))) return true;
+  return folders.some((folder) => {
+    const rel = relative(real(folder), file);
+    return rel !== '' && !isAbsolute(rel) && rel.split(/[\\/]/)[0] !== '..';
+  });
+}
+
+/**
+ * Whether a program has the app's own part of the rule: the variable with the port came with it. A program
+ * that cannot be looked into (an installer: it would install at once) counts as one that has not.
+ * @param {string} exe
+ */
+export function knowsTheRule(exe) {
+  const file = real(exe);
+  const dir = dirname(file);
+  const packed = [join(dir, 'resources', 'app.asar'), join(dir, '..', 'Resources', 'app.asar')].find((p) => existsSync(p));
+  if (packed) return readFileSync(packed).includes('AGENT_OFFICE_E2E_HOOK_PORT');
+  return /[\\/]node_modules[\\/]/.test(file); // Electron itself, with the app of a work copy
+}
+
+/** Only a build of our own that keeps to the rule may be started beside an installed app. @param {string} exe */
+export function needTestable(exe) {
+  if (isInstalled(exe)) throw new Error('this is an installed app, and somebody may be using it: give the build in release/');
+  if (!knowsTheRule(exe)) throw new Error('not a build that is known to keep away from an installed app (an older one, or an installer): only CI may start it');
+}
 
 /* --------------------------------------- environment --------------------------------------- */
 
@@ -213,9 +257,9 @@ export function checkSettings(settings) {
   }
 }
 
-/** the same for a folder that is used again @param {string} root */
-export function checkSeeded(root) {
-  const file = join(sandboxDirs(root).userData, 'settings.json');
+/** the same for a data folder that has settings already @param {string} userData */
+export function checkSeeded(userData) {
+  const file = join(userData, 'settings.json');
   if (!existsSync(file)) return;
   /** @type {unknown} */
   let settings;
@@ -233,7 +277,7 @@ export function checkSeeded(root) {
  */
 export async function openSandbox(root, extra) {
   const dirs = makeDirs(root);
-  checkSeeded(root);
+  checkSeeded(dirs.userData);
   const port = await freePort();
   return { ...dirs, port, env: sandboxEnv({ root, port, ...(extra ? { extra } : {}) }) };
 }
