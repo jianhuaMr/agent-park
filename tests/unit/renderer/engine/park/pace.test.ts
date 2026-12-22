@@ -32,6 +32,22 @@ describe('the pace of the pictures', () => {
     expect(p.share).toBe(1);
   });
 
+  it('does something about it when one picture in six or seven is late, for as long as that lasts', () => {
+    // a card that is at its limit, and has something else to do now and then
+    const p = new Pace();
+    let late = 0;
+    for (let i = 0; i < 240; i++) {
+      const cost = 15.5 * p.share ** 2 + (i % 13 === 5 || i % 13 === 11 ? 2 : 0);
+      const gap = Math.ceil(cost / (1000 / 60));
+      if (gap > 1) late++;
+      p.next(gap / 60, 'park');
+    }
+    // without: 37
+    expect(late).toBeLessThan(12);
+    // so little that nobody sees it
+    expect(p.share).toBeGreaterThan(0.9);
+  });
+
   it('takes no single short time for the display', () => {
     const p = new Pace();
     let least = 1;

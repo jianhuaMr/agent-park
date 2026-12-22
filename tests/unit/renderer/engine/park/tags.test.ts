@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Orbit, outlineOf } from '../../../../../src/renderer/src/engine/park/view/orbit';
 import { Tags, type TagsHost } from '../../../../../src/renderer/src/engine/park/view/tags';
-import { tipOf } from '../../../../../src/renderer/src/engine/park/render/labels';
+import { fineness, tipOf } from '../../../../../src/renderer/src/engine/park/render/labels';
 import { crownMeshes, sceneryMesh } from '../../../../../src/renderer/src/engine/park/art/scenery';
 import { PARK_MAP } from '../../../../../src/renderer/src/engine/park/world/map';
 import { buildCast } from '../../../../../src/renderer/src/mock/scenario';
@@ -28,17 +28,17 @@ const crowd = [agent('person w1', waiting), agent('person w2', waiting), agent('
 /** a table full of people who all have something to say */
 const full = [agent('a0', waiting), agent('a1', failed), agent('a2', { status: 'waiting', waiting: { reason: 'unknown', certain: false } }), agent('a3', { status: 'waiting', waiting: { reason: 'unknown', certain: false } }), ...[4, 5, 6, 7, 8].map((i) => agent(`a${i}`, delivered())), ...[0, 1, 2, 3, 4].map((i) => agent(`ac${i}`))];
 
-function scene(always = true, people = crowd): { tags: Tags; orbit: Orbit; look: (dt: number, plan?: boolean, now?: boolean) => Put[]; world: World; host: TagsHost } {
+function scene(always = true, people = crowd, d = 1): { tags: Tags; orbit: Orbit; look: (dt: number, plan?: boolean, now?: boolean) => Put[]; world: World; host: TagsHost } {
   const world = new World(people);
   world.sim.settle();
   const orbit = new Orbit(PARK_MAP.bounds, outline);
-  orbit.resize(1424, 861, 1);
+  orbit.resize(1424 * d, 861 * d, d);
   const { ctx, puts } = paper();
   const host: TagsHost = { sim: world.sim, orbit, widget: false, always, locale: 'en', hovered: null, selected: null, now: () => NOW, faceOf: () => null, hidden: () => false };
   const tags = new Tags(host, ctx);
   const look = (dt: number, plan = false, now = false): Put[] => {
     orbit.step(dt);
-    tags.step(dt, 1, plan, now, now);
+    tags.step(dt, d, plan, now, now);
     puts.length = 0;
     tags.draw();
     return [...puts];
@@ -334,6 +334,73 @@ describe('names and bubbles', () => {
       for (const a of world.sim.actors.values()) a.y += Math.sin(i / 9) * 2e-4;
       expect(look(1 / 60)).toEqual(first);
     }
+  });
+
+  it('are written for the way once they are on it, and come to rest on whole pixels, on every display', () => {
+    for (const d of [1, 1.25, 1.5, 1.75, 2]) {
+      const { orbit, look, tags } = scene(true, crowd, d);
+      // so small are the pixels of the finest displays that there are no others for the way
+      const finer = fineness(d) > 1;
+      expect(finer).toBe(d < 1.9);
+      expect(tags.coarse).toBe(finer);
+      const work = tags.refining();
+      while (!work.next().done) continue;
+      expect(tags.coarse).toBe(false);
+      type Said = { calm: { at: number }; talk: { at: number }; at: { x: number; y: number }[]; say: boolean; brief: boolean; form: { at: number }; stamp: { sw: number }; fine: ({ sw: number } | null)[] };
+      const { drawn } = tags as unknown as { drawn: Said[] };
+      orbit.grab();
+      let [glide, soft] = [0, 0];
+      for (let i = 0; i < 90; i++) {
+        orbit.drag(-6 * d, 0, 1424 * d);
+        const puts = look(1 / 60, i % 30 === 0);
+        while (!work.next().done) continue;
+        if (i < 45) continue;
+        for (const t of (tags as unknown as { drawn: Said[] }).drawn) {
+          if (!t.say || t.talk.at < 1 || t.form.at > 0 || t.calm.at > 0.02) continue;
+          const mine = puts.filter((p) => Math.abs(p.x - t.at[1]!.x) < 9 * d && Math.abs(p.y - t.at[1]!.y) < 9 * d);
+          glide++;
+          // only the fine one, wherever it is just now
+          if (mine.length === 1 && Number(mine[0]!.key.split(',')[2]) === (finer ? t.fine[1]! : t.stamp).sw && mine[0]!.alpha === 1) soft++;
+        }
+      }
+      expect(drawn.length).toBeGreaterThan(5);
+      expect(glide, `${d}`).toBeGreaterThan(60);
+      // a new one may not be painted yet
+      expect(soft / glide, `${d}`).toBeGreaterThan(0.95);
+      orbit.release();
+      for (let i = 0; i < 300; i++) look(1 / 60, i % 30 === 0);
+      const rest = look(1 / 60);
+      expect(rest.length).toBeGreaterThan(5);
+      for (const p of rest) expect([p.x % 1, p.y % 1, p.alpha], `${d}`).toEqual([0, 0, 1]);
+    }
+  });
+
+  it('go out here and come again there where the way to the new place is right through other words', () => {
+    type Said = { a: { id: string }; say: boolean; talk: { at: number }; form: { at: number }; up: { at: number }; dx: { at: number }; high: number; leaps: boolean };
+    const { orbit, look, tags } = scene(true, full);
+    // how much is seen of its words: a sign has none
+    const seen = (t: Said): number => t.talk.at * (1 - t.form.at);
+    const list = (): Said[] => (tags as unknown as { speak: Said[] }).speak.filter((t) => t.say);
+    let leaps = 0;
+    for (let k = 0; k < 18; k++) {
+      orbit.grab();
+      const was = new Map<string, { up: number; dx: number; seen: number }>();
+      for (let i = 0; i < 170; i++) {
+        if (i < 40) orbit.drag(-9, 0, 1424);
+        if (i === 40) orbit.release();
+        look(1 / 60, i % 25 === 0);
+        for (const t of list()) {
+          const o = was.get(t.a.id);
+          // a step of its own that no glide makes: nobody sees it before, nor in that picture
+          if (o && Math.hypot(t.up.at - o.up, t.dx.at - o.dx) > 14) expect(Math.max(o.seen, seen(t)), `${k} ${i} ${t.a.id}`).toBeLessThan(0.35);
+          if (o && t.leaps) leaps++;
+          was.set(t.a.id, { up: t.up.at, dx: t.dx.at, seen: seen(t) });
+        }
+      }
+      // it is over, and nobody was forgotten
+      expect(list().filter((t) => t.leaps || t.talk.at < 1), `${k}`).toEqual([]);
+    }
+    expect(leaps).toBeGreaterThan(0);
   });
 
   it('are at once in their place when nothing is to move', () => {

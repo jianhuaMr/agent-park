@@ -724,10 +724,10 @@ function meadow(m: Mesher, map: ParkMap, rnd: () => number): void {
     const z = (rnd() * 2 - 1) * map.B;
     if (!free(x, z, 0.1)) continue;
     const h = 0.09 + rnd() * 0.07;
-    for (const d of [-0.05, 0, 0.055]) {
-      // one blade leans towards the opening view and one away from it, along the line of sight: the same three
-      // strokes from there, and three from every other side as well
-      const t = -Math.sign(d) * Math.min(0.065, h * 0.45);
+    for (const [d, lean] of [[-0.05, 1], [0, -0.85], [0.055, 0.3]] as const) {
+      // each leans towards the opening view or away from it by as much as is its own, along the line of sight: from
+      // there the same three strokes, and from no other side do they lie behind each other
+      const t = lean * Math.min(0.065, h * 0.45);
       m.line([[x + d * 0.4, 0, z - d * 0.4], [x + d * 1.4 + t * FRONT[0], h * (d ? 0.8 : 1) + t * FRONT[1], z - d * 1.4 + t * FRONT[2]]], 1.1, rnd() < 0.5 ? '#7f9c62' : '#8caa6c');
     }
   }
