@@ -9,7 +9,9 @@
  *                                  no blocking dialogs, boot diagnostics on stdout, console
  *                                  mirrored to globalThis.__agentOfficeLogs (see ./e2e.ts);
  *                                  only $CLAUDE_CONFIG_DIR is watched (not ~/.claude),
- *                                  no external programs (no CLI / login-shell probes)
+ *                                  no external programs (no CLI / login-shell probes), the
+ *                                  start-at-login entry is left alone, and the hook server may
+ *                                  be given another port (AGENT_OFFICE_E2E_HOOK_PORT)
  *   ELECTRON_DISABLE_SANDBOX=1     (Electron's own) same as --no-sandbox; needed as root on Linux
  */
 import { homedir, hostname, userInfo } from 'node:os';

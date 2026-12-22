@@ -55,5 +55,17 @@ describe('Codex and Antigravity in the core', () => {
     expect(core.registry.get(AGY)).toBeDefined();
     settings.update({ sources: { codex: true } });
     await waitFor(() => !!core.registry.get(CODEX), 10_000);
+
+    // both to and fro in one go, while their readers are in the middle of a look
+    for (let i = 0; i < 5; i++) {
+      settings.update({ sources: { codex: false, antigravity: false } });
+      expect([core.registry.get(CODEX), core.registry.get(AGY)]).toEqual([undefined, undefined]);
+      settings.update({ sources: { codex: true, antigravity: true } });
+    }
+    await waitFor(() => !!core.registry.get(CODEX) && !!core.registry.get(AGY), 2000);
+    // switched off for good: nobody comes back by what was still being read
+    settings.update({ sources: { codex: false, antigravity: false } });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(core.registry.list().filter((a) => a.id === CODEX || a.id === AGY)).toEqual([]);
   }, 30_000);
 });

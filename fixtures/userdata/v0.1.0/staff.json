@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "recordingSince": 1765000000000,
+  "departments": [
+    {
+      "id": "d-fixture-a",
+      "folderName": "demo-ledger",
+      "projectKey": "/work/demo-ledger",
+      "cwd": "/work/demo-ledger",
+      "theme": "finance",
+      "themeSource": "user",
+      "pinned": true,
+      "temporary": false,
+      "createdAt": 1765000000000,
+      "lastActiveAt": 1765018000000,
+      "customName": "Ledger Team",
+      "area": 0
+    }
+  ],
+  "staff": [
+    {
+      "id": "s-fixture-1",
+      "departmentId": "d-fixture-a",
+      "kind": "staff",
+      "slot": 0,
+      "names": {
+        "zh-CN": "测试甲",
+        "en": "Tester One"
+      },
+      "customName": "改过的名字",
+      "title": "Placeholder title",
+      "seed": 123456789,
+      "appearance": {
+        "hairStyle": "bun",
+        "accessory": "glasses"
+      },
+      "hiredAt": 1765000000000,
+      "days": ["2025-12-06"],
+      "tasksDone": 3,
+      "kindCounts": {
+        "sheet": 3
+      },
+      "recent": []
+    }
+  ],
+  "bindings": {},
+  "counted": {},
+  "cwdKeys": {
+    "/work/demo-ledger": "/work/demo-ledger"
+  }
+}

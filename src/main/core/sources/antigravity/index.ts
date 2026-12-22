@@ -169,7 +169,7 @@ export class AntigravitySource implements SessionSource {
   /** Everything known, the catalog and (every third time) old conversations. Safe to call by hand (tests). */
   pollSlow(): Promise<void> {
     return this.poll('slow', async (out) => {
-      for (const f of [...this.files.values()]) await this.pollFile(f, out);
+      for (const f of [...this.files.values()]) if (this.running) await this.pollFile(f, out);
       if (this.slowTicks++ % OLD_SCAN_EVERY === 0) await this.scan(out, 'discovered');
       if (await this.catalog!.refresh()) this.applyFacts(out);
       this.settle(out, true);
@@ -196,6 +196,8 @@ export class AntigravitySource implements SessionSource {
   }
 
   private emit(out: NormalizedEvent[]): void {
+    // stopped meanwhile: what was found is nobody's news any more
+    if (!this.running) return;
     // each conversation's events are in order of time already; the sort is stable
     if (out.length) this.sink.emitMany(out.sort((a, b) => a.at - b.at));
   }
@@ -219,7 +221,7 @@ export class AntigravitySource implements SessionSource {
     }
     const todo = ids.filter((id) => !this.files.has(id));
     const found: { id: string; at: number }[] = [];
-    for (let i = 0; i < todo.length; i += 32) {
+    for (let i = 0; i < todo.length && this.running; i += 32) {
       await Promise.all(
         todo.slice(i, i + 32).map(async (id) => {
           const f = await this.locate(id);
@@ -253,6 +255,7 @@ export class AntigravitySource implements SessionSource {
   }
 
   private async discover(id: string, out: NormalizedEvent[], mode: Mode): Promise<void> {
+    if (!this.running) return; // switched off in the middle: no more files are read
     if (this.files.has(id)) {
       this.waiting.delete(id);
       return;

@@ -165,6 +165,17 @@ export function classifyPrompt(p: PromptSignal): PromptKind {
   return 'human';
 }
 
+/**
+ * (v0.1.1) A slash command the person typed: no prompt, but the work it starts is a new piece
+ * (`user.command`). Not bash mode, and not a command a schedule or another session sent.
+ */
+export function isTypedCommand(p: PromptSignal): boolean {
+  if (classifyPrompt(p) !== 'command' || p.commandMode === 'bash' || p.text.trimStart().startsWith('<bash-')) return false;
+  if (p.hookSource && !HUMAN_HOOK_SOURCES.has(p.hookSource)) return false;
+  const origin = sourceKind(p.originKind) ?? sourceKind(p.turnOrigin);
+  return origin ? origin === 'human' : p.promptSource?.toLowerCase() !== 'system';
+}
+
 /** Does this kind mean the person asked for something (a new turn "from me")? */
 export function isHumanPrompt(kind: PromptKind): boolean {
   return kind === 'human';

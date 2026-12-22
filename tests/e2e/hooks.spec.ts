@@ -13,7 +13,7 @@ import type { AddressInfo } from 'node:net';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { agentsOf, collectPageErrors, launchApp, postJson, showRoster, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
+import { agentsOf, collectPageErrors, HTTP_HOOKS, launchApp, postJson, showRoster, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
 let app: LaunchedApp | undefined;
 
@@ -27,8 +27,6 @@ const USER_SETTINGS = {
   permissions: { allow: ['Bash(npm test:*)'] },
   hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo done' }] }] }
 };
-
-const HTTP_HOOKS = { enabled: false, port: 47831, token: '', transport: 'http' as const };
 
 /** The shell Claude Code runs hook commands in: /bin/sh; on Windows the one of Git for Windows. */
 const SH = process.platform === 'win32' ? join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Git', 'bin', 'sh.exe') : '/bin/sh';

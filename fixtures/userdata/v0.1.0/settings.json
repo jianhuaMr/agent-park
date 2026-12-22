@@ -1,0 +1,60 @@
+{
+  "locale": "zh-CN",
+  "extraConfigDirs": [],
+  "activeWindowMinutes": 30,
+  "historyHours": 24,
+  "doneHoldSeconds": 20,
+  "restingAfterMinutes": 5,
+  "demoMode": "off",
+  "notifications": {
+    "waiting": true,
+    "finished": true
+  },
+  "sound": false,
+  "reducedMotion": false,
+  "widget": {
+    "enabled": false,
+    "alwaysOnTop": true,
+    "clickThrough": true,
+    "scale": 2,
+    "form": "pill",
+    "placed": true,
+    "placement": {
+      "anchor": "top-left",
+      "offsetX": 40,
+      "offsetY": 60
+    },
+    "awayDigest": true
+  },
+  "hooks": {
+    "enabled": false,
+    "port": 47999,
+    "token": "upgrade-check-token_0123",
+    "transport": "http"
+  },
+  "launchAtLogin": false,
+  "nicknames": {},
+  "onboardingDone": true,
+  "autoUpdate": true,
+  "board": {
+    "enabled": false
+  },
+  "me": {
+    "name": "测试",
+    "presence": true
+  },
+  "dnd": {
+    "schedule": {
+      "enabled": false,
+      "start": "12:00",
+      "end": "13:30"
+    }
+  },
+  "place": "park",
+  "sources": {
+    "claude": true,
+    "codex": true,
+    "antigravity": true
+  },
+  "schemaVersion": 3
+}

@@ -8,6 +8,7 @@
  * (see tests/e2e/helpers.ts `mainLogs` / `waitForLog`).
  */
 import { format } from 'node:util';
+import { DEFAULT_HOOK_PORT } from '@shared/settings';
 
 /**
  * `AGENT_OFFICE_E2E_CLOCK_OFFSET_MS=<ms>` shifts the data core's clock (reproducible screenshots
@@ -16,6 +17,17 @@ import { format } from 'node:util';
 export function e2eClock(env: NodeJS.ProcessEnv = process.env): (() => number) | undefined {
   const offset = Number(env.AGENT_OFFICE_E2E_CLOCK_OFFSET_MS);
   return env.AGENT_OFFICE_E2E === '1' && Number.isFinite(offset) && offset !== 0 ? () => Date.now() + offset : undefined;
+}
+
+/**
+ * `AGENT_OFFICE_E2E_HOOK_PORT=<port>` takes the place of the hook server's default port, so that a
+ * test runs beside an installed app, which listens there. Counts in E2E mode only, and a port the
+ * settings name themselves stays.
+ */
+export function e2eHookPort(settingsPort: number, env: NodeJS.ProcessEnv = process.env): number {
+  if (env.AGENT_OFFICE_E2E !== '1' || settingsPort !== DEFAULT_HOOK_PORT) return settingsPort;
+  const port = Number(env.AGENT_OFFICE_E2E_HOOK_PORT);
+  return Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : settingsPort;
 }
 
 export const E2E_LOG_KEY = '__agentOfficeLogs';

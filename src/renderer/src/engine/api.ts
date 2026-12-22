@@ -78,6 +78,8 @@ export interface EngineEvents {
   view: (home: boolean) => void;
   /** (v0.1.1, park) the user let go of whom the camera followed, on the canvas itself */
   follow: (id: AgentId | null) => void;
+  /** (v0.1.1) the group photo: everybody stands and the camera is there (true), or not any more */
+  gathered: (ready: boolean) => void;
 }
 
 export interface OfficeEngine {
@@ -126,6 +128,17 @@ export interface OfficeEngine {
    * none (it shows states only).
    */
   setCollab?(state: CollabState | null): void;
+  /**
+   * (v0.1.1) The group photo: everybody comes to the big tree and the camera in front of them;
+   * false: back to their seats, the camera to where it was. The same value again changes nothing.
+   * Optional: without it people are photographed where they are.
+   */
+  gather?(on: boolean): void;
+  /**
+   * (v0.1.1) The park as it stands there now, on a new canvas of w × h px: no names, no bubbles, no
+   * marks, no pointer. null: no picture now. Optional: engines without it take none.
+   */
+  photo?(w: number, h: number): HTMLCanvasElement | null;
   /** current scale in CSS px per world px, the unit `setOptions({ scale })` accepts (also after
    *  an 'auto' fit); any float (snapped as described at `EngineOptions.scale`). The UI zooms by
    *  multiplying it: `setOptions({ scale: getScale() * 1.2 })` (or `/ 1.2`); the engine clamps.

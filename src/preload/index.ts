@@ -63,6 +63,7 @@ const api: OfficeAPI = {
   hooksUninstall: () => invoke('hooks:uninstall'),
 
   pickDirectory: (defaultPath) => invoke('shell:pickDirectory', defaultPath),
+  savePhoto: (png, name) => invoke('shell:savePhoto', png, name),
   openPath: (path) => invoke('shell:openPath', path),
   openExternal: (url) => invoke('shell:openExternal', url),
   copyText: (text) => invoke('shell:copyText', text),

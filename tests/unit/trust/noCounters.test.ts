@@ -35,7 +35,7 @@ function code(src: string): string {
 /** a day word next to a number or a placeholder, in one string */
 const DAY_TOTAL = /(今日|今天|\btoday\b)[^'"`\n]{0,12}(\d|\{\w+\}|\$\{)|(\d|\{\w+\}|\$\{)[^'"`\n]{0,6}(今日|今天|\btoday\b)/i;
 /** reading the day's running stats */
-const DAY_STATS = /\btoday\s*\.\s*(deliveries|toolCalls|edits|commands|sessions|usage)\b/;
+const DAY_STATS = /\btoday\s*\.\s*(deliveries|finished|toolCalls|edits|commands|sessions|usage)\b/;
 
 describe('no running totals on the office, the widget or the board', () => {
   const files = SURFACES.flatMap(sources);

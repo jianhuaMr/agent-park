@@ -44,6 +44,19 @@ export interface TurnOutcome {
   kind: AgentKind;
   /** epoch ms the turn ended */
   endedAt: number;
+  /** (v0.1.1) main agents: when its piece of work was asked for, by the transcript's clock where known */
+  startedAt?: number;
+  /** (v0.1.1) `startedAt` is the time of a prompt or a slash command (else of the first thing seen) */
+  prompted?: boolean;
+  /** (v0.1.1) the first end of this piece of work that had something to hand in */
+  handedInAt?: number;
+  /**
+   * (v0.1.1) this piece handed in a file. Only when `items` cannot tell: they are the files of the
+   * whole delivery, which slash commands made of several pieces
+   */
+  handedIn?: boolean;
+  /** (v0.1.1) for the day's count only: the delivery it became part of is reported by itself */
+  countOnly?: boolean;
   /** main agents: what lies on the desk ('note' without verified files) */
   deliveryKind: DeliveryKind;
   summary?: string;
@@ -64,9 +77,11 @@ export interface StaffHooks {
   identify(agent: AgentPresence, arriving?: boolean): AgentIdentity | undefined;
   /** an event of `id` at `at` (work days) */
   activity(id: AgentId, at: number): void;
-  /** would a turn of `id` ending at `endedAt` still be counted? (else nothing is verified for it) */
+  /** would a turn of `id` ending at `endedAt` still be counted, for its person or for today? (else nothing is verified for it) */
   wantsTurn(id: AgentId, endedAt: number): boolean;
   turnDone(o: TurnOutcome): void;
+  /** (v0.1.1) turns of today that handed in at least one verified file; absent: not known */
+  handedInToday?(): number;
 }
 
 export interface DeliveryVerifyRequest {

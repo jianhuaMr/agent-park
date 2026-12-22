@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { AGY_CONVERSATION, CODEX_THREAD, finishAgyTurn, finishCodexTurn, writeAgySession, writeCodexSession } from '../otherTools';
-import { agentsOf, collectPageErrors, launchApp, showRoster, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
+import { agentsOf, collectPageErrors, hideMainWindow, launchApp, showRoster, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
 const CODEX = `codex:${CODEX_THREAD}`;
 const AGY = `agy:${AGY_CONVERSATION}`;
@@ -43,6 +43,8 @@ test('Codex and Antigravity sessions become people; the switch in Connections re
     .poll(async () => (await agentsOf(page)).filter((a) => a.delivery).map((a) => a.id), { timeout: 15_000 })
     .toEqual(expect.arrayContaining([CODEX, AGY]));
 
+  // the rest is about the readers, not the picture
+  await hideMainWindow(app, page);
   const setCodex = (on: boolean) => page.evaluate((v) => (globalThis as unknown as OfficeWindow).office.updateSettings({ sources: { codex: v } }), on);
   await setCodex(false);
   await expect.poll(async () => (await agentsOf(page)).map((a) => a.id)).not.toContain(CODEX);

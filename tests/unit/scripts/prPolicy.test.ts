@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   classify,
@@ -144,6 +147,18 @@ describe('findAddedSkips', () => {
       },
       { filename: 'src/x.ts', patch: '+it.skip("not a test file", () => {});' }
     ];
+    expect(findAddedSkips(files)).toEqual([]);
+  });
+
+  it('no test of this repository has the counted form (a condition goes to `test.info().skip(condition, reason)`)', () => {
+    const tests = fileURLToPath(new URL('../..', import.meta.url));
+    const files = readdirSync(tests, { recursive: true, encoding: 'utf8' })
+      .filter((f) => /\.(?:test|spec)\.ts$/.test(f) && !f.endsWith('prPolicy.test.ts')) // the samples above
+      .map((f) => ({
+        filename: `tests/${f.replaceAll('\\', '/')}`,
+        patch: readFileSync(join(tests, f), 'utf8').split('\n').map((l) => `+${l}`).join('\n')
+      }));
+    expect(files.length).toBeGreaterThan(50);
     expect(findAddedSkips(files)).toEqual([]);
   });
 });

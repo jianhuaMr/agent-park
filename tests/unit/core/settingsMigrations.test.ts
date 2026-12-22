@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { defaultDndSettings, defaultMeSettings } from '@shared/me';
 import { defaultSettings, sanitizeSettings } from '@shared/settings';
+import type { SettingsStore } from '../../../src/main/contracts';
 import { createSettingsStore } from '../../../src/main/core/settingsStore';
 import {
   migrateSettings,
@@ -23,7 +24,10 @@ import { tempDir } from './helpers';
 import * as v021 from './settings021';
 
 const dirs: string[] = [];
-afterEach(() => {
+const stores: SettingsStore[] = [];
+afterEach(async () => {
+  // a loaded store may still be writing its file (migration, new token): done before the folder goes
+  await Promise.all(stores.splice(0).map((s) => s.flush()));
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 function settingsFile(content?: unknown): string {
@@ -34,7 +38,11 @@ function settingsFile(content?: unknown): string {
   return file;
 }
 const logs: string[] = [];
-const open = (file: string) => createSettingsStore({ filePath: file, systemLocale: () => 'en-US', debounceMs: 5, log: (m) => logs.push(m) });
+const open = async (file: string): Promise<SettingsStore> => {
+  const s = await createSettingsStore({ filePath: file, systemLocale: () => 'en-US', debounceMs: 5, log: (m) => logs.push(m) });
+  stores.push(s);
+  return s;
+};
 /** the migrations up to `to` (each one checked on its own) */
 const upTo = (to: number): SettingsMigration[] => SETTINGS_MIGRATIONS.filter((m) => m.to <= to);
 const onDisk = (file: string): Record<string, unknown> => JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;

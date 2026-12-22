@@ -68,7 +68,7 @@ function primaryDisplay(electronApp: ElectronApplication): Promise<{ id: number;
 /** with a second real screen the board picks it by itself and the widget moves there instead of hiding */
 async function onlyWithOneScreen(electronApp: ElectronApplication): Promise<void> {
   const screens = await electronApp.evaluate(({ screen }) => screen.getAllDisplays().length);
-  test.skip(screens > 1, 'needs a computer with a single screen');
+  test.info().skip(screens > 1, 'needs a computer with a single screen');
 }
 
 function mainBounds(electronApp: ElectronApplication): Promise<Rect> {

@@ -13,6 +13,7 @@ import { Icon } from './components/Icon';
 import { OfficeCanvas } from './components/OfficeCanvas';
 import { Panels } from './components/Panels';
 import { Onboarding } from './components/Onboarding';
+import { PhotoPreview } from './components/PhotoPreview';
 import { SettingsDialog } from './components/SettingsDialog';
 import { SidePanel } from './components/SidePanel';
 import { TopBar } from './components/TopBar';
@@ -39,6 +40,7 @@ function useKeyboard(narrow: boolean): void {
         else if (s.ui.dialog) s.closeDialog();
         else if (s.ui.panels.length > 0) s.closePanel();
         else if (onboarding) return;
+        else if (s.ui.photo.mode !== 'off') s.photo({ type: 'back' });
         else if (s.ui.feedExpanded) s.setFeedExpanded(false);
         else if (s.selectedId) s.select(null);
         else if (narrow && s.ui.drawerOpen) s.setDrawerOpen(false);
@@ -48,6 +50,8 @@ function useKeyboard(narrow: boolean): void {
       }
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target)) return;
       if (s.ui.dialog || s.ui.hooksPreviewOpen || s.ui.panels.length > 0 || onboarding) return;
+      // the group photo: the picture is a dialog, and while posing nobody is chosen or followed
+      if (s.ui.photo.mode === 'shown' || (s.ui.photo.mode === 'posing' && /^[f[\]]$/i.test(e.key))) return;
       switch (e.key) {
         case '/':
           focusSearch(narrow);
@@ -138,6 +142,7 @@ export function App(): React.JSX.Element {
       </div>
       <FeedTicker />
 
+      <PhotoPreview />
       {dialog?.kind === 'settings' ? <SettingsDialog tab={dialog.tab} /> : null}
       <Panels />
       {hooksPreviewOpen ? <HooksPreviewModal /> : null}

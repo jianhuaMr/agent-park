@@ -39,10 +39,35 @@ export interface Delegation {
   childId?: AgentId;
 }
 
+/**
+ * (v0.1.1) What the person asked for once: a prompt, or a slash command inside a unit of work (a
+ * command is no prompt, so the delivery on the desk goes on growing). The day's count of the group
+ * photo counts these.
+ */
+export interface Piece {
+  /** epoch ms it was asked for (or the first activity seen, when neither prompt nor command was) */
+  startAt: number;
+  /** the person asked for it: `startAt` is the time of that; by which source it was reported first */
+  askedBy?: SourceKind;
+  /** the transcript's time of it: the same after a restart, unlike a live signal's */
+  recordedAt?: number;
+  /** its latest normal end */
+  endedAt?: number;
+  /** the first of its ends that had something to hand in (the work may go on after it) */
+  handedInAt?: number;
+  /** its reply, once another piece of the same unit of work began (the files it names) */
+  reply?: string;
+}
+
 /** (WP8) What happened since the last user prompt (the unit of work a delivery reports). */
 export interface TurnWork {
   /** epoch ms the work started (the prompt, or the first activity of a turn without one) */
   startAt: number;
+  /** (v0.1.1) the piece asked for last, and the one that ended last (the one before, meanwhile) */
+  piece: Piece;
+  endedPiece?: Piece;
+  /** (v0.1.1) slash commands made more than one piece of it: files are told apart by their time */
+  split?: boolean;
   edits: number;
   commands: number;
   /** basenames, most recent first, distinct, <= DELIVERY_FILES_MAX */
@@ -222,9 +247,14 @@ export interface AgentState {
   snapCache?: AgentSnapshot;
 }
 
+/** something the person asked for, as a source reports it */
+export function askedPiece(at: number, source: SourceKind): Piece {
+  return { startAt: at, askedBy: source, ...(source === 'transcript' ? { recordedAt: at } : {}) };
+}
+
 /** an event (or timer crossing) that happens now, as opposed to history being rebuilt */
 export type Live = boolean;
 
-export function newWork(startAt: number): TurnWork {
-  return { startAt, edits: 0, commands: 0, files: [], delivered: false, writes: new Map(), commandPaths: new Map(), verifyGen: 0 };
+export function newWork(startAt: number, piece: Piece = { startAt }): TurnWork {
+  return { startAt, piece, edits: 0, commands: 0, files: [], delivered: false, writes: new Map(), commandPaths: new Map(), verifyGen: 0 };
 }

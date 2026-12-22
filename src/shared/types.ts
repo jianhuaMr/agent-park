@@ -285,6 +285,11 @@ export interface OfficeStats {
     commands: number;
     /** (WP8) deliveries produced today (normal turn ends of main agents), acknowledged or not */
     deliveries?: number;
+    /**
+     * (v0.1.1) turns of real main sessions that handed in at least one verified file today, for the
+     * group photo only (docs/PARK.md); absent: not known
+     */
+    finished?: number;
   };
 }
 

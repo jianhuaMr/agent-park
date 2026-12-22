@@ -7,7 +7,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { agentsOf, collectPageErrors, launchApp, postJson, shot, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
+import { agentsOf, collectPageErrors, HTTP_HOOKS, launchApp, postJson, shot, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
 let app: LaunchedApp | undefined;
 
@@ -16,7 +16,6 @@ test.afterEach(async () => {
   app = undefined;
 });
 
-const HTTP_HOOKS = { enabled: false, port: 47831, token: '', transport: 'http' as const };
 const SESSION = '5e1fc4ec-0000-4000-8000-00000000c0de';
 const PROMPT = 'Placeholder prompt for the self-check';
 

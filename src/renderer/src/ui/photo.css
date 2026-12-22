@@ -1,0 +1,98 @@
+/* The group photo: the bar while posing, the flash, the finished card. */
+
+/* one more button in the top bar: the longer English words give way to icons earlier (app.css does it for all at 860px) */
+@media (max-width: 1400px) {
+  :lang(en) .ao-photo-open {
+    padding: 0 9px;
+    font-size: 0;
+    gap: 0;
+  }
+}
+@media (max-width: 1240px) {
+  :lang(en) .ao-top-actions .ao-btn:not(.primary) {
+    padding: 0 9px;
+    font-size: 0;
+    gap: 0;
+  }
+}
+.ao-photo-bar {
+  position: absolute;
+  left: 50%;
+  bottom: var(--sp-5);
+  transform: translateX(-50%);
+  display: flex;
+  gap: var(--sp-2);
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+  white-space: nowrap;
+  z-index: 4;
+}
+/* one width for "on the way" and "take photo": nothing jumps under the pointer */
+.ao-photo-shutter {
+  min-width: 184px;
+  justify-content: center;
+}
+.ao-photo-shutter[aria-disabled='true'] {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.ao-photo-flash {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  background: #fffdf6;
+  opacity: 0;
+  animation: ao-photo-flash 120ms ease-out;
+}
+@keyframes ao-photo-flash {
+  from {
+    opacity: 0.85;
+  }
+}
+.reduce-motion .ao-photo-flash {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ao-photo-flash {
+    animation: none;
+  }
+}
+
+/* the whole card at once, whatever the window: the picture gives way, never the buttons */
+.ao-photo-frame {
+  display: grid;
+  place-items: center;
+  /* the card's own proportions, so nothing moves when it arrives */
+  aspect-ratio: 2376 / 1778;
+  max-height: calc(100vh - 250px);
+  margin: 0 auto;
+}
+.ao-photo-frame img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  min-height: 0;
+  border-radius: 3px;
+  box-shadow: var(--shadow-2);
+}
+.ao-photo-note {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+.ao-photo-note .is-saved {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent-shade);
+}
+.ao-photo-note .is-failed {
+  color: var(--tx-error);
+}

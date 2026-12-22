@@ -9,6 +9,7 @@ import { useNow, useT } from '../hooks';
 import { localizeError } from '../lib/errors';
 import { signalText } from '../lib/signalText';
 import { Icon, LogoMark } from './Icon';
+import { PhotoButton } from './PhotoButton';
 
 export function TopBar({ narrow }: { narrow: boolean }): React.JSX.Element {
   const t = useT();
@@ -150,6 +151,7 @@ export function TopBar({ narrow }: { narrow: boolean }): React.JSX.Element {
 
 
       <div className="ao-top-actions">
+        <PhotoButton />
         <button
           type="button"
           className="ao-btn"

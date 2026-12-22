@@ -61,6 +61,12 @@ export type NormalizedEventBody =
       parentToolUseId?: string;
     }
   | { type: 'user.prompt'; text: string }
+  /**
+   * (v0.1.1) the person asked the model for something with a slash command. Not a prompt "from me"
+   * (docs/STATE-TABLE.md §4): it changes no status, count or feed. It only says where a new piece
+   * of work begins (the day's count of the group photo).
+   */
+  | { type: 'user.command' }
   | {
       type: 'assistant.thinking';
       /**

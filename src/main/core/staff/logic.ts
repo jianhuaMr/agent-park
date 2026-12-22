@@ -19,8 +19,11 @@ import type { DeliveryItem, DeliveryKind } from '@shared/delivery';
 import type { DepartmentPatch, StaffPatch } from '@shared/ipc';
 import type { AgentId, Locale } from '@shared/types';
 import { EN_NAMES, hash32, uniqueDisplayName, ZH_NAMES } from '../model/names';
+import { localDayKey } from './day';
 import { TEMP_PROJECT_KEY, type DepartmentKey } from './departments';
 import { codePoints, NAME_MAX, RECENT_MAX, SUMMARY_MAX, TITLE_MAX, type StaffFile, type StoredDepartment, type StoredStaff } from './file';
+
+export { localDayKey };
 
 export const DAY_MS = 86_400_000;
 /** an area unused this long (and not pinned) may be given to a new department */
@@ -43,14 +46,6 @@ export function turnCountable(file: StaffFile, agentId: AgentId, endedAt: number
 }
 export const MAX_BINDINGS = 5000;
 const LOCALES: readonly Locale[] = ['zh-CN', 'en'];
-
-/** Local calendar date of `at` (YYYY-MM-DD): the unit of "worked N days". */
-export function localDayKey(at: number): string {
-  const d = new Date(at);
-  const m = d.getMonth() + 1;
-  const day = d.getDate();
-  return `${d.getFullYear()}-${m < 10 ? '0' : ''}${m}-${day < 10 ? '0' : ''}${day}`;
-}
 
 /* ------------------------------------------------------------------ departments */
 
