@@ -224,9 +224,9 @@ export class Picnic {
   take(k: number, id: AgentId, t: number): void {
     for (const b of this.open.get(k)?.bread ?? []) if (b.guest === id && b.gone > t) b.gone = t;
   }
-  /** the same guest under another id */
-  rename(from: AgentId, to: AgentId): void {
-    for (const b of this.open.values()) for (const s of b.bread) if (s.guest === from) s.guest = to;
+  /** the same guests under other ids */
+  rename(ids: ReadonlyMap<AgentId, AgentId>): void {
+    for (const b of this.open.values()) for (const s of b.bread) if (s.guest !== null) s.guest = ids.get(s.guest) ?? s.guest;
   }
   step(t: number, comes: (k: number, id: AgentId) => boolean): void {
     for (const [k, b] of this.open) {

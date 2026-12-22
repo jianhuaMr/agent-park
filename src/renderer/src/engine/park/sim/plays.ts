@@ -64,6 +64,8 @@ const play = (kind: Play['kind'], at: number, more: Partial<Play> = {}): Play =>
 
 interface Plane {
   a: Actor;
+  /** the session whose task it is */
+  id: AgentId;
   at: number;
   dur: number;
   x: number;
@@ -188,14 +190,15 @@ export class Plays {
     if (this.courier === a) this.courier = null;
     a.play = null;
   }
-  /** a session began or ended, or it came out later who somebody is: what `old` did goes on as `now` */
-  rename(old: AgentId, now: AgentId): void {
-    this.picnic.rename(old, now);
+  /** the same people under other ids */
+  rename(ids: ReadonlyMap<AgentId, AgentId>): void {
+    this.picnic.rename(ids);
   }
-  /** `old` turned out to be `now`, who is somewhere else: what flies to them turns there */
-  become(old: Actor, now: Actor): void {
+  /** the session a plane flies to turned out to be somebody who is somewhere else: it turns there */
+  aim(): void {
     for (const p of this.planes) {
-      if (p.a !== old) continue;
+      const now = this.h.actors.get(p.id);
+      if (!now || now === p.a) continue;
       this.locate(p);
       p.a = now;
       [p.x, p.y, p.z] = [this.fly.x, this.fly.y, this.fly.z];
@@ -204,6 +207,17 @@ export class Plays {
       p.side = detour(p.x, p.z, now.x, now.z);
       p.caught = false;
       p.turned = true;
+    }
+  }
+  /** `old` was `now` all along: whoever is meant for the photo stays in it */
+  instead(old: Actor, now: Actor): void {
+    const who = this.photo?.who;
+    if (who?.includes(old) && !who.includes(now)) {
+      this.end(now);
+      now.waveTill = 0;
+      now.play = old.play;
+      now.play!.part = 0;
+      who[who.indexOf(old)] = now;
     }
     this.forget(old);
   }
@@ -725,7 +739,7 @@ export class Plays {
       ? { x: me.x + Math.sin(me.yaw) * 0.3, y: me.pose[P.hipY]! + 0.55, z: me.z + Math.cos(me.yaw) * 0.3 }
       : { x: GATE.x, y: 1.55, z: GATE.z + 0.2 };
     const d = Math.hypot(a.x - from.x, a.z - from.z);
-    this.planes.push({ a, at: this.h.t, dur: planeSeconds(d), ...from, side: detour(from.x, from.z, a.x, a.z), tint: hashString(id) % 3, caught: false, turned: false });
+    this.planes.push({ a, id, at: this.h.t, dur: planeSeconds(d), ...from, side: detour(from.x, from.z, a.x, a.z), tint: hashString(id) % 3, caught: false, turned: false });
     return true;
   }
   private flyOn(i: number): void {

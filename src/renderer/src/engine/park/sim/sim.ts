@@ -30,6 +30,8 @@ const LONG_WAIT_MS = 120_000;
 const GATE_S = 0.6;
 /** a session whose person is not known yet waits this long outside: they may be in the park already */
 const UNKNOWN_S = 1;
+/** … and a helper while another one is on the way out: it takes a moment longer until it is known who that is */
+const UNKNOWN_HELPER_S = 2.5;
 /** nobody is given a place this close to where somebody stands */
 const FEET = 0.5;
 /** no step for this long: nobody watches, and what happens meanwhile is not played afterwards */
@@ -45,6 +47,8 @@ const MOMENTS: Readonly<Partial<Record<CollabBeatKind, (p: Plays, id: AgentId) =
 };
 /** since when something is so; a time to come (the clock was set back) counts as long ago */
 const since = (at: number, now: number): number => (at > now + 5000 ? Infinity : now - at);
+/** which person this is, when that is known */
+const personOf = (a: Actor): string | null | undefined => staffIdOfResident(a.id) ?? a.snap.staffId;
 
 export interface Actor {
   id: AgentId;
@@ -159,8 +163,6 @@ export class ParkSim implements Stage, Host {
   /** goals must be looked at again at this time (idle people leave) */
   private replanAt = Infinity;
   private agents: readonly AgentSnapshot[] = [];
-  /** everybody who is here now */
-  private current: ReadonlySet<AgentId> = new Set();
   private residents: readonly Resident[] = [];
   private me: Resident | null = null;
   private now = 0;
@@ -203,57 +205,92 @@ export class ParkSim implements Stage, Host {
     this.now = now;
   }
 
-  /** the person `staffId`, here without a session or with one that is over */
-  private known(staffId: string | null | undefined, current: ReadonlySet<AgentId>): Actor | undefined {
-    if (!staffId) return undefined;
-    const from = this.actors.get(residentId(staffId)) ?? [...this.actors.values()].find((o) => o.snap.staffId === staffId && !o.helper && !current.has(o.id));
-    return from && !current.has(from.id) ? from : undefined;
-  }
-  /** a session starts or ends: the same person stays where they are, under the other id */
-  private adopt(id: AgentId, staffId: string | null | undefined, current: ReadonlySet<AgentId>): Actor | undefined {
-    const from = this.known(staffId, current);
-    if (!from) return undefined;
-    this.plays.rename(from.id, id);
-    this.actors.delete(from.id);
-    this.lawnUsed.delete(from.id);
-    this.teamOf.delete(from.id);
-    from.id = id;
-    from.home = null;
-    from.helper = false;
-    if (from.leaving) {
-      from.way = [];
-      from.to = null;
+  /**
+   * One person is one actor, whatever their sessions do. `here` = the ids of everybody who is to be in
+   * the park, and which person each is. Who is there already under another id, or on the way out, goes on
+   * from where they are; the one who had that id until now goes on as themselves. Somebody without a
+   * known person who turns out to be one of those here becomes them.
+   */
+  private identify(here: ReadonlyMap<AgentId, string | null | undefined>): void {
+    const body = new Map<string, Actor>();
+    for (const a of this.actors.values()) {
+      const p = personOf(a);
+      if (p && (!body.has(p) || here.get(a.id) === p)) body.set(p, a);
     }
-    from.leaving = false;
-    this.actors.set(id, from);
-    return from;
+    const ids = new Map<Actor, AgentId>();
+    for (const [id, p] of here) {
+      const b = p ? body.get(p) : undefined;
+      const now = this.actors.get(id);
+      // two sessions may say for a moment that they are the same person: each stays who it is
+      if (!b || b === now || (now && personOf(now) === p) || here.get(b.id) === p || ids.has(b)) continue;
+      // whoever is in the hand stays in it, and nobody vanishes for somebody who is not even inside
+      if (now && !personOf(now) && (this.plays.held?.a === now || (b.outside && !now.outside))) this.gone(b);
+      else ids.set(b, id);
+    }
+    if (!ids.size) return;
+
+    const homes = new Map<Actor, Spot | null>();
+    for (const [b, id] of [...ids]) {
+      const was = this.actors.get(id);
+      if (!was || ids.has(was)) continue;
+      const p = personOf(was);
+      if (p && !this.actors.has(residentId(p))) {
+        ids.set(was, residentId(p));
+        continue;
+      }
+      // they were this person all along: the seat they took is theirs
+      if (!p) homes.set(b, was.home);
+      this.actors.delete(id);
+      this.desks.delete(id);
+      this.plays.instead(was, b);
+    }
+    const lawn = new Map<AgentId, number>();
+    for (const [b, id] of ids) {
+      const n = this.lawnUsed.get(homes.has(b) ? id : b.id);
+      if (n !== undefined && (b.helper || homes.has(b))) lawn.set(id, n);
+    }
+    for (const [b, id] of ids) {
+      this.actors.delete(b.id);
+      if (!here.has(b.id)) this.teamOf.delete(b.id);
+      this.lawnUsed.delete(b.id);
+      this.lawnUsed.delete(id);
+    }
+    for (const [id, n] of lawn) this.lawnUsed.set(id, n);
+    this.plays.rename(new Map([...ids].map(([b, id]) => [b.id, id])));
+    for (const [b, id] of ids) {
+      b.id = id;
+      b.home = homes.get(b) ?? null;
+      if (b.leaving) {
+        b.way = [];
+        b.to = null;
+        b.leaving = false;
+      }
+      this.actors.set(id, b);
+    }
+    this.plays.aim();
   }
 
   private actor(id: AgentId, kind: Actor['kind'], snap: AgentSnapshot): Actor {
     let a = this.actors.get(id);
-    if (a && snap.staffId && !a.snap.staffId) {
-      // only now it is known who this is, and they are here already: nobody is in the park twice
-      const twin = this.known(snap.staffId, this.current);
-      if (twin && this.plays.held?.a === a) this.gone(twin);
-      else if (twin) {
-        const home = a.home;
-        this.plays.become(a, twin);
-        a = this.adopt(id, snap.staffId, this.current)!;
-        a.home = home;
-      }
-    }
-    a ??= this.adopt(id, staffIdOfResident(id) ?? snap.staffId, this.current);
     if (!a) {
       const g = this.map.gate;
       const k = hash01(hashString(id), this.seed);
+      let wait = 0;
+      if (kind === 'agent' && !snap.staffId) {
+        if (snap.kind !== 'subagent') wait = UNKNOWN_S;
+        else for (const o of this.actors.values()) if (o.leaving && o.helper) wait = UNKNOWN_HELPER_S;
+      }
       a = {
-        id, kind, snap, level: 'calm', who: snap, helper: false, outside: g !== null, from: this.t + (kind === 'agent' && snap.kind !== 'subagent' && !snap.staffId ? UNKNOWN_S : 0), x: g ? g.outside[0] : 0, y: 0, z: g ? g.outside[1] : 0, yaw: g ? Math.PI : Math.PI / 4,
+        id, kind, snap, level: 'calm', who: snap, helper: false, outside: g !== null, from: this.t + wait, x: g ? g.outside[0] : 0, y: 0, z: g ? g.outside[1] : 0, yaw: g ? Math.PI : Math.PI / 4,
         way: [], seek: false, v: 0, w: 0, gait: null, tread: newPose(), spot: null, home: null, goal: null, to: null, air: null, leaving: false, phase: 0, k, pose: newPose(), settled: false, scale: 1,
         free: false, habit: habitOf(snap.staffId ?? id), play: null, waved: -Infinity, waveTill: 0, strollAt: 0, rounds: 0
       };
       this.actors.set(id, a);
     }
-    if (snap.staffId !== a.snap.staffId) a.habit = habitOf(snap.staffId ?? id);
+    if (snap.staffId !== a.snap.staffId) {
+      a.habit = habitOf(snap.staffId ?? id);
+      if (snap.staffId) a.from = Math.min(a.from, this.t);
+    }
     a.snap = snap;
     a.kind = kind;
     return a;
@@ -352,12 +389,16 @@ export class ParkSim implements Stage, Host {
     const widget = this.map.kind === 'widget';
     this.replanAt = Infinity;
     this.roster = buildRoster(this.agents);
-    this.current = new Set([...this.roster.flatMap((e) => [e.agent.id, ...e.children.map((c) => c.id)]), ...this.residents.map((r) => r.id)]);
     const seen = new Set<AgentId>();
     const used = new Set<string>();
     const goals = new Map<Actor, Spot>();
     const shown = widget ? this.roster.slice(0, this.map.desks.length) : this.roster;
     this.folded = widget ? this.roster.slice(this.map.desks.length) : [];
+
+    const here = new Map<AgentId, string | null | undefined>();
+    for (const e of shown) for (const s of widget ? [e.agent] : [e.agent, ...e.children]) here.set(s.id, s.staffId);
+    if (!widget) for (const r of this.residents) here.set(r.id, staffIdOfResident(r.id) ?? r.snap.staffId);
+    this.identify(here);
 
     const people: { a: Actor; e: RosterEntry }[] = [];
     for (const e of shown) {
@@ -459,12 +500,9 @@ export class ParkSim implements Stage, Host {
         goals.set(a, goal);
         this.plays.flags.sync(a.id, a.snap, a.level === 'calm' ? null : place, this.t);
         const places = team ? this.map.teams[team.k]!.slice(1) : [];
+        for (const c of e.children) this.keep(this.actor(c.id, 'agent', c), places, used, held);
         for (const c of e.children) {
-          const h = this.actors.get(c.id);
-          if (h) this.keep(h, places, used, held);
-        }
-        for (const c of e.children) {
-          const h = this.actor(c.id, 'agent', c);
+          const h = this.actors.get(c.id)!;
           h.level = attentionOf(c);
           h.who = c;
           h.helper = true;
