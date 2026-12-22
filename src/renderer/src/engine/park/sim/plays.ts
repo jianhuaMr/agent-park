@@ -562,10 +562,10 @@ export class Plays {
         const x = me.x + Math.sin(a) * r;
         const z = me.z + Math.cos(a) * r;
         if (out.length >= 10 || !this.h.paths.isOpen(x, z) || !this.h.paths.clear([x, z], [me.x, me.z]) || out.some((s) => Math.hypot(s.x - x, s.z - z) < 0.66)) continue;
-        // who waits already comes along; everybody else keeps their place, also the one they come back to
+        // who waits already comes along, but not from a blanket; everybody else keeps their place, also the one they come back to
         const near = (s: { x: number; z: number } | null): boolean => s !== null && Math.hypot(s.x - x, s.z - z) < KEEP;
         let ok = !near(DROP);
-        for (const o of this.h.actors.values()) if (o !== me && !o.leaving && (near(o.home) || (o.level !== 'waiting' && (near(o.spot ?? o) || near(o.to) || near(o.goal))))) ok = false;
+        for (const o of this.h.actors.values()) if (o !== me && !o.leaving && (near(o.home) || ((o.level !== 'waiting' || o.goal?.id.startsWith('team')) && (near(o.spot ?? o) || near(o.to) || near(o.goal))))) ok = false;
         if (ok) out.push({ id: `askme${this.stands}_${out.length}`, x, z, yaw: Math.atan2(me.x - x, me.z - z), seat: 'stand' });
       }
     }

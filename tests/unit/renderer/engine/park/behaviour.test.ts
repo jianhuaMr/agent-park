@@ -695,3 +695,20 @@ describe('coming to rest', () => {
     expect(came).toBeGreaterThan(100);
   });
 });
+
+describe('standing next to a blanket', () => {
+  it('nobody who comes to me with a request stands in a helper, also not in one who waits', () => {
+    for (const p of PARK_MAP.teams.flatMap((t) => t.slice(1, 3)))
+      for (const [dx, dz] of [[0.95, 0], [-0.95, 0], [0, 0.95], [0, -0.95], [1, 1], [-1, 1]] as const) {
+        const w = new World([agent('lead'), kid('h0'), kid('h1'), kid('h2'), agent('l2'), kid('i0', 'l2'), agent('l3'), kid('j0', 'l3'), kid('j1', 'l3')].map((a) => (a.parentId ? agent(a.id, { ...waiting, kind: 'subagent', parentId: a.parentId }) : a)));
+        w.calm = true;
+        w.run(1);
+        w.sim.walkMe(p.x + dx, p.z + dz);
+        w.until(() => w.me.spot?.id === 'mine', 30);
+        w.run(1);
+        w.set([...w.sim.actors.values()].filter((a) => a.kind === 'agent').map((a) => a.snap).concat(many(4).map((a) => agent(a.id, waiting))));
+        w.run(22);
+        pairs(w, (a, b) => void (a.spot && b.spot && expect(dist(a, b), `${a.spot.id} ${b.spot.id}`).toBeGreaterThan(0.4)));
+      }
+  });
+});
