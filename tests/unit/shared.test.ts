@@ -186,6 +186,28 @@ describe('settings store (WP0 in-memory stub)', () => {
   });
 });
 
+describe('sanitizeSettings: place (v0.3.0)', () => {
+  it('is the office by default and for a file written before the key existed', () => {
+    expect(defaultSettings().place).toBe('office');
+    const { place: _absent, ...older } = defaultSettings();
+    expect(sanitizeSettings({ ...older, sound: true })).toEqual({ ...defaultSettings(), sound: true });
+  });
+
+  it('takes a known place, keeps it over other patches and ignores anything else', () => {
+    const park = sanitizeSettings({ place: 'park' });
+    expect(park.place).toBe('park');
+    expect(sanitizeSettings({ sound: true }, park).place).toBe('park');
+    for (const bad of ['beach', '', null, 1, {}, ['park']]) {
+      expect(sanitizeSettings({ place: bad }, park).place).toBe('park');
+      expect(sanitizeSettings({ place: bad }).place).toBe('office');
+    }
+    expect(sanitizeSettings({ place: 'office' }, park).place).toBe('office');
+    // a base from before the key existed
+    const { place: _absent, ...older } = defaultSettings();
+    expect(sanitizeSettings({}, older).place).toBe('office');
+  });
+});
+
 describe('sanitizeSettings: board mode (v0.3.0)', () => {
   const display = { id: 7, label: 'Second Display', width: 1180, height: 820, scaleFactor: 2 };
 

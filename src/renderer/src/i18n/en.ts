@@ -872,5 +872,12 @@ export const en: Record<MessageKey, string> = {
   'dept.unknown': 'This department could not be found',
   'detail.openProfile': 'Open profile',
   'detail.renameStaff': 'Rename (the name in the profile)',
-  'detail.renameNoStaff': 'This person has no profile yet, so the name cannot change now'
+  'detail.renameNoStaff': 'This person has no profile yet, so the name cannot change now',
+  // (v0.3.0) the two places
+  'place.toPark': 'To the park',
+  'place.toOffice': 'Back to the office',
+  'place.noPark': 'This computer cannot draw the park, so the office is shown',
+  'settings.place': 'Place',
+  'settings.place.office': 'Office',
+  'settings.place.park': 'Park'
 };

@@ -4,7 +4,7 @@
  */
 import { useEffect, useState, type ReactNode } from 'react';
 import type { DeepPartial, PastOfficeSession } from '@shared/ipc';
-import type { Locale, LocaleSetting, Settings, UpdateStatus, WidgetForm } from '@shared/types';
+import type { Locale, LocaleSetting, Place, Settings, UpdateStatus, WidgetForm } from '@shared/types';
 import { formatDateTime, formatRelativeTime } from '../../i18n/format';
 import type { MessageKey } from '../../i18n';
 import { officeActions, SETTINGS_TABS, useOffice, type SettingsTab } from '../../store/store';
@@ -29,7 +29,8 @@ const TAB_ICON: Record<SettingsTab, IconName> = {
   about: 'info'
 };
 
-async function patchSettings(patch: DeepPartial<Settings>, locale: Locale): Promise<void> {
+/** Store a settings change, then show it; a failure pops a toast. */
+export async function patchSettings(patch: DeepPartial<Settings>, locale: Locale): Promise<void> {
   try {
     officeActions().setSettings(await window.office.updateSettings(patch));
   } catch (err) {
@@ -224,6 +225,17 @@ function OfficeTab(): React.JSX.Element {
   const set = (p: DeepPartial<Settings>): void => void patchSettings(p, locale);
   return (
     <Group>
+      <SettingRow label={t('settings.place')}>
+        <Segmented<Place>
+          label={t('settings.place')}
+          value={s.place ?? 'office'}
+          onChange={(v) => set({ place: v })}
+          options={[
+            { value: 'office', label: t('settings.place.office') },
+            { value: 'park', label: t('settings.place.park') }
+          ]}
+        />
+      </SettingRow>
       <SettingRow label={t('settings.activeWindow')} description={t('settings.activeWindow.desc')} htmlFor="set-active">
         <NumberField id="set-active" value={s.activeWindowMinutes} min={1} max={1440} unit={t('settings.unit.minutes')} onCommit={(v) => set({ activeWindowMinutes: v })} />
       </SettingRow>

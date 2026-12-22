@@ -30,7 +30,8 @@ export function defaultSettings(): Settings {
     autoUpdate: true,
     board: { enabled: false },
     me: defaultMeSettings(),
-    dnd: defaultDndSettings()
+    dnd: defaultDndSettings(),
+    place: 'office'
   };
 }
 
@@ -163,6 +164,7 @@ export function sanitizeSettings(input: unknown, base: Settings = defaultSetting
     autoUpdate: bool(i.autoUpdate, d.autoUpdate),
     board: { enabled: bool(b.enabled, d.board?.enabled ?? false), ...(boardDisplay ? { display: boardDisplay } : {}) },
     me: sanitizeMeSettings(i.me, d.me ?? defaultMeSettings()),
-    dnd: sanitizeDndSettings(i.dnd, d.dnd ?? defaultDndSettings())
+    dnd: sanitizeDndSettings(i.dnd, d.dnd ?? defaultDndSettings()),
+    place: i.place === 'office' || i.place === 'park' ? i.place : (d.place ?? 'office')
   };
 }

@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { makeT, type TFunction } from '../i18n';
 import type { StaffInfo } from '@shared/staff';
-import type { AgentSnapshot } from '@shared/types';
+import type { AgentSnapshot, Place } from '@shared/types';
 import { staffOfAgent } from '../store/staff';
 import { useOffice } from '../store/store';
 
@@ -10,6 +10,18 @@ import { useOffice } from '../store/store';
 export function useT(): TFunction {
   const locale = useOffice((s) => s.locale);
   return useMemo(() => makeT(locale), [locale]);
+}
+
+/**
+ * (v0.3.0) The place to draw: the one asked for, or the office once the park could not go on
+ * (`EngineOptions.onFailed`). Asking for the office and then for the park again tries it again.
+ */
+export function useDrawnPlace(asked: Place): [Place, () => void] {
+  const [broken, setBroken] = useState(false);
+  useEffect(() => {
+    if (asked === 'office') setBroken(false);
+  }, [asked]);
+  return [broken ? 'office' : asked, useCallback(() => setBroken(true), [])];
 }
 
 /* ---------- shared ticking clocks (one interval per period, however many subscribers) ---------- */

@@ -75,7 +75,8 @@ export const SETTINGS_KEYS: ReadonlySet<string> = new Set<string>([
   'board',
   'autoUpdate',
   'me',
-  'dnd'
+  'dnd',
+  'place'
 ]);
 
 /** Shape checks before `sanitizeSettings` (which validates every value). */

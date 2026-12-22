@@ -843,3 +843,8 @@ html.ao-wall-photo body {
 .ao-waway-files .ao-dfiles.is-compact {
   margin-top: 0;
 }
+
+/* (v0.3.0) the park's island: smooth drawing; the body stays transparent */
+.ao-woffice[data-place='park'] .ao-widget-canvas {
+  image-rendering: auto;
+}

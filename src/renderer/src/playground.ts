@@ -12,16 +12,20 @@
  *         (&temp=1 adds someone at the temporary group, &meeting=1 lights the meeting room)
  *       &preset=deliveries — the six deliverable kinds on desks ("×N" badges)
  *       &preset=tenure — desks after 0 / 3 / 10 / 30 work days (+ piles of finished work)
+ * (v0.3.0) &place=park — the park instead of the pixel office, both scenes · &me=1 my figure ·
+ *         &preset=team — six people in four projects: 3 working (one with 3 helpers), 1 waiting
+ *         for a permission, 1 idle with a delivery, 1 resting
  * Exposes `window.__engine`, `window.__playground`; sets `window.__playgroundReady` after the
  * first frame. `preset=crowd` logs the average frame time over 5 s (`window.__perf`).
  */
-import type { AgentActivity, AgentSnapshot, AgentStatus, Delivery, Locale, OfficeStats, ToolCall } from '@shared/types';
+import type { AgentActivity, AgentSnapshot, AgentStatus, Delivery, Locale, OfficeStats, Place, ToolCall } from '@shared/types';
 import { deliveryKindOf, primaryKind, type DeliveryItem, type DeliveryKind } from '@shared/delivery';
 import { buildDemoDirectory, DEMO_DEPARTMENTS, demoPath } from '@shared/demoStaff';
 import type { StaffDirectory } from '@shared/staff';
 import { hashSeed, makeFakeAgent } from './mock/fakeAgents';
-import { createOfficeEngine, FIGURE_SIZE, renderAvatarDataUrl, renderFigure } from './engine';
+import { FIGURE_SIZE, renderAvatarDataUrl, renderFigure } from './engine';
 import type { FigurePose, OfficeEngine, SceneKind } from './engine/api';
+import { createSceneEngine } from './engine/scene';
 
 interface PerfResult {
   frames: number;
@@ -36,6 +40,7 @@ interface Playground {
   agents: AgentSnapshot[];
   preset(name: string): void;
   setScene(scene: SceneKind): void;
+  setPlace(place: Place): void;
   setTime(hours: number | null): void;
   push(): void;
   measurePerf(ms?: number): Promise<PerfResult>;
@@ -59,6 +64,8 @@ const num = (k: string): number | null => {
 };
 
 let scene: SceneKind = params.get('scene') === 'widget' ? 'widget' : 'office';
+let place: Place = params.get('place') === 'park' ? 'park' : 'office';
+const withMe = params.get('me') === '1';
 const presetParam = params.get('preset') ?? 'showcase';
 let locale: Locale = params.get('locale') === 'en' ? 'en' : 'zh-CN';
 const seed = num('seed') ?? 1;
@@ -428,6 +435,44 @@ function crew(n: number): AgentSnapshot[] {
   return out;
 }
 
+// ------------------------------------------------------------------ (v0.3.0) a small team
+
+function team(): AgentSnapshot[] {
+  const now = clock();
+  const lead = 'tm-lead';
+  const live = (text: string, kind: 'thinking' | 'text' = 'text'): Partial<AgentSnapshot> => ({ liveText: { text, kind, at: now - 2000 } });
+  const list: AgentSnapshot[] = [
+    mk({ id: lead, name: '小橙', project: 0, status: 'working', activity: 'writing', age: 140, extra: { title: '重写设置页面', ...live('先把表单拆成三个小组件') } }),
+    mk({ id: 'tm-think', name: '阿蓝', project: 1, status: 'working', activity: 'thinking', age: 35, extra: { title: '挑选新的配色', ...live('浅色背景下对比度够不够？', 'thinking') } }),
+    mk({ id: 'tm-run', name: '豆豆', project: 2, status: 'working', activity: 'running', age: 70, extra: { title: '修复报表的测试', ...live('跑一遍全部测试看看') } }),
+    mk({
+      id: 'tm-wait',
+      name: '花卷',
+      project: 3,
+      status: 'waiting',
+      age: 90,
+      extra: {
+        title: '发布新版本',
+        waiting: { reason: 'permission', certain: true, message: 'npm publish' },
+        currentTool: { id: 'tm-wait-t', name: 'Bash', activity: 'running', summary: 'npm publish', startedAt: now - 90_000 }
+      }
+    }),
+    mk({ id: 'tm-done', name: '南瓜', project: 1, status: 'idle', age: 240, extra: { title: '整理图标说明', delivery: delivery(PROJECTS[1].cwd, ['图标说明.docx', '图标总览.png']) } }),
+    mk({ id: 'tm-rest', name: '七七', project: 2, status: 'resting', age: 1500, extra: { title: '核对接口字段' } })
+  ];
+  const helpers: [string, AgentActivity, string][] = [
+    ['小助手甲', 'reading', '阅读现有组件'],
+    ['小助手乙', 'searching', '查找重复样式'],
+    ['小助手丙', 'writing', '补充单元测试']
+  ];
+  helpers.forEach(([name, activity, title], i) => {
+    list.push(
+      mk({ id: `tm-helper-${i + 1}`, name, project: 0, status: 'working', activity, age: 30 + i * 8, extra: { kind: 'subagent', parentId: lead, sessionId: lead, subagentId: `h${i + 1}`, title } })
+    );
+  });
+  return list;
+}
+
 function statsFor(list: AgentSnapshot[]): OfficeStats {
   const c = (p: (a: AgentSnapshot) => boolean): number => list.filter(p).length;
   return {
@@ -508,6 +553,7 @@ style.textContent = `
   #pg-figures { position: fixed; inset: 0; overflow: auto; padding: 12px; }
   #pg-figures table { border-collapse: collapse; }
   #pg-figures td, #pg-figures th { padding: 2px 6px; font-weight: 400; color: #8b7d93; text-align: left; font-size: 12px; }
+  body.is-park, body.is-park.is-widget { background: #fbf8f1; }
   body.is-widget { background-color: #d9d4de;
     background-image: linear-gradient(45deg,#c4bccb 25%,transparent 25%),linear-gradient(-45deg,#c4bccb 25%,transparent 25%),
       linear-gradient(45deg,transparent 75%,#c4bccb 75%),linear-gradient(-45deg,transparent 75%,#c4bccb 75%);
@@ -533,7 +579,7 @@ style.textContent = `
 document.head.appendChild(style);
 
 const root = document.getElementById('playground') ?? document.body;
-const canvas = document.createElement('canvas');
+let canvas = document.createElement('canvas');
 canvas.id = 'pg-canvas';
 
 let engine: OfficeEngine | null = null;
@@ -552,7 +598,7 @@ function createEngine(): void {
   engine?.destroy();
   document.body.classList.toggle('is-widget', scene === 'widget');
   document.body.classList.toggle('is-clear', transparentBg);
-  engine = createOfficeEngine({
+  const made = createSceneEngine(place, {
     canvas,
     scene,
     locale,
@@ -563,6 +609,9 @@ function createEngine(): void {
     now: clock,
     focusMode: focus
   });
+  engine = made.engine;
+  document.body.classList.toggle('is-park', made.place === 'park');
+  if (withMe) engine.setMe?.({ name: '我', present: true });
   window.__engine = engine;
   engine.on('select', (id) => {
     selectedId = id;
@@ -587,6 +636,7 @@ function preset(name: string): void {
     agents = r.list;
     directory = r.dir;
   }
+  else if (name === 'team') agents = team();
   else if (name === 'empty') agents = [];
   else if (name === 'story') {
     agents = [mk({ id: 'story-bg1', name: 'Mochi', project: 1, status: 'working', activity: 'writing' }), mk({ id: 'story-bg2', name: '阿蓝', project: 1, status: 'working', activity: 'reading' })];
@@ -661,13 +711,17 @@ function buildPanel(): HTMLElement {
     el('div', { className: 'row' }, [
       button('office', () => setScene('office')),
       button('widget', () => setScene('widget')),
+      button(`place: ${place}`, function (this: HTMLButtonElement) {
+        setPlace(place === 'park' ? 'office' : 'park');
+        this.textContent = `place: ${place}`;
+      }),
       button(locale === 'en' ? 'EN' : '中文', function (this: HTMLButtonElement) {
         locale = locale === 'en' ? 'zh-CN' : 'en';
         this.textContent = locale === 'en' ? 'EN' : '中文';
         engine?.setLocale(locale);
       })
     ]),
-    el('div', { className: 'row' }, ['showcase', 'space', 'deliveries', 'tenure', 'lunch', 'crowd', 'story', 'empty', 'w1', 'w5', 'w20'].map((p) => button(p, () => preset(p)))),
+    el('div', { className: 'row' }, ['showcase', 'team', 'space', 'deliveries', 'tenure', 'lunch', 'crowd', 'story', 'empty', 'w1', 'w5', 'w20'].map((p) => button(p, () => preset(p)))),
     el('h3', { textContent: 'Add agent' }),
     el('div', { className: 'row' }, [statusSel, actSel, projSel]),
     el('div', { className: 'row' }, [
@@ -755,6 +809,17 @@ function buildPanel(): HTMLElement {
 function setScene(s: SceneKind): void {
   scene = s;
   preset(currentPreset === 'avatars' ? 'showcase' : currentPreset);
+}
+
+/** the other place on a fresh canvas, with the same preset */
+function setPlace(p: Place): void {
+  engine?.destroy();
+  engine = null;
+  const fresh = canvas.cloneNode() as HTMLCanvasElement;
+  canvas.replaceWith(fresh);
+  canvas = fresh;
+  place = p;
+  preset(currentPreset);
 }
 
 function setTime(hours: number | null): void {
@@ -903,6 +968,7 @@ window.__playground = {
   },
   preset,
   setScene,
+  setPlace,
   setTime,
   push,
   measurePerf

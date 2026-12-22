@@ -90,6 +90,7 @@ export function WidgetApp(): React.JSX.Element {
   const w = useOffice((s) => s.settings.widget);
   const reducedMotion = useOffice((s) => s.settings.reducedMotion);
   const sound = useOffice((s) => s.settings.sound);
+  const place = useOffice((s) => s.settings.place ?? 'office');
   // (WP9) precise mode known to be off (hooks not installed): guessed waits say how to make them certain
   const preciseOff = useOffice((s) => s.env?.hooks.installed === false);
   const now = useNow(1000);
@@ -562,6 +563,7 @@ export function WidgetApp(): React.JSX.Element {
               stats={stats}
               locale={locale}
               scale={w.scale}
+              place={place}
               reducedMotion={reducedMotion}
               sound={sound}
               focusMode={focusOn}

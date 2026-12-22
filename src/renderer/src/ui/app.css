@@ -3000,3 +3000,116 @@ span.ao-group-icon {
 .ao-fieldset:disabled {
   opacity: 0.6;
 }
+
+/* ================================================================== (v0.3.0) places */
+/* bottom right: the way to the other place, above the view controls */
+.ao-office-corner {
+  position: absolute;
+  right: var(--sp-3);
+  bottom: var(--sp-3);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--sp-2);
+  pointer-events: none;
+  z-index: 4;
+}
+.ao-office-corner > * {
+  pointer-events: auto;
+}
+.ao-office-corner > .ao-office-controls {
+  position: static;
+}
+.ao-place-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  background: rgba(30, 25, 36, 0.88);
+  backdrop-filter: blur(6px);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: inset 0 0 0 2px #3a3245;
+  clip-path: var(--notch-2);
+  transition: background var(--dur) var(--ease);
+}
+.ao-place-switch:hover {
+  background: var(--surface-3);
+}
+.ao-place-switch:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--focus);
+}
+
+/* the park: light paper, white cards, ink text. No amber, yellow or orange here (focus rings
+   included): on this page they only ever mean "someone waits for you" */
+.ao-office[data-place='park'] {
+  --ink: #2b2a27;
+  --ink-2: #5f5c55;
+  --card-line: rgba(43, 42, 39, 0.1);
+  --card-shadow: 0 0 0 1px var(--card-line), 0 2px 8px rgba(43, 42, 39, 0.1);
+  --focus: var(--ink);
+  background: #fbf8f1;
+}
+.ao-office[data-place='park'] .ao-office-canvas {
+  image-rendering: auto;
+}
+.ao-office[data-place='park'] .ao-office-error {
+  color: #b3262f;
+}
+.ao-office[data-place='park'] .ao-office-controls,
+.ao-office[data-place='park'] .ao-place-switch,
+.ao-office[data-place='park'] .ao-follow-chip,
+.ao-office[data-place='park'] .ao-empty-strip {
+  background: #fff;
+  color: var(--ink);
+  box-shadow: var(--card-shadow);
+  clip-path: none;
+  backdrop-filter: none;
+  border-radius: 10px;
+}
+.ao-office[data-place='park'] .ao-tool-btn {
+  color: var(--ink);
+  clip-path: none;
+  border-radius: 7px;
+}
+.ao-office[data-place='park'] .ao-tool-btn:hover:not(:disabled),
+.ao-office[data-place='park'] .ao-place-switch:hover,
+.ao-office[data-place='park'] .ao-chip-close:hover {
+  background: #f1eee6;
+  color: var(--ink);
+}
+.ao-office[data-place='park'] .ao-tool-btn.is-toggled {
+  background: var(--ink);
+  color: #fff;
+}
+.ao-office[data-place='park'] .ao-tool-btn.is-toggled:hover:not(:disabled) {
+  background: #45433e;
+  color: #fff;
+}
+.ao-office[data-place='park'] .ao-tool-btn:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus);
+}
+.ao-office[data-place='park'] .ao-place-switch:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus);
+}
+.ao-office[data-place='park'] .ao-tool-sep {
+  height: 1px;
+  background: var(--card-line);
+}
+.ao-office[data-place='park'] .ao-chip-close {
+  border-radius: 6px;
+}
+/* a small card in the middle instead of a bar over the whole width */
+.ao-office[data-place='park'] .ao-empty-strip {
+  top: var(--sp-3);
+  left: 50%;
+  right: auto;
+  max-width: calc(100% - 24px);
+  transform: translateX(-50%);
+  color: var(--ink-2);
+}

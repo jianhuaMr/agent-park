@@ -494,6 +494,9 @@ export interface BoardDisplayOption extends BoardDisplayRef {
   saved?: boolean;
 }
 
+/** (v0.3.0) where the people are drawn: the pixel office, or the park (another engine, same people and data) */
+export type Place = 'office' | 'park';
+
 export interface Settings {
   locale: LocaleSetting;
   /** extra config dirs besides ~/.claude and $CLAUDE_CONFIG_DIR */
@@ -523,6 +526,8 @@ export interface Settings {
   me?: import('./me').MeSettings;
   /** (v0.3.0) do-not-disturb: a timed one turned on by hand, the daily schedule; absent = off */
   dnd?: import('./me').DndSettings;
+  /** (v0.3.0) the place shown by the main window, the widget's mini office and the board alike; absent = 'office' */
+  place?: Place;
 }
 
 /** In-app auto-update state (electron-updater; Windows NSIS installer and Linux AppImage only). */

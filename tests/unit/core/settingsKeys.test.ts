@@ -58,7 +58,8 @@ const NON_DEFAULT: { [K in keyof Settings]-?: DeepPartial<Settings>[K] } = {
   board: { enabled: true },
   autoUpdate: false,
   me: { name: 'Tester', presence: false },
-  dnd: { schedule: { enabled: true, start: '22:00', end: '07:00' } }
+  dnd: { schedule: { enabled: true, start: '22:00', end: '07:00' } },
+  place: 'park'
 };
 
 const cleanups: (() => Promise<void> | void)[] = [];

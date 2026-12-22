@@ -3,13 +3,14 @@
  * priority, live bubbles, caption strip, badges — engine work) in a canvas of the native size
  * × scale. Engine events are forwarded to WidgetApp; dragging works on empty island space.
  */
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { StaffDirectory } from '@shared/staff';
-import type { AgentId, AgentSnapshot, Locale, OfficeStats } from '@shared/types';
-import { createOfficeEngine } from '../../engine';
+import type { AgentId, AgentSnapshot, Locale, OfficeStats, Place } from '@shared/types';
 import type { OfficeEngine } from '../../engine/api';
+import { createSceneEngine } from '../../engine/scene';
 import { watchDevicePixelRatio } from '../lib/dpr';
 import { exposeForE2E } from '../lib/e2e';
+import { useDrawnPlace } from '../hooks';
 import { attachDrag } from './drag';
 
 /** Native size of the island scene (world px), × the widget scale = CSS px (main: WIDGET_NATIVE). */
@@ -36,6 +37,8 @@ export interface OfficeBodyProps {
   /** (WP12) the staff directory (names, looks, departments on the island) */
   staff: StaffDirectory | null;
   scale: number;
+  /** (v0.3.0) the pixel office's island or the park's (`settings.place`) */
+  place: Place;
   reducedMotion: boolean;
   sound: boolean;
   focusMode: boolean;
@@ -48,24 +51,31 @@ export function OfficeBody(p: OfficeBodyProps): React.JSX.Element {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const h = useRef(p.handlers);
   h.current = p.handlers;
-  const initial = useRef(p);
+  // latest values for the engine (created once per place)
+  const latest = useRef(p);
+  latest.current = p;
   const { engineRef } = p;
+  const [place, giveUpPark] = useDrawnPlace(p.place);
+  const [shown, setShown] = useState<Place>(place);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const i = initial.current;
+    const i = latest.current;
     let engine: OfficeEngine;
     try {
-      engine = createOfficeEngine({
+      const made = createSceneEngine(place, {
         canvas,
         scene: 'widget',
         locale: i.locale,
         scale: i.scale,
         reducedMotion: i.reducedMotion,
         sound: i.sound,
-        focusMode: i.focusMode
+        focusMode: i.focusMode,
+        onFailed: giveUpPark
       });
+      engine = made.engine;
+      setShown(made.place);
     } catch {
       return;
     }
@@ -112,6 +122,8 @@ export function OfficeBody(p: OfficeBodyProps): React.JSX.Element {
     const offDpr = watchDevicePixelRatio(() => engine.resize());
     const onVisibility = (): void => engine.setPaused(document.hidden);
     document.addEventListener('visibilitychange', onVisibility);
+    // the place can change (from the main window) while the widget is hidden
+    if (document.hidden) onVisibility();
     return () => {
       for (const off of offs) off();
       drag.detach();
@@ -123,7 +135,7 @@ export function OfficeBody(p: OfficeBodyProps): React.JSX.Element {
       if (engineRef.current === engine) engineRef.current = null;
       h.current.over(false);
     };
-  }, [engineRef]);
+  }, [engineRef, place, giveUpPark]);
 
   useEffect(() => {
     if (p.staff) engineRef.current?.setStaff(p.staff);
@@ -139,8 +151,8 @@ export function OfficeBody(p: OfficeBodyProps): React.JSX.Element {
   const width = OFFICE_NATIVE.width * p.scale;
   const height = OFFICE_NATIVE.height * p.scale;
   return (
-    <div className="ao-woffice" data-engine="" style={{ width, height }} data-testid="widget-office">
-      <canvas ref={canvasRef} className="ao-widget-canvas" />
+    <div className="ao-woffice" data-engine="" data-place={shown} style={{ width, height }} data-testid="widget-office">
+      <canvas key={place} ref={canvasRef} className="ao-widget-canvas" />
     </div>
   );
 }

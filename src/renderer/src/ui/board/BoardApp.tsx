@@ -3,21 +3,23 @@
  *
  * - Its own store instance (`persistUi: false`): the main window's saved UI preferences are never
  *   read or written from here.
- * - One office engine at the largest whole number of device pixels per art pixel that fits
- *   (`autoMinFill: 0`), everyone's name tag drawn, no sound, 20 fps (15 with reduced motion), no
- *   pointer listeners and no engine event subscriptions: nothing here selects, opens or
- *   acknowledges anything. The canvas also has `pointer-events: none`.
+ * - One engine of the chosen place (v0.3.0, `settings.place`: the pixel office or the park) at the
+ *   largest whole number of device pixels per art pixel that fits (`autoMinFill: 0`), everyone's
+ *   name tag drawn, no sound, 20 fps (15 with reduced motion), no pointer listeners and no engine
+ *   event subscriptions: nothing here selects, opens or acknowledges anything. The canvas also has
+ *   `pointer-events: none`.
  * - Esc turns board mode off (main also catches it before the page does).
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from 'zustand';
-import type { AgentSnapshot } from '@shared/types';
-import { createOfficeEngine } from '../../engine';
+import type { AgentSnapshot, Place } from '@shared/types';
 import type { OfficeEngine } from '../../engine/api';
+import { createSceneEngine } from '../../engine/scene';
 import { connectOffice } from '../../store/bridge';
 import { BeatFeed, feedBeats } from '../../store/beats';
 import { collabRecord, createOfficeStore, type OfficeStore } from '../../store/store';
 import { watchDevicePixelRatio } from '../lib/dpr';
+import { useDrawnPlace } from '../hooks';
 import { exposeForE2E } from '../lib/e2e';
 import { useMeView } from '../lib/me';
 import { makeT } from '../../i18n';
@@ -59,7 +61,10 @@ export function BoardApp(): React.JSX.Element {
   const meView = useMeView({ me: meSettings }, locale);
   const reducedMotion = useBoard((s) => s.settings.reducedMotion);
   const collab = useBoard(collabRecord);
-  const beatFeed = useRef<BeatFeed | null>(null);
+  // one feed per engine: a new engine takes everything recorded so far as history
+  const beatFeed = useRef(new BeatFeed());
+  const [place, giveUpPark] = useDrawnPlace(useBoard((s) => s.settings.place ?? 'office'));
+  const [shown, setShown] = useState<Place>(place);
   const agents = useMemo(() => order.map((id) => agentsMap[id]).filter((a): a is AgentSnapshot => !!a), [agentsMap, order]);
   // invented people present: say so on the board itself, as the top bar and the widget do
   const demo = useMemo(() => demoCount(agents), [agents]);
@@ -95,7 +100,7 @@ export function BoardApp(): React.JSX.Element {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const reduced = initial.current.reducedMotion;
-    const engine = createOfficeEngine({
+    const { engine, place: drawn } = createSceneEngine(place, {
       canvas,
       scene: 'office',
       locale: initial.current.locale,
@@ -105,9 +110,12 @@ export function BoardApp(): React.JSX.Element {
       pointerInput: false,
       sound: false,
       reducedMotion: reduced,
-      maxFps: reduced ? 15 : 20
+      maxFps: reduced ? 15 : 20,
+      onFailed: giveUpPark
     });
+    setShown(drawn);
     engineRef.current = engine;
+    beatFeed.current = new BeatFeed();
     const offE2E = exposeForE2E('__aoBoardEngine', engine);
     const s = boardStore.getState();
     if (s.staff) engine.setStaff(s.staff);
@@ -122,7 +130,7 @@ export function BoardApp(): React.JSX.Element {
       engine.destroy();
       engineRef.current = null;
     };
-  }, []);
+  }, [place, giveUpPark]);
 
   useEffect(() => {
     if (staff) engineRef.current?.setStaff(staff);
@@ -130,14 +138,13 @@ export function BoardApp(): React.JSX.Element {
   useEffect(() => engineRef.current?.setAgents(agents), [agents]);
   // (v0.3.0) the same beats as the main window's office, after the agents of the same update
   useEffect(() => {
-    beatFeed.current ??= new BeatFeed();
     engineRef.current?.setCollab?.(collab);
     feedBeats(engineRef.current, beatFeed.current, collab, Date.now());
-  }, [collab, agents]);
+  }, [collab, agents, place]);
   useEffect(() => engineRef.current?.setStats(stats), [stats]);
   useEffect(() => engineRef.current?.setLocale(locale), [locale]);
   // (v0.3.0) my figure, as in the main window
-  useEffect(() => engineRef.current?.setMe?.(meView), [meView]);
+  useEffect(() => engineRef.current?.setMe?.(meView), [meView, place]);
   useEffect(() => engineRef.current?.setOptions({ reducedMotion, maxFps: reducedMotion ? 15 : 20 }), [reducedMotion]);
   // the canvas got its new CSS size from the layout: measure it now
   useLayoutEffect(() => engineRef.current?.resize(), [layout]);
@@ -148,8 +155,8 @@ export function BoardApp(): React.JSX.Element {
 
   const c = layout.canvas;
   return (
-    <div className="ao-board" data-testid="board" data-ready={ready ? 'true' : 'false'} data-k={layout.k}>
-      <canvas ref={canvasRef} className="ao-board-canvas" style={{ left: c.x, top: c.y, width: c.w, height: c.h }} />
+    <div className="ao-board" data-testid="board" data-ready={ready ? 'true' : 'false'} data-k={layout.k} data-place={shown}>
+      <canvas key={place} ref={canvasRef} className="ao-board-canvas" style={{ left: c.x, top: c.y, width: c.w, height: c.h }} />
       {ready ? <BoardStrip rect={layout.strip} agents={agentsMap} feed={feed} staff={staff} locale={locale} /> : null}
       {ready && demo > 0 ? (
         <div className="ao-board-demo-badge" data-testid="board-demo">

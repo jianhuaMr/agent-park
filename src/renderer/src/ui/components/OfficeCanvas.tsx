@@ -1,21 +1,24 @@
 /**
- * The office scene: owns ONE engine instance (`scene: 'office'`) and keeps it in sync with
+ * The office scene: owns ONE engine instance (`scene: 'office'`; the pixel office or, v0.3.0, the
+ * park: `settings.place`; a new one on a fresh canvas when it changes) and keeps it in sync with
  * the store (agents, stats, selection, follow, locale, options). Handles resize/dpr,
  * visibility pause, camera commands, floating zoom/fit/follow controls and the empty strip.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentSnapshot } from '@shared/types';
-import { createOfficeEngine } from '../../engine';
 import type { OfficeEngine } from '../../engine/api';
+import { createSceneEngine } from '../../engine/scene';
 import { BeatFeed, feedBeats } from '../../store/beats';
 import { presentCount } from '../../store/selectors';
 import { collabRecord, officeActions, useOffice } from '../../store/store';
-import { useT } from '../hooks';
+import { translate } from '../../i18n';
+import { useDrawnPlace, useT } from '../hooks';
 import { watchDevicePixelRatio } from '../lib/dpr';
 import { openAgentDelivery } from '../lib/deliveries';
 import { exposeForE2E } from '../lib/e2e';
 import { useMeView } from '../lib/me';
 import { Icon } from './Icon';
+import { patchSettings } from './SettingsDialog';
 import { Toasts } from './Toasts';
 
 /** one +/− click zooms by this factor (the engine clamps and snaps, see engine/api.ts) */
@@ -28,6 +31,11 @@ const ZOOM_BUTTON_FACTOR = 1.2;
  * double-click on a person (follow) could never reach the office.
  */
 const DRAWER_AFTER_CLICK_MS = 500;
+
+function toastNoPark(): void {
+  const s = officeActions();
+  s.pushToast({ id: 'no-park', level: 'info', text: translate(s.locale, 'place.noPark') });
+}
 
 export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element {
   const t = useT();
@@ -52,7 +60,13 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
   const meSettings = useOffice((s) => s.settings.me);
   const meView = useMeView({ me: meSettings }, locale);
   const collab = useOffice(collabRecord);
-  const beatFeed = useRef<BeatFeed | null>(null);
+  // one feed per engine: a new engine takes everything recorded so far as history
+  const beatFeed = useRef(new BeatFeed());
+  const asked = useOffice((s) => s.settings.place ?? 'office');
+  const [place, giveUpPark] = useDrawnPlace(asked);
+  /** the park was asked for but cannot be drawn here: the office is on the canvas */
+  const [noPark, setNoPark] = useState(false);
+  const shown = noPark ? 'office' : place;
 
   const agents = useMemo(
     () => order.map((id) => agentsMap[id]).filter((a): a is AgentSnapshot => !!a),
@@ -61,7 +75,7 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
   const present = useMemo(() => presentCount(agentsMap), [agentsMap]);
   const followName = followId ? agentsMap[followId]?.displayName : undefined;
 
-  // latest values for the (once-created) engine
+  // latest values for the engine (created once per place)
   const initial = useRef({ locale, sound, reducedMotion });
   initial.current = { locale, sound, reducedMotion };
   const narrowRef = useRef(narrow);
@@ -73,19 +87,31 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
     if (!canvas) return;
     let engine: OfficeEngine;
     try {
-      engine = createOfficeEngine({
+      const made = createSceneEngine(place, {
         canvas,
         scene: 'office',
         locale: initial.current.locale,
         scale: 'auto',
         sound: initial.current.sound,
-        reducedMotion: initial.current.reducedMotion
+        reducedMotion: initial.current.reducedMotion,
+        onFailed: () => {
+          giveUpPark();
+          toastNoPark();
+        }
       });
+      engine = made.engine;
+      const missing = made.place !== place;
+      setNoPark(missing);
+      if (missing) toastNoPark();
+      setEngineError(null);
     } catch (err) {
       setEngineError(err instanceof Error ? err.message : String(err));
       return;
     }
     engineRef.current = engine;
+    beatFeed.current = new BeatFeed();
+    // the zoom was chosen on the other place's scale
+    setZoom('auto');
     const offE2E = exposeForE2E('__aoEngine', engine);
     let drawerTimer: ReturnType<typeof setTimeout> | undefined;
     const cancelDrawer = (): void => {
@@ -140,24 +166,25 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
       engine.destroy();
       engineRef.current = null;
     };
-  }, []);
+  }, [place, giveUpPark]);
 
   /* ---------- store → engine ---------- */
+  // the lifecycle effect gives a new engine the staff, agents, stats, selection, follow, locale and
+  // options; the record and my figure come from here, so these two also run for a new place
   useEffect(() => {
     if (staff) engineRef.current?.setStaff(staff);
   }, [staff]);
   useEffect(() => engineRef.current?.setAgents(agents), [agents]);
   // (v0.3.0) the record's new moments as beats, after the agents of the same update (docs/COLLAB.md §3)
   useEffect(() => {
-    beatFeed.current ??= new BeatFeed();
     engineRef.current?.setCollab?.(collab);
     feedBeats(engineRef.current, beatFeed.current, collab, Date.now());
-  }, [collab, agents]);
+  }, [collab, agents, place]);
   useEffect(() => engineRef.current?.setStats(stats), [stats]);
   useEffect(() => engineRef.current?.select(selectedId), [selectedId]);
   useEffect(() => engineRef.current?.follow(followId), [followId]);
   useEffect(() => engineRef.current?.setLocale(locale), [locale]);
-  useEffect(() => engineRef.current?.setMe?.(meView), [meView]);
+  useEffect(() => engineRef.current?.setMe?.(meView), [meView, place]);
   useEffect(() => engineRef.current?.setOptions({ sound, reducedMotion }), [sound, reducedMotion]);
   useEffect(() => engineRef.current?.setOptions({ scale: zoom }), [zoom]);
   useEffect(() => {
@@ -179,12 +206,19 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
     setZoom(engine.getScale() * (dir > 0 ? ZOOM_BUTTON_FACTOR : 1 / ZOOM_BUTTON_FACTOR));
   };
 
+  const switchPlace = (): void => {
+    const next = shown === 'park' ? 'office' : 'park';
+    // already asked for and not possible here: say so again instead of doing nothing
+    if (next === asked) toastNoPark();
+    else void patchSettings({ place: next }, locale);
+  };
+
   // the follow chip sits where the strip would: one line at the top at a time
   const showEmpty = ready && present === 0 && !engineError && !followName;
 
   return (
-    <section className="ao-office" aria-label={t('office.label')} data-testid="office">
-      <canvas ref={canvasRef} className="ao-office-canvas" data-testid="office-canvas" />
+    <section className="ao-office" aria-label={t('office.label')} data-testid="office" data-place={shown}>
+      <canvas key={place} ref={canvasRef} className="ao-office-canvas" data-testid="office-canvas" />
 
       {engineError ? <div className="ao-office-error">{engineError}</div> : null}
 
@@ -198,28 +232,34 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
         </div>
       ) : null}
 
-      <div className="ao-office-controls" role="toolbar" aria-label={t('office.label')}>
-        <button type="button" className="ao-tool-btn" onClick={() => zoomBy(1)} title={t('office.zoomIn')} aria-label={t('office.zoomIn')}>
-          <Icon name="plus" size={14} />
+      <div className="ao-office-corner">
+        <button type="button" className="ao-place-switch" onClick={switchPlace} data-testid="place-switch">
+          <Icon name={shown === 'park' ? 'door' : 'tree'} size={14} />
+          <span>{t(shown === 'park' ? 'place.toOffice' : 'place.toPark')}</span>
         </button>
-        <button type="button" className="ao-tool-btn" onClick={() => zoomBy(-1)} title={t('office.zoomOut')} aria-label={t('office.zoomOut')}>
-          <Icon name="minus" size={14} />
-        </button>
-        <button type="button" className="ao-tool-btn" onClick={() => officeActions().requestView('reset')} title={`${t('office.fit')} (0)`} aria-label={t('office.fit')}>
-          <Icon name="fit" size={14} />
-        </button>
-        <span className="ao-tool-sep" />
-        <button
-          type="button"
-          className={`ao-tool-btn${followId ? ' is-toggled' : ''}`}
-          onClick={() => officeActions().toggleFollow()}
-          disabled={!selectedId && !followId}
-          aria-pressed={!!followId}
-          title={t('office.follow')}
-          aria-label={t('office.follow')}
-        >
-          <Icon name="eye" size={14} />
-        </button>
+        <div className="ao-office-controls" role="toolbar" aria-label={t('office.label')}>
+          <button type="button" className="ao-tool-btn" onClick={() => zoomBy(1)} title={t('office.zoomIn')} aria-label={t('office.zoomIn')}>
+            <Icon name="plus" size={14} />
+          </button>
+          <button type="button" className="ao-tool-btn" onClick={() => zoomBy(-1)} title={t('office.zoomOut')} aria-label={t('office.zoomOut')}>
+            <Icon name="minus" size={14} />
+          </button>
+          <button type="button" className="ao-tool-btn" onClick={() => officeActions().requestView('reset')} title={`${t('office.fit')} (0)`} aria-label={t('office.fit')}>
+            <Icon name="fit" size={14} />
+          </button>
+          <span className="ao-tool-sep" />
+          <button
+            type="button"
+            className={`ao-tool-btn${followId ? ' is-toggled' : ''}`}
+            onClick={() => officeActions().toggleFollow()}
+            disabled={!selectedId && !followId}
+            aria-pressed={!!followId}
+            title={t('office.follow')}
+            aria-label={t('office.follow')}
+          >
+            <Icon name="eye" size={14} />
+          </button>
+        </div>
       </div>
 
       {/* narrow layouts: the drawer covers the right edge, toasts move next to it */}

@@ -239,3 +239,14 @@ body {
   background: transparent;
   box-shadow: inset 0 0 0 2px var(--c);
 }
+
+/* (v0.3.0) the park: light paper around the scene; the strip keeps its own dark ground */
+.ao-board[data-place='park'] {
+  background: #fbf8f1;
+}
+.ao-board[data-place='park'] .ao-board-canvas {
+  image-rendering: auto;
+}
+.ao-board[data-place='park'] .ao-board-strip:not(.mode-overlay) {
+  background: var(--bg-deep);
+}

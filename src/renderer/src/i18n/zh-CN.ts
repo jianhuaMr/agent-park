@@ -873,7 +873,14 @@ export const zhCN = {
   'dept.unknown': '找不到这个部门',
   'detail.openProfile': '查看档案',
   'detail.renameStaff': '改名（档案里的名字）',
-  'detail.renameNoStaff': '这位同事还没有档案，暂时不能改名'
+  'detail.renameNoStaff': '这位同事还没有档案，暂时不能改名',
+  // (v0.3.0) the two places
+  'place.toPark': '去公园',
+  'place.toOffice': '回办公室',
+  'place.noPark': '这台电脑画不出公园，先显示办公室',
+  'settings.place': '场景',
+  'settings.place.office': '办公室',
+  'settings.place.park': '公园'
 } as const satisfies Record<string, string>;
 
 export type MessageKey = keyof typeof zhCN;
