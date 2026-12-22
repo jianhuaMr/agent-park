@@ -1,6 +1,7 @@
 /** Modal dialog shell: backdrop, header, scrollable body, footer; focus in/out handling. */
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { useT } from '../hooks';
+import { closesOnBackdrop } from '../lib/backdrop';
 import { Icon, type IconName } from './Icon';
 
 export interface ModalProps {
@@ -37,8 +38,10 @@ export function Modal({
   const t = useT();
   const titleId = useId();
   const ref = useRef<HTMLDivElement>(null);
+  const openedAt = useRef(Number.POSITIVE_INFINITY);
 
   useEffect(() => {
+    openedAt.current = performance.now();
     const prev = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const el = ref.current;
     const target =
@@ -71,7 +74,7 @@ export function Modal({
     <div
       className={`ao-modal-backdrop level-${level}`}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && closesOnBackdrop(openedAt.current, e.timeStamp)) onClose();
       }}
     >
       <div className="ao-modal-shadow">
