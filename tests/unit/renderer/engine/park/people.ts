@@ -13,6 +13,8 @@ export function agent(id: string, patch: Patch = {}): AgentSnapshot {
     statusSince: NOW, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, counters: { toolCalls: 0, edits: 0, commands: 0, errors: 0, turns: 0 }, createdAt: 0, lastActivityAt: NOW, ...patch
   };
 }
+/** … of whom it is known who they are: only then are the colleagues shown at once when the park opens */
+export const known = (l: AgentSnapshot[]): AgentSnapshot[] => l.map((a) => ({ ...a, staffId: a.staffId ?? `p-${a.id}` }));
 export const me = { id: ME_ID, snap: meSnapshot({ name: 'me', seed: 1, present: true }) };
 export const waiting: Patch = { status: 'waiting', waiting: { reason: 'permission', certain: true } } as Patch;
 export const failed: Patch = { status: 'error', activity: 'none' };
@@ -39,9 +41,14 @@ export class World {
     const bound = new Set(agents.map((a) => a.staffId && residentId(a.staffId)));
     this.sim.set(agents, this.rest.filter((r) => !bound.has(r.id)), this.meHere ? me : null, this.now);
   }
+  /** these colleagues have no session, from now on */
+  come(rest: string[]): void {
+    this.rest = rest.map(resident);
+    this.set(this.agents);
+  }
   /** changes one of the people */
   now_(id: string, patch: Patch): void {
-    this.set(this.agents.map((a) => (a.id === id ? agent(id, { statusSince: this.now, ...patch }) : a)));
+    this.set(this.agents.map((a) => (a.id === id ? agent(id, { statusSince: this.now, staffId: a.staffId, ...patch }) : a)));
   }
   run(sec: number, each?: () => void | boolean, dt = 1 / 30): void {
     for (let t = 0; t < sec; t += dt) {

@@ -71,6 +71,10 @@ const LEAF_LIFE = 4.6;
 const BIRD_LIFE = 4.2;
 const RING_LIFE = 1.7;
 const MAX_LEAVES = 40;
+/** nobody taps that fast: a wave is whole, or not there */
+const MAX_RINGS = 45;
+/** the birds of a tree are away for this long (s): until then it only loses leaves */
+const AWAY_S = 9;
 
 /** the middle and the size of a tree's crown */
 export function crownOf(map: ParkMap, i: number): { x: number; y: number; z: number; r: number } | null {
@@ -108,8 +112,7 @@ export class Nature {
       const r = c.r * (1.02 + this.rnd() * 0.12);
       this.leaves.push({ born: t + Math.max(0, this.rnd() - 0.35), x: c.x + Math.sin(a) * r, y: c.y + c.r * (0.3 - this.rnd() * 0.8), z: c.z + Math.cos(a) * r, drift: 0.3 + this.rnd() * 0.5, k: this.rnd(), tint });
     }
-    // the birds of this tree have to come back first
-    if (t - (this.flown.get(i) ?? -99) > 9) {
+    if (t - (this.flown.get(i) ?? -99) >= AWAY_S) {
       this.flown.set(i, t);
       const two = this.rnd() < 0.55 ? 2 : 1;
       // over the edge of the island, but to the side: straight away the crown would hide them
@@ -121,8 +124,10 @@ export class Nature {
     }
     return true;
   }
-  ring(x: number, z: number, t: number, size = 1): void {
-    if (this.rings.length < 12) this.rings.push({ born: t, x, z, size });
+  /** one touch of the water, one wave: `rings` rings, one after the other from the same point */
+  wave(x: number, z: number, t: number, rings = 3, size = 1): void {
+    if (this.rings.length + rings > MAX_RINGS) return;
+    for (let i = 0; i < rings; i++) this.rings.push({ born: t + i * 0.28, x, z, size: size * (1 - i * 0.22) });
   }
 
   step(t: number): void {
@@ -219,6 +224,10 @@ export class Picnic {
   take(k: number, id: AgentId, t: number): void {
     for (const b of this.open.get(k)?.bread ?? []) if (b.guest === id && b.gone > t) b.gone = t;
   }
+  /** the same guests under other ids */
+  rename(ids: ReadonlyMap<AgentId, AgentId>): void {
+    for (const b of this.open.values()) for (const s of b.bread) if (s.guest !== null) s.guest = ids.get(s.guest) ?? s.guest;
+  }
   step(t: number, comes: (k: number, id: AgentId) => boolean): void {
     for (const [k, b] of this.open) {
       if (b.shut === Infinity) {
@@ -234,8 +243,12 @@ export class Picnic {
       } else if (t > b.shut + LID_S) this.open.delete(k);
     }
   }
-  clear(): void {
-    this.open.clear();
+  /** nothing swings or hops: baskets are open or closed, and what is on the blanket lies there */
+  still(t: number): void {
+    for (const [k, b] of this.open) {
+      if (b.shut < Infinity) this.open.delete(k);
+      else b.at = Math.min(b.at, t - 1.6);
+    }
   }
   draw(t: number, out: PropList): void {
     for (let k = 0; k < LIDS.length; k++) {
@@ -272,6 +285,7 @@ interface Trail {
   next: number;
   n: number;
   born: [number, number, number];
+  /** the laptop still smokes (told in every step) */
   on: boolean;
 }
 export class Smoke {
@@ -290,10 +304,18 @@ export class Smoke {
     s.born[s.n++ % 3] = t;
     s.next = t + (slow ? SLOW_S : PUFF_S);
   }
+  /** before a step: who smokes says so again */
+  begin(): void {
+    for (const s of this.trails.values()) s.on = false;
+  }
   step(t: number): void {
+    for (const [id, s] of this.trails) if (!s.on && !s.born.some((b) => t - b < PUFF_LIFE)) this.trails.delete(id);
+  }
+  /** three puffs that stand in the air, and none over a laptop that works again */
+  still(t: number): void {
     for (const [id, s] of this.trails) {
-      if (!s.on && !s.born.some((b) => t - b < PUFF_LIFE)) this.trails.delete(id);
-      s.on = false;
+      if (!s.on) this.trails.delete(id);
+      else [s.born[0], s.born[1], s.born[2]] = [t - 0.3, t - 1.2, t - 2.1];
     }
   }
   /** puffs of trouble that is over are still in the air */

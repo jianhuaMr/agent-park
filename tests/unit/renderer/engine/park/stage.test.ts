@@ -5,7 +5,7 @@ import { turn } from '../../../../../src/renderer/src/engine/park/render/math';
 import { edge, DROP, GATE, LIDS, PARK_MAP, PILE, POND, WIDGET_MAP } from '../../../../../src/renderer/src/engine/park/world/map';
 import { FLAG_SCALE } from '../../../../../src/renderer/src/engine/park/sim/flags';
 import { PathFinder } from '../../../../../src/renderer/src/engine/park/world/path';
-import { agent, delivered, dist, failed, idle, NOW, steps, waiting, World } from './people';
+import { agent, delivered, dist, failed, idle, known, NOW, steps, waiting, World } from './people';
 
 const paths = new PathFinder(PARK_MAP);
 const paper = (w: World, id: string): boolean => w.a(id).pose[P.paper]! > 0.5;
@@ -121,8 +121,8 @@ describe('a person in the hand', () => {
     expect(dist(w.a('a'), POND)).toBeLessThan(0.05);
     w.now_('a', {});
     w.sim.drop();
-    w.run(0.5);
-    expect(w.a('a').y).toBe(0);
+    // from the middle of the water they glide to the shore
+    expect(w.until(() => w.a('a').y === 0 && !w.a('a').air, 3)).toBeLessThan(1.6);
     expect(paths.isOpen(w.a('a').x, w.a('a').z)).toBe(true);
     const at = { x: w.a('a').x, z: w.a('a').z };
     w.run(0.8);
@@ -245,8 +245,10 @@ describe('the paper plane', () => {
     w.now_('a', {});
     expect(w.sim.play('handover', 'a')).toBe(true);
     w.until(() => w.a('a').play?.kind === 'catch');
+    // nobody stands still from one moment to the next
+    w.run(0.4);
     const at = { ...w.a('a') };
-    w.run(1);
+    w.run(0.6);
     expect(dist(at, w.a('a'))).toBe(0);
     w.until(() => w.a('a').spot === w.a('a').home);
   });
@@ -281,6 +283,8 @@ describe('steps of the task list', () => {
   });
   it('30 rows stand on free ground, clear of seats and of each other', () => {
     const w = new World(Array.from({ length: 30 }, (_, i) => agent(`a${i}`, steps(4, 8))));
+    // their places are found one in a step
+    w.run(1.2);
     const all = w.props('flag').concat(w.props('stick'));
     expect(all.length).toBe(240);
     const r = PARK_MAP.rects[0]!;
@@ -317,14 +321,19 @@ describe('deliveries', () => {
     w.run(1);
     // the mark stays, the paper is not in their hands any more
     expect(paper(w, 'a')).toBe(false);
+    // looked at: what counts changes at once, the picture softly
     w.now_('b', idle);
-    expect(seen(w)).toBe(2);
     expect(w.sim.topFolder).toBe('a');
+    w.run(0.8);
+    expect(seen(w)).toBe(2);
     w.set([agent('c', delivered(NOW - 9))]);
+    expect(w.sim.topFolder).toBe('c');
+    w.run(0.8);
     expect(seen(w)).toBe(1);
     w.set([agent('c')]);
-    expect(seen(w)).toBe(0);
     expect(w.sim.topFolder).toBeNull();
+    w.run(0.8);
+    expect(seen(w)).toBe(0);
     expect(w.touches().some((t) => t.kind === 'folders')).toBe(false);
   });
   it('a live one is carried over, and only then lies there', () => {
@@ -352,13 +361,14 @@ describe('deliveries', () => {
       expect(w.sim.moving).toBe(false);
     }
   });
-  it('without its live moment it lies there after a second, also when I am away', () => {
+  it('without its live moment it is carried over as well, also when I am away', () => {
     const w = new World([agent('a')], false);
     w.now_('a', delivered());
     expect(seen(w)).toBe(0);
     expect(w.sim.moving).toBe(true);
-    w.run(1.5);
-    expect(seen(w)).toBe(1);
+    w.until(() => seen(w) === 1, 30);
+    expect(w.a('a').play?.kind).toBe('deliver');
+    expect(dist(w.a('a'), DROP)).toBeLessThan(0.01);
     expect(w.sim.play('delivery', 'a')).toBe(false);
   });
   it('two at once go one after the other', () => {
@@ -463,7 +473,7 @@ describe('smoke', () => {
 });
 
 describe('the photo', () => {
-  const crowd = (): World => new World([agent('a'), agent('w', waiting), agent('l'), agent('h', { kind: 'subagent', parentId: 'l' }), agent('d', delivered())], true, ['r0', 'r1']);
+  const crowd = (): World => new World(known([agent('a'), agent('w', waiting), agent('l'), agent('h', { kind: 'subagent', parentId: 'l' }), agent('d', delivered())]), true, ['r0', 'r1']);
   it('everybody comes, looks to the viewer, with me in the middle; then back to what the states want', () => {
     const w = crowd();
     w.run(1);
@@ -473,7 +483,10 @@ describe('the photo', () => {
     expect(w.sim.gathered).toBe(false);
     const s = w.until(() => w.sim.gathered, 20);
     expect(s).toBeLessThan(12);
-    const all = [...w.sim.actors.values()];
+    // the helpers go on with their work
+    expect(w.a('h').play).toBeNull();
+    const all = [...w.sim.actors.values()].filter((a) => !a.helper);
+    expect(all.length).toBe(7);
     for (const a of all) {
       expect(Math.abs(turn(a.yaw, yaw))).toBeLessThan(0.05);
       expect(Math.hypot(a.x + 3.7, a.z + 3.9)).toBeLessThan(4.5);
@@ -482,10 +495,11 @@ describe('the photo', () => {
     const side = (a: { x: number; z: number }): number => (a.x + 3.7) * Math.cos(yaw) - (a.z + 3.9) * Math.sin(yaw);
     expect(Math.abs(side(w.me))).toBeLessThan(0.2);
     expect(w.sim.moving).toBe(false);
-    // turned: they follow with their eyes
+    // turned: new places for it, me in the middle again
     w.sim.gather(true, yaw - 0.6);
     expect(w.sim.moving).toBe(true);
-    w.until(() => w.sim.gathered, 3);
+    w.until(() => w.sim.gathered, 5);
+    expect(Math.abs(turn(w.me.yaw, yaw - 0.6))).toBeLessThan(0.05);
     // a state that changes does not spoil the picture
     w.now_('a', waiting);
     w.run(1);
@@ -616,7 +630,7 @@ describe('touching things', () => {
     expect(w.sim.moving).toBe(false);
   });
   it('a basket: the lid opens, the two nearest free people come, eat and go back', () => {
-    const w = new World([agent('busy'), agent('i', idle)], true, ['r0', 'r1', 'r2']);
+    const w = new World(known([agent('busy'), agent('i', idle)]), true, ['r0', 'r1', 'r2']);
     w.run(1);
     expect(w.props('lid').every((p) => p.pitch === 0)).toBe(true);
     expect(w.sim.touch('basket', 2, 0, 0)).toBe(true);
@@ -704,7 +718,7 @@ describe('habits', () => {
 
 describe('at once, and always the same', () => {
   it('settle puts everybody where they belong whatever was going on', () => {
-    const w = new World([agent('a'), agent('w', waiting), agent('d')], true, ['r0', 'r1']);
+    const w = new World(known([agent('a'), agent('w', waiting), agent('d')]), true, ['r0', 'r1']);
     w.run(1);
     w.sim.walkMe(0, 3.5);
     w.sim.play('handover', 'a');

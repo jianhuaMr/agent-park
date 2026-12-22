@@ -164,7 +164,8 @@ function build(): ParkMap {
     [Math.PI * 1.25, Math.PI * 0.86, Math.PI * 1.64, Math.PI * 0.5, Math.PI * 1.98, Math.PI * 0.2].map((a, i): Spot => ({ id: `team${k}${i}`, x: b.x + Math.sin(a) * 1.0, z: b.z + Math.cos(a) * 1.0, yaw: a + Math.PI, seat: 'ground' }))
   );
   const endX = TABLE.x + TABLE.len / 2;
-  const ask: Spot[] = ([[endX + 0.55, -2.55], [endX + 0.95, -1.55], [endX + 0.75, -3.6], [endX + 1.65, -2.3]] as const).map(([x, z], i) => ({ id: `ask${i}`, x, z, yaw: TO_VIEWER * 0.55 + (i === 1 ? 0.2 : 0), seat: 'stand' }));
+  // the end of the table first, then around my chair; seen from the front no head hides another
+  const ask: Spot[] = ([[endX + 0.55, -2.55], [endX + 0.95, -1.55], [endX + 0.75, -3.6], [endX + 1.65, -2.3], [endX - 0.3, -3.5], [endX + 0.3, -1.2], [endX - 1.2, -3.6], [endX - 1.8, -3.4]] as const).map(([x, z], i) => ({ id: `ask${i}`, x, z, yaw: TO_VIEWER * 0.55 + (i === 1 ? 0.2 : 0), seat: 'stand' }));
 
   const ring = (a: number, i: number): Spot => ({ id: `tree${i}`, x: TREE.x + Math.sin(a) * (TREE.bench + 0.06), z: TREE.z + Math.cos(a) * (TREE.bench + 0.06), yaw: a, seat: 'bench' });
   const bench = BENCHES.flatMap((b, k) => [0.42, -0.42].map((d, i): Spot => ({ id: `bench${k}${i}`, x: b.x + Math.cos(b.yaw) * d + Math.sin(b.yaw) * 0.05, z: b.z - Math.sin(b.yaw) * d + Math.cos(b.yaw) * 0.05, yaw: b.yaw, seat: 'bench' })));
