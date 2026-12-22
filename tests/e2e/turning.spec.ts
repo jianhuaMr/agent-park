@@ -18,6 +18,7 @@ import {
   FRONT_PITCH,
   fromFront,
   groundPoint,
+  notch,
   note,
   noted,
   openIsland,
@@ -172,13 +173,14 @@ test('the right button and Shift move the picture instead of turning it; the whe
   test.setTimeout(120_000);
   const { page } = await openPark();
   const zoom = async (): Promise<number> => (await sceneState(page))!.zoom;
-  // the whole island cannot be moved aside: closer first, one notch of 100 px at a time
+  // the whole island cannot be moved aside: closer first, one notch at a time
   const at = await groundPoint(page);
   await page.mouse.move(at.x, at.y);
   for (let i = 0; i < 6; i++) {
     const before = await zoom();
-    await page.mouse.wheel(0, -100);
-    await expect.poll(async () => (await zoom()) / before, { message: `notch ${i + 1}` }).toBeCloseTo(Math.exp(0.12), 2);
+    const px = await notch(page, -100);
+    expect(px).toBeLessThan(-30);
+    await expect.poll(async () => (await zoom()) / before, { message: `notch ${i + 1}` }).toBeCloseTo(Math.exp(-px * 0.0012), 2);
     await atRest(page);
   }
   const near = await viewOf(page);
@@ -303,12 +305,12 @@ test('the small island: the wheel turns it, a double click on its ground brings 
   const widgetErrors = collectPageErrors(widget);
   const start = await atRest(widget, 'widget');
 
-  // a notch of 100 px is 20 degrees, and notches add up
+  // a fifth of a degree for a px, 20 degrees for a notch of 100, and notches add up
   const at = await groundPoint(widget, 'widget', { x: 0.5, y: 0.75 });
   await widget.mouse.move(at.x, at.y);
-  await widget.mouse.wheel(0, 100);
-  await widget.mouse.wheel(0, 100);
-  await expect.poll(async () => (await atRest(widget, 'widget')).yaw - start.yaw).toBeCloseTo(40, 1);
+  const px = (await notch(widget, 100)) + (await notch(widget, 100));
+  expect(px).toBeGreaterThan(60);
+  await expect.poll(async () => (await atRest(widget, 'widget')).yaw - start.yaw).toBeCloseTo(px * 0.2, 1);
 
   const again = await groundPoint(widget, 'widget', { x: 0.5, y: 0.75 });
   await widget.mouse.dblclick(again.x, again.y);

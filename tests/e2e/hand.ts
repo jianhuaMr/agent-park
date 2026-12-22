@@ -132,6 +132,22 @@ export async function drag(page: Page, from: Point, dx: number, dy: number, o: {
   if (!o.hold) await page.mouse.up({ button });
 }
 
+/**
+ * One notch of the wheel where the pointer is, and how many px of it reach the page: 100 of them on a
+ * display at 100 %, 67 at 150 %, because Chromium counts a notch in px of the display.
+ */
+export async function notch(page: Page, dy: 100 | -100): Promise<number> {
+  await page.evaluate(() => {
+    const g = globalThis as unknown as { __wheel: number | null; addEventListener(t: string, f: (e: { deltaY: number }) => void, o: object): void };
+    g.__wheel = null;
+    g.addEventListener('wheel', (e) => (g.__wheel = e.deltaY), { once: true, capture: true, passive: true });
+  });
+  await page.mouse.wheel(0, dy);
+  const got = (): Promise<number | null> => page.evaluate(() => (globalThis as unknown as { __wheel: number | null }).__wheel);
+  await expect.poll(got, { message: 'the wheel reaches the page' }).not.toBeNull();
+  return (await got())!;
+}
+
 /* ------------------------------------- the way of the camera ------------------------------------- */
 
 export interface Sample {

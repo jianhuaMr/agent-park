@@ -28,7 +28,7 @@ import {
   type LaunchedApp,
   type OfficeWindow
 } from './helpers';
-import { backHome, paints, waitForStillness } from './hand';
+import { backHome, notch, paints, waitForStillness } from './hand';
 
 let app: LaunchedApp | undefined;
 
@@ -167,7 +167,7 @@ test('the park: fitted, selection both ways, hover, follow, zoom, reduced motion
   await page.mouse.click(canvas.x + 4, canvas.y + canvas.height - 4);
   await expect.poll(async () => (await sceneState(page))?.selected).toBeNull();
 
-  // +/− change the zoom by a fifth, the wheel by an eighth per notch (100 px); then back to the main view
+  // +/− change the zoom by a fifth, the wheel by an eighth for 100 px, a notch; then back to the main view
   const z0 = (await sceneState(page))!.zoom;
   const near = (z: number | undefined, want: number): boolean => z !== undefined && Math.abs(z - want) <= want * 0.02;
   const zoom = async (): Promise<number | undefined> => (await sceneState(page))?.zoom;
@@ -179,8 +179,8 @@ test('the park: fitted, selection both ways, hover, follow, zoom, reduced motion
   await page.getByRole('button', { name: '缩小' }).click();
   await expect.poll(async () => near(await zoom(), z0 * 1.2)).toBe(true);
   await page.mouse.move(canvas.x + canvas.width / 2, canvas.y + canvas.height / 2);
-  await page.mouse.wheel(0, -100);
-  await expect.poll(async () => near(await zoom(), z0 * 1.2 * Math.exp(0.12))).toBe(true);
+  const px = await notch(page, -100);
+  await expect.poll(async () => near(await zoom(), z0 * 1.2 * Math.exp(-px * 0.0012))).toBe(true);
   await page.getByRole('button', { name: '回到主视角' }).click();
   await expect.poll(async () => (await sceneState(page))?.auto).toBe(true);
   await backHome(page);
