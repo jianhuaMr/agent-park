@@ -9,7 +9,7 @@ import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type { FeedItem } from '../../src/shared/types';
-import { agentsOf, collectPageErrors, launchApp, openPanelIfDrawer, postJson, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
+import { agentsOf, collectPageErrors, HTTP_HOOKS, launchApp, openPanelIfDrawer, postJson, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
 let app: LaunchedApp | undefined;
 
@@ -154,7 +154,7 @@ test('a finished turn does not notify by default (it does when switched on); 【
 
 test('a certain wait notifies once; do-not-disturb holds the next one and ends with one summary', async () => {
   test.setTimeout(90_000);
-  app = await launchApp({ settings: { hooks: { enabled: false, port: 47831, token: '', transport: 'http' } } });
+  app = await launchApp({ settings: { hooks: HTTP_HOOKS } });
   const page = await app.mainWindow();
   const pageErrors = collectPageErrors(page);
   await waitForUi(page);

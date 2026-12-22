@@ -19,6 +19,7 @@ import { app } from 'electron';
 import { hookPortMismatch } from '@shared/signal';
 import type { ClaudeEnvInfo, HookTransport, HooksStatus } from '@shared/types';
 import type { LinkageDeps, LinkageHandle } from '../contracts';
+import { e2eHookPort } from '../e2e';
 import { combineDisposers, errorMessage, handle } from '../ipc';
 import { shellConfigDirOverride } from '../core/configDirs';
 import { toggleShortcutTaken } from '../shell/shortcuts';
@@ -149,7 +150,8 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
       rejected: (reason, at) => hookCounters.rejected(reason, at)
     }
   });
-  const currentPort = (): number => server.port ?? settings.get().hooks.port;
+  const settingsPort = (): number => e2eHookPort(settings.get().hooks.port);
+  const currentPort = (): number => server.port ?? settingsPort();
 
   // 'auto' transport: the async curl command when Claude Code can run it, otherwise http.
   // macOS/Linux: curl on the PATH Claude Code sees (login-shell PATH; the process PATH in E2E
@@ -209,7 +211,7 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
     if (server.running) return;
     try {
       const installed = preferred === undefined ? await installer.status().then((st) => st.ports, () => [] as number[]) : [];
-      const wanted = preferred ?? chooseHookPort(installed, settings.get().hooks.port);
+      const wanted = preferred ?? chooseHookPort(installed, settingsPort());
       const port = await server.start(wanted, 10, installed.includes(wanted) ? { busyRetries: 5, busyRetryDelayMs: 500 } : {});
       serverError = undefined;
       serverErrorCode = undefined;
@@ -314,10 +316,10 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
     if (next.hooks.transport !== prev.hooks.transport) void notifyEnvChanged();
     if (next.hooks.enabled !== prev.hooks.enabled || next.hooks.token !== prev.hooks.token) {
       void syncServer();
-    } else if (next.hooks.port !== prev.hooks.port && server.running && server.port !== next.hooks.port) {
+    } else if (next.hooks.port !== prev.hooks.port && server.running && server.port !== settingsPort()) {
       void serverOp(async () => {
         await stopServer();
-        await startServer(next.hooks.port);
+        await startServer(settingsPort());
       }).then(() => notifyEnvChanged());
     }
     if (JSON.stringify([next.extraConfigDirs, next.sources]) !== JSON.stringify([prev.extraConfigDirs, prev.sources])) {

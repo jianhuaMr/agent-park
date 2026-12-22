@@ -10,10 +10,12 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
+import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import type { OfficeAPI } from '../../src/shared/ipc';
+import { DEFAULT_HOOK_PORT } from '../../src/shared/settings';
 import type { AgentSnapshot, Settings } from '../../src/shared/types';
 
 export const PROJECT_ROOT = resolve(import.meta.dirname, '../..');
@@ -25,6 +27,21 @@ export const FIXTURES = join(PROJECT_ROOT, 'fixtures', 'transcripts');
  * `LaunchOptions.settings`): no onboarding overlay, no demo agents, Chinese UI.
  */
 export const BASE_SETTINGS: Partial<Settings> = { onboardingDone: true, demoMode: 'off', locale: 'zh-CN' };
+
+/** Precise mode over http, not installed yet. The default port stands for the free one `launchApp` finds. */
+export const HTTP_HOOKS: Settings['hooks'] = { enabled: false, port: DEFAULT_HOOK_PORT, token: '', transport: 'http' };
+
+/** A port nobody listens on. */
+export async function freePort(): Promise<number> {
+  const probe = createServer();
+  await new Promise<void>((resolvePromise, reject) => {
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', resolvePromise);
+  });
+  const { port } = probe.address() as AddressInfo;
+  await new Promise<void>((resolvePromise) => probe.close(() => resolvePromise()));
+  return port;
+}
 
 export interface LaunchedApp {
   electronApp: ElectronApplication;
@@ -85,6 +102,8 @@ export async function launchApp(opts: LaunchOptions = {}): Promise<LaunchedApp> 
     AGENT_OFFICE_E2E: '1',
     AGENT_OFFICE_USER_DATA: userDataDir,
     CLAUDE_CONFIG_DIR: claudeConfigDir,
+    // an installed app may be running on this computer: it listens on the default port
+    AGENT_OFFICE_E2E_HOOK_PORT: String(await freePort()),
     ...opts.env
   });
 

@@ -14,6 +14,7 @@ import {
   agentLog,
   agentsOf,
   collectPageErrors,
+  HTTP_HOOKS,
   launchApp,
   postJson,
   recordAgents,
@@ -32,7 +33,6 @@ test.afterEach(async () => {
   app = undefined;
 });
 
-const HTTP_HOOKS = { enabled: false, port: 47831, token: '', transport: 'http' as const };
 const SESSION = '7a0e5e55-0000-4000-8000-00000000e2e4';
 
 async function recordFeed(page: Page): Promise<void> {
