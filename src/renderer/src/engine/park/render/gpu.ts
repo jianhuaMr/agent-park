@@ -52,13 +52,26 @@ vec4 project(vec3 w){
   return vec4((dot(w, uR.xyz) - uCam.x) * uCam.z, (dot(w, uU.xyz) - uCam.y) * uCam.w, dot(w, uF.xyz) / 70.0, 1.0);
 }
 `;
-/** where a point of the model is; bones as three rows each, the model's own place already in them */
+/** so many equal things are drawn in one go; their places take as much room as the bones of four people */
+const TOGETHER = 64;
+/**
+ * Where a point of the model is; bones as three rows each, the model's own place already in them.
+ * Equal things drawn in one go have one bone each: the first thing the first one, and so on
+ */
 const PLACE = `
 #ifdef BONES
-layout(std140) uniform Bones { vec4 b[${MAX_BONES * 3}]; };
+layout(std140) uniform Bones { vec4 b[${TOGETHER * 3}]; };
+#ifdef LINE
+uniform int uMany; // the card counts lines here, and each line comes once for every one of so many things
+#define THING (gl_InstanceID % uMany)
+#else
+#define THING gl_InstanceID
+#endif
+int rows(float bone){ return (int(bone + 0.5) + THING) * 3; }
 vec3 place(vec3 p, int i){ vec4 q = vec4(p, 1.0); return vec3(dot(b[i], q), dot(b[i + 1], q), dot(b[i + 2], q)); }
 vec3 swing(vec3 n, int i){ return vec3(dot(b[i].xyz, n), dot(b[i + 1].xyz, n), dot(b[i + 2].xyz, n)); }
 #else
+#define rows(bone) 0
 #define place(p, i) (p)
 #define swing(n, i) (n)
 #endif
@@ -76,7 +89,7 @@ out vec3 vT; out vec3 vTN; // place and normal in the model itself: what the str
 invariant gl_Position;
 #endif
 void main(){
-  int i = int(aPar.z + 0.5) * 3;
+  int i = rows(aPar.z);
   vec3 w = place(aPos, i);
   vN = swing(aNor, i);
 #ifdef BONES
@@ -99,7 +112,7 @@ out vec3 vW;
 void main(){
   float grow = aCol.a;
   if (grow < 0.01) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
-  int i = int(aPar.z + 0.5) * 3;
+  int i = rows(aPar.z);
   vec3 w = place(aPos, i);
   vec3 h = swing(aHull.xyz, i);
   vec2 s = vec2(dot(h, uR.xyz), dot(h, uU.xyz));
@@ -313,7 +326,7 @@ out vec3 vW;
 #endif
 float h11(float p){ p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
 void main(){
-  int i = int(aPar.z + 0.5) * 3;
+  int i = rows(aPar.z);
   vec3 a = place(aA, i), b = place(aB, i);
   vec2 pa = vec2(dot(a, uR.xyz), dot(a, uU.xyz)), pb = vec2(dot(b, uR.xyz), dot(b, uU.xyz));
   vec2 d = pb - pa; float l = length(d);
@@ -344,7 +357,7 @@ const CAST_VS = `${HEAD}${EYE}${PLACE}
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec4 aBone;
 void main(){
-  vec3 w = place(aPos, int(aBone.x + 0.5) * 3);
+  vec3 w = place(aPos, rows(aBone.x));
   w -= uSun.xyz * (max(w.y, 0.0) / uSun.y);
   w.y = 0.03;
   gl_Position = project(w);
@@ -389,6 +402,7 @@ interface Prog {
   holes: WebGLUniformLocation | null;
   holeN: WebGLUniformLocation | null;
   thin: WebGLUniformLocation | null;
+  many: WebGLUniformLocation | null;
 }
 /** one job for things that stand still, and for things with bones */
 interface Pair {
@@ -424,6 +438,7 @@ export interface GpuMesh {
 export interface Drawable {
   mesh: GpuMesh;
   model: M4;
+  /** none: a thing in one piece, all of it on bone 0 */
   bones?: Float32Array;
   shadow?: boolean;
   /** 0..1 washed out */
@@ -480,9 +495,19 @@ const SUN_LEAST = 1024;
 const SUN_STEP = 128;
 /** where a point of it is so many px of the picture the shade begins to be softer, and is */
 const SOFTER = [1.35, 1.8] as const;
-/** floats of the camera block, and of one person's bones (three rows each) */
+/** floats of the camera block, and of one bone (three rows) */
 const EYE_SIZE = 44;
-const BONE_SIZE = MAX_BONES * 12;
+const BONE = 12;
+/** what is drawn in one go: a person, something that fades, or equal things */
+interface Lot {
+  mesh: GpuMesh;
+  shadow: boolean;
+  ghost: number;
+  fade: number;
+  /** which bone is its first */
+  at: number;
+  of: Drawable[];
+}
 
 const IDENT = ident();
 /** ink may stick out of the ball around a crown (m) */
@@ -513,6 +538,9 @@ export class Gpu {
   private readonly eyeData = new Float32Array(EYE_SIZE);
   private boneBuf!: WebGLBuffer;
   private boneData = new Float32Array(0);
+  /** the lots of this picture, the first `lotN`; kept from picture to picture */
+  private readonly lots: Lot[] = [];
+  private lotN = 0;
   /** what the buffers were made for: `kept` = with the still picture */
   private w = 0;
   private h = 0;
@@ -629,11 +657,12 @@ export class Gpu {
       gl.uniform1i(at('uCol'), 2);
       gl.uniform1i(at('uDepth'), 3);
       gl.uniform2f(at('uGhost'), 0, 1);
+      gl.uniform1i(at('uMany'), 1);
       for (const [i, n] of ['Eye', 'Bones'].entries()) {
         const b = gl.getUniformBlockIndex(p, n);
         if (b !== gl.INVALID_INDEX) gl.uniformBlockBinding(p, b, i);
       }
-      return { p, hold: at('uHold'), ghost: at('uGhost'), holes: at('uHoles'), holeN: at('uHoleN'), thin: at('uThin') };
+      return { p, hold: at('uHold'), ghost: at('uGhost'), holes: at('uHoles'), holeN: at('uHoleN'), thin: at('uThin'), many: at('uMany') };
     });
   }
 
@@ -952,17 +981,21 @@ export class Gpu {
     const { r, u } = v.cam ?? FRONT;
     return Math.abs(x * r[0] + y * r[1] + z * r[2] - v.x) - far < w / 2 / v.scale && Math.abs(x * u[0] + y * u[1] + z * u[2] - v.y) - far < h / 2 / v.scale;
   }
-  private bare(m: GpuMesh, afar = this.afar): void {
+  /** the first corners of a model, for `many` things at once */
+  private corners(count: number, type: number, many: number): void {
     const gl = this.gl;
-    const s = afar ? m.afar : m.near;
-    gl.bindVertexArray(s.bare);
-    gl.drawElements(gl.TRIANGLES, s.count, s.bareType, 0);
+    if (many > 1) gl.drawElementsInstanced(gl.TRIANGLES, count, type, 0, many);
+    else gl.drawElements(gl.TRIANGLES, count, type, 0);
   }
-  private paintOf(m: GpuMesh): void {
-    const gl = this.gl;
+  private bare(m: GpuMesh, afar = this.afar, many = 1): void {
+    const s = afar ? m.afar : m.near;
+    this.gl.bindVertexArray(s.bare);
+    this.corners(s.count, s.bareType, many);
+  }
+  private paintOf(m: GpuMesh, many = 1): void {
     const s = this.afar ? m.afar : m.near;
-    gl.bindVertexArray(s.body);
-    gl.drawElements(gl.TRIANGLES, s.count, s.type, 0);
+    this.gl.bindVertexArray(s.body);
+    this.corners(s.count, s.type, many);
   }
   /** what of it lies level … */
   private levelOf(m: GpuMesh): void {
@@ -982,24 +1015,26 @@ export class Gpu {
     gl.drawElements(gl.TRIANGLES, s.round, s.type, 0);
     gl.drawElements(gl.TRIANGLES, s.count - from, s.type, from * (s.type === gl.UNSIGNED_INT ? 4 : 2));
   }
-  private outlineOf(m: GpuMesh): void {
-    const gl = this.gl;
+  private outlineOf(m: GpuMesh, many = 1): void {
     const s = this.afar ? m.afar : m.near;
     if (!s.round) return;
-    gl.bindVertexArray(s.body);
-    gl.drawElements(gl.TRIANGLES, s.round, s.type, 0);
+    this.gl.bindVertexArray(s.body);
+    this.corners(s.round, s.type, many);
   }
-  private inkOf(m: GpuMesh): void {
-    const gl = this.gl;
-    if (!m.inkCount) return;
-    gl.bindVertexArray(m.ink);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, m.inkCount);
+  private inkOf(m: GpuMesh, many = 1): void {
+    this.strokesOf(m.ink, m.inkCount, many);
   }
-  private marksOf(m: GpuMesh): void {
+  private marksOf(m: GpuMesh, many = 1): void {
+    this.strokesOf(m.mark, m.markCount, many);
+  }
+  /** `many` > 1: with `uMany` set to the same */
+  private strokesOf(lines: WebGLVertexArrayObject, count: number, many: number): void {
     const gl = this.gl;
-    if (!m.markCount) return;
-    gl.bindVertexArray(m.mark);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, m.markCount);
+    if (!count) return;
+    gl.bindVertexArray(lines);
+    if (many > 1) for (let i = 1; i < 6; i++) gl.vertexAttribDivisor(i, many);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count * many);
+    if (many > 1) for (let i = 1; i < 6; i++) gl.vertexAttribDivisor(i, 1);
   }
 
   /** the still park without its ink lines: how far everything is first, so that each pixel is painted once. Not `paint`: only that depth */
@@ -1048,52 +1083,88 @@ export class Gpu {
     gl.depthMask(true);
   }
 
-  /** the bones of a whole list, one after the other */
-  private bones(list: readonly Drawable[]): void {
-    const n = list.length * BONE_SIZE;
-    const gl = this.gl;
+  /** who is drawn with whom, and the bones of all of them, one after the other */
+  private gather(list: readonly Drawable[]): void {
+    const { lots } = this;
+    let n = 0;
+    for (let i = 0; i < list.length; i++) {
+      const d = list[i]!;
+      const [fade, ghost, shadow] = [d.fade ?? 0, d.ghost ?? 0, !!d.shadow];
+      let l: Lot | undefined;
+      if (!d.bones && !fade)
+        for (let k = n - 1; k >= 0 && !l; k--) {
+          const o = lots[k]!;
+          if (o.mesh === d.mesh && !o.fade && !o.of[0]!.bones && o.shadow === shadow && o.ghost === ghost && o.of.length < TOGETHER) l = o;
+        }
+      if (!l) {
+        l = lots[n];
+        if (!l) lots.push((l = { mesh: d.mesh, shadow, ghost, fade, at: 0, of: [] }));
+        l.mesh = d.mesh;
+        l.shadow = shadow;
+        l.ghost = ghost;
+        l.fade = fade;
+        l.of.length = 0;
+        n++;
+      }
+      l.of.push(d);
+    }
+    for (let i = n; i < this.lotN; i++) lots[i]!.of.length = 0;
+    this.lotN = n;
+    if (n) this.bones();
+  }
+  private bones(): void {
+    const { gl, lots, lotN } = this;
+    let n = 0;
+    for (let i = 0; i < lotN; i++) {
+      const l = lots[i]!;
+      l.at = n;
+      // the card wants each lot to begin at a whole block: sixteen bones
+      n += Math.ceil(l.of.length / MAX_BONES) * MAX_BONES;
+    }
     gl.bindBuffer(gl.UNIFORM_BUFFER, this.boneBuf);
-    if (n > this.boneData.length) {
-      this.boneData = new Float32Array(Math.max(32 * BONE_SIZE, n * 2));
+    // every lot is shown as much as the longest may have, the last one too
+    const size = (n + TOGETHER) * BONE;
+    if (size > this.boneData.length) {
+      this.boneData = new Float32Array(Math.max(32 * MAX_BONES * BONE, size * 2));
       gl.bufferData(gl.UNIFORM_BUFFER, this.boneData.byteLength, gl.DYNAMIC_DRAW);
     }
     const o = this.boneData;
-    let at = 0;
-    for (let i = 0; i < list.length; i++) {
-      const { model: m, bones: b } = list[i]!;
-      for (let k = 0; k < MAX_BONES; k++)
-        for (let r = 0; r < 3; r++) {
-          if (!b) {
-            o[at++] = m[r]!;
-            o[at++] = m[4 + r]!;
-            o[at++] = m[8 + r]!;
-            o[at++] = m[12 + r]!;
-            continue;
+    for (let i = 0; i < lotN; i++) {
+      const l = lots[i]!;
+      let at = l.at * BONE;
+      for (const { model: m, bones: b } of l.of)
+        for (let k = 0; k < (b ? MAX_BONES : 1); k++)
+          for (let r = 0; r < 3; r++) {
+            if (!b) {
+              o[at++] = m[r]!;
+              o[at++] = m[4 + r]!;
+              o[at++] = m[8 + r]!;
+              o[at++] = m[12 + r]!;
+              continue;
+            }
+            const m0 = m[r]!;
+            const m1 = m[4 + r]!;
+            const m2 = m[8 + r]!;
+            const j = k * 16;
+            o[at++] = m0 * b[j]! + m1 * b[j + 1]! + m2 * b[j + 2]!;
+            o[at++] = m0 * b[j + 4]! + m1 * b[j + 5]! + m2 * b[j + 6]!;
+            o[at++] = m0 * b[j + 8]! + m1 * b[j + 9]! + m2 * b[j + 10]!;
+            o[at++] = m0 * b[j + 12]! + m1 * b[j + 13]! + m2 * b[j + 14]! + m[12 + r]!;
           }
-          const m0 = m[r]!;
-          const m1 = m[4 + r]!;
-          const m2 = m[8 + r]!;
-          const j = k * 16;
-          o[at++] = m0 * b[j]! + m1 * b[j + 1]! + m2 * b[j + 2]!;
-          o[at++] = m0 * b[j + 4]! + m1 * b[j + 5]! + m2 * b[j + 6]!;
-          o[at++] = m0 * b[j + 8]! + m1 * b[j + 9]! + m2 * b[j + 10]!;
-          o[at++] = m0 * b[j + 12]! + m1 * b[j + 13]! + m2 * b[j + 14]! + m[12 + r]!;
-        }
     }
-    gl.bufferSubData(gl.UNIFORM_BUFFER, 0, o, 0, n);
+    gl.bufferSubData(gl.UNIFORM_BUFFER, 0, o, 0, n * BONE);
   }
-  /** the next model is the i-th of the list */
-  private take(i: number): void {
+  /** this lot is next */
+  private take(l: Lot): void {
     const gl = this.gl;
-    gl.bindBufferRange(gl.UNIFORM_BUFFER, 1, this.boneBuf, i * BONE_SIZE * 4, BONE_SIZE * 4);
+    gl.bindBufferRange(gl.UNIFORM_BUFFER, 1, this.boneBuf, l.at * BONE * 4, TOGETHER * BONE * 4);
   }
 
   /** everything that moves by itself */
   private people(list: readonly Drawable[], hold: readonly [number, number]): void {
-    const n = list.length;
+    this.gather(list);
+    const { gl, lots, lotN: n } = this;
     if (!n) return;
-    const gl = this.gl;
-    this.bones(list);
     // shadows on the ground first: where they are, then each of those pixels once
     gl.disable(gl.CULL_FACE);
     gl.useProgram(this.cast.p);
@@ -1107,11 +1178,11 @@ export class Gpu {
     gl.polygonOffset(-1, -4);
     let any = false;
     for (let i = 0; i < n; i++) {
-      const d = list[i]!;
-      if (!d.shadow || d.fade) continue;
+      const l = lots[i]!;
+      if (!l.shadow || l.fade) continue;
       any = true;
-      this.take(i);
-      this.bare(d.mesh);
+      this.take(l);
+      this.bare(l.mesh, this.afar, l.of.length);
     }
     gl.disable(gl.POLYGON_OFFSET_FILL);
     gl.colorMask(true, true, true, true);
@@ -1136,42 +1207,47 @@ export class Gpu {
     gl.uniform2f(this.body.bones.hold, hold[0], hold[1]);
     let ghost = this.washOut(this.body.bones, 0, -1);
     for (let i = 0; i < n; i++) {
-      const d = list[i]!;
-      if (d.fade) continue;
-      this.take(i);
-      ghost = this.washOut(this.body.bones, d.ghost ?? 0, ghost);
-      this.paintOf(d.mesh);
+      const l = lots[i]!;
+      if (l.fade) continue;
+      this.take(l);
+      ghost = this.washOut(this.body.bones, l.ghost, ghost);
+      this.paintOf(l.mesh, l.of.length);
     }
     gl.cullFace(gl.FRONT);
     gl.useProgram(this.hull.bones.p);
     ghost = this.washOut(this.hull.bones, 0, -1);
     for (let i = 0; i < n; i++) {
-      const d = list[i]!;
-      if (d.fade || !d.mesh.near.round) continue;
-      this.take(i);
-      ghost = this.washOut(this.hull.bones, d.ghost ?? 0, ghost);
-      this.outlineOf(d.mesh);
+      const l = lots[i]!;
+      if (l.fade || !l.mesh.near.round) continue;
+      this.take(l);
+      ghost = this.washOut(this.hull.bones, l.ghost, ghost);
+      this.outlineOf(l.mesh, l.of.length);
     }
     this.startInk();
     gl.useProgram(this.line.bones.p);
     ghost = this.washOut(this.line.bones, 0, -1);
+    let was = 1;
     for (let i = 0; i < n; i++) {
-      const { fade, mesh, ghost: g } = list[i]!;
-      if (fade || !(mesh.inkCount + mesh.markCount)) continue;
-      this.take(i);
-      ghost = this.washOut(this.line.bones, g ?? 0, ghost);
-      this.marksOf(mesh);
-      this.inkOf(mesh);
+      const l = lots[i]!;
+      const { mesh, of: { length: many } } = l;
+      if (l.fade || !(mesh.inkCount + mesh.markCount)) continue;
+      this.take(l);
+      ghost = this.washOut(this.line.bones, l.ghost, ghost);
+      if (many !== was) gl.uniform1i(this.line.bones.many, (was = many));
+      this.marksOf(mesh, many);
+      this.inkOf(mesh, many);
     }
+    // whoever draws a line after this draws one thing
+    if (was !== 1) gl.uniform1i(this.line.bones.many, 1);
     this.endInk();
   }
   /** what of them comes or goes just now, over everything else */
-  private faded(list: readonly Drawable[]): void {
-    for (let i = 0; i < list.length; i++) {
-      const d = list[i]!;
-      if (!d.fade || d.fade >= 1) continue;
-      this.take(i);
-      this.fading(d, 1 - d.fade);
+  private faded(): void {
+    for (let i = 0; i < this.lotN; i++) {
+      const l = this.lots[i]!;
+      if (!l.fade || l.fade >= 1) continue;
+      this.take(l);
+      this.fading(l, 1 - l.fade);
     }
   }
   private washOut(p: Prog, ghost: number, was: number): number {
@@ -1180,17 +1256,17 @@ export class Gpu {
   }
 
   /** something that fades: its outer surface only, laid thinly over what is there */
-  private fading(d: Drawable, left: number): void {
+  private fading(d: Lot, left: number): void {
     const gl = this.gl;
     const { body, hull, line } = this;
     gl.enable(gl.CULL_FACE);
     gl.cullFace(gl.BACK);
     gl.useProgram(body.bones.p);
-    gl.uniform2f(body.bones.ghost, d.ghost ?? 0, left);
+    gl.uniform2f(body.bones.ghost, d.ghost, left);
     gl.colorMask(false, false, false, false);
     this.paintOf(d.mesh);
     gl.colorMask(true, true, true, true);
-    this.thinly(d.mesh, body.bones, hull.bones, line.bones, d.ghost ?? 0, left, left);
+    this.thinly(d.mesh, body.bones, hull.bones, line.bones, d.ghost, left, left);
   }
 
   /** a crown somebody stands behind, thin around them */
@@ -1348,7 +1424,7 @@ export class Gpu {
       gl.depthFunc(gl.LEQUAL);
       this.people(people, HOLD_MODEL);
     }
-    this.faded(people);
+    this.faded();
     if (washed) for (let i = 0; i < crowns.length; i++) if (Math.floor(washed / 2 ** i) % 2) this.veil(crowns[i]!, how.thin![i]!);
     if (!how.unseen) this.present();
     this.part.w = this.vw;
@@ -1370,7 +1446,7 @@ export class Gpu {
       this.gl.viewport(t.x, h - t.y - t.h, t.w, t.h);
       this.eye(t.view, t.w, t.h);
       this.people(t.list, HOLD_NONE);
-      this.faded(t.list);
+      this.faded();
     }
     this.present();
   }

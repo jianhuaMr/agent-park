@@ -6,7 +6,7 @@ import { FOLDER_H, propMesh, PROP_TINTS } from '../../../../../src/renderer/src/
 import { crownMeshes, sceneryMesh } from '../../../../../src/renderer/src/engine/park/art/scenery';
 import { MAX_BONES, REACH } from '../../../../../src/renderer/src/engine/park/render/bones';
 import { SUN } from '../../../../../src/renderer/src/engine/park/render/math';
-import { LINE, VERT, type MeshData } from '../../../../../src/renderer/src/engine/park/render/mesher';
+import { AFAR, LINE, VERT, type MeshData } from '../../../../../src/renderer/src/engine/park/render/mesher';
 import type { PropKind } from '../../../../../src/renderer/src/engine/park/sim/stage';
 import { BASKET, BLANKETS, LIDS, PARK_MAP, WIDGET_MAP } from '../../../../../src/renderer/src/engine/park/world/map';
 
@@ -117,6 +117,19 @@ describe('props', () => {
     expect(propMesh('leaf', Number.NaN).verts).toEqual(propMesh('leaf', 0).verts);
     const { lo, hi } = box(propMesh('folder', 0));
     expect(hi[1]! - lo[1]!).toBeLessThanOrEqual(FOLDER_H);
+  });
+  it('flags and sticks have fewer corners for the whole island, as people have, in the same size and colours', () => {
+    const colours = (v: Float32Array): Set<string> => new Set(Array.from({ length: v.length / VERT }, (_, i) => [...v.subarray(i * VERT + 9, i * VERT + 12)].join(' ')));
+    for (const kind of ['flag', 'stick'] as const) {
+      const d = propMesh(kind, 1);
+      expect(d.afar!.length).toBeLessThan(d.verts.length * 0.75);
+      const [near, afar] = [box({ verts: d.verts, lines: d.lines.subarray(0, 0) }), box({ verts: d.afar!, lines: d.lines.subarray(0, 0) })];
+      for (const k of [0, 1, 2]) {
+        expect(Math.abs(near.lo[k]! - afar.lo[k]!)).toBeLessThan(AFAR);
+        expect(Math.abs(near.hi[k]! - afar.hi[k]!)).toBeLessThan(AFAR);
+      }
+      expect(colours(d.afar!)).toEqual(colours(d.verts));
+    }
   });
   it('no flag looks like "someone waits for you" or like an error', () => {
     for (const c of PROP_TINTS.flag) {
