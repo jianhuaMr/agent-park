@@ -8,6 +8,7 @@
  * second display, ./boardController.ts, docs/BOARD.md).
  */
 import { existsSync, mkdirSync, statSync } from 'node:fs';
+import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { app, BrowserWindow, Notification, clipboard, dialog, powerMonitor, session, shell as electronShell } from 'electron';
 import { buildRoster, countAttention } from '@shared/attention';
@@ -19,6 +20,7 @@ import { combineDisposers, errorMessage, handle, invokeLocal, onSend, sendTo } f
 import { resourcePath } from '../paths';
 import { t } from './i18n';
 import { openPathAction } from './openPath';
+import { savePhoto } from './savePhoto';
 import { FeedNotifier, notificationFailureLine } from './notifications';
 import { meState, onMeState, setMeOverride, type MeState } from './meSource';
 import { applyLaunchAtLogin, registerToggleShortcut, setDockBadge, shortcutLabel, toggleShortcutTaken } from './shortcuts';
@@ -45,10 +47,20 @@ const log = (line: string): void => console.log(`[shell] ${line}`);
  * E2E mode never launches external programs (terminal running `claude --resume`, file
  * manager, browser) and never opens a native folder picker: those calls are validated as
  * usual, logged, and reported as successful. `AGENT_OFFICE_E2E_REAL_SHELL=1` opts back in.
- * `AGENT_OFFICE_E2E_PICK_DIR=<dir>` is what pickDirectory returns in E2E mode (else null).
+ * `AGENT_OFFICE_E2E_PICK_DIR=<dir>` is what pickDirectory returns in E2E mode (else null);
+ * `AGENT_OFFICE_E2E_SAVE_DIR=<dir>` is where savePhoto "was asked" to put the picture (else cancelled).
  */
 const E2E = process.env.AGENT_OFFICE_E2E === '1';
 const E2E_NO_EXTERNAL = E2E && process.env.AGENT_OFFICE_E2E_REAL_SHELL !== '1';
+
+/** where the save dialog opens; a computer may have no pictures folder */
+function picturesFolder(): string {
+  try {
+    return app.getPath('pictures');
+  } catch {
+    return app.getPath('home');
+  }
+}
 
 function isHttpUrl(url: string): boolean {
   try {
@@ -547,6 +559,29 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       }
       const res = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
       return res.canceled ? null : (res.filePaths[0] ?? null);
+    }),
+    handle('shell:savePhoto', async (event, png, name) => {
+      // the main window shows the photo; no other page has a reason to ask for a file
+      const parent = BrowserWindow.fromWebContents(event.sender);
+      if (!parent || parent !== windows.mainWindow) throw new Error('photo:not-allowed');
+      return savePhoto(png, name, {
+        folder: () => (E2E_NO_EXTERNAL ? process.env.AGENT_OFFICE_E2E_SAVE_DIR || app.getPath('temp') : picturesFolder()),
+        ask: async (defaultPath) => {
+          if (E2E_NO_EXTERNAL) {
+            log('E2E mode: save dialog skipped');
+            return process.env.AGENT_OFFICE_E2E_SAVE_DIR ? { canceled: false, filePath: defaultPath } : { canceled: true };
+          }
+          return dialog.showSaveDialog(parent, {
+            defaultPath,
+            filters: [{ name: 'PNG', extensions: ['png'] }],
+            // Windows and macOS ask by themselves before a file is replaced; Linux only when told to
+            properties: ['createDirectory', 'showOverwriteConfirmation']
+          });
+        },
+        exists: existsSync,
+        write: (path, data, fresh) => writeFile(path, data, { flag: fresh ? 'wx' : 'w' }),
+        remove: (path) => rm(path, { force: true })
+      });
     }),
     handle('shell:openPath', async (_e, path) => {
       const p = requireString(path, 'path', 4096);

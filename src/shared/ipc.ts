@@ -121,6 +121,12 @@ export interface IpcInvoke {
   'hooks:repair': { args: []; ret: HooksStatus };
   'hooks:uninstall': { args: []; ret: HooksStatus };
   'shell:pickDirectory': { args: [defaultPath?: string]; ret: string | null };
+  /**
+   * (v0.1.1) save the group photo through the system's "save as" (main window only). The page gives
+   * the PNG and a wish for the name, never a path; 'cancelled': the dialog was closed; rejects with
+   * `photo:save-failed` when the picture could not be written (src/main/shell/savePhoto.ts)
+   */
+  'shell:savePhoto': { args: [png: Uint8Array, name: string]; ret: 'saved' | 'cancelled' };
   'shell:openPath': { args: [path: string]; ret: void };
   'shell:openExternal': { args: [url: string]; ret: void };
   'shell:copyText': { args: [text: string]; ret: void };
@@ -234,6 +240,7 @@ export const INVOKE_CHANNELS: InvokeChannel[] = [
   'hooks:repair',
   'hooks:uninstall',
   'shell:pickDirectory',
+  'shell:savePhoto',
   'shell:openPath',
   'shell:openExternal',
   'shell:copyText',
@@ -307,6 +314,8 @@ export interface OfficeAPI {
   hooksUninstall(): Promise<HooksStatus>;
 
   pickDirectory(defaultPath?: string): Promise<string | null>;
+  /** (v0.1.1) 'shell:savePhoto'; optional: older preloads lack it */
+  savePhoto?(png: Uint8Array, name: string): Promise<'saved' | 'cancelled'>;
   openPath(path: string): Promise<void>;
   openExternal(url: string): Promise<void>;
   copyText(text: string): Promise<void>;
