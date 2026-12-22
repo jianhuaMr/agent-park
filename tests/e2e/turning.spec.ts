@@ -41,20 +41,32 @@ test('a drag on the ground turns the island: with the hand, never too fast, to r
   // a quarter of the window to the right in 0.6 s: 45 degrees of the hand, and what it rolls on
   const from = await groundPoint(page, 'main', { x: 0.35, y: 0.6 });
   await note(page);
-  await drag(page, from, 320, 0, { ms: 600 });
+  await drag(page, from, 320, 0, { ms: 600, hold: true });
+  const letGo = await viewOf(page);
+  await page.mouse.up();
   const end = await atRest(page);
   const way = await noted(page, 'turned by hand');
   const by = end.yaw - start.yaw;
   expect(by, 'pulled to the right it turns the front to the right').toBeLessThan(-20);
   expect(by, 'it does not go on turning').toBeGreaterThan(-80);
+  // about 30 degrees more at the very most (V011 D3), counted from the last look at it in the hand
+  expect(letGo.yaw - end.yaw, 'what it rolls on').toBeLessThan(35);
   expect(end.pitch).toBeCloseTo(start.pitch, 1);
-  // 100 degrees a second at most (V011 D2), a little for the clock of the pictures
-  expect(fastest(way, 'yaw')).toBeLessThan(108);
   // one way only: no swing back at any moment
   expect(Math.max(...way.slice(1).map((s, i) => s.yaw - way[i]!.yaw))).toBeLessThan(0.01);
   await expect(page.locator('.ao-home-btn')).toHaveClass(/is-away/);
   expect((await sceneState(page))!.selected).toBeNull();
   await expectNothingPainted(page, 'turned away from the front');
+
+  // torn at, half the window in an eighth of a second: 100 degrees a second at most (V011 D2), and a
+  // little for the clock of the pictures
+  const left = await groundPoint(page, 'main', { x: 0.7, y: 0.6 });
+  await note(page);
+  await drag(page, left, -600, 0, { ms: 130 });
+  const torn = await atRest(page);
+  const speed = fastest(await noted(page, 'torn at'), 'yaw');
+  expect(speed).toBeLessThan(108);
+  expect(speed, 'but it does not feel slow either').toBeGreaterThan(20);
 
   // a press that trembles is a click: what little it pulled is taken back
   const still = await groundPoint(page);
@@ -63,7 +75,7 @@ test('a drag on the ground turns the island: with the hand, never too fast, to r
   await page.mouse.move(still.x + 3, still.y);
   await page.waitForTimeout(120);
   await page.mouse.up();
-  expect((await atRest(page)).yaw).toBeCloseTo(end.yaw, 1);
+  expect((await atRest(page)).yaw).toBeCloseTo(torn.yaw, 1);
 
   expect(pageErrors).toEqual([]);
 });

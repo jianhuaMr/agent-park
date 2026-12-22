@@ -1,0 +1,52 @@
+/**
+ * The small handle of the widget's island (docs/tasks/V011.md A7, A9). Written ahead: skipped with a
+ * reason until there is one (wired.ts).
+ */
+import { atRest, CANVAS, fromFront, groundPoint, openIsland, viewOf, widgetBounds } from './hand';
+import { collectPageErrors, expect, mainLogs, test, waitForLog } from './helpers';
+import { notWired } from './wired';
+
+test('the small handle: there with the pointer, turns the island and leaves the window alone, a double click brings the front back', async () => {
+  const why = notWired('handle');
+  test.info().skip(why !== '', why);
+  test.setTimeout(120_000);
+  const { app, widget } = await openIsland();
+  const widgetErrors = collectPageErrors(widget);
+  const start = await atRest(widget, 'widget');
+  const place = await widgetBounds(app.electronApp);
+  const handle = widget.getByTestId('widget-turn');
+
+  await expect(handle).toHaveCSS('opacity', '0');
+  const on = await groundPoint(widget, 'widget', { x: 0.5, y: 0.75 });
+  await widget.mouse.move(on.x, on.y);
+  await expect(handle).toHaveCSS('opacity', '1');
+  await waitForLog(app, /widget interactive: true/);
+
+  // to the left, far beyond the window: it holds on, and the window does not let the mouse through
+  const box = (await handle.boundingBox())!;
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  const width = (await widget.locator(CANVAS.widget).boundingBox())!.width;
+  await widget.mouse.move(x, y);
+  const lines = (await mainLogs(app)).length;
+  await widget.mouse.down();
+  for (let i = 1; i <= 30; i++) {
+    await widget.mouse.move(x - (i * width) / 30, y);
+    await widget.waitForTimeout(16);
+  }
+  const outside = (await viewOf(widget, 'widget')).yaw;
+  expect(Math.abs(outside - start.yaw)).toBeGreaterThan(10);
+  expect((await mainLogs(app)).slice(lines).filter((l) => /widget interactive: false/.test(l))).toEqual([]);
+  await widget.mouse.up();
+  const turned = await atRest(widget, 'widget');
+  expect(fromFront(turned.yaw)).toBeGreaterThan(10);
+  expect(await widgetBounds(app.electronApp), 'the window neither moves nor changes its size').toEqual(place);
+
+  await widget.mouse.move(on.x, on.y);
+  await widget.mouse.move(x, y);
+  await expect(handle).toHaveCSS('opacity', '1');
+  await widget.mouse.dblclick(x, y);
+  await expect.poll(async () => fromFront((await viewOf(widget, 'widget')).yaw), { timeout: 15_000 }).toBeLessThan(0.01);
+  expect(await widgetBounds(app.electronApp)).toEqual(place);
+
+  expect(widgetErrors).toEqual([]);
+});

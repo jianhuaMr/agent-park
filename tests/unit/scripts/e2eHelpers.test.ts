@@ -169,6 +169,8 @@ describe('the end of a test', () => {
       await new Promise((r) => setImmediate(r));
     }
     expect(heard).toMatch(/did not quit by itself/);
+    // the clock above runs ahead of the system, which needs a moment of its own to end it
+    for (const t0 = Date.now(); isRunning(proc) && Date.now() - t0 < 5_000; ) await new Promise((r) => setImmediate(r));
     expect(isRunning(proc)).toBe(false);
   }, 20_000);
 });
