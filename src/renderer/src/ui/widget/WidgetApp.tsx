@@ -299,7 +299,6 @@ export function WidgetApp(): React.JSX.Element {
     };
     // (v0.2.1) a double click on blank space does nothing
     const onDbl = (e: MouseEvent): void => {
-      if (drag.justDragged()) return;
       const id = agentEl(e)?.dataset.agentId;
       if (id) openPerson(id);
     };
