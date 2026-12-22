@@ -197,7 +197,7 @@ export class StaffService implements StaffHooks {
   }
 
   turnDone(o: TurnOutcome): void {
-    if (o.kind === 'main' && countToday(this.file, { agentId: o.agentId, endedAt: o.endedAt, files: !!o.items?.length, ...(o.revision ? { revision: true } : {}) }, this.clock())) {
+    if (o.kind === 'main' && countToday(this.file, { ...o, files: !!o.items?.length }, this.clock())) {
       this.store.changed();
     }
     // looked at for the day's count only: the person's record has it, or began later

@@ -69,6 +69,7 @@ export class WorkLayer extends StatusLayer {
   protected publishWork(a: AgentState, w: TurnWork, revision: boolean, recordOnly = false): void {
     const at = w.endedAt;
     if (at === undefined) return;
+    if (w.handedInAt === undefined && this.candidatesOf(w, at).length > 0) w.handedInAt = at;
     if (!this.initialLoaded && this.verifier && a.origin !== 'demo') {
       // (WP10) history replay: verify once the replay is done, and only what will be used
       const list = this.deferredPublish.get(a) ?? [];
@@ -117,6 +118,9 @@ export class WorkLayer extends StatusLayer {
             agentId: a.id,
             kind: 'main',
             endedAt: at,
+            startedAt: w.recordedAt ?? w.startAt,
+            ...(w.prompted ? { prompted: true } : {}),
+            ...(w.handedInAt !== undefined ? { handedInAt: w.handedInAt } : {}),
             deliveryKind: d.kind ?? 'note',
             ...(d.summary ? { summary: d.summary } : {}),
             ...(d.items ? { items: d.items } : {}),

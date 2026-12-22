@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { NormalizedEvent, NormalizedEventBody } from '@shared/events';
 import type { DeliveryItem } from '@shared/delivery';
 import { AckStore } from '../../../../src/main/core/acks';
+import { createParseContext, parseLine } from '../../../../src/main/core/transcript/parser';
 import { AgentRegistry } from '../../../../src/main/core/model/registry';
 import { emptyStaffFile, parseStaffFileReport, STAFF_FILE } from '../../../../src/main/core/staff/file';
 import { StaffService } from '../../../../src/main/core/staff/service';
@@ -44,7 +45,50 @@ describe('the rules', () => {
     expect(countToday(f, turn('b', at(23, 59)), at(0, 1, 18))).toBe(false);
     countToday(f, turn('a', at(0, 5, 18)), at(0, 5, 18));
     expect(handedInToday(f, at(0, 6, 18))).toBe(1);
-    expect(f.handedIn).toEqual({ day: '2026-12-18', marks: { a: at(0, 5, 18) }, done: [{ id: 'a', at: at(0, 5, 18) }] });
+    // yesterday's stay a week (their turn may go on), then they are forgotten
+    expect(f.handedIn!.done).toHaveLength(2);
+    countToday(f, turn('c', at(9, 0, 27)), at(9, 0, 27));
+    expect(f.handedIn).toEqual({ marks: { c: { from: at(9, 0, 27), to: at(9, 0, 27), in: true } }, done: [{ id: 'c', from: at(9, 0, 27), at: at(9, 0, 27) }] });
+  });
+
+  it('in another time zone the day is the one of the clock there, for every piece by itself', () => {
+    const before = process.env.TZ;
+    const zone = (tz: string): void => {
+      process.env.TZ = tz;
+      expect(new Intl.DateTimeFormat('en', { timeZone: tz, day: 'numeric' }).format(0)).toBe(String(new Date(0).getDate()));
+    };
+    try {
+      zone('Asia/Seoul');
+      const west = emptyStaffFile(0);
+      const night = Date.UTC(2026, 11, 21, 16); // 22 Dec 01:00 there, 21 Dec 08:00 in Los Angeles
+      countToday(west, turn('a', night), night);
+      expect(handedInToday(west, night + HOUR)).toBe(1);
+      zone('America/Los_Angeles');
+      expect(handedInToday(west, Date.UTC(2026, 11, 22, 18))).toBe(0);
+
+      const east = emptyStaffFile(0);
+      const evening = Date.UTC(2026, 11, 22, 4); // 21 Dec 20:00 there, 22 Dec 13:00 in Seoul
+      countToday(east, turn('a', evening), evening);
+      zone('Asia/Seoul');
+      expect(handedInToday(east, evening + HOUR)).toBe(1);
+      expect(countToday(east, turn('b', evening + HOUR), evening + HOUR)).toBe(true);
+      expect(handedInToday(east, evening + HOUR)).toBe(2);
+    } finally {
+      if (before === undefined) delete process.env.TZ;
+      else process.env.TZ = before;
+    }
+  });
+
+  it('two prompts right after each other are two pieces, whatever the clocks of their signals', () => {
+    const f = emptyStaffFile(at(8));
+    const one = { ...turn('a', at(9)), startedAt: at(8, 50), prompted: true };
+    countToday(f, one, at(9));
+    // the second prompt's own time lies a little before the end as the live signal dated it
+    countToday(f, { ...turn('a', at(9, 5)), startedAt: at(9) - 60, prompted: true }, at(9, 5));
+    expect(handedInToday(f, at(9, 5))).toBe(2);
+    // the first one again, by a clock a little late: it is not the last any more
+    expect(countToday(f, { ...one, endedAt: at(9) + 300 }, at(9, 6))).toBe(false);
+    expect(handedInToday(f, at(9, 6))).toBe(2);
   });
 
   it('the same turn looked at again follows its files; an older turn is left alone', () => {
@@ -77,7 +121,8 @@ describe('the rules', () => {
     countToday(mem, turn('b', at(10)), at(10));
     expect(mergeToday(f, mem.handedIn, at(10))).toBe(true);
     expect(handedInToday(f, at(10))).toBe(2);
-    expect(mergeToday(f, mem.handedIn, at(1, 0, 18))).toBe(false);
+    expect(mergeToday(f, mem.handedIn, at(10))).toBe(false);
+    expect(handedInToday(f, at(1, 0, 18))).toBe(0);
   });
 
   it('staff.json: kept over a round trip, absent in older files, a damaged part never costs the rest', () => {
@@ -87,14 +132,14 @@ describe('the rules', () => {
     expect(old.file.handedIn).toBeUndefined();
     countToday(f, turn('a', at(9)), at(9));
     expect(parseStaffFileReport(JSON.stringify(f))).toEqual({ file: f, dropped: 0 });
-    for (const bad of [5, [], { day: 'today', marks: {}, done: [] }, { day: '2026-12-17', marks: [], done: [] }, { day: '2026-12-17', marks: {} }]) {
+    for (const bad of [5, [], { marks: [], done: [] }, { marks: {} }, { done: [] }]) {
       const r = parseStaffFileReport(JSON.stringify({ ...f, handedIn: bad }))!;
       expect(r.dropped, JSON.stringify(bad)).toBe(1);
       expect(r.file.handedIn).toBeUndefined();
       expect(r.file.recordingSince).toBe(f.recordingSince);
     }
-    const loose = parseStaffFileReport(JSON.stringify({ ...f, handedIn: { day: '2026-12-17', marks: { a: 5, b: 'x' }, done: [{ id: 'a', at: 5 }, { id: 'z', at: 5 }, null, { id: 'a', at: 9 }] } }))!;
-    expect(loose.file.handedIn).toEqual({ day: '2026-12-17', marks: { a: 5 }, done: [{ id: 'a', at: 5 }] });
+    const loose = parseStaffFileReport(JSON.stringify({ ...f, handedIn: { marks: { a: { from: 4, to: 5, in: true }, b: 'x', c: { from: 1 } }, done: [{ id: 'a', from: 4, at: 5 }, { id: 'z', from: 4, at: 5 }, null, { id: 'a', from: 4, at: 9 }] } }))!;
+    expect(loose.file.handedIn).toEqual({ marks: { a: { from: 4, to: 5, in: true } }, done: [{ id: 'a', from: 4, at: 5 }] });
   });
 });
 
@@ -303,5 +348,99 @@ describe('through the registry', () => {
     expect(b.finished()).toBe(2);
     await b.save();
     expect((await boot(ud, clock, log)).finished()).toBe(2);
+  });
+
+  /* one turn, one piece: the model may go on by itself after its end (a task in the background is done) */
+  const goesOn = (session: string, end: number, file?: string): Ev[] => turn(session, end, file).filter(([b]) => b.type !== 'user.prompt' && b.type !== 'session.meta');
+  /** the count followed live, after a restart, and on a first run over the same records */
+  const threeWays = async (evs: Ev[], replayed: Ev[] = evs): Promise<{ live: number; restart: number; firstRun: number }> => {
+    const ud = userData();
+    const clock = new FakeClock(at(8));
+    const b = await boot(ud, clock);
+    await live(b, clock, [], evs);
+    const n1 = b.finished()!;
+    await b.save();
+    clock.t += MIN;
+    return { live: n1, restart: (await boot(ud, clock, replayed)).finished()!, firstRun: (await boot(userData(), clock, replayed)).finished()! };
+  };
+  const all = (n: number) => ({ live: n, restart: n, firstRun: n });
+
+  it('a turn that goes on without a new prompt is still the one piece', async () => {
+    expect(await threeWays([...turn('s1', at(10), 'a.md'), ...goesOn('s1', at(10, 5))]), 'says one more thing').toEqual(all(1));
+    expect(await threeWays([...turn('s1', at(10), 'a.md'), ...goesOn('s1', at(10, 5), 'b.md'), ...goesOn('s1', at(10, 9))]), 'writes one more').toEqual(all(1));
+    expect(await threeWays([...turn('s1', at(10)), ...goesOn('s1', at(10, 5), 'b.md')]), 'its file comes later').toEqual(all(1));
+    expect(await threeWays([...turn('s1', at(10), 'a.md'), ...goesOn('s1', at(10, 5)), ...turn('s1', at(10, 20), 'b.md')]), 'then a new prompt').toEqual(all(2));
+  });
+
+  it('it went on while the program was closed: still one; a file that came only then is counted', async () => {
+    for (const [first, more, n] of [['a.md', undefined, 1], ['a.md', 'b.md', 1], [undefined, 'b.md', 1], [undefined, undefined, 0]] as const) {
+      const ud = userData();
+      const clock = new FakeClock(at(8));
+      const b = await boot(ud, clock);
+      const log: Ev[] = [];
+      await live(b, clock, log, turn('s1', at(10), first));
+      await b.save();
+      clock.t = at(11);
+      expect((await boot(ud, clock, [...log, ...goesOn('s1', at(10, 30), more)])).finished(), `${first} ${more}`).toBe(n);
+    }
+  });
+
+  it('over midnight: handed in before it, one more sentence after it: nothing of the new day', async () => {
+    const evs = [...turn('s1', at(23, 50), 'a.md'), ...goesOn('s1', at(0, 10, 18))];
+    expect(await threeWays(evs)).toEqual(all(0));
+  });
+
+  it('long records are read from their last part only: the rest of a counted turn is not a new one', async () => {
+    const evs = [...turn('s1', at(10), 'a.md'), ...goesOn('s1', at(10, 5), 'b.md')];
+    const cut = (from: number): Ev[] => evs.slice(from);
+    for (let from = 2; from < evs.length; from++) expect((await threeWays(evs, cut(from))).restart, `from line ${from}`).toBe(1);
+  });
+
+  it('a live hook and its transcript have other clocks: the same turn after a restart, and in a session branched off', async () => {
+    const hooks: Ev[] = [];
+    const lines: Ev[] = [];
+    for (const [i, end] of [at(10), at(10, 20)].entries()) {
+      const t = turn('s1', end, `f${i}.md`);
+      lines.push(...t.slice(0, -1), [{ type: 'turn.end', reason: 'end_turn' }, 's1', end + 300]);
+      hooks.push(...t.map((e): Ev => (e[0].type === 'user.prompt' ? [e[0], e[1], e[2] + 40] : e[0].type === 'turn.end' ? [e[0], e[1], e[2] + 100] : e)));
+    }
+    const ud = userData();
+    const clock = new FakeClock(at(8));
+    const b = await boot(ud, clock);
+    for (const [i, [body, s, time]] of hooks.entries()) {
+      clock.t = time;
+      const hook = body.type === 'user.prompt' || body.type === 'turn.end';
+      b.reg.ingest({ ...body, ref: { sessionId: s }, at: time, source: hook ? 'hook' : 'transcript' } as NormalizedEvent);
+      // the transcript's own line of the prompt follows
+      if (body.type === 'user.prompt') b.send(body, s, lines[i]![2]);
+      if (body.type === 'turn.end') await b.reg.whenSettled();
+    }
+    expect(b.finished()).toBe(2);
+    await b.save();
+    clock.t = at(10, 30);
+    const branch = lines.map(([body, , time]): Ev => [body, 'branch', time]);
+    expect((await boot(ud, clock, lines)).finished()).toBe(2);
+    expect((await boot(ud, clock, [...lines, ...branch])).finished()).toBe(2);
+  });
+
+  it('real lines: a task in the background ends after the turn, and the model says one more sentence', async () => {
+    let id = 0;
+    const line = (time: number, o: object): string =>
+      JSON.stringify({ uuid: `u${++id}`, sessionId: 's1', isSidechain: false, cwd: REPO, timestamp: new Date(time).toISOString(), ...o });
+    const says = (time: number, content: object, stop: string): string =>
+      line(time, { type: 'assistant', message: { id: `m${++id}`, role: 'assistant', model: 'claude-x', content: [content], stop_reason: stop } });
+    const lines = [
+      line(at(10), { type: 'user', origin: { kind: 'human' }, promptSource: 'typed', message: { role: 'user', content: 'placeholder task' } }),
+      says(at(10, 1), { type: 'tool_use', id: 'w1', name: 'Write', input: { file_path: `${REPO}/a.md`, content: 'x' } }, 'tool_use'),
+      line(at(10, 2), { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'w1', content: 'ok' }] } }),
+      says(at(10, 3), { type: 'text', text: 'Written, the check still runs.' }, 'end_turn'),
+      line(at(10, 8), { type: 'user', origin: { kind: 'task-notification' }, promptSource: 'system', message: { role: 'user', content: '<task-notification>placeholder</task-notification>' } }),
+      says(at(10, 9), { type: 'text', text: 'The check is through.' }, 'end_turn')
+    ];
+    const ctx = createParseContext({ sessionId: 's1' });
+    const evs = lines.flatMap((l) => parseLine(l, ctx)).map((e): Ev => [e, 's1', e.at]);
+    expect(evs.filter(([b]) => b.type === 'user.prompt')).toHaveLength(1);
+    expect(evs.filter(([b]) => b.type === 'turn.end')).toHaveLength(2);
+    expect(await threeWays(evs)).toEqual(all(1));
   });
 });

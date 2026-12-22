@@ -43,6 +43,10 @@ export interface Delegation {
 export interface TurnWork {
   /** epoch ms the work started (the prompt, or the first activity of a turn without one) */
   startAt: number;
+  /** (v0.1.1) a prompt started it */
+  prompted?: boolean;
+  /** (v0.1.1) the transcript's time of that prompt: the same after a restart, unlike a live signal's */
+  recordedAt?: number;
   edits: number;
   commands: number;
   /** basenames, most recent first, distinct, <= DELIVERY_FILES_MAX */
@@ -58,6 +62,8 @@ export interface TurnWork {
   commandPaths: Map<string, number>;
   /** (WP10) event time of the normal turn end that delivered (or tried to) */
   endedAt?: number;
+  /** (v0.1.1) the first of its ends that had something to hand in (the work may go on after it) */
+  handedInAt?: number;
   /** (WP10) the turn ended with neither a written file nor a reply yet (the reply may follow) */
   emptyEnd?: boolean;
   /** (WP10) verification runs started for this work (a newer one supersedes older ones) */

@@ -85,7 +85,7 @@ export interface StaffFile {
   countedFloor?: number;
   /** cwd -> project key, so a known folder binds synchronously (no flash of a wrong name) */
   cwdKeys: Record<string, string>;
-  /** (v0.1.1) the turns of one day that handed in files (today.ts); absent from older files */
+  /** (v0.1.1) the turns that handed in files lately, for the day's count (today.ts); absent from older files */
   handedIn?: HandedIn;
 }
 

@@ -44,6 +44,12 @@ export interface TurnOutcome {
   kind: AgentKind;
   /** epoch ms the turn ended */
   endedAt: number;
+  /** (v0.1.1) main agents: when its unit of work started, by the transcript's clock where known */
+  startedAt?: number;
+  /** (v0.1.1) `startedAt` is the time of a prompt (else of the first thing seen of the work) */
+  prompted?: boolean;
+  /** (v0.1.1) the first end of this unit of work that had something to hand in */
+  handedInAt?: number;
   /** main agents: what lies on the desk ('note' without verified files) */
   deliveryKind: DeliveryKind;
   summary?: string;

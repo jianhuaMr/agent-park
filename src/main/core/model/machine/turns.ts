@@ -18,6 +18,7 @@ export class TurnLayer extends ToolLayer {
     const verdict = promptVerdict(a, e, text);
     if (verdict === 'duplicate') {
       a.srcPromptSeq[e.source] = a.promptSeq;
+      if (e.source === 'transcript' && a.work?.prompted) a.work.recordedAt ??= e.at;
       return;
     }
     if (verdict === 'stale') return;
@@ -43,7 +44,7 @@ export class TurnLayer extends ToolLayer {
     a.lastPromptText = text;
     a.lastPromptAt = e.at;
     // a new prompt starts a new unit of work: the user has seen the previous result (in the terminal)
-    a.work = newWork(e.at);
+    a.work = { ...newWork(e.at), prompted: true, ...(e.source === 'transcript' ? { recordedAt: e.at } : {}) };
     a.liveText = undefined;
     a.delivery = undefined;
     a.pendingDeliveryAt = undefined;
