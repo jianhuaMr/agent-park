@@ -2,6 +2,8 @@
  * Window tests of parts that are not wired yet are skipped with a reason, and only as long as that is
  * true (tests/e2e/wired.ts): the call in the engine switches them on, a comment about it does not.
  */
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { code, notWired, PARTS, sourceOf } from '../../e2e/wired';
 
@@ -28,6 +30,16 @@ describe('notWired', () => {
   it('reads the real sources: the places it looks at exist and are code', () => {
     for (const { where } of Object.values(PARTS)) expect(code(sourceOf(where)).length, where).toBeGreaterThan(2_000);
     expect(sourceOf('engine/park/engine.ts')).toContain('class ParkEngine');
+  });
+
+  it('the parts come one by one: lifting does not switch on what needs the group photo', () => {
+    expect(notWired('lifting', WIRED.lifting)).toBe('');
+    expect(notWired('gathering', WIRED.lifting)).toBe(PARTS.gathering.waits);
+    // and the one test of lifting that ends with the photo waits for both
+    const tests = readFileSync(resolve(import.meta.dirname, '../../e2e/lifting.spec.ts'), 'utf8').split(/^(?=test\()/m).slice(1);
+    const withPhoto = tests.filter((t) => t.includes("'open-photo'"));
+    expect(withPhoto).toHaveLength(1);
+    expect(tests.filter((t) => t.includes("notWired('gathering')"))).toEqual(withPhoto);
   });
 
   it('a comment goes, an address with two strokes stays', () => {

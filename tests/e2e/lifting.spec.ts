@@ -70,7 +70,7 @@ test('a drag that begins on a person lifts them: the island stands, nobody is se
   expect(pageErrors).toEqual([]);
 });
 
-test('nobody stays in the air: the window loses the focus, the group photo is called', async () => {
+test('nobody stays in the air when the window loses the focus', async () => {
   test.setTimeout(150_000);
   const { page, at } = await parkWithThem();
   await pullUp(page, at);
@@ -80,10 +80,15 @@ test('nobody stays in the air: the window loses the focus, the group photo is ca
   });
   await expect.poll(async () => await body(page), { timeout: 5_000, message: 'without the focus' }).toMatchObject({ y: 0, air: false });
   await page.mouse.up();
+});
 
-  let next: Point | null = null;
-  await expect.poll(async () => (next = await personPoint(page, WHO)), { timeout: 30_000 }).not.toBeNull();
-  await pullUp(page, next!);
+test('nobody stays in the air when the group photo is called', async () => {
+  // comes later than lifting itself
+  const why = notWired('gathering');
+  test.info().skip(why !== '', why);
+  test.setTimeout(150_000);
+  const { page, at } = await parkWithThem();
+  await pullUp(page, at);
   // by the keyboard: the pointer has its hands full
   await page.getByTestId('open-photo').focus();
   await page.keyboard.press('Enter');
