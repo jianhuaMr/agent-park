@@ -6,7 +6,8 @@ import { turn } from '../../../../../src/renderer/src/engine/park/render/math';
 import { habitPose } from '../../../../../src/renderer/src/engine/park/sim/life';
 import { PHOTO_PITCH_MIN } from '../../../../../src/renderer/src/engine/park/sim/photo';
 import type { Actor } from '../../../../../src/renderer/src/engine/park/sim/sim';
-import { LIDS } from '../../../../../src/renderer/src/engine/park/world/map';
+import { LIDS, type Pt } from '../../../../../src/renderer/src/engine/park/world/map';
+import { WAYS_A_STEP } from '../../../../../src/renderer/src/engine/park/world/path';
 import { agent, delivered, dist, failed, idle, waiting, World } from './people';
 
 const many = (n: number): ReturnType<typeof agent>[] => Array.from({ length: n }, (_, i) => agent(`a${String(i).padStart(2, '0')}`));
@@ -149,6 +150,10 @@ describe('feet', () => {
           if (k % 5) w.sim.walkMe(w.me.x + Math.sin(q) * 2.5, w.me.z + Math.cos(q) * 2.5);
           else w.sim.recallMe();
         }
+        // the photo is opened and closed, sooner and later
+        const q = k % (hz * 20);
+        if (q === hz * 15) w.sim.gather(true, k / hz);
+        if (q === Math.round(hz * (16 + ((k / hz) % 3)))) w.sim.gather(false);
         for (const a of w.sim.actors.values()) {
           if (a.outside) continue;
           if (!by.has(a)) by.set(a, slides());
@@ -172,11 +177,100 @@ describe('feet', () => {
       const a = w.me;
       expect(a.v).toBeGreaterThan(2.05);
       const far = (a.v / hz) * 6 + rest;
-      const [x, z] = [a.x + Math.sin(a.course) * far, a.z + Math.cos(a.course) * far];
+      const dir = Math.atan2(a.way[0]![0] - a.x, a.way[0]![1] - a.z);
+      const [x, z] = [a.x + Math.sin(dir) * far, a.z + Math.cos(dir) * far];
       // to the side, at a right angle
-      a.way = [[x, z], [x + Math.cos(a.course) * 1.5, z - Math.sin(a.course) * 1.5]];
+      a.way = [[x, z], [x + Math.cos(dir) * 1.5, z - Math.sin(dir) * 1.5]];
       w.run(0.3, () => expect(a.v, `${rest} at ${hz}`).toBeGreaterThan(2.05), 1 / hz);
       expect(a.way.length).toBe(1);
+    }
+  });
+  /** no quicker to a stop than this (m/s²), whoever they are */
+  const BRAKE = (2 * 2.3) / 0.36;
+  /** the last bit of a way is walked this fast, and ends at once */
+  const LAST = 0.15 * 2.3;
+  /** watches somebody who is on the way: the foot that is down, and that they do not stop from full speed */
+  const smooth = (a: Actor, hz: number, where: string): (() => void) => {
+    const slid = slides();
+    let v = a.v;
+    return () => {
+      expect(slid(a), `${where} ${a.id} at ${hz}`).toBeLessThan(0.04);
+      if (!a.air) expect(v - a.v, `${where} ${a.id} at ${hz}`).toBeLessThan((a.v ? BRAKE / hz : LAST + BRAKE / 2 / hz) + 1e-6);
+      v = a.v;
+    };
+  };
+  it('… and when the photo is closed while everybody is on the way: nobody stops dead until their new way is found', () => {
+    for (const hz of [60, 144]) for (const seed of [1, 2, 3]) for (const after of [0.5, 1, 1.25, 2, 3]) {
+      const w = new World(many(9), true, ['r0', 'r1', 'r2'], seed);
+      w.run(6, undefined, 1 / hz);
+      w.sim.gather(true, 0.8);
+      w.run(after, undefined, 1 / hz);
+      const on = [...w.sim.actors.values()].filter((a) => a.v > 0);
+      if (after < 2) expect(on.length).toBeGreaterThan(WAYS_A_STEP);
+      const all = [...w.sim.actors.values()].map((a) => smooth(a, hz, `${seed} ${after}`));
+      w.sim.gather(false, 0.8);
+      w.run(3, () => all.forEach((f) => f()), 1 / hz);
+    }
+  }, 30_000);
+  it('… and when somebody gets up and sets out backwards while one foot is just being lifted', () => {
+    for (const hz of [60, 144]) for (const news of [waiting, failed, idle, {}]) for (let k = 0; k < 14; k++) {
+      const w = new World(many(9), true, ['r0', 'r1', 'r2']);
+      w.run(6, undefined, 1 / hz);
+      for (let i = 0; i < 9; i++) w.now_(`a0${i}`, i % 2 ? news : delivered(w.now));
+      w.run(k / 60, undefined, 1 / hz);
+      const all = [...w.sim.actors.values()].map((a) => smooth(a, hz, `${k}`));
+      w.sim.gather(true, 0.8 + k);
+      w.run(1.2, () => all.forEach((f) => f()), 1 / hz);
+    }
+  }, 30_000);
+  it('… and when there is no room ahead to get slower: they do it on the way they were on', () => {
+    // [from, how long, to]: on the way close past the water, a table, the trunk
+    const ways: readonly (readonly [Pt, number, Pt])[] = [[[-3.4, -7.2], 2.36, [8, 3.7]], [[2.06, -6.1], 0.886, [-2.15, 8.95]], [[6.06, -6.08], 2.225, [8.2, 4.11]], [[5.75, -7.81], 2.257, [6.05, -0.36]], [[-2.42, 3.83], 1.018, [6.21, 8.28]]] as const;
+    for (const hz of [60, 144]) {
+      for (const [from, sec, to] of ways) {
+        const w = new World([]);
+        w.run(1);
+        w.sim.walkMe(...from);
+        w.run(sec, undefined, 1 / hz);
+        const see = smooth(w.me, hz, `${from} ${to}`);
+        w.sim.walkMe(...to);
+        w.run(1.2, see, 1 / hz);
+      }
+      // and here and there and everywhere
+      for (let i = 0; i < 25; i++) {
+        const w = new World([]);
+        w.run(1);
+        w.sim.walkMe(Math.sin(i * 2.4) * 9, Math.cos(i * 2.4) * 8);
+        w.until(() => w.me.v > 2);
+        const see = smooth(w.me, hz, String(i));
+        for (let n = 1; n < 12; n++) {
+          w.sim.walkMe(Math.sin(i * 2.4 + n * 1.9) * (3 + ((n * 5) % 7)), Math.cos(i * 2.4 + n * 1.9) * (3 + ((n * 3) % 6)));
+          w.run(0.35 + ((n * 7) % 5) * 0.2, see, 1 / hz);
+        }
+      }
+    }
+  }, 30_000);
+  it('who may no longer walk so fast stays on the way, and does not miss a corner close by', () => {
+    for (const hz of [60, 144]) for (const near of [0.05, 0.19, 0.3]) {
+      const w = new World([agent('a')]);
+      w.run(5);
+      w.sim.gather(true, 0.8);
+      const a = w.a('a');
+      w.until(() => a.v > 2.29);
+      const dir = Math.atan2(a.way[0]![0] - a.x, a.way[0]![1] - a.z);
+      w.sim.gather(false, 0.8);
+      a.to = a.goal;
+      a.seek = false;
+      const at = { x: a.x + Math.sin(dir) * near, z: a.z + Math.cos(dir) * near };
+      a.way = [[at.x, at.z], [at.x + Math.cos(dir) * 2, at.z - Math.sin(dir) * 2]];
+      const see = smooth(a, hz, String(near));
+      w.run(0.6, () => {
+        see();
+        const on = (a.x - at.x) * Math.sin(dir) + (a.z - at.z) * Math.cos(dir);
+        expect(on, `${near} at ${hz}`).toBeLessThan(1e-6);
+        expect(a.v, `${near} at ${hz}`).toBeGreaterThan(1.3);
+      }, 1 / hz);
+      expect(dist(a, at)).toBeGreaterThan(0.5);
     }
   });
   it('come to stand where the pose has them, and the picture is still then', () => {
