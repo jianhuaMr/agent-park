@@ -189,6 +189,20 @@ export async function waitForUi(page: Page): Promise<void> {
   await page.locator('[data-testid="app"][data-ready="true"]').waitFor({ timeout: 20_000 });
 }
 
+/**
+ * The main window put away, as with its close button (the app goes on in the tray); its page still
+ * answers. For what the picture has no part in: a machine without a graphics card paints the park
+ * with its processor, and then even the timers and file calls of the main process come seconds late.
+ */
+export async function hideMainWindow(app: LaunchedApp, page: Page): Promise<void> {
+  await app.electronApp.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()
+      .find((w) => !w.isDestroyed() && w.webContents.getURL().includes('index.html'))
+      ?.hide();
+  });
+  await expect.poll(() => page.evaluate(() => (globalThis as unknown as { document: { hidden: boolean } }).document.hidden)).toBe(true);
+}
+
 /** Renderer console errors + uncaught page errors from now on. */
 export function collectPageErrors(page: Page): string[] {
   const errors: string[] = [];
