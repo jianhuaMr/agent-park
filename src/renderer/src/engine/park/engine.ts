@@ -120,7 +120,8 @@ export class ParkEngine implements OfficeEngine {
   private readonly faces = new Map<string, HTMLImageElement>();
   /** models by look; the ones nobody wears any more are dropped (helpers come and go all day) */
   private readonly meshes = new Map<string, { data: Packed; gpu: GpuMesh }>();
-  private readonly figures = new Map<AgentId, Figure>();
+  /** by the body, not by the id: who goes on under another id is the same figure */
+  private readonly figures = new Map<Actor, Figure>();
   /** who came in while the island turns: made between the pictures (`meshOf`) */
   private readonly making = new Set<string>();
   /** goes up when somebody may look different */
@@ -290,7 +291,7 @@ export class ParkEngine implements OfficeEngine {
     const me = this.me?.present && !this.widget ? { id: ME_ID, snap: meSnapshot({ name: this.me.name, seed: this.me.seed ?? ME_SEED, present: true }) } : null;
     this.sim.set(this.agents, residents, me, now, this.ready);
     if (this.reduced) this.sim.settle();
-    for (const id of this.figures.keys()) if (!this.sim.actors.has(id)) this.figures.delete(id);
+    for (const a of this.figures.keys()) if (this.sim.actors.get(a.id) !== a) this.figures.delete(a);
     this.dressed++;
     if (this.followId && !this.sim.actors.has(this.followId)) this.letGo(true);
     this.tidy();
@@ -486,8 +487,13 @@ export class ParkEngine implements OfficeEngine {
     else this.orbit.fly(p);
     this.flow();
   }
-  focus(id: AgentId): void {
+  /** who has this id, if they can be seen: who waits outside the gate is nowhere yet */
+  private inside(id: AgentId): Actor | undefined {
     const a = this.sim.actors.get(id);
+    return a?.outside ? undefined : a;
+  }
+  focus(id: AgentId): void {
+    const a = this.inside(id);
     if (!a || this.widget) return;
     this.fly({ x: a.x, y: LOOK_AT, z: a.z });
   }
@@ -498,6 +504,7 @@ export class ParkEngine implements OfficeEngine {
     }
     // coming close (a double click) is on its way there already
     const same = id === this.followId;
+    // whoever waits outside is gone to when they come in (`advance`)
     this.followId = id;
     if (!same) this.focus(id);
     this.wake();
@@ -511,7 +518,7 @@ export class ParkEngine implements OfficeEngine {
   }
   /** close to somebody, and with them wherever they go */
   private approach(id: AgentId): void {
-    const a = this.sim.actors.get(id);
+    const a = this.inside(id);
     if (!a || this.widget) return;
     this.followId = id;
     const close = Math.max(this.orbit.fit() * 1.7, Math.min(this.h / 6.4, 190 * this.view.dpr)) / this.view.dpr / UNIT;
@@ -519,7 +526,7 @@ export class ParkEngine implements OfficeEngine {
   }
   /** turn and move so that somebody who is out of sight is in the picture */
   private goTo(id: AgentId): void {
-    const a = this.sim.actors.get(id);
+    const a = this.inside(id);
     if (!a) return;
     this.letGo(true);
     const { yaw } = this.orbit;
@@ -545,7 +552,7 @@ export class ParkEngine implements OfficeEngine {
     return this.behindTrunk(a);
   }
   agentScreenRect(id: AgentId): { x: number; y: number; width: number; height: number } | null {
-    const a = this.sim.actors.get(id);
+    const a = this.inside(id);
     if (!a) return null;
     const b = this.tags.boxOf(a);
     const d = this.view.dpr;
@@ -680,13 +687,13 @@ export class ParkEngine implements OfficeEngine {
     if (Math.floor(localHour(now)) !== this.presenceHour) this.sync();
     this.sim.step(dt, now, this.quiet());
     if (this.reduced) this.sim.settle();
-    const f = this.followId ? this.sim.actors.get(this.followId) : undefined;
+    const f = this.followId ? this.inside(this.followId) : undefined;
     if (f) this.orbit.follow(f.x, LOOK_AT + f.y, f.z);
     this.orbit.step(flow);
     this.fading = false;
     this.veils.start();
     for (const a of this.sim.actors.values())
-      if (this.veils.add(a.id, flow, this.view.cam, a.x, a.y + (a.pose[P.hipY]! + FACE) * a.scale, a.z, this.reduced)) this.fading = true;
+      if (!a.outside && this.veils.add(a, flow, this.view.cam, a.x, a.y + (a.pose[P.hipY]! + FACE) * a.scale, a.z, this.reduced)) this.fading = true;
     this.veils.end();
     this.flowBy += flow;
     this.softLeft = Math.max(0, this.softLeft - flow);
@@ -742,11 +749,16 @@ export class ParkEngine implements OfficeEngine {
     const { list } = this;
     list.length = 0;
     for (const a of this.sim.actors.values()) {
-      let f = this.figures.get(a.id);
+      if (a.outside) {
+        // all of them would stand in one spot; what they look like is made while they wait
+        this.meshOf(a, true);
+        continue;
+      }
+      let f = this.figures.get(a);
       if (!f || f.look !== this.dressed) {
         const mesh = this.meshOf(a, this.flowing);
         if (mesh) {
-          if (!f) this.figures.set(a.id, (f = { mesh, model: new Float32Array(16), bones: new Float32Array(16 * MAX_BONES), shadow: true, look: this.dressed }));
+          if (!f) this.figures.set(a, (f = { mesh, model: new Float32Array(16), bones: new Float32Array(16 * MAX_BONES), shadow: true, look: this.dressed }));
           f.mesh = mesh;
           f.look = this.dressed;
         } else if (!f) continue;
