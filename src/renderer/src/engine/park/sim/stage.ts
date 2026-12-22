@@ -146,7 +146,7 @@ export interface Stage {
    * that looks down by `pitch` radians: by heads and bodies, also of people who are not in it, or by
    * the trunk. Meant for when the camera has come to rest and `gathered` is true: 0 → `lookTo(yaw)`,
    * more → `gather(true, yaw)`. Freshly placed for that yaw it is 0 from PHOTO_PITCH_MIN (sim/photo.ts)
-   * on, or next to it in a full park.
+   * on, also in a full park.
    */
   hiddenFaces(yaw: number, pitch: number): number;
   /** all who are in the photo stand in place */

@@ -6,7 +6,7 @@
 import type { AgentId } from '../../../../../shared/types';
 import { needsMe } from '../../../../../shared/attention';
 import { hash01, hashString } from '../../core/rng';
-import { P, type PoseName } from '../art/person';
+import { P, type PoseName, type SeatKind } from '../art/person';
 import { clamp, turn } from '../render/math';
 import { DROP, edge, GATE, LIDS, PILE, POND, TO_VIEWER, type ParkMap, type Pt, type Spot } from '../world/map';
 import { KEEP, type PathFinder } from '../world/path';
@@ -15,7 +15,7 @@ import { Ducks, pondLap } from './ducks';
 import { FLAG_SCALE, FlagRows, POP_S } from './flags';
 import { habitPose, JOIN_MS, MAX_STROLLERS, pauseMs, quietMs, strollPoints } from './life';
 import { Flight } from './lift';
-import { hiddenFaces, PHOTO_MAX, PHOTO_PITCH_MIN, photoSpots, type Shape } from './photo';
+import { hiddenFaces, PHOTO_MAX, photoSpots, stepAside, type Shape } from './photo';
 import { detour, planeAt, planeSeconds, type PlaneAt } from './plane';
 import { crownOf, Nature, onPond, Picnic, pop, PropList, Smoke, SMOKE_SLOW_MS } from './props';
 import type { Actor } from './sim';
@@ -62,6 +62,8 @@ export interface Play {
   k: number;
   pose: PoseName | null;
 }
+/** how high the hips are on each kind of seat (art/person.ts) */
+const HIPS: Readonly<Record<SeatKind, number>> = { stand: 0.6, bench: 0.52, table: 0.52, ground: 0.13 };
 const shapeOf = (a: Actor): Shape => ({ x: a.x, z: a.z, hip: a.pose[P.hipY]!, scale: a.scale });
 const play = (kind: Play['kind'], at: number, more: Partial<Play> = {}): Play => ({ kind, spot: null, at, part: 0, until: 0, pts: [], k: 0, pose: null, ...more });
 
@@ -104,6 +106,8 @@ export interface Host {
   myself(): Actor | null;
   /** off to wherever the play, else the state, wants them */
   head(a: Actor): void;
+  /** … and there along this way; false: they cannot get onto it from where they are */
+  onto(a: Actor, way: readonly Pt[]): boolean;
   exit(a: Actor): void;
   /** how many wait outside the gate up to this one, itself included */
   queued(a: Actor): number;
@@ -576,11 +580,10 @@ export class Plays {
     this.again = b.stood && b.spot !== null;
     this.meAt = 'walk';
     me.goal = b.spot ?? this.h.map.me;
+    // not on another way yet: they just go on
+    const on = me.seek && me.way.length > 0;
     this.h.head(me);
-    if (b.play && b.way && this.h.paths.clear([me.x, me.z], b.way[0]!)) {
-      me.way = b.way;
-      me.seek = false;
-    }
+    if (b.play && b.way && (on || this.h.onto(me, b.way))) me.seek = false;
     this.h.replan();
     return true;
   }
@@ -703,11 +706,11 @@ export class Plays {
     }
     return this.lapLegs;
   }
-  /** from where they are to the pond and once around it; null: in the next step */
-  lapFrom(a: Actor, people: readonly { x: number; z: number }[]): Pt[] | null {
+  /** from there to the pond and once around it; null: in the next step */
+  lapFrom(at: Pt, people: readonly { x: number; z: number }[]): Pt[] | null {
     const legs = this.lapWay();
     if (!legs || this.h.paths.left <= 0) return null;
-    return [...this.h.paths.find([a.x, a.z], this.lapPoints[0]!, people), ...legs];
+    return [...this.h.paths.find(at, this.lapPoints[0]!, people), ...legs];
   }
   /** work for later, a little at a time while nothing else goes on */
   prepare(): void {
@@ -840,10 +843,11 @@ export class Plays {
     const others = [...this.h.actors.values()].filter((o) => !o.leaving && !who.includes(o));
     const near = (s: { x: number; z: number } | null, x: number, z: number): boolean => s !== null && Math.hypot(s.x - x, s.z - z) < 0.52;
     const taken = (x: number, z: number): boolean => others.some((o) => near(o.to, x, z) || near(o.goal, x, z) || near(this.h.own(o), x, z));
+    // who is on the way is where they go by the time the picture is taken
+    const stay = others.map((o): Shape => (o.spot || !o.to ? shapeOf(o) : { x: o.to.x, z: o.to.z, hip: HIPS[o.to.seat], scale: o.scale }));
     const stand = (free: (x: number, z: number) => boolean): { spots: Spot[]; hidden: number } => {
       const spots = photoSpots(who.length, yaw, this.h.paths, free);
-      const shapes = spots.map((s): Shape => ({ x: s.x, z: s.z, hip: 0.6, scale: 1 }));
-      return { spots, hidden: hiddenFaces(shapes, others.filter((o) => !o.outside).map(shapeOf), yaw, PHOTO_PITCH_MIN) };
+      return { spots, hidden: stepAside(spots, stay, yaw, this.h.paths, free) };
     };
     // also not in a row of flags, unless somebody's face is hidden because of that: the faces come first
     let best = stand((x, z) => !taken(x, z) && !this.inFlags(x, z));
