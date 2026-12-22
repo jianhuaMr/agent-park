@@ -10,10 +10,12 @@
  * proof the other way round: one island that passes them all).
  */
 
+import { LIMITS as PARK } from './park/rows.mjs';
+
 /**
  * @typedef {object} Limit
  * @property {string} says @property {string} what @property {string} unit
- * @property {number} [min] @property {number} [max] @property {boolean} [own]
+ * @property {number} [min] @property {number} [max] @property {boolean | string} [own]
  */
 const ABOUT = 0.1;
 /** @param {number} a @param {number} b */
@@ -22,7 +24,7 @@ const about = (a, b = a) => ({ min: +(a * (1 - ABOUT)).toFixed(4), max: +(b * (1
 const atMost = (v) => ({ max: +(v * (1 + ABOUT)).toFixed(4) });
 
 /** @satisfies {Record<string, Limit>} */
-export const LIMITS = {
+export const TURNING = {
   // ---- 1. frames
   'frames.turn': { says: '转动…时按屏幕自身的刷新率画（60 / 120 / 144 Hz）', what: 'frames with a new picture while it turns, the worst of 60, 120 and 144 a second', unit: '%', min: 100 },
   'frames.pan': { says: '平移…按屏幕自身的刷新率画', what: 'the same while it is moved aside, 144', unit: '%', min: 100 },
@@ -60,7 +62,7 @@ export const LIMITS = {
   'paints.frame': { says: '每帧只画一次', what: 'pictures made in one frame, at most', unit: '', max: 1 },
   'pan.direct': { says: '平移…仍然直接跟手', what: 'the island against the hand', unit: 'px', max: 1.5, own: true },
   'zoom.direct': { says: '缩放…仍然直接跟手', what: 'one notch of the wheel: until 95% is done', unit: 's', max: 0.15, own: true },
-  'lift.direct': { says: '拎人仍然直接跟手', what: 'the person against the hand, once lifted', unit: 'px', max: 3, own: true },
+  'lift.direct': { says: '拎人仍然直接跟手；被抓的那一点与指针相差 ≤ 3 px，绝对距离，横竖两个方向、两种速度', what: 'the point that was gripped against the hand, every picture once lifted, sideways and up-down, 0.12 and 0.6 px a ms', unit: 'px', max: 3 },
   // ---- 3. letting go
   'glide.time': { says: '滑一小段就沉稳停下（约 0.6–0.9 秒）', what: 'until slower than 1 degree a second, from a normal and from a hard pull (the worse)', unit: 's', ...about(0.6, 0.9) },
   'glide.turn': { says: '最多再转约 30 度', what: 'the most it still turns after a hard pull', unit: 'deg', ...atMost(30) },
@@ -131,19 +133,23 @@ export const LIMITS = {
   'less.frames': { says: '系统“减少动态效果”打开时直接切换', what: 'an arrow key and Home: frames until it is there', unit: '', max: 1 },
   'less.glide': { says: 'A8 “减少动态效果”打开时没有惯性', what: 'turn after letting go', unit: 'deg', max: 0.05, own: true }
 };
-/** @typedef {keyof typeof LIMITS} Id */
+/** @typedef {keyof typeof TURNING} Id */
 
-/** @param {Id} id @param {number} value */
+/** all rows: the turning island above, and everything else of V011.md (park/rows.mjs) @type {Record<string, Limit>} */
+export const LIMITS = { ...TURNING, ...PARK };
+for (const id of Object.keys(PARK)) if (id in TURNING) throw new Error(`two rows called ${id}`);
+
+/** @param {string} id @param {number} value */
 export function within(id, value) {
   const l = /** @type {Limit} */ (LIMITS[id]);
   return Number.isFinite(value) && value >= (l.min ?? -Infinity) - 1e-9 && value <= (l.max ?? Infinity) + 1e-9;
 }
-/** how far a value is from the nearer end of what is allowed, negative when it is beyond; NaN when nothing was measured @param {Id} id @param {number} value */
+/** how far a value is from the nearer end of what is allowed, negative when it is beyond; NaN when nothing was measured @param {string} id @param {number} value */
 export function room(id, value) {
   const l = /** @type {Limit} */ (LIMITS[id]);
   return Math.min(value - (l.min ?? -Infinity), (l.max ?? Infinity) - value);
 }
-/** @param {Id} id */
+/** @param {string} id */
 export function band(id) {
   const l = /** @type {Limit} */ (LIMITS[id]);
   if (l.min !== undefined && l.max !== undefined) return `${l.min}–${l.max}`;

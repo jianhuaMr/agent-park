@@ -6,10 +6,18 @@
  *   node scripts/turn-check/selftest.mjs               all (a quarter of an hour)
  *   node scripts/turn-check/selftest.mjs good light    some of them
  *
- * Ends with 1 when a spoilt island got through, or the good one did not.
+ *   node scripts/turn-check/selftest.mjs park          what lives in the park (park/rows.mjs), on the renderer as
+ *                                                      it is built now: every spoilt version, simulation and page
+ *   node scripts/turn-check/selftest.mjs park flags    those of one scene, of one row, or by name;
+ *                                                      --dir=<folder>: a renderer that is built already
+ *
+ * Ends with 1 when a spoilt island got through, or the good one did not. In the park a row that the
+ * good version does not pass yet proves nothing with a spoilt one: it is told as such, and is wrong too.
  */
-import { join } from 'node:path';
-import { browser, HERE, OUT, serve } from './lib.mjs';
+import { join, resolve } from 'node:path';
+import { browser, buildRenderer, HERE, OUT, ROOT, serve } from './lib.mjs';
+import { caught as catches, judgePark, onPage } from './park/judge.mjs';
+import { LIMITS as PARK, ROWS as PARK_SCENES, SPOILT as WORSE } from './park/rows.mjs';
 import { judge, ROWS, table } from './run.mjs';
 
 /** @typedef {import('./limits.mjs').Id} Id */
@@ -33,7 +41,37 @@ const SPOILT = {
   awake: { what: 'paints when nothing moves', scene: 'quiet', rows: ['idle.paints'] },
   upload: { what: 'makes a shader during the first drag', scene: 'weight', rows: ['first.uploads'] }
 };
-const asked = process.argv.slice(2);
+const asked = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+/** --dir=<folder>: a renderer that is built already; --log: tell what the scenes do */
+const flags = new Set(process.argv.slice(2).filter((a) => a.startsWith('--')));
+const built = [...flags].find((a) => a.startsWith('--dir='))?.slice(6);
+/** the spoilt versions of the park @param {string[]} which scenes, rows, or names @returns {Promise<number>} how many got through */
+async function park(which) {
+  const names = Object.keys(WORSE).filter((n) => !which.length || which.includes(n) || WORSE[n]?.rows.some((id) => which.includes(id) || which.some((s) => PARK_SCENES[s]?.includes(id))));
+  if (!names.length) throw new Error(`nothing called ${which.join(', ')} in park/rows.mjs`);
+  const dir = built ? resolve(built) : join(OUT, 'build');
+  if (!built) await buildRenderer(ROOT, dir);
+  const at = await serve(dir);
+  const window = await browser();
+  let through = 0;
+  try {
+    for (const name of names) {
+      const rows = /** @type {{ rows: string[] }} */ (WORSE[name]).rows.filter((id) => !which.length || which.includes(name) || which.includes(id) || which.some((s) => PARK_SCENES[s]?.includes(id)));
+      const found = await judgePark(window, { url: at.url, root: ROOT, rows, spoilt: name, pictures: join(OUT, `spoilt-${name}`), log: (s) => void (flags.has('--log') && console.log(s)) });
+      for (const [id, r] of found) {
+        const ok = catches(id, r) && (PARK[id]?.by === 'sim' || onPage(name));
+        if (!ok) through++;
+        const read = Object.entries(r.halves).map(([half, q]) => `${half} ${Number.isFinite(q.value) ? +q.value.toFixed(3) : 'none'}${q.seen ? '' : ' (nothing seen)'}${q.note ? ` (${q.note})` : ''}`).join('; ');
+        console.log(`${ok ? ' ok ' : 'WRONG'} ${name}, ${WORSE[name]?.what}: ${id} ${ok ? 'caught' : 'NOT caught'}: ${read}`);
+      }
+    }
+  } finally {
+    await window.close();
+    at.close();
+  }
+  return through;
+}
+if (asked[0] === 'park') process.exit((await park(asked.slice(1))) ? 1 : 0);
 const names = asked.length ? asked : ['good', ...Object.keys(SPOILT)];
 const site = await serve(HERE);
 const b = await browser();
@@ -42,7 +80,7 @@ try {
   for (const name of names) {
     const s = SPOILT[name];
     if (!s && name !== 'good') throw new Error(`no island ${name}: good, ${Object.keys(SPOILT).join(', ')}`);
-    const scenes = s ? [s.scene] : Object.keys(ROWS).filter((x) => x !== 'widget');
+    const scenes = s ? [s.scene] : Object.keys(ROWS).filter((x) => x !== 'widget' && !(x in PARK_SCENES));
     const found = await judge(b, { main: `${site.url}/toy.html?bad=${s ? name : ''}`, scenes, pictures: join(OUT, `toy-${name}`) });
     const missed = found.filter((f) => !f.ok);
     if (!s) {
@@ -55,7 +93,7 @@ try {
     const caught = s.rows.filter((id) => missed.some((f) => f.id === id && !Number.isNaN(f.value)));
     const ok = caught.length === s.rows.length;
     if (!ok) wrong++;
-    console.log(`${ok ? ' ok ' : 'WRONG'} ${name}: ${s.what}; ${ok ? 'caught' : `NOT caught by ${s.rows.filter((r) => !caught.includes(r)).join(', ')}`}\n${table(found.filter((f) => s.rows.includes(f.id)))}${missed.length > caught.length ? `\n      also: ${missed.filter((f) => !caught.includes(f.id)).map((f) => f.id).join(', ')}` : ''}`);
+    console.log(`${ok ? ' ok ' : 'WRONG'} ${name}: ${s.what}; ${ok ? 'caught' : `NOT caught by ${s.rows.filter((r) => !caught.includes(r)).join(', ')}`}\n${table(found.filter((f) => s.rows.some((r) => r === f.id)))}${missed.length > caught.length ? `\n      also: ${missed.filter((f) => !s.rows.some((r) => caught.includes(r) && r === f.id)).map((f) => f.id).join(', ')}` : ''}`);
   }
 } finally {
   await b.close();

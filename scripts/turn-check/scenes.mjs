@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { HERE, WINDOW } from './lib.mjs';
 import { breaks, costs as moves, homes, still as rests, sweeps } from './stages.mjs';
 import { large, more } from './more.mjs';
+import { traced } from './trace.mjs';
 import { atTime, between, jumps, kick, max, painted, part, reach, rise, settled, speeds, top, wayBack } from './motion.mjs';
 
 /** @typedef {import('./lib.mjs').Stage} Stage */
@@ -53,6 +54,9 @@ const LOAD = `(() => {
   g.useProgram(p);
   __probe.S.after = () => (g.drawArrays(g.TRIANGLES, 0, 3), g.flush());
 })()`;
+
+/** whether somebody is not (yet) where they were, 1 px @param {string} id @param {{ x: number, y: number }} at */
+const MOVED = (id, at) => `(() => { const b = __probe.engine().agentScreenRect(${JSON.stringify(id)}); return !!b && Math.hypot(b.x - ${at.x}, b.y - ${at.y}) > 1; })()`;
 
 /** somebody who sits still, near the middle of the window but off the axis: the eye rests on them */
 /** @param {Stage} s @returns {Promise<string | null>} */
@@ -474,13 +478,28 @@ async function direct(run) {
       /** @type {{ x: number, y: number, width: number, height: number }} */
       const b = await s.eval(`__probe.engine().agentScreenRect(${JSON.stringify(who)})`);
       const p = { x: box.x + b.x + b.width / 2, y: box.y + b.y + b.height * 0.5 };
-      const v = p.x > mid.x ? -0.12 : 0.12;
-      const r = await s.play({ hz: 144, ms: 1500, track: who, hands: [{ down: 50, path: (ms) => ({ x: p.x + v * ms, y: p.y }) }] });
-      await s.mouse('mouseReleased', s.at, { button: 'left', clickCount: 1 });
-      const m = between(r, 700, 9e9);
-      const a = first(m);
-      say('lift.direct', max(m.map((x) => Math.abs(/** @type {number} */ (x.x) - /** @type {number} */ (a.x) - v * (x.t - a.t)))), `the park turned ${Math.abs(last(r).yaw - first(r).yaw).toFixed(1)} deg meanwhile`);
-      say('frames.lift', Math.abs(last(r).yaw - first(r).yaw) > 0.5 ? NaN : painted(m, ['x', 'y']));
+      for (const v of [0.12, 0.6]) for (const along of ['x', 'y']) {
+        if (v !== 0.12 || along !== 'x') {
+          // put down they walk back to where they sat: then the next one
+          for (let i = 0; i < 12 && (await s.eval(MOVED(who, b))); i++) await s.rest(700);
+          await s.front();
+        }
+        const way = (along === 'x' ? p.x > mid.x : p.y > mid.y) ? -v : v;
+        /** @param {number} ms */
+        const path = (ms) => (along === 'x' ? { x: p.x + way * ms, y: p.y } : { x: p.x, y: p.y + way * ms });
+        const ms = v < 0.2 ? 1400 : 300;
+        const r = await s.play({ hz: 144, ms: 50 + ms, track: who, hands: [{ down: 50, path }] });
+        await s.mouse('mouseReleased', s.at, { button: 'left', clickCount: 1 });
+        // the point is gripped at the press and stays under the hand from the moment they are lifted; nothing is taken off
+        const m = r.filter((x) => (x.t - 50) * v > 6);
+        const off = m.map((x) => {
+          const h = path(x.t - 50);
+          return Math.hypot(/** @type {number} */ (x.x) + box.x - h.x, /** @type {number} */ (x.y) + box.y - b.height * 0.5 - h.y);
+        });
+        const turned = Math.abs(last(r).yaw - first(r).yaw);
+        say('lift.direct', max(off), `${along} at ${v} px a ms${turned > 0.5 ? `, the park turned ${turned.toFixed(1)} deg meanwhile` : ''}`);
+        if (v < 0.2) say('frames.lift', turned > 0.5 ? NaN : painted(between(m, 700, 9e9), ['x', 'y']));
+      }
     }
   } finally {
     await s.close();
@@ -879,53 +898,18 @@ async function guests(run) {
       const made = Array.from({ length: 5 }, (_, k) => ({ ...some[k % some.length], id: 'guest-' + k, sessionId: 'guest-' + k, staffId: undefined, displayName: 'Guest ' + k, avatarSeed: (104729 * (k + 3 + ${i} * 7)) >>> 0, status: 'working', statusSince: Date.now() }));
       window.__guests = (n) => o.setAgents([...all, ...made.slice(Math.max(0, n - 3), n)]);
     })()`);
-    /** @type {{ name: string, ph: string, ts: number, dur?: number, pid: number, tid: number, args?: { name?: string } }[]} */
-    const seen = [];
-    const take = (/** @type {{ value: any[] }} */ d) => void seen.push(...d.value);
-    s.cdp.on('Tracing.dataCollected', take);
-    await s.cdp.send('Tracing.start', { transferMode: 'ReportEvents', categories: 'toplevel,devtools.timeline,blink.user_timing' });
-    await s.eval("performance.mark('guests:from')");
-    const rows = await s.live({
-      ms: 3700,
-      hands: [{ down: 200, up: 3200, path: (ms) => ({ x: from.x + box.w * 0.7 * reach(ms / 2900), y: from.y }) }],
-      at: [
-        ...Array.from({ length: 7 }, (_, n) => ({ ms: 500 + n * 380, do: () => s.eval(`window.__guests?.(${n + 1})`) })),
-        { ms: 3190, do: () => s.eval("performance.mark('guests:to')") }
-      ]
-    });
-    const over = new Promise((done) => s.cdp.once('Tracing.tracingComplete', () => done(0)));
-    await s.cdp.send('Tracing.end');
-    await over;
-    s.cdp.off('Tracing.dataCollected', take);
-    const a = seen.find((e) => e.name === 'guests:from');
-    const b = seen.find((e) => e.name === 'guests:to');
-    const mine = a && b ? seen.filter((e) => e.pid === a.pid && e.tid === a.tid && e.ph === 'X' && e.ts > a.ts + 2e5 && e.ts < b.ts) : [];
-    // The piece of work that makes a picture ends with a wait: the browser takes the finished page over at
-    // the next beat of the screen, and until then the thread stands still. That is counted neither here
-    // nor by the eye (16.9 ms with nobody coming in at all, 1.6 of them work): of that piece only what
-    // happens in it counts. Page code that waits for the card (a picture read back) is inside and stays in
-    const inner = mine.filter((e) => !/RunTask$/.test(e.name)).sort((p, q) => p.ts - q.ts);
-    /** @param {typeof mine[number]} t ms */
-    const worked = (t) => {
-      const end = t.ts + (t.dur ?? 0);
-      if (!/BeginMainFrame/.test(JSON.stringify(t.args ?? {}))) return (t.dur ?? 0) / 1000;
-      let sum = 0;
-      let to = t.ts;
-      for (const e of inner) {
-        if (e.ts < t.ts || e.ts > end) continue;
-        const stop = Math.min(end, e.ts + (e.dur ?? 0));
-        if (stop > to) sum += stop - Math.max(to, e.ts);
-        to = Math.max(to, stop);
-      }
-      return sum / 1000;
-    };
-    // one and the same piece is written down under two names, only one of them says where it comes from
-    const tasks = mine.filter((e) => e.name === 'ThreadControllerImpl::RunTask').map((e) => ({ e, ms: worked(e) })).sort((p, q) => q.ms - p.ms);
-    const work = tasks[0]?.e;
-    const waited = max(tasks.map((x) => (x.e.dur ?? 0) / 1000 - x.ms));
-    const inside = work && inner.filter((e) => e.ts >= work.ts && e.ts <= work.ts + (work.dur ?? 0)).sort((p, q) => (q.dur ?? 0) - (p.dur ?? 0))[0];
+    /** @type {Row[]} */
+    let rows = [];
+    const { task, what, waited } = await traced(s, async (begin, end) => {
+      await begin();
+      rows = await s.live({
+        ms: 3700,
+        hands: [{ down: 200, up: 3200, path: (ms) => ({ x: from.x + box.w * 0.7 * reach(ms / 2900), y: from.y }) }],
+        at: [...Array.from({ length: 7 }, (_, n) => ({ ms: 500 + n * 380, do: () => s.eval(`window.__guests?.(${n + 1})`) })), { ms: 3190, do: end }]
+      });
+    }, 200);
     const turned = rows.filter((x, k) => k && x.yaw !== /** @type {Row} */ (rows[k - 1]).yaw);
-    tries.push({ task: tasks[0]?.ms ?? NaN, what: inside?.name ?? '', gap: max(turned.map((x) => x.gap)) });
+    tries.push({ task, what, gap: max(turned.map((x) => x.gap)) });
     log(`  longest piece of work ${tries[i]?.task.toFixed(1)} ms (${tries[i]?.what}), longest wait for a picture ${tries[i]?.gap.toFixed(1)} ms; the thread stood still for up to ${waited.toFixed(1)}`);
     await s.close();
   }

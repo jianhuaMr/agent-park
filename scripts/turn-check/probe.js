@@ -10,7 +10,17 @@
  */
 (() => {
   const realNow = performance.now.bind(performance);
-  const RealDate = Date;
+  const BrowserDate = Date;
+  /**
+   * Every page opens at ten in the morning, 15 January 2026: people without a session go home between
+   * 20:00 and 07:00, so the number of people in the park would depend on when the rig runs.
+   */
+  const SHIFT = new BrowserDate(2026, 0, 15, 10, 0, 0).getTime() - BrowserDate.now();
+  class RealDate extends BrowserDate {
+    static now() {
+      return BrowserDate.now() + SHIFT;
+    }
+  }
   const native = {
     raf: window.requestAnimationFrame.bind(window),
     set: window.setTimeout.bind(window),
@@ -34,6 +44,8 @@
     words: false,
     /** id of somebody to keep an eye on */
     track: null,
+    /** asked after every frame, for its row @type {null | (() => unknown)} */
+    watch: null,
     asked: 0,
     paints: 0,
     presents: 0,
@@ -164,7 +176,7 @@
 
   // ---------------------------------------------------------------- the camera, as the engine tells it
 
-  const engine = () => window.__aoEngine ?? window.__aoWidgetEngine ?? null;
+  const engine = () => window.__aoEngine ?? window.__aoWidgetEngine ?? window.__aoBoardEngine ?? null;
   function camera() {
     const e = engine();
     if (!e) return null;
@@ -190,6 +202,7 @@
         commits: S.commits,
         heavy: Object.keys(S.heavy).length ? S.heavy : null,
         said: S.words ? S.said : null,
+        ...(S.watch ? { w: S.watch() } : {}),
         ...c
       });
       S.pendingRow = S.log[S.log.length - 1];

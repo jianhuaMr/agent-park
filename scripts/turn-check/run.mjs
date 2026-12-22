@@ -1,13 +1,15 @@
 /** One judgement: all scenes on one page address, the table, the verdict. */
 import { mkdirSync } from 'node:fs';
 import { LIMITS, band, room, within } from './limits.mjs';
+import { judgePark } from './park/judge.mjs';
+import { ROWS as PARK } from './park/rows.mjs';
 import { SCENES } from './scenes.mjs';
 import { Stage } from './lib.mjs';
 
 /** @typedef {import('./limits.mjs').Id} Id */
-/** @typedef {{ id: Id, value: number, note: string, ok: boolean }} Found */
-/** which scene brings which rows @type {Record<string, Id[]>} */
-export const ROWS = {
+/** @typedef {{ id: string, value: number, note: string, ok: boolean }} Found */
+/** which scene of the turning island brings which rows @type {Record<string, Id[]>} */
+const TURNING = {
   pulls: ['start.normal', 'start.hard', 'follow.time', 'follow.back', 'width.turn', 'yank.gain', 'top.max', 'top.reached', 'top.soft', 'normal.speed', 'first.frame', 'first.amount', 'newest.point', 'paints.frame', 'speed.even', 'frames.turn', 'glide.time', 'glide.turn', 'glide.back', 'speed.jumps', 'brake.time', 'brake.back', 'rates.end', 'rates.way', 'pitch.heavier'],
   flights: ['key.turn', 'key.jumps', 'home.front', 'home.short', 'home.jumps', 'home.typing', 'frames.fly', 'fly.jumps', 'fly.break', 'fly.back', 'fly.timed', 'top.max'],
   direct: ['pan.direct', 'frames.pan', 'zoom.direct', 'frames.zoom', 'zoom.over', 'zoom.returns', 'pitch.over', 'pitch.tighter', 'pitch.returns', 'lift.direct', 'frames.lift'],
@@ -26,18 +28,24 @@ export const ROWS = {
   guests: ['guests.task', 'guests.gap']
 };
 
+/** all scenes: the turning island, and the life in the park (park/) @type {Record<string, string[]>} */
+export const ROWS = { ...TURNING, ...PARK };
+for (const name of Object.keys(PARK)) if (name in TURNING) throw new Error(`two scenes called ${name}`);
+
 // a limit nobody measures would never be missed
-for (const id of Object.keys(LIMITS)) if (!Object.values(ROWS).some((r) => r.includes(/** @type {Id} */ (id)))) throw new Error(`no scene measures ${id}`);
+for (const id of Object.keys(LIMITS)) if (!Object.values(ROWS).some((r) => r.includes(id))) throw new Error(`no scene measures ${id}`);
 
 /**
  * @param {import('@playwright/test').Browser} b
- * @param {{ main: string, widget?: string, empty?: string, scenes: string[], pictures: string, people?: number, log?: (s: string) => void }} o
+ * `scenes`: scenes, or single rows of the park. `site`: address of the built renderer, for the scenes of the park;
+ * `root`: the sources it was built from, for the half of the simulation.
+ * @param {{ main: string, widget?: string, empty?: string, site?: string, root?: string, scenes: string[], pictures: string, people?: number, log?: (s: string) => void }} o
  * @returns {Promise<Found[]>}
  */
 export async function judge(b, o) {
   const log = o.log ?? (() => undefined);
   mkdirSync(o.pictures, { recursive: true });
-  /** @type {Map<Id, Found>} */
+  /** @type {Map<string, Found>} */
   const found = new Map();
   /** @param {Id} id @param {number} value @param {string} [note] */
   const say = (id, value, note = '') => {
@@ -46,9 +54,11 @@ export async function judge(b, o) {
     // told twice (the top speed of several scenes): the worse one stands, the one with less room to its limit
     if (!had || (had.ok && !ok) || (had.ok === ok && !(room(id, value) >= room(id, had.value)))) found.set(id, { id, value, note, ok });
   };
+  const park = o.scenes.flatMap((x) => PARK[x] ?? (Object.values(PARK).some((r) => r.includes(x)) ? [x] : []));
   for (const name of o.scenes) {
+    if (name in PARK || park.includes(name)) continue;
     const scene = SCENES[name];
-    if (!scene) throw new Error(`no scene ${name}: ${Object.keys(SCENES).join(', ')}`);
+    if (!scene) throw new Error(`no scene and no row ${name}: ${Object.keys(ROWS).join(', ')}`);
     const t = performance.now();
     log(name);
     /** @type {Stage[]} */
@@ -71,8 +81,13 @@ export async function judge(b, o) {
     }
     for (const p of pages) for (const e of new Set(p.errors)) log(`  page: ${e}`);
     // what was not measured is not passed
-    for (const id of ROWS[name] ?? []) if (!found.has(id)) say(id, NaN, 'not measured');
+    for (const id of ROWS[name] ?? []) if (!found.has(id)) say(/** @type {Id} */ (id), NaN, 'not measured');
     log(`  ${((performance.now() - t) / 1000).toFixed(0)} s`);
+  }
+  if (park.length) {
+    if (!o.site || !o.root) throw new Error('the scenes of the park need the built renderer and its sources');
+    log('park');
+    for (const [id, r] of await judgePark(b, { url: o.site, root: o.root, rows: [...new Set(park)], pictures: o.pictures, log })) found.set(id, { id, value: r.value, note: r.note, ok: r.ok });
   }
   return [...found.values()].sort((p, q) => Object.keys(LIMITS).indexOf(p.id) - Object.keys(LIMITS).indexOf(q.id));
 }
@@ -84,7 +99,7 @@ export function table(found) {
   return found
     .map((f) => {
       const l = /** @type {import('./limits.mjs').Limit} */ (LIMITS[f.id]);
-      return `${f.ok ? ' ok ' : 'MISS'}  ${f.id.padEnd(15)} ${num(f.value).padStart(7)} ${l.unit.padEnd(5)} ${band(f.id).padEnd(13)} ${l.what}${f.note ? `  (${f.note})` : ''}`;
+      return `${f.ok ? ' ok ' : 'MISS'}  ${f.id.padEnd(16)} ${num(f.value).padStart(7)} ${l.unit.padEnd(5)} ${band(f.id).padEnd(13)} ${l.what}${f.note ? `  (${f.note})` : ''}`;
     })
     .join('\n');
 }

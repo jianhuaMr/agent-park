@@ -22,6 +22,7 @@ import { chromium } from '@playwright/test';
  * @property {[string, number, number][] | null} said
  * @property {number} yaw @property {number} pitch
  * @property {number | null} scale @property {number | null} x @property {number | null} y
+ * @property {any} [w] what `__probe.S.watch` said after this frame
  */
 /**
  * What the hand does: down at `down` ms, along `path` (ms since down → CSS px), up at `up`.
@@ -30,6 +31,7 @@ import { chromium } from '@playwright/test';
  * @property {(ms: number) => Pt} path
  * @property {'left' | 'right'} [button] @property {number} [modifiers]
  * @property {number} [every] moves per frame (default 1)
+ * @property {number} [count] the how manieth of quick clicks this is, as the system counts them (default 1)
  */
 
 export const HERE = dirname(fileURLToPath(import.meta.url));
@@ -102,10 +104,10 @@ export class Stage {
 
   /**
    * @param {import('@playwright/test').Browser} b @param {string} url
-   * @param {{ w?: number, h?: number, dpr?: number, people?: number }} [o]
+   * @param {{ w?: number, h?: number, dpr?: number, people?: number, less?: boolean }} [o] `less`: the system asks for less motion
    */
   static async open(b, url, o = {}) {
-    const page = await b.newPage({ viewport: { width: o.w ?? WINDOW.w, height: o.h ?? WINDOW.h }, deviceScaleFactor: o.dpr ?? 1 });
+    const page = await b.newPage({ viewport: { width: o.w ?? WINDOW.w, height: o.h ?? WINDOW.h }, deviceScaleFactor: o.dpr ?? 1, ...(o.less ? { reducedMotion: 'reduce' } : {}) });
     const s = new Stage(page, await page.context().newCDPSession(page));
     page.on('pageerror', (e) => s.errors.push(e.message));
     page.on('console', (m) => m.type() === 'error' && s.errors.push(m.text().slice(0, 300)));
@@ -183,7 +185,7 @@ export class Stage {
   /** @param {string} key */
   async key(key) {
     /** @type {Record<string, [string, number]>} */
-    const codes = { ArrowLeft: ['ArrowLeft', 37], ArrowRight: ['ArrowRight', 39], Home: ['Home', 36], 0: ['Digit0', 48] };
+    const codes = { ArrowLeft: ['ArrowLeft', 37], ArrowRight: ['ArrowRight', 39], Home: ['Home', 36], Escape: ['Escape', 27], 0: ['Digit0', 48] };
     const [code, vk] = codes[key] ?? [key, 0];
     await this.cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: vk, ...(key.length === 1 ? { text: key } : {}) });
     await this.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: vk });
@@ -227,7 +229,7 @@ export class Stage {
       const held = { button, buttons: button === 'left' ? 1 : 2, modifiers: h.modifiers ?? 0 };
       todo.push({ ms: down, order: 0, do: async () => {
         await this.mouse('mouseMoved', h.path(0), { modifiers: h.modifiers ?? 0 });
-        await this.mouse('mousePressed', h.path(0), { ...held, clickCount: 1 });
+        await this.mouse('mousePressed', h.path(0), { ...held, clickCount: h.count ?? 1 });
       } });
       // the mouse is asked right before each frame, as the browser hands over its newest place
       const every = h.every ?? 1;
@@ -243,7 +245,7 @@ export class Stage {
       if (up < Infinity) todo.push({ ms: up, order: 9, do: async () => {
         const p = h.path(up - down);
         if (p.x !== last.x || p.y !== last.y) await this.mouse('mouseMoved', p, held);
-        await this.mouse('mouseReleased', p, { ...held, buttons: 0, clickCount: 1 });
+        await this.mouse('mouseReleased', p, { ...held, buttons: 0, clickCount: h.count ?? 1 });
       } });
     }
     todo.sort((a, b) => a.ms - b.ms || a.order - b.order);
@@ -308,10 +310,10 @@ export class Stage {
         if (t < 0 || s.up) return;
         if (!s.down) {
           s.down = true;
-          sent.push(this.mouse('mouseMoved', h.path(0)), this.mouse('mousePressed', h.path(0), { ...held, clickCount: 1 }));
+          sent.push(this.mouse('mouseMoved', h.path(0)), this.mouse('mousePressed', h.path(0), { ...held, clickCount: h.count ?? 1 }));
         } else if (h.up !== undefined && ms >= h.up) {
           s.up = true;
-          sent.push(this.mouse('mouseReleased', h.path(h.up - (h.down ?? 0)), { ...held, buttons: 0, clickCount: 1 }));
+          sent.push(this.mouse('mouseReleased', h.path(h.up - (h.down ?? 0)), { ...held, buttons: 0, clickCount: h.count ?? 1 }));
         } else if (ms - sentAt >= 4) {
           // a mouse of 250 reports a second
           sentAt = ms;
