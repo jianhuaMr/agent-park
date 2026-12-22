@@ -11,7 +11,8 @@ import { residentId } from '../../../../../src/renderer/src/engine/sim/presence'
 import type { Actor } from '../../../../../src/renderer/src/engine/park/sim/sim';
 import { PARK_MAP } from '../../../../../src/renderer/src/engine/park/world/map';
 import { fakeCanvas, installFakeDom, type FakeLoop } from '../fakeDom';
-import { agent, waiting } from './people';
+import type { Prop } from '../../../../../src/renderer/src/engine/park/sim/stage';
+import { agent, steps, waiting } from './people';
 
 /** one thing of a picture: the object the engine gave, and what it was like then */
 interface Seen {
@@ -59,8 +60,8 @@ afterEach(() => {
 /** a park with a clock of its own, 60 pictures a second */
 class Park {
   readonly e: ParkEngine;
-  constructor(o: { widget?: boolean } = {}) {
-    this.e = new ParkEngine({ canvas: fakeCanvas(new Map(), 1424, 861), scene: o.widget ? 'widget' : 'office', locale: 'en', pointerInput: false } as never);
+  constructor(o: { widget?: boolean; reducedMotion?: boolean } = {}) {
+    this.e = new ParkEngine({ canvas: fakeCanvas(new Map(), 1424, 861), scene: o.widget ? 'widget' : 'office', locale: 'en', pointerInput: false, reducedMotion: o.reducedMotion } as never);
     open.push(this.e);
   }
   async run(sec: number, each?: () => void): Promise<void> {
@@ -75,6 +76,15 @@ class Park {
   }
   get people(): Seen[] {
     return this.picture.filter((d) => d.person);
+  }
+  get things(): Seen[] {
+    return this.picture.filter((d) => !d.person);
+  }
+  /** what the simulation wants to be seen besides people, in its order */
+  get wanted(): Prop[] {
+    const out: Prop[] = [];
+    this.e.sim.props(out);
+    return out.filter((p) => p.fade < 1);
   }
   a(id: string): Actor {
     return this.e.sim.actors.get(id)!;
@@ -228,4 +238,95 @@ describe('a person', () => {
     softly(steps);
     expect(told).toEqual([]);
   });
+});
+
+describe('the small things', () => {
+  const list = (done: number): Partial<AgentSnapshot> => steps(done, 8) as Partial<AgentSnapshot>;
+
+  it('are all drawn, each one where the simulation has it: flags, lids, ducks', async () => {
+    const p = new Park({ reducedMotion: true });
+    p.e.setAgents([at('x', list(4)), at('y', list(7))]);
+    await p.run(1);
+    const w = p.wanted;
+    const count = (k: string): number => w.filter((q) => q.kind === k).length;
+    expect([count('flag'), count('stick')]).toEqual([11, 5]);
+    expect(count('lid')).toBeGreaterThan(1);
+    expect(count('duck')).toBeGreaterThan(1);
+    expect(p.things.length).toBe(w.length);
+    p.things.forEach((d, i) => expect(Math.hypot(d.x - w[i]!.x, d.z - w[i]!.z), w[i]!.kind).toBeLessThan(1e-4));
+    // … each with a model of its own kind and colour
+    const models = new Map<unknown, string>();
+    p.things.forEach((d, i) => {
+      const name = `${w[i]!.kind} ${w[i]!.kind === 'flag' ? w[i]!.tint : ''}`;
+      expect(models.get(d.mesh) ?? name).toBe(name);
+      models.set(d.mesh, name);
+    });
+    // one step more, one flag more
+    p.e.setAgents([at('x', list(5)), at('y', list(7))]);
+    await p.run(2);
+    expect(p.wanted.filter((q) => q.kind === 'flag').length).toBe(12);
+    expect(p.things.length).toBe(p.wanted.length);
+  });
+
+  it('stand there without a picture being painted for them', async () => {
+    const p = new Park({ reducedMotion: true });
+    p.e.setAgents([at('x', list(4)), at('y', list(7))]);
+    await p.run(3);
+    const n = card.pictures.length;
+    await p.run(10);
+    expect(card.pictures.length).toBe(n);
+    expect(p.wanted.length).toBeGreaterThan(20);
+  });
+
+  it('stay away from the small island', async () => {
+    const p = new Park({ widget: true });
+    p.e.setAgents([at('x', list(4)), at('y', { ...list(7), status: 'waiting', waiting: { reason: 'permission', certain: true } } as Partial<AgentSnapshot>)]);
+    await p.run(2);
+    expect(p.people.length).toBe(2);
+    expect(p.things.length).toBe(p.wanted.length);
+    expect(p.wanted.filter((q) => q.kind !== 'smoke')).toEqual([]);
+  });
+
+  // free time of the page is given by hand here: what is made in it can be told from what a picture makes
+  for (const how of ['between two pictures', 'when it stands']) {
+    it(`whose model is missing while the island moves are left out, made ${how}, and come through softly`, async () => {
+      const free: (() => void)[] = [];
+      const spare = { timeRemaining: () => 0, didTimeout: true };
+      vi.stubGlobal('requestIdleCallback', (f: (d: unknown) => void) => free.push(() => f(spare)));
+      const give = (): void => free.splice(0).forEach((f) => f());
+      const p = new Park();
+      p.e.setAgents([at('x'), at('y')]);
+      await p.run(6);
+      const made = card.made;
+      p.e.setPose({ yaw: 2 }, 1000);
+      await p.run(0.2);
+      p.e.setAgents([at('x', list(4)), at('y')]);
+      await p.run(0.4);
+      const flags = (): number => p.wanted.filter((q) => q.kind === 'flag' || q.kind === 'stick').length;
+      expect(flags()).toBe(8);
+      expect(p.things.length).toBe(p.wanted.length - 8);
+      expect(card.made).toBe(made);
+      const before = new Set(p.things.map((d) => d.mesh));
+      const seen: number[] = [];
+      const gone = async (sec: number): Promise<void> => p.run(sec, () => {
+        const l = p.things.filter((d) => !before.has(d.mesh));
+        seen.push(l.length ? Math.max(...l.map((d) => d.fade)) : 1);
+      });
+      if (how === 'when it stands') await gone(4);
+      else {
+        // the free time comes, the island still turns
+        for (let i = 0; i < 40; i++) {
+          give();
+          await gone(1 / 60);
+        }
+        expect(p.e.orbit.busy).toBe(true);
+        await gone(2);
+      }
+      expect(seen[seen.length - 1]).toBe(0);
+      expect(p.things.length).toBe(p.wanted.length);
+      // nothing pops up: in no picture much more of them than in the one before
+      seen.forEach((f, i) => i && expect(seen[i - 1]! - f, `${i}`).toBeLessThan(0.12));
+      expect(seen.filter((f) => f > 0 && f < 1).length).toBeGreaterThan(8);
+    });
+  }
 });

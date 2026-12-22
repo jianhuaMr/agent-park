@@ -34,13 +34,13 @@ import type { MeshData } from './render/mesher';
 import type { Packed } from './render/pack';
 import { ParkSim, type Actor, type Resident } from './sim/sim';
 import type { Prop, PropKind, Touch } from './sim/stage';
-import { KEY_AHEAD, KEY_TURN, WHEEL } from './view/feel';
+import { KEY_AHEAD, KEY_TURN, Spring, WHEEL } from './view/feel';
 import { Pace } from './view/pace';
 import { Less } from './view/less';
 import { Orbit, outlineOf, UNIT, type ViewPose } from './view/orbit';
 import { FACE, Tags, type Hit } from './view/tags';
 import { Veils } from './view/veil';
-import { edge, LIDS, PARK_MAP, POND, TREE, WIDGET_MAP } from './world/map';
+import { edge, PARK_MAP, TREE, WIDGET_MAP } from './world/map';
 
 type Handler = (...args: never[]) => void;
 const PAPER = '#fbf8f1';
@@ -48,8 +48,6 @@ const DEG = Math.PI / 180;
 /** px the pointer goes before a press is a drag and no click */
 const DRAG = 4;
 const AMBIENT_FPS = 12;
-/** a small thing that stands there */
-const THING = { pitch: 0, roll: 0, fade: 0, tint: 0 };
 const WALK_FPS = 60;
 /** the painted picture never has more pixels than this; larger windows scale it up (names stay sharp) */
 const MAX_PIXELS = 4.2e6;
@@ -63,6 +61,8 @@ const SHARPEN = 0.25;
 const HITCH = 0.05;
 /** the size chosen by a button of the page, per second */
 const STEP_RATE = 15;
+/** a thing that could not be shown at first comes through, per second */
+const COME = 11;
 /** the height the camera looks at when it comes close */
 const LOOK_AT = 0.8;
 /** what throws a shadow on the ground */
@@ -655,8 +655,8 @@ export class ParkEngine implements OfficeEngine {
   private pace(now: number): number {
     if (this.gpu.lost) return 0;
     if (this.sim.moving) return this.maxFps ?? (this.widget ? 30 : WALK_FPS);
-    // one more picture when the camera has come to rest
-    if (this.passing) return 30;
+    // one more picture when the camera has come to rest, or for a thing that waits for it
+    if (this.passing || this.coming.size) return 30;
     if (this.reduced) return 0;
     const life = this.sim.life(now);
     if (life === 'none') return 0;
@@ -678,7 +678,7 @@ export class ParkEngine implements OfficeEngine {
   private quiet(): boolean {
     return this.reduced || this.focusMode;
   }
-  /** a crown becomes thin or whole again; words glide */
+  /** a crown becomes thin or whole again, a thing comes through; words glide */
   private fading = false;
   private gliding = false;
   /** `dt` s for the people, `flow` s for everything the eye follows */
@@ -695,6 +695,10 @@ export class ParkEngine implements OfficeEngine {
     for (const a of this.sim.actors.values())
       if (!a.outside && this.veils.add(a, flow, this.view.cam, a.x, a.y + (a.pose[P.hipY]! + FACE) * a.scale, a.z, this.reduced)) this.fading = true;
     this.veils.end();
+    for (const [key, s] of this.coming) {
+      if (s.step(flow, 0.01)) this.fading = true;
+      else if (s.goal === 0) this.coming.delete(key);
+    }
     this.flowBy += flow;
     this.softLeft = Math.max(0, this.softLeft - flow);
   }
@@ -719,32 +723,32 @@ export class ParkEngine implements OfficeEngine {
     s.cam = v.cam;
     return now - this.movedAt < (this.down ? HELD_MS : REST_MS);
   }
-  /** everything that moves by itself, small things included */
-  private small(): Prop[] {
-    const out = this.props;
-    out.length = 0;
-    // BEHAVIOUR: `this.sim.props(out)` instead of the two ducks and the closed lids below
-    if (this.widget) return out;
-    const t = this.quiet() ? 0 : this.sim.t;
-    for (const d of this.ducks) {
-      const u = t * 0.11 + d.after;
-      d.x = POND.x + Math.sin(u) * d.round;
-      d.y = -0.03 + Math.sin(t * 1.6 + d.after) * 0.008;
-      d.z = POND.z + Math.cos(u) * d.round;
-      d.yaw = u + Math.PI / 2;
-      out.push(d);
-    }
-    for (const l of this.lids) out.push(l);
-    return out;
-  }
-  private readonly ducks = ([[0, 0.72, 1], [2.1, 0.95, 0.85]] as const).map(([after, round, scale]) => ({ ...THING, kind: 'duck' as const, x: 0, y: 0, z: 0, yaw: 0, scale, after, round }));
-  private readonly lids = LIDS.map((l): Prop => ({ ...THING, ...l, kind: 'lid', scale: 1 }));
-  private propOf(kind: Prop['kind'], tint: number): GpuMesh {
+  /** the model of a small thing; null: it is not there yet, and nothing is made while the island moves */
+  private propOf(kind: PropKind, tint: number, make = true): GpuMesh | null {
     let all = this.propGpu.get(kind);
     if (!all) this.propGpu.set(kind, (all = []));
     const i = Math.abs(Math.trunc(tint) || 0) % PROP_TINTS[kind].length;
+    if (!make) return all[i] ?? null;
     return (all[i] ??= this.gpu.mesh(propMesh(kind, i)));
   }
+  /** things that had no model in a movement, by kind and colour: how much of them is still missing, 1 … 0 */
+  private readonly coming = new Map<string, Spring>();
+  /** how much of this thing is missing in this picture, 0 … 1; `there`: it has a model */
+  private missing(p: Prop, there: boolean): number {
+    if (there && !this.coming.size) return p.fade;
+    const key = `${p.kind} ${p.tint}`;
+    let s = this.coming.get(key);
+    if (!there) {
+      if (!s) this.coming.set(key, new Spring(1, COME));
+      return 1;
+    }
+    if (!s) return p.fade;
+    if (this.reduced) s.set(0);
+    else s.go(0);
+    if (s.busy) this.fading = true;
+    return Math.max(p.fade, s.at);
+  }
+  /** everything that moves by itself, small things included */
   private things(): Drawable[] {
     const { list } = this;
     list.length = 0;
@@ -768,18 +772,25 @@ export class ParkEngine implements OfficeEngine {
       f.ghost = a.level === 'unconfirmed' ? 1 : 0;
       list.push(f);
     }
+    this.props.length = 0;
+    this.sim.props(this.props);
     let i = 0;
-    for (const p of this.small()) {
+    for (const p of this.props) {
       if (p.fade >= 1) continue;
+      const mesh = this.propOf(p.kind, p.tint, !this.flowing);
+      const fade = this.missing(p, mesh !== null);
+      if (!mesh || fade >= 1) continue;
       let d = this.propDraw[i];
-      if (!d) this.propDraw.push((d = { mesh: this.propOf(p.kind, p.tint), model: new Float32Array(16) }));
+      if (!d) this.propDraw.push((d = { mesh, model: new Float32Array(16) }));
       i++;
-      d.mesh = this.propOf(p.kind, p.tint);
+      d.mesh = mesh;
       trs(p.x, p.y, p.z, p.yaw, p.pitch, p.roll, p.scale, p.scale, d.model);
       d.shadow = CASTS.has(p.kind);
-      d.fade = p.fade;
+      d.fade = fade;
       list.push(d);
     }
+    // at rest everything has its model: whoever still waits is a thing that has gone
+    if (!this.flowing) for (const [key, s] of this.coming) if (s.goal === 1) this.coming.delete(key);
     return list;
   }
 
