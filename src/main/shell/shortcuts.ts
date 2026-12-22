@@ -20,7 +20,12 @@ export function toggleShortcutTaken(): boolean {
   return toggleTaken;
 }
 
+/**
+ * The shortcut is the whole computer's: a build under test (AGENT_OFFICE_E2E=1) leaves it alone, or it
+ * would take it away from the app installed there, or answer the user's keys itself.
+ */
 export function registerToggleShortcut(toggle: () => void, log: (line: string) => void): Disposer {
+  if (process.env.AGENT_OFFICE_E2E === '1') return () => undefined;
   let registered = false;
   try {
     registered = globalShortcut.register(TOGGLE_SHORTCUT, toggle);
