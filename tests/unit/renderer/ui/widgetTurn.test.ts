@@ -107,6 +107,29 @@ describe('the hand on the handle', () => {
     expect(log).toEqual(['front']);
   });
 
+  it('a press that pulled is no part of a double click', () => {
+    const { fire, log } = setup();
+    const press = (to: number): void => {
+      fire('pointerdown', { clientX: 100 });
+      fire('pointermove', { clientX: 100 + to });
+      fire('pointermove', { clientX: 100 + to / 2 });
+      fire('pointerup', { clientX: 100 + to / 2, buttons: 0 });
+    };
+    const fronts = (): number => log.filter((l) => l === 'front').length;
+    press(0);
+    press(80);
+    fire('dblclick');
+    expect(fronts()).toBe(0);
+    press(0);
+    fire('dblclick');
+    expect(fronts()).toBe(0);
+    // a hand that trembles still clicks
+    press(1);
+    press(2);
+    fire('dblclick');
+    expect(fronts()).toBe(1);
+  });
+
   it('only for a scene that turns', () => {
     const f = (): void => undefined;
     expect(turnable(null)).toBe(false);

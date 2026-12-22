@@ -4,6 +4,7 @@
  * window stays where it is: moving it is the lawn's part (drag.ts).
  */
 import type { OfficeEngine } from '../../engine/api';
+import { DRAG_THRESHOLD } from './drag';
 
 /** what the handle needs of the engine; without it there is no handle */
 export type Turnable = Required<Pick<OfficeEngine, 'grab' | 'pull' | 'release'>> & Pick<OfficeEngine, 'resetView'>;
@@ -20,12 +21,15 @@ export interface TurnOptions {
 
 /** listens on `el`; the result ends it, and lets go of what is still held */
 export function attachTurn(el: HTMLElement, o: TurnOptions): () => void {
-  let hand: { id: number; x: number; y: number; engine: Turnable } | null = null;
+  let hand: { id: number; x: number; y: number; x0: number; y0: number; far: boolean; engine: Turnable } | null = null;
+  /** the last two presses: was it a pull? */
+  let pulls: [boolean, boolean] = [false, false];
 
   const letGo = (at: number): void => {
     if (!hand) return;
-    const { id, x, y, engine } = hand;
+    const { id, x, y, far, engine } = hand;
     hand = null;
+    pulls = [far, pulls[0]];
     delete el.dataset.held;
     if (el.hasPointerCapture(id)) el.releasePointerCapture(id);
     engine.release(at);
@@ -34,7 +38,7 @@ export function attachTurn(el: HTMLElement, o: TurnOptions): () => void {
   const onDown = (e: PointerEvent): void => {
     const engine = o.engine();
     if (e.button !== 0 || hand || !turnable(engine)) return;
-    hand = { id: e.pointerId, x: e.clientX, y: e.clientY, engine };
+    hand = { id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, far: false, engine };
     el.dataset.held = '';
     // first of all: from here on the pointer may be anywhere on the screen
     o.held(true, e.clientX, e.clientY);
@@ -51,6 +55,7 @@ export function attachTurn(el: HTMLElement, o: TurnOptions): () => void {
     if (e.buttons === 0) return letGo(e.timeStamp);
     const dx = e.clientX - hand.x;
     [hand.x, hand.y] = [e.clientX, e.clientY];
+    if (Math.hypot(hand.x - hand.x0, hand.y - hand.y0) >= DRAG_THRESHOLD) hand.far = true;
     if (dx !== 0) hand.engine.pull(dx);
   };
   const onUp = (e: PointerEvent): void => {
@@ -59,7 +64,10 @@ export function attachTurn(el: HTMLElement, o: TurnOptions): () => void {
     letGo(e.timeStamp);
   };
   const onBlur = (e: Event): void => letGo(e.timeStamp);
-  const onDouble = (): void => o.engine()?.resetView();
+  // the browser calls it a double click however long and far one of the two presses pulled
+  const onDouble = (): void => {
+    if (!pulls[0] && !pulls[1]) o.engine()?.resetView();
+  };
 
   el.addEventListener('pointerdown', onDown);
   el.addEventListener('pointermove', onMove);
