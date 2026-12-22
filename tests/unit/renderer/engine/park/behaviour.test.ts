@@ -585,21 +585,23 @@ describe('after the photo', () => {
 describe('time', () => {
   it('a folder is never in the hands and on the table at once', () => {
     const ids = many(30).map((a) => a.id);
-    const w = new World(many(30));
-    w.run(1);
-    const late = ids.slice(22, 30);
-    w.set(ids.map((id, i) => agent(id, late.includes(id) ? delivered(w.now + i) : {})));
-    for (const id of late) w.sim.play('delivery', id);
-    let walked = 0;
-    let who: string | null = null;
-    w.run(100, () => {
-      const by = all(w).find((a) => a.play?.kind === 'deliver' && !a.play.part);
-      if (by && by.id !== who) walked++;
-      who = by?.id ?? null;
-      if (by) expect(w.sim.topFolder === by.id).toBe(false);
-    });
-    expect(walked).toBeGreaterThan(4);
-    expect(w.props('folder').length).toBe(6);
+    // so many that the last ones are still being carried when nobody is to wait any longer
+    for (const n of [5, 6, 7, 8]) {
+      const w = new World(many(30));
+      w.run(1);
+      const late = ids.slice(22, 22 + n);
+      w.set(ids.map((id, i) => agent(id, late.includes(id) ? delivered(w.now + i) : {})));
+      for (const id of late) w.sim.play('delivery', id);
+      const walked = new Set<string>();
+      w.run(100, () => {
+        const by = all(w).find((a) => a.play?.kind === 'deliver' && !a.play.part);
+        if (!by) return;
+        walked.add(by.id);
+        expect(w.sim.topFolder === by.id, `${n}`).toBe(false);
+      });
+      expect(walked.size).toBeGreaterThanOrEqual(5);
+      expect(w.props('folder').length).toBe(Math.min(n, 6));
+    }
   });
   it('a lead keeps the blanket for 15 s after the last helper left, however long the last update is ago', () => {
     for (const quiet of [2, 14, 60]) {
