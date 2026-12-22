@@ -1,6 +1,6 @@
 /**
  * What style sheets promise. The pulse of "somebody waits for you" runs all the time: it may only change
- * what the graphics card does by itself.
+ * what the graphics card does by itself. And what is laid out ahead of its time is seen by nobody.
  */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
@@ -29,5 +29,14 @@ describe('the pulse', () => {
     const ring = block('.ao-dot.is-pulsing::after');
     expect(ring).toMatch(/animation: ao-pulse/);
     expect(ring).toMatch(/opacity: 0;/);
+  });
+});
+
+describe('the box for what is laid out ahead', () => {
+  it('is out of sight, moves nothing around it, and nothing in it runs', () => {
+    const app = read('app.css');
+    const box = block('.ao-ahead {', app);
+    for (const d of ['position: absolute', 'contain: strict', 'visibility: hidden', 'pointer-events: none']) expect(box).toContain(d);
+    expect(block('.ao-ahead * {', app)).toContain('animation: none');
   });
 });

@@ -13,6 +13,7 @@ import { Icon } from './components/Icon';
 import { OfficeCanvas } from './components/OfficeCanvas';
 import { Panels } from './components/Panels';
 import { Onboarding } from './components/Onboarding';
+import { usePanelAhead } from './components/panelAhead';
 import { PhotoPreview } from './components/PhotoPreview';
 import { SettingsDialog } from './components/SettingsDialog';
 import { SidePanel } from './components/SidePanel';
@@ -97,6 +98,7 @@ export function App(): React.JSX.Element {
 
   useEffect(() => connectOffice(window.office, officeStore), []);
   useKeyboard(narrow);
+  usePanelAhead();
 
   useEffect(() => {
     document.documentElement.lang = locale;

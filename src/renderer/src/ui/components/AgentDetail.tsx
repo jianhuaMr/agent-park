@@ -44,9 +44,18 @@ function toastError(err: unknown, locale: Locale): void {
   officeActions().pushToast({ level: 'error', text: localizeError(err, locale) });
 }
 
+interface Timeline {
+  entries: TimelineEntry[] | null;
+  failed: boolean;
+}
+
 export function AgentDetail({ agent }: { agent: AgentSnapshot }): React.JSX.Element {
+  return <DetailPage agent={agent} timeline={useTimeline(agent)} />;
+}
+
+/** what it looks like, with a timeline that is there already (also drawn ahead of its time: panelAhead.tsx) */
+export function DetailPage({ agent, timeline }: { agent: AgentSnapshot; timeline: Timeline }): React.JSX.Element {
   const locale = useOffice((s) => s.locale);
-  const timeline = useTimeline(agent);
   return (
     <div className="ao-detail" data-testid="agent-detail">
       <div className="ao-detail-scroll">
@@ -690,7 +699,7 @@ const TL_ICON: Record<TimelineEntry['kind'], IconName> = {
   error: 'warning'
 };
 
-function useTimeline(agent: AgentSnapshot): { entries: TimelineEntry[] | null; failed: boolean } {
+function useTimeline(agent: AgentSnapshot): Timeline {
   const [entries, setEntries] = useState<TimelineEntry[] | null>(null);
   const [failed, setFailed] = useState(false);
   const req = useRef(0);
@@ -750,7 +759,7 @@ function TimelineCard({
   locale,
   agent
 }: {
-  timeline: { entries: TimelineEntry[] | null; failed: boolean };
+  timeline: Timeline;
   locale: Locale;
   agent: AgentSnapshot;
 }): React.JSX.Element {

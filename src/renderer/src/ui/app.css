@@ -606,6 +606,21 @@ body.is-resizing * {
   background: var(--surface);
 }
 
+/* a page laid out before anybody opens it (ui/lib/ahead.ts): out of sight, and nothing around it moves */
+.ao-ahead {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: -1;
+  height: 100%;
+  contain: strict;
+  visibility: hidden;
+  pointer-events: none;
+}
+.ao-ahead * {
+  animation: none !important;
+}
+
 /* (v0.3.0) 【今天】 below the list while nobody is selected */
 .ao-panel.has-today .ao-panel-list {
   flex: 0 1 auto;
