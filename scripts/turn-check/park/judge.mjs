@@ -10,6 +10,7 @@ import { loadPark } from './load.mjs';
 import { room } from '../limits.mjs';
 import * as alive from './alive.mjs';
 import * as flags from './flags.mjs';
+import * as handle from './handle.mjs';
 import * as steps from './steps.mjs';
 
 /** @typedef {import('./sim.mjs').Read} Read */
@@ -26,7 +27,7 @@ import * as steps from './steps.mjs';
 /** @typedef {{ rows: string, run: (c: Ctx) => Promise<void> }} Piece */
 
 /** @type {{ PIECES: Piece[], SPOILS: Record<string, string> }[]} */
-const FILES = [alive, flags, steps];
+const FILES = [alive, flags, handle, steps];
 /** @type {Piece[]} */
 const PIECES = FILES.flatMap((f) => f.PIECES);
 /** spoilt versions that belong to the engine or the page: text of a function of the engine, run in the page @type {Record<string, string>} */

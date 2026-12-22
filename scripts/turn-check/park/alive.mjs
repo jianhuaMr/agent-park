@@ -17,7 +17,7 @@ async function fifteen(s) {
   await s.until('__park.actors().filter((a) => /^a\\d/.test(a.id)).every((a) => !a.outside && a.spot && a.spot === a.goal)', 40, 1000);
   await s.wait(1500);
 }
-/** rows of flags that stand in the picture: every one of them, by the pixels it makes @param {Park} s @returns {Promise<number>} */
+/** rows of flags that stand in the picture, by the pixels every one of them makes: whose they are @param {Park} s @returns {Promise<string[]>} */
 const flagsUp = (s) => s.eval(`(() => {
   const all = __park.props().filter((p) => p.kind === 'flag' || p.kind === 'stick');
   const rows = new Map();
@@ -30,8 +30,8 @@ const flagsUp = (s) => s.eval(`(() => {
   const was = __park.pixels();
   const now = __park.without((p) => p.kind === 'flag' || p.kind === 'stick', () => __park.pixels());
   const b = __park.box(), k = was.width / b.width;
-  let n = 0;
-  for (const row of rows.values()) {
+  const up = [];
+  for (const [id, row] of rows) {
     const seen = row.filter((p) => {
       const q = __park.to(p.x, 0.3, p.z);
       let c = 0;
@@ -41,9 +41,9 @@ const flagsUp = (s) => s.eval(`(() => {
       }
       return c >= 6;
     });
-    if (seen.length >= Math.min(4, row.length)) n++;
+    if (seen.length >= Math.min(4, row.length)) up.push(id);
   }
-  return n;
+  return up;
 })()`);
 
 /**
@@ -96,7 +96,20 @@ piece('alive.median alive.p95 alive.max alive.gap', async ({ open, say, log }) =
     // what was in the picture is read now, while it still goes on
     await s.stage.freeze();
     const px = await inPicture(s);
-    const flags = await flagsUp(s);
+    // a row can stand behind a tree or somebody else: looked at from three sides
+    const up = new Set(await flagsUp(s));
+    for (const yaw of [2.1, 4.2]) {
+      await s.eval(`__probe.engine().setPose({ yaw: ${yaw} }, 0)`);
+      await s.stage.rest(200);
+      for (const id of await flagsUp(s)) up.add(id);
+    }
+    const flags = up.size;
+    // a plane is in the air for a second: a slow page may be frozen between two of them
+    for (let k = 0; k < 6 && !px.plane; k++) {
+      for (const { do: throwOne } of everything(s, 100)) await throwOne();
+      await s.stage.play({ hz: 60, ms: 350 });
+      px.plane = (await s.drawn('plane')).n;
+    }
     const n = KINDS.filter((k) => (px[k] ?? 0) > 0).length;
     const c = turning(cold);
     const w = turning(warm.filter((x) => x.t > 3000));
@@ -140,7 +153,7 @@ piece('crowd.task crowd.gap', async ({ open, say }) => {
     await s.stage.freeze();
     await s.skip(25_000);
     await s.until(`__park.actors().filter((a) => a.id.startsWith('n${i}') && !a.outside && a.spot && a.spot === a.goal).length === 10`, 10, 1000);
-    const there = Math.min(await flagsUp(s), 15) - 5;
+    const there = Math.min((await flagsUp(s)).length, 15) - 5;
     tries.push({ task, what, gap: max(turning(rows).map((x) => x.gap)), there });
     await s.close();
   }

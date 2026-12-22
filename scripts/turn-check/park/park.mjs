@@ -9,7 +9,7 @@ import { sleep, Stage } from '../lib.mjs';
 /** @typedef {Record<string, any>} Snap an AgentSnapshot, or a part of one */
 /**
  * Which page. `live`: on the browser's own clock.
- * @typedef {{ page?: 'main' | 'widget' | 'board', w?: number, h?: number, lang?: 'zh-CN' | 'en', live?: boolean, query?: string, fresh?: boolean, less?: boolean }} Open
+ * @typedef {{ page?: 'main' | 'widget' | 'board', w?: number, h?: number, lang?: 'zh-CN' | 'en', live?: boolean, query?: string, fresh?: boolean, less?: boolean, form?: 'office' | 'queue' }} Open
  */
 
 /** the part of the product a scene is about is not there (yet): a miss, said in words */
@@ -38,7 +38,7 @@ export class Park {
   /** @param {import('@playwright/test').Browser} b @param {string} url of the site @param {Open} o @param {string | null} spoil text of a function of the engine */
   static async start(b, url, o, spoil) {
     const page = o.page ?? 'main';
-    const file = page === 'main' ? 'index.html?e2e=1&freeze=1' : page === 'widget' ? 'widget.html?e2e=1&freeze=1&mock=w5&form=office' : 'board.html?e2e=1&freeze=1';
+    const file = page === 'main' ? 'index.html?e2e=1&freeze=1' : page === 'widget' ? `widget.html?e2e=1&freeze=1&mock=w5&form=${o.form ?? 'office'}` : 'board.html?e2e=1&freeze=1';
     const s = new Park(await Stage.open(b, `${url}/${file}&locale=${o.lang ?? 'zh-CN'}${o.query ?? ''}`, { w: o.w, h: o.h, less: o.less }), o);
     await s.eval(LIB);
     if (spoil) await s.eval(`(${spoil})(__probe.engine())`);
@@ -229,6 +229,14 @@ export class Park {
   /** @param {Pt} p @param {{ n?: number, gap?: number, hold?: number, second?: Pt }} [o] */
   async click(p, o = {}) {
     const hands = Park.clicks(p, o);
-    await this.stage.play({ hz: 60, ms: (/** @type {number} */ (hands[hands.length - 1]?.up)) + 20, hands });
+    const ms = (/** @type {number} */ (hands[hands.length - 1]?.up)) + 20;
+    // a page that runs by itself goes on doing so
+    if (this.real) await this.stage.live({ ms, hands });
+    else await this.stage.play({ hz: 60, ms, hands });
+  }
+  /** a little time, in which every picture is made @param {number} ms */
+  async rest(ms) {
+    if (this.real) await sleep(ms);
+    else await this.stage.rest(ms);
   }
 }
