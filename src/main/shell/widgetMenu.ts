@@ -6,9 +6,8 @@
  */
 import { sourceOf } from '@shared/sources';
 import type { AgentSnapshot, Locale, WidgetForm } from '@shared/types';
+import { WIDGET_FORMS } from '@shared/widgetForms';
 import { t } from './i18n';
-
-export const WIDGET_FORMS: readonly WidgetForm[] = ['office', 'roster', 'pill'];
 
 export type WidgetMenuAction =
   | { type: 'agentDetail'; agentId: string }

@@ -1,4 +1,5 @@
 /** Platform-dependent strings: shortcut labels, resume commands. */
+import { resumeArgs, resumeProgram } from '@shared/resume';
 import type { AgentSnapshot } from '@shared/types';
 
 export const CLAUDE_DOCS_URL = 'https://docs.claude.com/en/docs/claude-code/setup';
@@ -21,13 +22,15 @@ export function shellQuote(path: string, platform: string): string {
 /**
  * `cd '<cwd>' && claude --resume <sessionId>`. Windows: PowerShell syntax (the default shell of
  * Windows Terminal; works in Windows PowerShell 5.1 and pwsh):
- * `Set-Location -LiteralPath '<cwd>'; claude --resume <sessionId>`.
+ * `Set-Location -LiteralPath '<cwd>'; claude --resume <sessionId>`. Sessions of the other tools get
+ * their own tool's command (`codex resume`, `agy --conversation`).
  */
 export function resumeCommand(agent: Pick<AgentSnapshot, 'sessionId' | 'project'>, platform: string): string {
+  const resume = `${resumeProgram(agent.sessionId)} ${resumeArgs(agent.sessionId)}`;
   if (platform === 'win32') {
-    return `Set-Location -LiteralPath '${agent.project.cwd.replace(/'/g, "''")}'; claude --resume ${agent.sessionId}`;
+    return `Set-Location -LiteralPath '${agent.project.cwd.replace(/'/g, "''")}'; ${resume}`;
   }
-  return `cd ${shellQuote(agent.project.cwd, platform)} && claude --resume ${agent.sessionId}`;
+  return `cd ${shellQuote(agent.project.cwd, platform)} && ${resume}`;
 }
 
 /** Shorten a home-relative path for display: /Users/me/code/x → ~/code/x. */

@@ -8,12 +8,12 @@
  *                self-check's "收得到实时信号" light uses)
  * - 'estimating' the transcripts can be read, the states are derived from them (precise mode off,
  *                broken, or quiet)
- * - 'none'       neither: no readable config dir and no live hook events
+ * - 'none'       neither: no readable records of any tool and no live hook events
  *
  * Pure; the facts come from the environment info (main window) or from the self-check.
  */
 import { DAY_MS, type SelfCheck } from './selfCheck';
-import type { ClaudeEnvInfo } from './types';
+import type { ClaudeEnvInfo, SourceStatus } from './types';
 
 export type SignalLevel = 'precise' | 'estimating' | 'none';
 
@@ -25,7 +25,7 @@ export interface SignalFacts {
   portMismatch: boolean;
   /** last accepted hook event (ms) */
   lastEventAt?: number;
-  /** at least one Claude config dir exists and can be read */
+  /** the records of at least one tool that is switched on can be read */
   transcriptsReadable: boolean;
 }
 
@@ -53,31 +53,37 @@ export function dirReadable(d: { exists: boolean; readable?: boolean }): boolean
   return d.exists && d.readable !== false;
 }
 
+/** Claude Code's folders say it themselves; of the other tools only that the folder is there. A tool switched off is not read. */
+function anyReadable(claudeDirs: readonly { exists: boolean; readable?: boolean }[], sources: readonly SourceStatus[] | undefined): boolean {
+  if (!sources) return claudeDirs.some(dirReadable);
+  return sources.some((s) => s.enabled && (s.provider === 'claude' ? claudeDirs.some(dirReadable) : s.exists));
+}
+
 /**
  * The facts as the main window has them (`env:get` / `env:changed`). (v0.3.0) The same fields as
  * the self-check: a config dir that exists but cannot be read does not count, and the port
  * mismatch is the flag the main process sets (an environment info from before that flag existed
  * falls back to the error's code).
  */
-export function signalFactsFromEnv(env: Pick<ClaudeEnvInfo, 'hooks' | 'configDirs'>): SignalFacts {
+export function signalFactsFromEnv(env: Pick<ClaudeEnvInfo, 'hooks' | 'configDirs' | 'sources'>): SignalFacts {
   const h = env.hooks;
   return {
     hooksInstalled: h.installed,
     serverRunning: h.serverRunning,
     portMismatch: h.portMismatch ?? !!h.error?.startsWith('PORT_MISMATCH:'),
     ...(h.lastEventAt !== undefined ? { lastEventAt: h.lastEventAt } : {}),
-    transcriptsReadable: env.configDirs.some(dirReadable)
+    transcriptsReadable: anyReadable(env.configDirs, env.sources)
   };
 }
 
 /** The same facts from the self-check. */
-export function signalFactsFromSelfCheck(sc: Pick<SelfCheck, 'precise' | 'dirs'>): SignalFacts {
+export function signalFactsFromSelfCheck(sc: Pick<SelfCheck, 'precise' | 'dirs' | 'sources'>): SignalFacts {
   const p = sc.precise;
   return {
     hooksInstalled: p.installed,
     serverRunning: p.serverRunning,
     portMismatch: hookPortMismatch(p),
     ...(p.lastEventAt !== undefined ? { lastEventAt: p.lastEventAt } : {}),
-    transcriptsReadable: sc.dirs.some(dirReadable)
+    transcriptsReadable: anyReadable(sc.dirs, sc.sources)
   };
 }

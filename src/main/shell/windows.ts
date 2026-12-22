@@ -32,6 +32,7 @@ import {
   displayForPlacement,
   displayForRect,
   fitMainWindow,
+  formPlacement,
   initialMainBounds,
   initialWidgetSize,
   MAIN_MIN_SIZE,
@@ -58,7 +59,7 @@ function samePlacement(a: WidgetPlacement | undefined, b: WidgetPlacement | unde
   return !!a && !!b && a.anchor === b.anchor && a.offsetX === b.offsetX && a.offsetY === b.offsetY && a.displayId === b.displayId;
 }
 
-const BG = '#1b1820';
+const BG = '#fbf7ee';
 /** (v0.3.0) the widget's size while it shows the static fallback card */
 const WIDGET_FALLBACK_SIZE: Size = { width: 240, height: 110 };
 /** E2E runs load the pages with `?e2e=1`: the renderer then exposes its engines for tests (ui/lib/e2e.ts). */
@@ -466,6 +467,8 @@ export class WindowManager {
       if (next.clickThrough) win.setIgnoreMouseEvents(true, { forward: true });
       else win.setIgnoreMouseEvents(false);
     }
+    // another form: the renderer reports its size next; the anchored corner stays (formPlacement)
+    if (next.form !== prev.form && !this.drag) win.setBounds(this.placedRect(this.contentSize));
     // placement written by someone else (settings import, tests): follow it
     if (next.placement && !samePlacement(next.placement, this.placement) && !this.drag) {
       this.placement = next.placement;
@@ -626,7 +629,7 @@ export class WindowManager {
 
   private placedRect(size: Size): Rect {
     const p = this.placement ?? { anchor: 'bottom-right' as const, offsetX: WIDGET_MARGIN, offsetY: WIDGET_MARGIN };
-    return rectFromPlacement(p, size, this.placementArea());
+    return rectFromPlacement(formPlacement(this.deps.settings.get().widget.form, p), size, this.placementArea());
   }
 
   private sendAnchor(): void {

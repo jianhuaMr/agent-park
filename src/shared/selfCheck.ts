@@ -11,6 +11,8 @@
  * shared by main (lights) and the renderer (copy text).
  */
 
+import type { SourceStatus } from './types';
+
 export type SelfCheckLightState = 'green' | 'amber' | 'grey';
 
 /** The four-light summary. grey = no data yet (never a guess); amber = something to look at. */
@@ -128,6 +130,8 @@ export interface SelfCheck {
   lights: SelfCheckLights;
   /** (v0.3.0) parts that failed at startup (empty / absent: none); optional for older main processes */
   startup?: StartupIssue[];
+  /** the tools the park can show, with the sessions followed; optional for older main processes */
+  sources?: SourceStatus[];
 }
 
 export const DAY_MS = 86_400_000;

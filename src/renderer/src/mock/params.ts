@@ -10,12 +10,13 @@
  *   &staffReadOnly=1   the staff record cannot be read: the directory is read-only, edits are refused
  * Widget (widget.html):
  *   ?mock=w1|w1wait|w5|w20|w20hot|trust|w1unc|wdlv   a fixed synthetic cast (widgetPresets.ts), frozen
- *   &form=office|roster|pill        widget form       &scale=1|2|3     widget size
- *   &rosterMax=<3..12>              roster card limit &focus=1         focus mode for 30 min
+ *   &form=<src/shared/widgetForms>  widget form       &scale=1|2|3     widget size
+ *   &focus=1                        focus mode for 30 min
  *   &away=<minutes>                 send "you are back after N minutes" once loaded
  *   &anchor=top-left|…              anchored corner   (UI states: ui/widget/devParams.ts)
  */
 import type { Locale, WidgetForm } from '@shared/types';
+import { WIDGET_FORMS } from '@shared/widgetForms';
 import { isWidgetPreset, type WidgetPreset } from './widgetPresets';
 
 export interface MockParams {
@@ -29,7 +30,6 @@ export interface MockParams {
   preset?: WidgetPreset;
   form?: WidgetForm;
   scale?: number;
-  rosterMax?: number;
   focus: boolean;
   awayMin?: number;
 }
@@ -53,9 +53,8 @@ export function readMockParams(search: string = typeof location !== 'undefined' 
     cliFound: p.get('cli') !== '0',
     staffReadOnly: flag('staffReadOnly'),
     preset: isWidgetPreset(p.get('mock')) ? (p.get('mock') as WidgetPreset) : undefined,
-    form: form === 'office' || form === 'roster' || form === 'pill' ? form : undefined,
+    form: WIDGET_FORMS.find((f) => f === form),
     scale: num('scale'),
-    rosterMax: num('rosterMax'),
     focus: flag('focus'),
     awayMin: num('away')
   };

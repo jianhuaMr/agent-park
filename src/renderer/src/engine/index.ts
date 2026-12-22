@@ -2,7 +2,7 @@
  * Pixel office engine entry point (contract: ./api.ts).
  *   createOfficeEngine — the office / widget scene on a canvas
  *   renderAvatarDataUrl — head-and-shoulders portrait PNG for UI lists
- *   renderFigure / FIGURE_SIZE — (WP8) posed seated figure for the roster / pill widget forms
+ *   renderFigure / FIGURE_SIZE — (WP8) posed seated figure for the status bar and the cards of the widget
  */
 import type { AgentKind } from '../../../shared/types';
 import type { CreateOfficeEngine, RenderAvatar, RenderFigure } from './api';
@@ -46,7 +46,7 @@ export const renderAvatarDataUrl: RenderAvatar = (seed, opts = {}) => {
 export const FIGURE_SIZE = { width: FIGURE_W, height: FIGURE_H } as const;
 
 /**
- * (WP8) A posed, animated figure for the roster / pill widget forms (render/figure.ts). Same art
+ * (WP8) A posed, animated figure for the status bar and the cards of the widget (render/figure.ts). Same art
  * and poses as the office; frames are cached. Never throws (e.g. no DOM in a test runner).
  */
 export const renderFigure: RenderFigure = (ctx, seed, x, y, scale, opts) => {

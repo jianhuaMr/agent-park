@@ -1,16 +1,15 @@
 /**
- * (v0.3.0) docs/COLLAB.md §3, end to end: a synthetic Claude Code session (hook requests only)
- * asks the user for a permission and then runs the call. The collaboration record makes asksMe →
- * approved, and the office acts each out exactly once (the engine's debug state lists every beat
- * it was handed). A window reloaded mid-way never replays a beat: what it finds is history, of
- * which only the end state is drawn (the colleague already stands at the user's desk). Checked on
- * the engine's debug state, not on pixels; screenshots of the beats are kept as artifacts.
- * Synthetic hook requests and temp dirs only.
+ * Asking and answering, end to end: a synthetic Claude Code session (hook requests only) asks the
+ * user for a permission: the colleague walks over to me and waits there with "!"; the call runs:
+ * back to work, nothing left of the question. A window reloaded while somebody asks shows them
+ * where they stand, without walking in again. The collaboration record has each moment once.
+ * Checked on the scene, not on pixels; pictures of the moments are kept as artifacts. Synthetic
+ * hook requests and temp dirs only.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { collectPageErrors, launchApp, postJson, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
+import { collectPageErrors, launchApp, personOf, postJson, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
 let app: LaunchedApp | undefined;
 
@@ -22,48 +21,21 @@ test.afterEach(async () => {
 const HTTP_HOOKS = { enabled: false, port: 47825, token: '', transport: 'http' as const };
 const CWD = '/work/demo-collab';
 
-interface Beat {
-  kind: string;
-  agentId: string;
-  live: boolean;
-  played: boolean;
-  settled: boolean;
-}
-interface Person {
-  id: string;
-  spot: string | null;
-  atSpot: boolean;
-  script: string | null;
-  carry: string | null;
-}
-type E2EEngine = {
-  debugState(): { beats: Beat[]; people: Person[] };
-  debugSetHour(h: number | null): void;
-  setMe?(me: { name: string; present: boolean } | null): void;
-};
-type E2EWindow = { __aoEngine?: E2EEngine };
-
-/** the user is at the computer (the shell's presence feed is not part of this test) */
-async function meAtDesk(page: Page): Promise<void> {
-  await expect.poll(() => page.evaluate(() => !!(globalThis as unknown as E2EWindow).__aoEngine), { timeout: 20_000 }).toBe(true);
-  await page.evaluate(() => {
-    const e = (globalThis as unknown as E2EWindow).__aoEngine!;
-    e.debugSetHour(11);
-    e.setMe?.({ name: '我', present: true });
-  });
+/** I am at the computer: somebody who asks can come to me */
+async function meHere(page: Page): Promise<void> {
+  await expect.poll(async () => (await personOf(page, '@me'))?.spot ?? null, { timeout: 20_000 }).not.toBe(null);
 }
 
-function beatsOf(page: Page, id: string): Promise<Beat[]> {
-  return page.evaluate((agentId) => ((globalThis as unknown as E2EWindow).__aoEngine?.debugState().beats ?? []).filter((b) => b.agentId === agentId), id);
+/** the moments of this session in the collaboration record */
+function moments(page: Page, session: string): Promise<string[]> {
+  return page.evaluate(async (id) => {
+    const collab = (await (globalThis as unknown as OfficeWindow).office.getInitialState()).agents.collab;
+    return (collab?.moments ?? []).filter((m) => m.agentId === id).map((m) => m.kind);
+  }, session);
 }
 
-function personOf(page: Page, id: string): Promise<Person | null> {
-  return page.evaluate((agentId) => (globalThis as unknown as E2EWindow).__aoEngine?.debugState().people.find((p) => p.id === agentId) ?? null, id);
-}
-
-/** the office canvas at 1x, kept as a test artifact */
-async function beatShot(page: Page, name: string): Promise<void> {
-  await page.locator('canvas').first().screenshot({ path: test.info().outputPath(name) });
+async function momentShot(page: Page, name: string): Promise<void> {
+  await page.screenshot({ path: test.info().outputPath(name) });
 }
 
 async function hookUrl(page: Page): Promise<string> {
@@ -93,86 +65,66 @@ async function askForPermission(url: string, session: string): Promise<(body: Re
 const allowAndRun = (send: (body: Record<string, unknown>) => Promise<void>): Promise<void> =>
   send({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_use_id: 'toolu_collab_1', tool_input: { command: 'make placeholder' }, tool_response: { stdout: 'ok' } });
 
-const played = (beats: Beat[], kind: string): number => beats.filter((b) => b.kind === kind && b.played).length;
-
-test('asksMe → approved: each beat is acted out exactly once', async () => {
-  test.setTimeout(90_000);
+test('asks, is allowed: the colleague comes to me, waits, and goes back to work', async () => {
+  test.setTimeout(120_000);
   const SESSION = '7a0e5e55-0000-4000-8000-0000000c0ab1';
   app = await launchApp({ settings: { hooks: HTTP_HOOKS } });
   const page = await app.mainWindow();
   const pageErrors = collectPageErrors(page);
   await waitForUi(page);
-  await meAtDesk(page);
+  await meHere(page);
   const url = await hookUrl(page);
 
   const send = await askForPermission(url, SESSION);
-  // the colleague brings the request to the user's desk
-  await expect.poll(async () => played(await beatsOf(page, SESSION), 'asksMe'), { timeout: 20_000 }).toBe(1);
-  await beatShot(page, 'p1a-1-asks-walking.png');
-  await expect.poll(async () => (await personOf(page, SESSION))?.spot ?? '', { timeout: 20_000 }).toMatch(/^visit:me:/);
-  await expect.poll(async () => (await personOf(page, SESSION))?.atSpot ?? false, { timeout: 20_000 }).toBe(true);
-  await beatShot(page, 'p1a-2-asks-at-my-desk.png');
+  await expect.poll(async () => (await personOf(page, SESSION))?.level ?? null, { timeout: 20_000 }).toBe('waiting');
+  await momentShot(page, '1-coming-to-me.png');
+  await expect.poll(async () => (await personOf(page, SESSION))?.spot ?? '', { timeout: 40_000 }).toMatch(/^ask\d$/);
+  await momentShot(page, '2-asks-beside-me.png');
+  expect((await moments(page, SESSION)).filter((k) => k === 'asksMe')).toHaveLength(1);
 
-  // the user allows, the call runs: the colleague walks back with the ✓
   await allowAndRun(send);
-  await expect.poll(async () => played(await beatsOf(page, SESSION), 'approved'), { timeout: 20_000 }).toBe(1);
-  await beatShot(page, 'p1a-3-approved-walking-back.png');
-  await expect.poll(async () => (await personOf(page, SESSION))?.spot ?? '', { timeout: 20_000 }).not.toMatch(/^visit:/);
+  await expect.poll(async () => (await personOf(page, SESSION))?.level ?? null, { timeout: 20_000 }).toBe('working');
+  await momentShot(page, '3-going-back.png');
+  await expect
+    .poll(
+      async () => {
+        const p = await personOf(page, SESSION);
+        return !!p && p.spot !== null && p.spot === p.home;
+      },
+      { timeout: 40_000 }
+    )
+    .toBe(true);
 
-  // more updates of the same record (the session keeps working) replay nothing
+  // more news of the same session adds nothing to it
   await send({ hook_event_name: 'PreToolUse', permission_mode: 'default', tool_name: 'Read', tool_input: { file_path: 'placeholder.txt' }, tool_use_id: 'toolu_collab_2' });
   await send({ hook_event_name: 'PostToolUse', tool_name: 'Read', tool_use_id: 'toolu_collab_2', tool_input: { file_path: 'placeholder.txt' }, tool_response: { ok: true } });
-  await expect.poll(async () => (await personOf(page, SESSION))?.script ?? null, { timeout: 20_000 }).toBe(null);
-  const beats = await beatsOf(page, SESSION);
-  expect(played(beats, 'asksMe')).toBe(1);
-  expect(played(beats, 'approved')).toBe(1);
-  const order = beats.filter((b) => b.played && (b.kind === 'asksMe' || b.kind === 'approved')).map((b) => b.kind);
-  expect(order).toEqual(['asksMe', 'approved']);
-  // every beat was handed over once
-  const keys = beats.map((b) => `${b.kind}|${b.live}`);
-  expect(new Set(keys).size).toBe(keys.length);
+  const kinds = (await moments(page, SESSION)).filter((k) => k === 'asksMe' || k === 'approved');
+  expect(kinds).toEqual(['asksMe', 'approved']);
+  expect((await personOf(page, SESSION))?.level).toBe('working');
 
   expect(pageErrors).toEqual([]);
 });
 
-test('a window reloaded mid-way replays no beat: the open request is drawn where it stands', async () => {
+test('a window reloaded while somebody asks: they already stand beside me', async () => {
   test.setTimeout(120_000);
   const SESSION = '7a0e5e55-0000-4000-8000-0000000c0ab2';
   app = await launchApp({ settings: { hooks: HTTP_HOOKS } });
   const page = await app.mainWindow();
   await waitForUi(page);
-  await meAtDesk(page);
+  await meHere(page);
   const url = await hookUrl(page);
-
   const send = await askForPermission(url, SESSION);
-  await expect.poll(async () => played(await beatsOf(page, SESSION), 'asksMe'), { timeout: 20_000 }).toBe(1);
+  await expect.poll(async () => (await personOf(page, SESSION))?.level ?? null, { timeout: 20_000 }).toBe('waiting');
 
-  // the window reloads while the colleague asks
   await page.reload();
   const pageErrors = collectPageErrors(page);
   await waitForUi(page);
-  await meAtDesk(page);
-  // the request is history to this page: not acted out, its end state drawn at once
-  await expect.poll(async () => (await beatsOf(page, SESSION)).find((b) => b.kind === 'asksMe') ?? null, { timeout: 20_000 }).toEqual({
-    kind: 'asksMe',
-    agentId: SESSION,
-    live: false,
-    played: false,
-    settled: true
-  });
-  await expect.poll(async () => (await personOf(page, SESSION))?.spot ?? '', { timeout: 20_000 }).toMatch(/^visit:me:/);
-  await beatShot(page, 'p1a-4-reload-request-settled.png');
-  expect((await beatsOf(page, SESSION)).filter((b) => b.played)).toEqual([]);
+  // the whole walk from the gate takes longer than this
+  await expect.poll(async () => (await personOf(page, SESSION))?.spot ?? '', { timeout: 5_000 }).toMatch(/^ask\d$/);
+  await momentShot(page, '4-after-reload.png');
 
-  // what happens after the reload is news again: the approval is acted out, once
   await allowAndRun(send);
-  await expect.poll(async () => played(await beatsOf(page, SESSION), 'approved'), { timeout: 20_000 }).toBe(1);
-  await beatShot(page, 'p1a-5-reload-approved.png');
-  await expect.poll(async () => (await personOf(page, SESSION))?.spot ?? '', { timeout: 20_000 }).not.toMatch(/^visit:/);
-  const beats = await beatsOf(page, SESSION);
-  expect(played(beats, 'asksMe')).toBe(0);
-  expect(played(beats, 'approved')).toBe(1);
-  expect(beats.filter((b) => b.kind === 'handover' && b.played)).toEqual([]);
-
+  await expect.poll(async () => (await personOf(page, SESSION))?.level ?? null, { timeout: 20_000 }).toBe('working');
+  await expect.poll(async () => (await personOf(page, SESSION))?.spot ?? 'ask', { timeout: 40_000 }).not.toMatch(/^ask/);
   expect(pageErrors).toEqual([]);
 });

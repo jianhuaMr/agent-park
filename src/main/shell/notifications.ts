@@ -18,6 +18,7 @@
  * - demo people (`isDemo`) never notify: an OS notification cannot say "this is not real"
  */
 import type { FeedItem, Locale, Settings } from '@shared/types';
+import { PROVIDER_LABEL, providerOf } from '@shared/provider';
 import { formatDuration, joinNames, t } from './i18n';
 
 export interface NotifyItem {
@@ -222,7 +223,7 @@ export class FeedNotifier {
       return { key: `${feed.agentId}:waiting`, agentId: feed.agentId, agentName: name, kind, title: t(locale, 'notify.waiting.title', { name }), body };
     }
     if (kind === 'authError') {
-      return { key: `${feed.agentId}:authError`, agentId: feed.agentId, agentName: name, kind, title: t(locale, 'notify.waiting.title', { name }), body: t(locale, 'notify.authError.body') };
+      return { key: `${feed.agentId}:authError`, agentId: feed.agentId, agentName: name, kind, title: t(locale, 'notify.waiting.title', { name }), body: t(locale, 'notify.authError.body', { tool: PROVIDER_LABEL[providerOf(feed.agentId)] }) };
     }
     const seconds = typeof params.durationSec === 'number' ? params.durationSec : undefined;
     const duration = formatDuration(seconds ?? 0, locale);

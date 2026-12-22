@@ -1,15 +1,14 @@
 /**
- * (v0.3.0) docs/OFFICE.md §8.1, end to end: a person of the team is in the office with or without
- * a session. A synthetic session is bound to a person (bind), works at that person's desk, ends
- * (SessionEnd hook: unbind) — the person stays in the office, grey, with the same desk — and a
- * new prompt in that session brings the same person back to the same desk. Checked on the
- * engine's debug state (who is where), not on pixels. Synthetic transcript and hook requests,
+ * A person of the team is in the park with or without a session, end to end. A synthetic session
+ * is bound to a person, who sits down to work; it ends (SessionEnd hook) and the person stays in
+ * the park, off for a rest; a new prompt in that session brings the same person back to work.
+ * Checked on the scene (who is where), not on pixels. Synthetic transcript and hook requests,
  * temp dirs only.
  */
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
-import { agentsOf, collectPageErrors, launchApp, postJson, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
+import { expect, test } from '@playwright/test';
+import { agentsOf, atDaytime, collectPageErrors, launchApp, personOf, postJson, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
 let app: LaunchedApp | undefined;
 
@@ -22,39 +21,16 @@ const HTTP_HOOKS = { enabled: false, port: 47823, token: '', transport: 'http' a
 const SESSION = '7a0e5e55-0000-4000-8000-00000000e2e8';
 const CWD = '/work/demo-presence';
 
-interface Person {
-  id: string;
-  presence: string;
-  staffId: string | null;
-  home: string | null;
-  spot: string | null;
-  atSpot: boolean;
-  leaving: boolean;
-  hidden: boolean;
-}
-type E2EWindow = { __aoEngine?: { debugState(): { people: Person[] }; debugSetHour(h: number | null): void } };
-
-/** the people in the office (daytime: the presence rules at 11:00 whatever the clock says) */
-function people(page: Page): Promise<Person[]> {
-  return page.evaluate(() => {
-    const e = (globalThis as unknown as E2EWindow).__aoEngine;
-    if (!e) return [];
-    e.debugSetHour(11);
-    return e.debugState().people;
-  });
-}
-
-const find = async (page: Page, id: string): Promise<Person | null> => (await people(page)).find((p) => p.id === id) ?? null;
-
-test('bind → work → unbind: the colleague stays in the office and comes back to the same desk', async () => {
-  test.setTimeout(90_000);
+test('bind → work → unbind: the colleague stays in the park and comes back to work', async () => {
+  test.setTimeout(180_000);
   app = await launchApp({ settings: { hooks: HTTP_HOOKS } });
   const page = await app.mainWindow();
   const pageErrors = collectPageErrors(page);
   await waitForUi(page);
+  await atDaytime(page);
 
   // a terminal session starts in a project folder (synthetic path: a temp folder would be the
-  // temporary group, whose people have no desk of their own)
+  // temporary group, whose people have no place in the team)
   const cwd = CWD;
   const dir = join(app.claudeConfigDir, 'projects', '-work-demo-presence');
   mkdirSync(dir, { recursive: true });
@@ -64,17 +40,21 @@ test('bind → work → unbind: the colleague stays in the office and comes back
   line({ type: 'user', message: { role: 'user', content: 'Placeholder task' } });
   await expect.poll(async () => (await agentsOf(page)).find((a) => a.id === SESSION)?.status, { timeout: 20_000 }).toBe('working');
 
-  // bind: the session is a person of the team, at that person's desk
+  // bind: the session is a person of the team, who sits down at a place of their own
   await expect.poll(async () => (await agentsOf(page)).find((a) => a.id === SESSION)?.staffId ?? null, { timeout: 20_000 }).not.toBe(null);
   const staffId = (await agentsOf(page)).find((a) => a.id === SESSION)!.staffId!;
-  await expect.poll(async () => (await find(page, SESSION))?.atSpot ?? false, { timeout: 20_000 }).toBe(true);
-  const bound = (await find(page, SESSION))!;
-  expect(bound.presence).toBe('bound');
-  expect(bound.staffId).toBe(staffId);
-  expect(bound.home).not.toBe(null);
-  expect(bound.spot).toBe(bound.home);
+  const resident = `staff:${staffId}`;
+  await expect
+    .poll(
+      async () => {
+        const p = await personOf(page, SESSION);
+        return !!p && p.level === 'working' && p.spot !== null && p.spot === p.home;
+      },
+      { timeout: 40_000 }
+    )
+    .toBe(true);
   // nobody else is that person while the session is attached
-  expect(await find(page, `staff:${staffId}`)).toBe(null);
+  expect(await personOf(page, resident)).toBe(null);
 
   // unbind: the user ends the session in Claude Code
   const status = await page.evaluate(() => (globalThis as unknown as OfficeWindow).office.hooksInstall());
@@ -89,18 +69,13 @@ test('bind → work → unbind: the colleague stays in the office and comes back
   expect((await postJson(url, { ...base, hook_event_name: 'SessionEnd', reason: 'prompt_input_exit' })).status).toBe(200);
   await expect.poll(async () => (await agentsOf(page)).find((a) => a.id === SESSION)?.status ?? 'offline').toBe('offline');
 
-  // the person stays in the office (no walk to the elevator), without a session, same desk
-  await expect.poll(async () => (await find(page, `staff:${staffId}`))?.presence ?? null, { timeout: 15_000 }).toBe('unbound');
-  const resident = (await find(page, `staff:${staffId}`))!;
-  expect(resident.home).toBe(bound.home);
-  expect(resident.leaving).toBe(false);
-  expect(resident.hidden).toBe(false);
-  expect(await find(page, SESSION)).toBe(null);
-  // and settles somewhere in the office (a break spot or the desk), still there
-  await expect.poll(async () => (await find(page, `staff:${staffId}`))?.atSpot ?? false, { timeout: 20_000 }).toBe(true);
-  expect((await find(page, `staff:${staffId}`))!.leaving).toBe(false);
+  // the person stays in the park (no walk to the gate), without a session, and settles somewhere
+  await expect.poll(async () => (await personOf(page, resident))?.kind ?? null, { timeout: 15_000 }).toBe('resident');
+  expect((await personOf(page, resident))!.leaving).toBe(false);
+  expect(await personOf(page, SESSION)).toBe(null);
+  await expect.poll(async () => (await personOf(page, resident))?.spot ?? null, { timeout: 40_000 }).not.toBe(null);
 
-  // a new prompt in that session: the same person, back at the same desk. (A prompt within the
+  // a new prompt in that session: the same person, back at work. (A prompt within the
   // registry's 2 s reorder window of the end may have been typed before it and does not revive the
   // session: write it after that window.)
   const left = endedAt + 3000 - Date.now();
@@ -110,13 +85,14 @@ test('bind → work → unbind: the colleague stays in the office and comes back
   await expect
     .poll(
       async () => {
-        const p = await find(page, SESSION);
-        return p ? { presence: p.presence, home: p.home, spot: p.atSpot ? p.spot : null } : null;
+        const p = await personOf(page, SESSION);
+        return p ? { level: p.level, atWork: p.spot !== null && p.spot === p.home } : null;
       },
-      { timeout: 20_000 }
+      { timeout: 40_000 }
     )
-    .toEqual({ presence: 'bound', home: bound.home, spot: bound.home });
-  expect(await find(page, `staff:${staffId}`)).toBe(null);
+    .toEqual({ level: 'working', atWork: true });
+  expect((await agentsOf(page)).find((a) => a.id === SESSION)?.staffId).toBe(staffId);
+  expect(await personOf(page, resident)).toBe(null);
 
   expect(pageErrors).toEqual([]);
 });

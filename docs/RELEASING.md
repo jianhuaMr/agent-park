@@ -8,43 +8,28 @@
 
 ## 一、怎么发版
 
-版本号的唯一来源是 `package.json` 的 `version`。发一个新版本：
+版本号的唯一来源是 `package.json` 的 `version`。现在只有 Windows 内测版，发布成 GitHub 的 pre-release。
 
-1. 把 `package.json` 的 `version` 改成新版本号（只增不减，例如 `0.1.5` → `0.1.6`）。
-2. 在 `CHANGELOG.md` 最上面加对应小节 `## v<版本> — YYYY-MM-DD`（格式见下文）。
-3. 这两处改动放在同一个提交里（“发版提交”），通过 PR 合并进 `main`（改了 `package.json`，是 A 类，需要 `人工已批`，见 `docs/APPROVALS.md`），等 `main` 上这个提交的 CI 全绿后，再推到 `release` 分支：
-   `git push origin main:release`。
+1. 把 `package.json` 的 `version` 改成新版本号（只增不减），在 `CHANGELOG.md` 最上面加 `## v<版本> — YYYY-MM-DD` 小节（格式见下文）。两处放在同一个提交里，通过 PR 合并进 `main`（改了 `package.json`，是 A 类，见 `docs/APPROVALS.md`）。
+2. 在 GitHub 的 Actions → Beta release → Run workflow 里选 `main` 运行。推送标签 `v<版本>` 效果相同。
 
-只从 CI 全绿的提交发版。推送到 `release` 永远按 A 类对待：进了 `release` 的东西会被打包发布，并由自动更新装到用户电脑上。为此发版流程会先在同一个提交上把 CI（`.github/workflows/ci.yml`）完整跑一遍，CI 不通过就不打包、不发布；试用包也一样。
+`.github/workflows/beta-release.yml` 会：
 
-`.github/workflows/release.yml` 随后会：
+- 先检查：标签（如果有）等于 `package.json` 的版本，CHANGELOG 有这一节，这个版本还没有 Release；手动运行时还要求标签不存在。任何一条不满足就**立即失败**，什么都不打包；
+- 在同一个提交上完整跑一遍 CI（`.github/workflows/ci.yml`），任何一个系统不通过就不发布；
+- 把 Windows 任务测试过的**那一个**安装包和 `SHA256SUMS.txt` 传到新的 pre-release `v<版本>`，不重新打包。说明文字取 CHANGELOG 这一节里“开发记录”以上的部分。
 
-- 从 `package.json` 读出版本号；
-- 如果远端已经存在标签 `v<版本>`，**立即失败**（绝不覆盖、绝不重新上传）；
-- 如果 `CHANGELOG.md` 里没有 `## v<版本>` 小节，**立即失败**；
-- 在 macOS / Windows / Linux 上打包（macOS 上每个 `.app` 都要通过 ad-hoc 签名检查 `codesign --verify --deep --strict`，本机架构能运行的还要真正启动一次，见 `scripts/verify-mac-app.mjs`；不通过就不上传），然后创建**已发布**的 Release `v<版本>`，说明文字取自该 CHANGELOG 小节（`scripts/release-notes.mjs`）；
-- 最后把**其他所有已有 Release** 的说明文字按 `CHANGELOG.md` 同步一遍（只改文字，从不动安装包）。所以修正旧版本的说明，只需改 CHANGELOG 并随下一次发版生效。
+应用自己不检查更新（`HAS_RELEASES = false`），用户下载新安装包覆盖安装。
 
-其他触发方式：
+### Windows 安装包怎么测
 
-- 推送标签 `v*`：标签必须等于 `package.json` 的版本，同样检查 CHANGELOG，且该标签还没有 Release；创建的是**草稿** Release，人工检查后再发布。
-- 手动运行（Run workflow）：只做同样的检查并打包，不创建 Release。
+CI 的 Windows 任务每次都运行 `scripts/check-installer.ps1`：静默安装，检查快捷方式和应用列表，用隔离的数据目录启动装好的程序并确认主窗口真的画出了公园，截图，覆盖安装一次，最后静默卸载并确认程序、快捷方式、开机启动和精准模式的条目都没了，别人的条目一个字节也没动。
+
+- 安装包在那次运行页面的 Artifacts 里，叫 `installer-windows`；截图叫 `screenshots-windows`。想先试用某个分支，对它手动运行 CI，下载这个安装包即可，不占用版本号。
+- 这个脚本会真的安装和卸载，所以只在 CI 的机器上运行。
+- 没有代码签名，也就没有任何密钥。用户会看到 SmartScreen 提示，README 里有说明。
 
 本地检查：`node scripts/release-notes.mjs check <版本>`；预览说明：`node scripts/release-notes.mjs notes <版本>`。
-
-### 发版前试用（试用包）
-
-在 GitHub 的 Actions → Release → Run workflow 里选要试用的分支，保持 `preview` 勾选，就会打出试用包：
-
-- 版本号是“下一个补丁版本 + `-preview.<运行编号>`”，例如 `package.json` 写着 `0.2.0` 时是 `0.2.1-preview.7`；仓库里的 `package.json` 不改。
-- 准备次版本 / 主版本的分支，在 `preview_base` 里填即将发布的版本号（例如 `0.3.0`），试用包就是 `0.3.0-preview.<运行编号>`。它必须是纯粹的 `x.y.z`，并且比 `package.json` 的版本新，否则这次运行直接失败；留空就是上面的“下一个补丁版本”。命令行：`gh workflow run release.yml --ref <分支> -f preview=true -f preview_base=0.3.0`。本地查看：`node scripts/release-notes.mjs preview <package.json 版本> <编号> [<preview_base>]`。
-- 安装包只放在那次运行页面的 Artifacts 里（Windows / Linux 是 `packages-<系统>-<版本>`），**不建标签、不建 Release**，不占用任何正式版本号，也不需要 CHANGELOG 小节。
-- macOS 试用包只有一个文件：Artifacts 里的 `Agent-Office-mac-<版本>`，里面是一个通用（universal）dmg，Apple 芯片和 Intel 的 Mac 都能用，不用挑。正式版仍然分 arm64 / x64 两套 dmg + zip。
-- macOS 试用包和正式版一样是 ad-hoc 签名、未经公证。用浏览器下载的，第一次打开要走 README 里的“系统设置 → 隐私与安全性 → 仍要打开”，或者执行 `xattr -dr com.apple.quarantine "/Applications/Agent Office.app"`；用 `gh run download` 在终端里下载的文件不带“从互联网下载”的标记，不会被拦。每个新的试用包对 macOS 来说都是一个新的应用，“仍要打开”和文件夹的访问询问都可能再出现一次。（按 macOS 文档整理，尚未在真机上逐步核对。）
-- 试用包比已发布的版本新，自动更新不会把它退回去；它又比即将发布的正式版旧，正式版发布后会自动升级上去。
-- 试用包和正式版共用本机数据目录。
-
-取消 `preview` 勾选时，手动运行和以前一样：按 `package.json` 的版本号做同样的检查并打包，不创建 Release。
 
 ## 二、不可变规则
 

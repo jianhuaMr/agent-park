@@ -4,7 +4,8 @@
  * the screen (the window grows temporarily, see WidgetApp).
  */
 import { useState } from 'react';
-import type { RosterEntry } from '@shared/attention';
+import type { AttentionLevel, RosterEntry } from '@shared/attention';
+import { PROVIDER_LABEL, providerOf } from '@shared/provider';
 import type { AgentSnapshot, Delivery, Locale } from '@shared/types';
 import { formatRelativeTime } from '../../i18n/format';
 import { translateCount, type TFunction } from '../../i18n';
@@ -15,8 +16,10 @@ import { DeliveryFiles } from '../components/DeliveryFiles';
 import { KindIcon } from '../components/KindIcon';
 import { useStaffOf } from '../hooks';
 import { Figure } from './Figure';
+import { Mark } from './Mark';
 import { canResumeInTerminal, handleWhereKey } from '../lib/handleWhere';
 import {
+  animatesInFocus,
   activityWithElapsed,
   deliveryFacts,
   levelWord,
@@ -42,7 +45,16 @@ interface Common {
 }
 
 /** (WP9) "开启精准模式后，这里会是确定的。" + a link to the hooks settings */
-function PreciseHint({ precise, t }: { precise: Common['precise']; t: TFunction }): React.JSX.Element | null {
+function PreciseHint({ agent, precise, t }: { agent: Pick<AgentSnapshot, 'sessionId'>; precise: Common['precise']; t: TFunction }): React.JSX.Element | null {
+  const tool = providerOf(agent.sessionId);
+  // precise mode exists for Claude Code only: say so instead of offering it
+  if (tool !== 'claude') {
+    return (
+      <p className="ao-wline is-muted ao-wprecise" data-testid="widget-guess-only">
+        {t('detail.guessOnly', { tool: PROVIDER_LABEL[tool] })}
+      </p>
+    );
+  }
   if (!precise?.off) return null;
   return (
     <p className="ao-wline is-muted ao-wprecise" data-testid="widget-precise-hint">
@@ -56,7 +68,12 @@ function PreciseHint({ precise, t }: { precise: Common['precise']; t: TFunction 
 
 function LevelTag({ entry }: { entry: Pick<RosterEntry, 'level' | 'agent'> }): React.JSX.Element {
   const locale = useOffice((s) => s.locale);
-  return <span className={`ao-wtag lv-${entry.level}`}>{levelWord(entry, locale)}</span>;
+  return (
+    <span className={`ao-wtag lv-${entry.level}`}>
+      <Mark level={entry.level} />
+      {levelWord(entry, locale)}
+    </span>
+  );
 }
 
 /** `delivery`: the delivery the quick card was opened for (already acknowledged since). */
@@ -84,13 +101,20 @@ function CardHead({ entry, t, still, delivery }: { entry: RosterEntry; t: TFunct
         <b>{staff?.name ?? a.displayName}</b>
         <span>
           {dept?.name ?? a.project.name}
-          {a.origin === 'demo' ? <em className="ao-wdemo-mark" title={t('wdg.demoHint')}>{` · ${t('wdg.demo')}`}</em> : null}
+          {a.origin === 'demo' ? (
+            <em className="ao-wdemo-mark" title={t('wdg.demoHint')}>
+              {t('wdg.demo')}
+            </em>
+          ) : null}
         </span>
       </div>
       {shown === entry ? (
         <LevelTag entry={shown} />
       ) : (
-        <span className="ao-wtag lv-delivered">{t('wdg.level.deliveredSeen')}</span>
+        <span className="ao-wtag lv-delivered">
+          <Mark level="delivered" />
+          {t('wdg.level.deliveredSeen')}
+        </span>
       )}
     </div>
   );
@@ -108,7 +132,13 @@ function Details(p: Common & { entry: RosterEntry; delivery?: Delivery; hover?: 
     return (
       <>
         <p className="ao-wline is-strong">{a.title ? t('wdg.doneTitle', { title: a.title }) : t('phrase.deliveredNoTitle')}</p>
-        {d ? <p className="ao-wline is-muted">{[...deliveryFacts(d, locale), formatRelativeTime(d.at, now, locale)].join(' · ')}</p> : null}
+        {d ? (
+          <p className="ao-wline is-muted ao-wfacts">
+            {[...deliveryFacts(d, locale), formatRelativeTime(d.at, now, locale)].map((f) => (
+              <span key={f}>{f}</span>
+            ))}
+          </p>
+        ) : null}
         {summary ? <p className="ao-wline ao-wclamp2">{summary}</p> : null}
         {d?.items?.length ? p.hover ? <HoverFiles delivery={d} t={t} /> : <WidgetFiles agent={a} delivery={d} /> : null}
       </>
@@ -120,11 +150,11 @@ function Details(p: Common & { entry: RosterEntry; delivery?: Delivery; hover?: 
       <>
         <p className="ao-wline is-strong">
           {statusLine(entry, now, locale)}
-          {time ? <span className="ao-wline-time"> · {time}</span> : null}
+          {time ? <span className="ao-wline-time">{time}</span> : null}
         </p>
         {detail ? <p className="ao-wline ao-wcode">{detail}</p> : null}
         <p className="ao-wline is-muted">{t(handleWhereKey(a))}</p>
-        {entry.level === 'maybeWaiting' ? <PreciseHint precise={p.precise} t={t} /> : null}
+        {entry.level === 'maybeWaiting' ? <PreciseHint agent={a} precise={p.precise} t={t} /> : null}
       </>
     );
   }
@@ -142,7 +172,7 @@ function Details(p: Common & { entry: RosterEntry; delivery?: Delivery; hover?: 
       <>
         <p className="ao-wline is-strong">
           {t('phrase.error')}
-          {time ? <span className="ao-wline-time"> · {time}</span> : null}
+          {time ? <span className="ao-wline-time">{time}</span> : null}
         </p>
         {ref.lastError ? <p className="ao-wline ao-wclamp3">{ref.lastError}</p> : null}
       </>
@@ -182,7 +212,7 @@ function WidgetFiles({ agent: a, delivery: d, max = 3, hint = true }: { agent: A
 
 /**
  * (OFFICE.md §2.6) The hover card takes no clicks (the widget window is click-through over it):
- * the files by kind icon and name only, and "click to view" — the quick card has the buttons.
+ * the files by kind icon and name only — the quick card has the buttons.
  */
 function HoverFiles({ delivery: d, t, max = 3 }: { delivery: Delivery; t: TFunction; max?: number }): React.JSX.Element {
   const items = d.items ?? [];
@@ -199,10 +229,7 @@ function HoverFiles({ delivery: d, t, max = 3 }: { delivery: Delivery; t: TFunct
           </li>
         ))}
       </ul>
-      <p className="ao-wline is-muted">
-        {rest > 0 ? `${t('wdg.hover.moreFiles', { n: rest })} · ` : ''}
-        {t('wdg.hover.clickToView')}
-      </p>
+      {rest > 0 ? <p className="ao-wline is-muted">{t('wdg.hover.moreFiles', { n: rest })}</p> : null}
     </div>
   );
 }
@@ -294,27 +321,27 @@ function NameChips({ entries, onPick }: { entries: RosterEntry[]; onPick: (e: Ro
 
 export function AwayCard(p: Common & { digest: AwayDigest; onPick: (e: RosterEntry) => void }): React.JSX.Element {
   const { digest: d, t, locale } = p;
-  const rows: { key: string; icon: string; cls: string; text: string; entries: RosterEntry[] }[] = [];
-  if (d.delivered.length) rows.push({ key: 'done', icon: '✓', cls: 'lv-delivered', text: t('wdg.away.done', { n: d.delivered.length }), entries: d.delivered });
+  const rows: { key: string; level: AttentionLevel; cls: string; text: string; entries: RosterEntry[] }[] = [];
+  if (d.delivered.length) rows.push({ key: 'done', level: 'delivered', cls: 'lv-delivered', text: t('wdg.away.done', { n: d.delivered.length }), entries: d.delivered });
   if (d.waiting.length)
     rows.push({
       key: 'waiting',
-      icon: '!',
+      level: 'waiting',
       cls: 'lv-waiting',
       text: d.longestWaitMs >= 60_000 ? t('wdg.away.waitingLong', { n: d.waiting.length, time: minutesLabel(d.longestWaitMs, locale) }) : t('wdg.away.waiting', { n: d.waiting.length }),
       entries: d.waiting
     });
   // (WP9) guessed waits get their own row: never added to the certain "N 人等你"
-  if (d.maybe.length) rows.push({ key: 'maybe', icon: '?', cls: 'lv-maybeWaiting', text: t('wdg.away.maybe', { n: d.maybe.length }), entries: d.maybe });
-  if (d.errors.length) rows.push({ key: 'error', icon: '×', cls: 'lv-error', text: translateCount(locale, 'wdg.away.error', d.errors.length), entries: d.errors });
-  if (d.working.length) rows.push({ key: 'working', icon: '●', cls: 'lv-working', text: t('wdg.away.working', { n: d.working.length }), entries: d.working });
+  if (d.maybe.length) rows.push({ key: 'maybe', level: 'maybeWaiting', cls: 'lv-maybeWaiting', text: t('wdg.away.maybe', { n: d.maybe.length }), entries: d.maybe });
+  if (d.errors.length) rows.push({ key: 'error', level: 'error', cls: 'lv-error', text: translateCount(locale, 'wdg.away.error', d.errors.length), entries: d.errors });
+  if (d.working.length) rows.push({ key: 'working', level: 'working', cls: 'lv-working', text: t('wdg.away.working', { n: d.working.length }), entries: d.working });
   return (
     <div className="ao-woverlay ao-waway" data-testid="widget-away" data-hit="">
       <p className="ao-waway-title">{t('wdg.away.title', { time: minutesLabel(d.awayMs, locale) })}</p>
       {rows.map((r) => (
         <div key={r.key} className={`ao-waway-row ${r.cls}`}>
           <button type="button" className="ao-waway-head" onClick={() => r.entries[0] && p.onPick(r.entries[0])}>
-            <i>{r.icon}</i>
+            <Mark level={r.level} />
             {r.text}
           </button>
           <NameChips entries={r.entries} onPick={p.onPick} />
@@ -334,28 +361,49 @@ export function AwayCard(p: Common & { digest: AwayDigest; onPick: (e: RosterEnt
   );
 }
 
-export function PillList(p: Common & { entries: RosterEntry[]; needsMe: boolean; onPick: (e: RosterEntry, el: HTMLElement) => void }): React.JSX.Element {
-  const { t, locale, now } = p;
+/** One person in the list: who, in which state, for how long. */
+function PersonRow({ entry: e, t, locale, now, still, onPick }: Common & { entry: RosterEntry; onPick: (e: RosterEntry) => void }): React.JSX.Element {
+  const pose = poseFor(e);
+  const staff = useStaffOf(e.agent);
+  const time = timeLabel(e, now, locale);
+  return (
+    <button type="button" className={`ao-wrow lv-${e.level}`} data-agent-id={e.agent.id} onClick={() => onPick(e)}>
+      <span className="ao-wrow-fig">
+        <Figure
+          seed={e.agent.avatarSeed}
+          kind={e.agent.kind}
+          pose={pose.pose}
+          uncertain={pose.uncertain}
+          still={still || !animatesInFocus(e.level)}
+          marker={false}
+          height={30}
+          appearance={staff?.appearance}
+          deskItem={pose.deskItem}
+        />
+      </span>
+      <span className="ao-wrow-text">
+        <b>
+          <span>{staff?.name ?? e.agent.displayName}</span>
+          {time ? <em>{time}</em> : null}
+          {e.agent.origin === 'demo' ? <em>{t('wdg.demo')}</em> : null}
+        </b>
+        <span>{statusLine(e, now, locale)}</span>
+      </span>
+      <Mark level={e.level} />
+    </button>
+  );
+}
+
+/** Who needs the user (the pill), or the people behind "+N" (row and mini park). */
+export function PillList({ title, entries, onPick, ...common }: Common & { title: string; entries: RosterEntry[]; onPick: (e: RosterEntry) => void }): React.JSX.Element {
   return (
     <div className="ao-woverlay ao-wpill-list" data-testid="widget-pill-list" data-hit="">
-      <p className="ao-wpill-list-title">{p.needsMe ? t('wdg.list.title') : t('wdg.list.team')}</p>
-      {p.entries.map((e) => {
-        const pose = poseFor(e);
-        return (
-          <button type="button" key={e.agent.id} className={`ao-wrow lv-${e.level}`} data-agent-id={e.agent.id} onClick={(ev) => p.onPick(e, ev.currentTarget)}>
-            <span className="ao-wrow-fig">
-              <Figure seed={e.agent.avatarSeed} kind={e.agent.kind} pose={pose.pose} uncertain={pose.uncertain} still={false} height={30} deskItem={pose.deskItem} />
-            </span>
-            <span className="ao-wrow-text">
-              <b>
-                {e.agent.displayName}
-                <em>{timeLabel(e, now, locale)}</em>
-              </b>
-              <span>{statusLine(e, now, locale)}</span>
-            </span>
-          </button>
-        );
-      })}
+      <p className="ao-wpill-list-title">{title}</p>
+      <div className="ao-wpill-list-rows">
+        {entries.map((e) => (
+          <PersonRow key={e.agent.id} {...common} entry={e} onPick={onPick} />
+        ))}
+      </div>
     </div>
   );
 }

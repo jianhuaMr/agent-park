@@ -1,5 +1,7 @@
 # Agent Office —— 桌面上的 Claude 智能体像素办公室
 
+> 分家前的文档。哪些部分对 Agent Park 仍然有效，见 [README.md](README.md)。
+
 > 版本：v1 设计稿（架构师：主会话；实现：Opus 子代理；验收：主会话）
 > 本文是**唯一的需求与架构依据**。实现者如发现与契约（`src/shared/**`、`src/main/contracts.ts`、`src/renderer/src/engine/api.ts`）冲突，以契约为准，并在交付报告里指出。
 

@@ -1,19 +1,27 @@
-# CI: typecheck, unit tests, build and the Electron E2E suite (Linux under Xvfb; macOS on the
-# runner's own window server, plus a smoke test of an ad-hoc signed packaged .app).
-# E2E runs in E2E mode: temp userData + temp CLAUDE_CONFIG_DIR, scripted fake SDK —
-# no Claude Code, no network, nothing outside the runner's temp dirs.
+# CI: typecheck, unit tests, build and the Electron E2E suite on Linux (Xvfb), Windows and macOS.
+# Windows also makes the installer, installs it, starts the installed app, takes pictures of its
+# window and uninstalls it (scripts/check-installer.ps1). That installer is the artifact
+# `installer-windows`, the very file that beta-release.yml publishes.
+# E2E runs in E2E mode: temp userData + temp CLAUDE_CONFIG_DIR; no Claude Code, no network,
+# nothing outside the runner's temp dirs. No secrets are used.
 name: CI
 
 on:
+  # a branch is checked through its pull request; pushing it does not run everything twice
   push:
-    branches: ['**']
+    branches: [main]
   pull_request:
   workflow_dispatch:
-  # release.yml runs this whole workflow first: nothing is packaged unless CI passes on that commit
+    inputs:
+      macos:
+        description: also test on macOS
+        type: boolean
+        default: false
+  # beta-release.yml runs this whole workflow first: nothing is published unless it passes
   workflow_call:
 
-# When called, github.workflow is the caller's name ("Release"): each release run then gets its
-# own group (run_id), so a release is never cancelled by, and never cancels, another run.
+# When called, github.workflow is the caller's name: a release run then gets its own group
+# (run_id), so it is never cancelled by, and never cancels, another run.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.workflow == 'CI' && github.ref || github.run_id }}
   cancel-in-progress: true
@@ -23,7 +31,7 @@ permissions:
 
 jobs:
   test:
-    name: Typecheck, unit + E2E tests
+    name: Linux — typecheck, unit + E2E tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -72,9 +80,9 @@ jobs:
           if-no-files-found: ignore
 
   windows:
-    name: Windows — typecheck, unit tests, build
+    name: Windows — tests, installer, installed app
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -89,18 +97,65 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Typecheck
-        run: npm run typecheck
+      - name: Make sure the Electron binary is installed
+        run: node node_modules/electron/install.js
 
       - name: Unit tests
         run: npm test
 
       - name: Build
+        id: build
         run: npm run build
 
+      # The runner has a desktop session, so the windows are real ones
+      - name: E2E tests (Playwright + Electron)
+        run: npm run test:e2e -- --no-build
+
+      # Runs even when E2E failed: what is wrong with the installer is worth knowing too. The job
+      # still fails then, and beta-release.yml publishes nothing.
+      - name: Make the installer
+        id: package
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npx electron-builder --win nsis --x64 --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: Install, start, look, upgrade, uninstall
+        id: installer
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        shell: pwsh
+        run: ./scripts/check-installer.ps1 -Pictures artifacts/screenshots/windows
+
+      - name: Upload the tested installer
+        if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-windows
+          path: release/Agent-Park-*-setup.exe
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots-windows
+          path: artifacts/screenshots/
+          if-no-files-found: ignore
+
+      - name: Upload Playwright traces (failures only)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-test-results-windows
+          path: test-results/
+          if-no-files-found: ignore
+
   macos:
-    name: macOS — typecheck, unit + E2E tests, packaged-app smoke test
+    name: macOS — unit + E2E tests, packaged-app smoke test
     # Apple silicon runner. The app is packaged for macOS but this is the only place it runs there.
+    # by hand only: there is no macOS build yet, and its minutes cost ten times as much
+    if: ${{ inputs.macos == true }}
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -116,9 +171,6 @@ jobs:
 
       - name: Make sure the Electron binary is installed
         run: node node_modules/electron/install.js
-
-      - name: Typecheck
-        run: npm run typecheck
 
       - name: Unit tests
         run: npm test
@@ -160,14 +212,6 @@ jobs:
             echo "===== end of $f ====="
           done
 
-      - name: Upload screenshots
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: screenshots-macos
-          path: artifacts/screenshots/
-          if-no-files-found: ignore
-
       - name: Upload Playwright traces (failures only)
         if: failure()
         uses: actions/upload-artifact@v4
@@ -177,14 +221,14 @@ jobs:
           if-no-files-found: ignore
 
       # Runs even when E2E failed (only the build is needed): an ad-hoc signed arm64 .app (no
-      # dmg/zip), packaged as the release workflow does it, then started in isolation
+      # dmg/zip), then started in isolation
       # (smoke-packaged.mjs).
       - name: Package an ad-hoc signed .app (arm64, dir target)
         id: package
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: npx electron-builder --mac dir --arm64 --publish never
         env:
-          # never pick up a certificate from the keychain (same as release.yml); the explicit
+          # never pick up a certificate from the keychain; the explicit
           # ad-hoc identity `-` in electron-builder.yml is not affected by this
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
           # electron-builder skips ALL signing on pull_request events (GITHUB_BASE_REF set), which
@@ -202,4 +246,12 @@ jobs:
           set -euo pipefail
           APP="$(ls -d release/mac*/*.app | head -n 1)"
           node scripts/verify-mac-app.mjs "$APP"
-          node scripts/smoke-packaged.mjs "$APP" --seconds 15
+          node scripts/smoke-packaged.mjs "$APP" --seconds 15 --demo --shot artifacts/screenshots/macos/app.png
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots-macos
+          path: artifacts/screenshots/
+          if-no-files-found: ignore

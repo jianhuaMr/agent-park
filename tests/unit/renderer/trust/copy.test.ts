@@ -4,7 +4,7 @@ import { buildRoster, countAttention } from '@shared/attention';
 import type { AgentSnapshot } from '@shared/types';
 import { agentPhrase } from '../../../../src/renderer/src/i18n/agentText';
 import { makeFakeAgent } from '../../../../src/renderer/src/mock/fakeAgents';
-import { awayDigest, cardLine, pillText, poseFor, rosterLayout, statusLine, timeLabel } from '../../../../src/renderer/src/ui/widget/model';
+import { awayDigest, pillText, moreOf, poseFor, statusLine, timeLabel } from '../../../../src/renderer/src/ui/widget/model';
 
 const NOW = 1_800_000_000_000;
 const M = 60_000;
@@ -35,17 +35,16 @@ describe('unconfirmed copy', () => {
     expect(e!.level).toBe('unconfirmed');
     expect(poseFor(e!)).toEqual({ pose: 'idle', uncertain: true });
     expect(statusLine(e!, NOW, 'zh-CN')).toBe('暂时无法确认 · 已 6 分钟没有新动静（最后在：运行 npm test）');
-    expect(cardLine(e!, NOW, 'zh-CN')).toBe('暂时无法确认');
     expect(timeLabel(e!, NOW, 'zh-CN')).toBe('6分无动静');
     expect(agentPhrase(unconfirmed(), 'zh-CN')).toBe('暂时无法确认（最后在：运行 npm test）');
-    for (const s of [statusLine(e!, NOW, 'zh-CN'), cardLine(e!, NOW, 'zh-CN'), agentPhrase(unconfirmed(), 'zh-CN')]) {
+    for (const s of [statusLine(e!, NOW, 'zh-CN'), agentPhrase(unconfirmed(), 'zh-CN')]) {
       expect(s).not.toMatch(/正在/);
     }
   });
 
   it('the calm pill counts unconfirmed agents apart from the working ones', () => {
     const c = countAttention(buildRoster([unconfirmed(), makeFakeAgent({ id: 'w', status: 'working', activity: 'writing' }, NOW)]));
-    expect(pillText(c, 'zh-CN')).toEqual({ hot: false, text: '1 人工作中 · 1 人暂时无法确认' });
+    expect(pillText(c, 'zh-CN')).toMatchObject({ hot: false, text: '1 人工作中 · 1 人暂时无法确认' });
   });
 });
 
@@ -63,10 +62,10 @@ describe('certain and guessed waits are counted and worded apart', () => {
 
   it('"+N" card: needsMe and maybe apart', () => {
     const crew = [...['x1', 'x2', 'x3'].map((id) => makeFakeAgent({ id, status: 'idle' }, NOW)), sure('a'), maybe('b')];
-    const layout = rosterLayout(buildRoster(crew), 2);
-    expect(layout.more).toMatchObject({ count: 3, needsMe: 0 });
-    const layout2 = rosterLayout(buildRoster([sure('a1'), sure('a2'), maybe('b')]), 1);
-    expect(layout2.more).toMatchObject({ count: 2, needsMe: 2, maybe: 1 });
+    const layout = moreOf(buildRoster(crew).slice(2));
+    expect(layout).toMatchObject({ count: 3, needsMe: 0 });
+    const layout2 = moreOf(buildRoster([sure('a1'), sure('a2'), maybe('b')]).slice(1));
+    expect(layout2).toMatchObject({ count: 2, needsMe: 2, maybe: 1 });
   });
 
   it('a guessed wait in the office list says "可能"', () => {

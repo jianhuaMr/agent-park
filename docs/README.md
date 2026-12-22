@@ -1,0 +1,17 @@
+# 文档索引
+
+| 文档 | 现在的地位 |
+| --- | --- |
+| [PARK.md](PARK.md) | 有效。公园画面的规则和做法 |
+| [STATE-TABLE.md](STATE-TABLE.md) | 有效。一个会话是什么状态，测试直接读这张表 |
+| [TRUST.md](TRUST.md) | 有效。没有证据就不显示成确定 |
+| [COLLAB.md](COLLAB.md) | 有效。你和同事之间发生过什么 |
+| [WIDGET.md](WIDGET.md)、[BOARD.md](BOARD.md) | 窗口和交互的规则有效；画面以 PARK.md 为准 |
+| [RELEASING.md](RELEASING.md) | 有效。版本、CHANGELOG、内测发布 |
+| [AGENTS.md](AGENTS.md)、[APPROVALS.md](APPROVALS.md) | 有效。怎么改代码、哪些 PR 要人工批准 |
+| [SOAK.md](SOAK.md) | 有效。长时间运行检查 |
+| [DESIGN.md](DESIGN.md) | 分家前的总体设计。进程、数据、安全部分有效；像素画面、开工和发布部分不适用 |
+| [OFFICE.md](OFFICE.md) | 分家前的像素办公室设计。交付物、同事身份部分有效；空间和画面只用于画不出公园时的后备画面 |
+| [tasks/](tasks/) | 分家前的任务单，只作记录，代码注释里会引用 |
+
+文档里的“办公室”，除了讲像素画面的地方，都可以读成“公园”。

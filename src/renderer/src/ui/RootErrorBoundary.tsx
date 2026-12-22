@@ -192,14 +192,14 @@ function ErrorPanel({ compact, onRetry }: { compact: boolean; onRetry: () => voi
         margin: compact ? 4 : 0,
         padding: compact ? '8px 10px' : 24,
         borderRadius: compact ? 10 : 0,
-        background: '#1b1820',
-        color: '#e8e2f0',
+        background: '#fbf7ee',
+        color: '#362f28',
         font: `${compact ? 12 : 14}px/1.5 system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif`,
         textAlign: 'center'
       }}
     >
       <strong style={{ fontSize: compact ? 13 : 18 }}>{translate(locale, 'renderError.title')}</strong>
-      {compact ? null : <span style={{ color: '#b9b0c6', maxWidth: 420 }}>{translate(locale, 'renderError.body')}</span>}
+      {compact ? null : <span style={{ color: '#6f6557', maxWidth: 420 }}>{translate(locale, 'renderError.body')}</span>}
       <button
         type="button"
         data-testid="render-error-retry"
@@ -208,7 +208,7 @@ function ErrorPanel({ compact, onRetry }: { compact: boolean; onRetry: () => voi
           padding: compact ? '3px 12px' : '6px 18px',
           border: 0,
           borderRadius: 6,
-          background: '#6f5bd6',
+          background: '#3f7a48',
           color: '#fff',
           font: 'inherit',
           fontWeight: 600,

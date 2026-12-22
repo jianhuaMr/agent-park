@@ -21,7 +21,7 @@ import { t } from './i18n';
 import { openPathAction } from './openPath';
 import { FeedNotifier, notificationFailureLine } from './notifications';
 import { meState, onMeState, setMeOverride, type MeState } from './meSource';
-import { applyLaunchAtLogin, registerToggleShortcut, setDockBadge, shortcutLabel } from './shortcuts';
+import { applyLaunchAtLogin, registerToggleShortcut, setDockBadge, shortcutLabel, toggleShortcutTaken } from './shortcuts';
 import { buildResumeCommand, clearResumeScripts, isSafeSessionId, launchInTerminal, resumeScriptDir, SCRIPT_DISPOSE_GRACE_MS, terminalLaunchCandidates } from './terminal';
 import { TrayController } from './tray';
 import { startUpdater } from './updater';
@@ -133,7 +133,7 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
     onFirstHideToTray: () =>
       notify({
         title: t(locale(), 'notify.closeHint.title'),
-        body: t(locale(), 'notify.closeHint.body', { shortcut: shortcutLabel() }),
+        body: toggleShortcutTaken() ? t(locale(), 'notify.closeHint.bodyTrayOnly') : t(locale(), 'notify.closeHint.body', { shortcut: shortcutLabel() }),
         silent: true
       }),
     widgetMenu: (agentId) => widgetMenuTemplate(agentId),

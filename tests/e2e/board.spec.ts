@@ -1,8 +1,8 @@
 /**
  * Board mode (副屏模式, docs/BOARD.md):
  *  - turned on for an explicit display (here the only one) it opens a frameless, unfocused window
- *    over that display's work area; the main window keeps its bounds; the office is drawn at a
- *    whole K; the read-only strip shows its three groups; nothing on the page is focusable
+ *    over that display's work area; the main window keeps its bounds; the park is drawn; the
+ *    read-only strip shows its three groups; nothing on the page is focusable
  *  - Esc leaves and persists `board.enabled: false`; the tray item toggles it
  *  - clicks and wheel turns on the board acknowledge nothing
  *  - demo people are marked as demo on their rows and by a badge on the board
@@ -13,7 +13,7 @@
  */
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import type { BoardStatus, Settings } from '../../src/shared/types';
-import { agentsOf, collectPageErrors, launchApp, waitForLog, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
+import { agentsOf, collectPageErrors, launchApp, sceneState, waitForLog, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
 let app: LaunchedApp | undefined;
 
@@ -86,7 +86,7 @@ const boardWindowCount = (electronApp: ElectronApplication): Promise<number> =>
 
 const settingsOf = (page: Page): Promise<Settings> => page.evaluate(() => (globalThis as unknown as OfficeWindow).office.getSettings());
 
-test('explicit display: frameless, unfocused, over the work area; whole K; strip groups; Esc leaves and persists', async () => {
+test('explicit display: frameless, unfocused, over the work area; the park; strip groups; Esc leaves and persists', async () => {
   app = await launchApp({ settings: { demoMode: 'on' } });
   const electronApp = app.electronApp;
   const main = await app.mainWindow();
@@ -125,25 +125,12 @@ test('explicit display: frameless, unfocused, over the work area; whole K; strip
   expect(await mainBounds(electronApp)).toEqual(before);
 
   expect(await board.evaluate(() => (globalThis as unknown as OfficeWindow).office.windowKind)).toBe('board');
-  const k = Number(await board.getByTestId('board').getAttribute('data-k'));
-  expect(Number.isInteger(k) && k >= 1).toBe(true);
-  // the engine draws at the same whole K
-  await expect
-    .poll(() => board.evaluate(() => (globalThis as unknown as { __aoBoardEngine?: { debugState(): { K: number } } }).__aoBoardEngine?.debugState().K ?? 0))
-    .toBe(k);
-  // (v0.3.0) the same on-demand frame loop as the office and the widget, under the board's 20 fps cap
-  type BoardFrames = { frames: number; ticks: number; tier: string; paused: boolean; wakes: { start: number } };
-  const frames = (): Promise<BoardFrames | null> =>
-    board.evaluate(() => (globalThis as unknown as { __aoBoardEngine?: { debugState(): BoardFrames } }).__aoBoardEngine?.debugState() ?? null);
-  // shown inactive and never focused, it still paints its first frame by itself, and exactly one
-  // for 'start' (on a failure the whole state is printed: 'hidden' / paused means the page took
-  // itself for hidden, ticks 0 while not hidden means no animation frame came)
-  await expect
-    .poll(frames, { timeout: 5000, message: 'the unfocused board paints its first frame' })
-    .toEqual(expect.objectContaining({ paused: false, wakes: expect.objectContaining({ start: 1 }) }));
-  const b0 = (await frames())!;
-  expect(b0.frames).toBeGreaterThan(0);
-  expect(['motion', 'ambient', 'rest']).toContain(b0.tier);
+  await expect(board.getByTestId('board')).toHaveAttribute('data-place', 'park');
+  // shown inactive and never focused, it still paints by itself
+  const scene = () => sceneState(board, 'board');
+  await expect.poll(scene, { timeout: 5000, message: 'the unfocused board paints' }).toMatchObject({ paused: false, painted: true, auto: true });
+  await expect.poll(async () => (await scene())!.people.length, { timeout: 20_000 }).toBeGreaterThan(3);
+  const b0 = (await scene())!;
   // (v0.3.0) no background throttling while shown (an unfocused page must not be treated as a
   // background one); hidden, it is back on and the engine stops; shown again, off and painting
   const boardThrottling = (show: boolean | null): Promise<boolean> =>
@@ -156,7 +143,8 @@ test('explicit display: frameless, unfocused, over the work area; whole K; strip
   expect(await boardThrottling(null)).toBe(false);
   const bt0 = Date.now();
   await board.waitForTimeout(2000);
-  expect((await frames())!.frames - b0.frames).toBeLessThanOrEqual(Math.ceil(((Date.now() - bt0) / 1000) * 20) + 2);
+  // at most its 20 pictures a second
+  expect((await scene())!.paints - b0.paints).toBeLessThanOrEqual(Math.ceil(((Date.now() - bt0) / 1000) * 20) + 6);
 
   const strip = board.getByTestId('board-strip');
   await expect(strip).toBeVisible();
@@ -175,12 +163,12 @@ test('explicit display: frameless, unfocused, over the work area; whole K; strip
 
   await boardThrottling(false);
   await expect.poll(() => boardThrottling(null)).toBe(true);
-  const hidden = (await frames())!;
+  const hidden = (await scene())!;
   await boardThrottling(true);
   await expect.poll(() => boardThrottling(null)).toBe(false);
   // shown again it goes on painting, without taking focus (that the page reports itself hidden
   // in between is not observable here: a page Playwright is attached to always reports 'visible')
-  await expect.poll(async () => (await frames())!.frames, { timeout: 5000 }).toBeGreaterThan(hidden.frames);
+  await expect.poll(async () => (await scene())!.paints, { timeout: 5000 }).toBeGreaterThan(hidden.paints);
   expect(await boardWindow(electronApp).then((w) => w?.focused)).toBe(false);
 
   // Esc leaves: the window is destroyed and the setting saved off

@@ -1,7 +1,7 @@
 /**
  * (WP12) The wardrobe (docs/OFFICE.md §1.6): hair style and colour, top, trousers, shoes,
- * accessory and its colour, beard — each switched left / right, previewed live as the pixel
- * figure the office draws (at ease and at work). Every choice starts at "as born" (the seed's
+ * accessory and its colour, beard — each switched left / right, previewed live as the
+ * person the park shows (standing at ease, at work on the grass). Every choice starts at "as born" (the seed's
  * own look); a saved override applies in the office, the widget and every avatar.
  * Skin tone is not offered: it is part of the person, not of the clothes (and the panel says so).
  */
@@ -140,11 +140,11 @@ export function WardrobeEditor({
       <div className="ao-wd-preview" data-testid="wardrobe-preview">
         <div className="ao-wd-stage">
           <figure>
-            <Figure seed={seed} pose="idle" height={112} appearance={preview} marker={false} />
+            <Figure seed={seed} pose="idle" framing="stand" height={136} appearance={preview} marker={false} />
             <figcaption>{t('wd.idle')}</figcaption>
           </figure>
           <figure>
-            <Figure seed={seed} pose="work" height={112} appearance={preview} marker={false} />
+            <Figure seed={seed} pose="work" framing="sit" height={136} appearance={preview} marker={false} />
             <figcaption>{t('wd.work')}</figcaption>
           </figure>
         </div>

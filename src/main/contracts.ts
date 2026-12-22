@@ -83,6 +83,9 @@ export interface StaffView {
   onChange(cb: (dir: import('../shared/staff').StaffDirectory) => void): Disposer;
 }
 
+/** One tool the park can show (no path: nothing outside the core needs it). */
+export type SourceInfo = import('../shared/types').SourceStatus;
+
 export interface CoreHandle {
   settings: SettingsStore;
   /** inject events from other sources (hooks). Marks nothing by itself. */
@@ -103,6 +106,8 @@ export interface CoreHandle {
   setClaudeConfigDir?(dir: string): Promise<void>;
   /** (v0.3.0) the watched config dirs and where each came from (self-check); optional for test doubles */
   configDirEntries?(): { path: string; exists: boolean; origin: 'env' | 'home' | 'extra' }[];
+  /** the tools the park can show: found, switched on, sessions followed; optional for test doubles */
+  sources?(): SourceInfo[];
   /** (v0.3.0) write the staff directory and the acknowledgements now, synchronously (quit / system shutdown); optional for test doubles */
   flushSync?(): void;
   dispose(): Promise<void>;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ART, boardLayout, STRIP_MIN_BOTTOM, STRIP_OVERLAY_H, type BoardLayout } from '../../../../src/renderer/src/ui/board/layout';
+import { ART, boardLayout, STRIP_MAX_BOTTOM, STRIP_MIN_BOTTOM, STRIP_OVERLAY_H, type BoardLayout } from '../../../../src/renderer/src/ui/board/layout';
 import { autoFitK } from '../../../../src/renderer/src/engine/core/fit';
 
 function wholeDevicePixels(l: BoardLayout, dpr: number): void {
@@ -47,6 +47,13 @@ describe('boardLayout', () => {
     expect(l.office).toEqual({ x: 134, y: 0, w: 912, h: 528 });
     expect(l.strip).toEqual({ mode: 'bottom', x: 0, y: 528, w: 1180, h: 292 });
     expect(l.strip.h).toBeGreaterThanOrEqual(STRIP_MIN_BOTTOM);
+  });
+
+  it('tall display: the band keeps to its maximum, the scene gets the rest', () => {
+    const l = boardLayout(1080, 1920, 1);
+    expect(l.strip).toEqual({ mode: 'bottom', x: 0, y: 1920 - STRIP_MAX_BOTTOM, w: 1080, h: STRIP_MAX_BOTTOM });
+    expect(l.canvas).toEqual({ x: 0, y: 0, w: 1080, h: 1920 - STRIP_MAX_BOTTOM });
+    expect(l.office.y).toBeGreaterThan(0);
   });
 
   it('right band: beside the office, full height', () => {

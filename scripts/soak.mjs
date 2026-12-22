@@ -136,7 +136,6 @@ writeFileSync(
       form: 'office',
       placed: true,
       placement: { anchor: 'bottom-right', offsetX: 16, offsetY: 16 },
-      rosterMax: 8,
       awayDigest: true
     }
   })
@@ -149,6 +148,9 @@ for (const [k, val] of Object.entries(process.env)) if (val !== undefined) env[k
 delete env.ELECTRON_RENDERER_URL;
 delete env.ELECTRON_RUN_AS_NODE;
 delete env.NODE_OPTIONS;
+// folders of other tools on this computer are not part of the run
+delete env.CODEX_HOME;
+delete env.AGENT_PARK_AGY_HOME;
 Object.assign(env, {
   AGENT_OFFICE_E2E: '1',
   AGENT_OFFICE_USER_DATA: userData,

@@ -67,7 +67,7 @@ const TickerItem = memo(function TickerItem({ item, locale, fresh }: { item: Fee
   return (
     <button type="button" className={`ao-tick lv-${feedLook(item)}${fresh ? ' is-fresh' : ''}`} onClick={() => selectFeedAgent(item)}>
       <time>{formatClock(item.at)}</time>
-      <Icon name={KIND_ICON[item.kind]} size={7} className="ao-tick-icon" />
+      <Icon name={KIND_ICON[item.kind]} size={12} className="ao-tick-icon" />
       <span className="ao-tick-text">{localizeFeed(item, locale)}</span>
     </button>
   );
@@ -99,7 +99,8 @@ function FeedList({ feed, locale }: { feed: FeedItem[]; locale: Locale }): React
                 </span>
                 <span className="ao-feed-text">{localizeFeed(item, locale)}</span>
                 <time title={new Date(item.at).toLocaleString()}>
-                  {formatClock(item.at)} · {formatRelativeTime(item.at, now, locale)}
+                  {formatClock(item.at)}
+                  <span>{formatRelativeTime(item.at, now, locale)}</span>
                 </time>
               </button>
             </li>

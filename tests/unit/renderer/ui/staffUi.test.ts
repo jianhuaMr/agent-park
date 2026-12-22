@@ -22,8 +22,7 @@ import { failureKey } from '../../../../src/renderer/src/ui/lib/deliveries';
 import { localizeError, localizeStaffError } from '../../../../src/renderer/src/ui/lib/errors';
 import { buildGroups } from '../../../../src/renderer/src/store/selectors';
 import { choicesOf, stepChoice } from '../../../../src/renderer/src/ui/components/WardrobePanel';
-import { demoCellBlocked, departmentPatch, isDemoDepartment } from '../../../../src/renderer/src/ui/components/DepartmentPanel';
-import { habitsLine } from '../../../../src/renderer/src/ui/components/ProfilePanel';
+import { departmentPatch } from '../../../../src/renderer/src/ui/components/DepartmentPanel';
 import { translate } from '../../../../src/renderer/src/i18n';
 import { createOfficeStore } from '../../../../src/renderer/src/store/store';
 
@@ -155,15 +154,6 @@ describe('office list groups', () => {
   });
 });
 
-describe('profile habits', () => {
-  it('the 习惯 line includes the signature desk item (OFFICE.md §1.4)', () => {
-    const t = (k: string): string => translate('zh-CN', k as never);
-    const line = habitsLine(t as never, { traits: { walk: 'brisk', breakSpot: 'window', restHabit: 'read', signature: 'mug' } } as never);
-    expect(line).toContain('桌上放着马克杯');
-    expect(line.split(' · ')).toHaveLength(4);
-  });
-});
-
 describe('profile week', () => {
   it('a record that starts inside the week says since when; an empty week says so plainly', () => {
     expect(weekCutShort(NOW - 2 * DAY, NOW)).toBe(true);
@@ -207,27 +197,11 @@ describe('wardrobe', () => {
 });
 
 describe('department settings', () => {
-  it('a demo department cannot pick a spot a real department holds; demo-held and free spots stay open (main-staff-4)', () => {
-    const demo = buildDemoDirectory([agent('a')], NOW, 'zh-CN').directory.departments;
-    expect(demo.length).toBeGreaterThan(0);
-    expect(demo.every(isDemoDepartment)).toBe(true);
-    const mine = demo[0]!;
-    const real = { id: 'd-7f3k' };
-    expect(isDemoDepartment(real)).toBe(false);
-    expect(demoCellBlocked(mine, real)).toBe(true);
-    expect(demoCellBlocked(mine, { id: 'demo-d-other' })).toBe(false);
-    expect(demoCellBlocked(mine, undefined)).toBe(false);
-    expect(demoCellBlocked(mine, mine)).toBe(false);
-    // a real department may take any spot
-    expect(demoCellBlocked(real, mine)).toBe(false);
-    expect(translate('zh-CN', 'dept.realHolds', { name: '财务部' })).toBe('财务部 是真实部门，演示部门不能换到这里');
-  });
-
-  const d = { name: '财务部', folderName: 'finance-reports', theme: 'finance' as const, themeSource: 'user' as const, pinned: false };
+  const d = { name: '财务部', folderName: 'finance-reports', theme: 'finance' as const, themeSource: 'user' as const };
   it('sends only what changed; an empty name means the folder name', () => {
-    expect(departmentPatch(d, { name: '财务部', theme: 'finance', pinned: false })).toEqual({});
-    expect(departmentPatch(d, { name: '  ', theme: 'finance', pinned: true })).toEqual({ name: null, pinned: true });
-    expect(departmentPatch(d, { name: '账房', theme: 'auto', pinned: false })).toEqual({ name: '账房', theme: 'auto' });
+    expect(departmentPatch(d, { name: '财务部', theme: 'finance' })).toEqual({});
+    expect(departmentPatch(d, { name: '  ', theme: 'finance' })).toEqual({ name: null });
+    expect(departmentPatch(d, { name: '账房', theme: 'auto' })).toEqual({ name: '账房', theme: 'auto' });
   });
 });
 

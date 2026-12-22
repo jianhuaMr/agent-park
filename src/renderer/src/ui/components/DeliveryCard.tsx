@@ -5,12 +5,12 @@
  *           14:02 · 用时 4 分 12 秒
  *   the reply: first 6 lines, "show all" for the rest (markdown-lite)
  *   files: icon · name · folder · [Open] [Show in folder]
- *   改了 3 个文件 · 跑了 5 次命令 · [已阅]
+ *   改了 3 个文件，跑了 5 次命令   [已阅]
  *
  * A text-only answer is the sticky note itself: off-white paper, blue pin, the whole text.
  * Opened from an agent's desk, the card has already acknowledged the delivery (lib/deliveries);
  * from the profile it is a record ("从档案打开 · 12/15"); an already seen one opened elsewhere
- * says "已阅 · 12/15 14:02".
+ * says "已阅，12/15 14:02".
  */
 import { useState } from 'react';
 import type { DeliveryKind } from '@shared/delivery';
@@ -38,13 +38,14 @@ export function DeliveryCard({ view, level }: { view: DeliveryView; level: 1 | 2
   const locale = useOffice((s) => s.locale);
   const staff = useOffice((s) => staffById(s.staff, view.staffId));
   const [all, setAll] = useState(false);
+  const comma = locale === 'en' ? ', ' : '，';
   const note = view.kind === 'note';
   const name = staff?.name ?? view.name;
   const title = t(titleKey(view.kind, view.items.length), { name, n: view.items.length });
   // where it comes from (§2.5): the desk = just now; the profile = "从档案打开"; elsewhere = "已阅"
   const date = `${localDate(view.at).slice(5).replace('-', '/')} ${formatClock(view.at)}`;
   const when = view.source === 'profile' ? t('dlv.fromHistory', { date }) : view.source === 'seen' ? t('dlv.seenOn', { date }) : formatClock(view.at);
-  const sub = [when, view.durationSec !== undefined ? t('dlv.took', { duration: formatDuration(view.durationSec * 1000, locale) }) : null].filter(Boolean).join(' · ');
+  const sub = [when, view.durationSec !== undefined ? t('dlv.took', { duration: formatDuration(view.durationSec * 1000, locale) }) : null].filter(Boolean).join(comma);
 
   const text = view.text?.trim() ?? '';
   const preview = previewLines(text, PREVIEW_LINES);
@@ -59,7 +60,7 @@ export function DeliveryCard({ view, level }: { view: DeliveryView; level: 1 | 2
   const close = (): void => officeActions().closePanel();
   const footer = (
     <>
-      <span className="ao-dlv-facts">{facts.join(' · ')}</span>
+      <span className="ao-dlv-facts">{facts.join(comma)}</span>
       <span className="ao-spacer" />
       {staff ? (
         <button type="button" className="ao-btn ghost sm" onClick={() => officeActions().openPanel({ kind: 'profile', staffId: staff.id })}>

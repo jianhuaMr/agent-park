@@ -69,6 +69,35 @@ describe('resume command quoting', () => {
   });
 });
 
+describe('Codex and Antigravity sessions', () => {
+  const CODEX = 'codex:0a000000-0000-7000-8000-000000000001';
+  const AGY = 'agy:0b000000-0000-4000-8000-000000000002';
+
+  it('resume with their own command, without our prefix and never through the claude path', () => {
+    expect(buildResumeCommand('linux', '/work/a', CODEX)).toBe('cd "/work/a" && codex resume 0a000000-0000-7000-8000-000000000001');
+    expect(buildResumeCommand('linux', '/work/a', AGY)).toBe('cd "/work/a" && agy --conversation 0b000000-0000-4000-8000-000000000002');
+    const script = buildResumeScript('/work/a', CODEX, '/opt/claude');
+    expect(script).toContain('codex resume 0a000000-0000-7000-8000-000000000001');
+    expect(script).not.toContain('claude');
+  });
+
+  it('no launcher mentions the prefix or claude', () => {
+    for (const platform of ['win32', 'darwin', 'linux'] as const) {
+      const all = JSON.stringify(terminalLaunchCandidates(platform, platform === 'win32' ? 'C:\\work' : '/work', CODEX, {}, { scriptDir: '/d' }));
+      expect(all).toContain('codex resume 0a');
+      expect(all).not.toContain('codex:');
+      expect(all).not.toContain('claude');
+    }
+  });
+
+  it('an unsafe id stays unsafe behind a prefix', () => {
+    expect(isSafeSessionId(CODEX)).toBe(true);
+    expect(isSafeSessionId('codex:a; rm x')).toBe(false);
+    expect(isSafeSessionId('codex:')).toBe(false);
+    expect(isSafeSessionId('other:abc')).toBe(false);
+  });
+});
+
 describe('terminal launch candidates', () => {
   it('macOS opens a private .command script in Terminal (no AppleScript, no Automation prompt) and waits for `open`', () => {
     const dir = '/Users/u/Library/Application Support/Agent Park/resume';

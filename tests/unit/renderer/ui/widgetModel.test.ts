@@ -10,16 +10,15 @@ import {
   QUICK_LEAVE_MS,
   activityWithElapsed,
   awayDigest,
-  cardLine,
   deliveryFacts,
   domZoom,
+  foldedParts,
   minutesLabel,
-  nextForm,
+  moreOf,
   overlayOffset,
   pillHeads,
   pillText,
   poseFor,
-  rosterLayout,
   deliveredKindOf,
   shortDuration,
   statusLine,
@@ -36,57 +35,55 @@ function cast(n: number): AgentSnapshot[] {
   );
 }
 
-describe('roster layout', () => {
-  it('shows everyone up to the limit, no "+N"', () => {
-    const e = buildRoster(cast(5));
-    expect(rosterLayout(e, 8)).toEqual({ shown: e, more: null });
-    expect(rosterLayout(e, 5).more).toBeNull();
-  });
-
-  it('20 people, max 8: 8 cards in attention order + "+12"', () => {
-    const entries = buildRoster(buildWidgetPreset('w20', NOW));
-    const l = rosterLayout(entries, 8);
-    expect(l.shown).toHaveLength(8);
-    expect(l.shown.slice(0, 5).map((e) => e.level)).toEqual(['waiting', 'error', 'maybeWaiting', 'delivered', 'delivered']);
-    expect(l.more).toMatchObject({ count: 12, needsMe: 0 });
-    expect(l.more?.counts.working).toBe(12);
-  });
-
-  it('needs-me people always get the first cards; only when they overflow does "+N" hold some (amber)', () => {
-    const agents = cast(12).map((a, i) =>
-      i % 2 === 0 ? { ...a, status: 'waiting' as const, waiting: { reason: 'permission' as const, certain: true }, statusSince: NOW - (20 - i) * M } : a
-    );
-    const l = rosterLayout(buildRoster(agents), 4);
-    expect(l.shown.every((e) => e.level === 'waiting')).toBe(true);
-    expect(l.more).toMatchObject({ count: 8, needsMe: 2 });
-    // waited longest first
-    expect(l.shown.map((e) => e.agent.id)).toEqual(['a0', 'a2', 'a4', 'a6']);
-  });
-
-  it('a non-positive limit still shows one card', () => {
-    expect(rosterLayout(buildRoster(cast(3)), 0).shown).toHaveLength(1);
-  });
-});
-
 describe('pill', () => {
   it('calm: working + deliveries; hot: who needs me (certain and maybe apart) and who failed', () => {
     const w5 = buildRoster(buildWidgetPreset('w5', NOW));
     // (WP9) a guessed wait is never added to the certain count (TRUST.md §2.4)
-    expect(pillText(countAttention(w5), 'zh-CN')).toEqual({ hot: true, text: '1 人等你 · 1 人可能在等你 · 1 人出错' });
-    expect(pillText(countAttention(w5), 'en')).toEqual({ hot: true, text: '1 need you · 1 may need you · 1 error' });
+    expect(pillText(countAttention(w5), 'zh-CN')).toMatchObject({ hot: true, text: '1 人等你 · 1 人可能在等你 · 1 人出错' });
+    expect(pillText(countAttention(w5), 'en')).toMatchObject({ hot: true, text: '1 need you · 1 may need you · 1 error' });
     expect(pillHeads(w5).map((e) => e.level)).toEqual(['waiting', 'error', 'maybeWaiting']);
     const calm = buildRoster([
       ...cast(5),
       makeFakeAgent({ id: 'd', status: 'idle', delivery: { at: NOW, durationSec: 60, edits: 1, commands: 1 } }, NOW),
       makeFakeAgent({ id: 'd2', status: 'done', delivery: { at: NOW, durationSec: 60, edits: 1, commands: 1 } }, NOW)
     ]);
-    expect(pillText(countAttention(calm), 'zh-CN')).toEqual({ hot: false, text: '5 人工作中 · 2 份交付' });
+    expect(pillText(countAttention(calm), 'zh-CN')).toMatchObject({ hot: false, text: '5 人工作中 · 2 份交付' });
     expect(pillText(countAttention([]), 'zh-CN').text).toBe('公园没人');
     expect(pillText(countAttention(buildRoster([makeFakeAgent({ id: 'i', status: 'idle' }, NOW)])), 'zh-CN').text).toBe('1 人空闲');
   });
 
+  it('the same state by state, for the marks', () => {
+    const parts = pillText(countAttention(buildRoster(buildWidgetPreset('w5', NOW))), 'zh-CN').parts;
+    expect(parts.map((q) => [q.level, q.n])).toEqual([
+      ['waiting', 1],
+      ['maybeWaiting', 1],
+      ['error', 1]
+    ]);
+    expect(pillText(countAttention([]), 'zh-CN').parts).toEqual([]);
+  });
+
   it('heads: at most 3', () => {
     expect(pillHeads(buildRoster(buildWidgetPreset('w20hot', NOW)))).toHaveLength(3);
+  });
+});
+
+describe('mini park: the people it has no place for', () => {
+  it('who needs the user comes first, certain and guessed waits apart', () => {
+    const rest = buildRoster(buildWidgetPreset('w20hot', NOW)).slice(5);
+    expect(rest).toHaveLength(15);
+    const parts = foldedParts(moreOf(rest), 'zh-CN');
+    expect(parts.map((q) => [q.level, q.n])).toEqual([
+      ['waiting', 1],
+      ['error', 2],
+      ['maybeWaiting', 2]
+    ]);
+    expect(parts[0]!.text).toBe('1 人等你');
+  });
+
+  it('nobody needs the user: deliveries only; everyone at work: nothing to add', () => {
+    expect(foldedParts(moreOf(buildRoster(cast(9)).slice(5)), 'zh-CN')).toEqual([]);
+    const done = buildRoster([makeFakeAgent({ id: 'd', status: 'done', delivery: { at: NOW, durationSec: 60, edits: 1, commands: 1 } }, NOW)]);
+    expect(foldedParts(moreOf(done), 'zh-CN').map((q) => q.level)).toEqual(['delivered']);
   });
 });
 
@@ -124,17 +121,12 @@ describe('text', () => {
     expect(statusLine(le, NOW, 'zh-CN')).not.toMatch(/^…$/);
   });
 
-  it('card line is short; status line and hover carry the detail', () => {
+  it('status line and hover carry the detail', () => {
     const entries = buildRoster(buildWidgetPreset('w5', NOW));
     const byLevel = (l: string) => entries.find((e) => e.level === l)!;
-    expect(cardLine(byLevel('waiting'), NOW, 'zh-CN')).toBe('等你授权');
     expect(statusLine(byLevel('waiting'), NOW, 'zh-CN')).toBe('等你授权 Bash');
     expect(waitingDetail(byLevel('waiting').agent, 'zh-CN')).toBe('想运行：npm publish --access public');
-    expect(cardLine(byLevel('maybeWaiting'), NOW, 'zh-CN')).toBe('可能在等你');
     expect(statusLine(byLevel('maybeWaiting'), NOW, 'zh-CN')).toBe('可能等你授权 Edit');
-    expect(cardLine(byLevel('error'), NOW, 'zh-CN')).toBe('出错了');
-    expect(cardLine(byLevel('waiting'), NOW, 'en')).toBe('Approve?');
-    expect(cardLine(byLevel('error'), NOW, 'en')).toBe('Error');
     expect(statusLine(byLevel('error'), NOW, 'zh-CN')).toContain('529');
     expect(statusLine(byLevel('delivered'), NOW, 'zh-CN')).toMatch(/^完成：/);
     expect(timeLabel(byLevel('waiting'), NOW, 'zh-CN')).toBe('等了3分');
@@ -208,11 +200,6 @@ describe('away digest', () => {
 });
 
 describe('forms and geometry', () => {
-  it('double-click cycles office → roster → pill → office', () => {
-    expect(nextForm('office')).toBe('roster');
-    expect(nextForm('roster')).toBe('pill');
-    expect(nextForm('pill')).toBe('office');
-  });
 
   it('overlay cards open over their target, clamped to the body, from the anchored side', () => {
     // body 600 wide, card 248, target centred at 100 → starts at 0 (left anchor)
@@ -227,7 +214,7 @@ describe('forms and geometry', () => {
   });
 
   it('size setting → DOM zoom', () => {
-    expect([domZoom(1), domZoom(2), domZoom(3)]).toEqual([0.85, 1, 1.25]);
+    expect([domZoom(1), domZoom(2), domZoom(3)]).toEqual([0.9, 1, 1.25]); // smallest words stay about 10 px
   });
 });
 

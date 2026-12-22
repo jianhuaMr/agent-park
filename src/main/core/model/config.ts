@@ -111,6 +111,8 @@ export interface AgentRegistryOptions {
    * §5.4, `SessionSource`). Default: the Claude Code dialect.
    */
   dialect?: SourceDialect;
+  /** the dialect of one session, when people of several tools share the park (wins over `dialect`) */
+  dialectFor?: (sessionId: string) => SourceDialect;
 }
 
 /** (WP8) What the registry needs from the acknowledgement store (see core/acks.ts). */

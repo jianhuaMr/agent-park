@@ -864,7 +864,7 @@ function bootAvatars(): void {
   requestAnimationFrame(() => (window.__playgroundReady = true));
 }
 
-/** (WP8) every renderFigure pose for a few looks, animated at 5 fps (as the roster form does) */
+/** (WP8) every renderFigure pose for a few looks, animated at 5 fps (as the widget does) */
 function bootFigures(): void {
   const still = params.get('still') === '1';
   const zoom = num('zoom') ?? 4;

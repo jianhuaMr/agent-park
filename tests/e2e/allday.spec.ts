@@ -72,7 +72,7 @@ test('empty office: one quiet line at the top, no card, nothing to click; 【今
   await waitForUi(page);
   const strip = page.getByTestId('empty-office');
   await expect(strip).toBeVisible();
-  await expect(strip).toHaveText('还没有会话 · 你在 Claude 里开始工作，同事就会坐回位子');
+  await expect(strip).toHaveText('公园里还没有人，你在 Claude 里开始工作，同事就会来');
   await expect(strip).toHaveClass(/ao-empty-strip/);
   await expect(page.locator('.ao-empty-card')).toHaveCount(0);
   await expect(strip.locator('button, a')).toHaveCount(0);

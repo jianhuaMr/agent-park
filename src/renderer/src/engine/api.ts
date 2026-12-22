@@ -193,7 +193,7 @@ export type RenderAvatar = (
 ) => string;
 
 /**
- * (WP8) Poses of a standalone figure, as the roster / pill widget forms draw them. They match the
+ * (WP8) Poses of a standalone figure, as the widget's status bar and cards draw them. They match the
  * office: the same character art, and the same pose for the same attention level
  * (`src/shared/attention.ts`): waiting / maybeWaiting -> 'raiseHand', error -> 'error',
  * delivered -> 'holdFile', working -> 'work' (or 'think' while the activity is thinking),
@@ -222,7 +222,7 @@ export interface FigureOptions {
   appearance?: AppearanceOverride;
   /**
    * (WP10) draw this deliverable on the little desk in front of the figure (docs/OFFICE.md
-   * §2.6: the roster card shows the person as they are, the deliverable in front of them)
+   * §2.6: a card shows the person as they are, the deliverable in front of them)
    */
   deskItem?: DeliveryKind;
 }

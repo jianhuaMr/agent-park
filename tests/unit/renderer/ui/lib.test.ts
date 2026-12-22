@@ -161,6 +161,9 @@ describe('platform helpers', () => {
     expect(resumeCommand({ ...a, project: { ...a.project, cwd: "C:\\Bob's code" } }, 'win32')).toBe(
       "Set-Location -LiteralPath 'C:\\Bob''s code'; claude --resume abc-123"
     );
+    const work = { ...a.project, cwd: '/work' };
+    expect(resumeCommand({ sessionId: 'codex:abc', project: work }, 'darwin')).toBe("cd '/work' && codex resume abc");
+    expect(resumeCommand({ sessionId: 'agy:abc', project: work }, 'win32')).toBe("Set-Location -LiteralPath '/work'; agy --conversation abc");
     expect(shellQuote('/plain/path', 'linux')).toBe("'/plain/path'");
   });
 
