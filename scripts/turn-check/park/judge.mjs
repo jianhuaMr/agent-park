@@ -12,6 +12,7 @@ import * as alive from './alive.mjs';
 import * as flags from './flags.mjs';
 import * as handle from './handle.mjs';
 import * as steps from './steps.mjs';
+import * as me from './me.mjs';
 import * as things from './things.mjs';
 
 /** @typedef {import('./sim.mjs').Read} Read */
@@ -28,7 +29,7 @@ import * as things from './things.mjs';
 /** @typedef {{ rows: string, run: (c: Ctx) => Promise<void> }} Piece */
 
 /** @type {{ PIECES: Piece[], SPOILS: Record<string, string> }[]} */
-const FILES = [alive, flags, handle, steps, things];
+const FILES = [alive, flags, handle, steps, things, me];
 /** @type {Piece[]} */
 const PIECES = FILES.flatMap((f) => f.PIECES);
 /** spoilt versions that belong to the engine or the page: text of a function of the engine, run in the page @type {Record<string, string>} */
