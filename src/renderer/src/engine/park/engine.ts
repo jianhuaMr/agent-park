@@ -1,6 +1,10 @@
 /**
  * The park: the same people, states and words as the pixel office (../api.ts), as a small painted
- * island. Owns the picture (render/gpu.ts), the simulation (sim/sim.ts), camera, input and frames.
+ * island. Owns the picture (render/gpu.ts), the simulation (sim/sim.ts), the camera (view/orbit.ts),
+ * input and frames.
+ *
+ * The pointer: drag = turn the island, right drag or Shift + drag = move it aside, wheel = closer,
+ * double click = close to a person / back to the front.
  *
  * The WebGL picture is copied into the page canvas' 2D context and names / bubbles are drawn over
  * it, so the office can take over the same canvas when WebGL is not there.
@@ -16,23 +20,47 @@ import { ME_ID, ME_SEED, meLook, meSnapshot, residentId, residentPresence, resid
 import { SoundFx } from '../sound';
 import { clipUnits, engineStrings, levelLine } from '../text';
 import { personMesh, HEAD_TOP, P, setBones } from './art/person';
-import { duckMesh, sceneryMesh } from './art/scenery';
+import { PROP_TINTS, propMesh } from './art/props';
+import { crownMeshes, sceneryMesh } from './art/scenery';
+import { parkAvatar, onPeople } from './portrait';
 import { MAX_BONES } from './render/bones';
-import { Gpu, type Drawable, type GpuMesh, type ViewState } from './render/gpu';
+import { Gpu, type Drawable, type GpuMesh, type Shown } from './render/gpu';
 import { drawBubble, drawMark, drawName, measureBubble, type LabelBox } from './render/labels';
-import { clamp, fromPicture, toPicture, trs } from './render/math';
+import { clamp, trs } from './render/math';
 import type { MeshData } from './render/mesher';
 import { ParkSim, type Actor, type Resident } from './sim/sim';
-import { edge, PARK_MAP, POND, WIDGET_MAP } from './world/map';
+import type { Prop, PropKind, Touch } from './sim/stage';
+import { drawHead, headBox } from './view/heads';
+import { Orbit, outlineOf, UNIT, type ViewPose } from './view/orbit';
+import { covers, Veils } from './view/veil';
+import { edge, LIDS, PARK_MAP, POND, TREE, WIDGET_MAP } from './world/map';
 
 type Handler = (...args: never[]) => void;
-/** getScale() unit: CSS px per this many metres⁻¹ (a "world pixel" of the office is about 1/20 m) */
-const UNIT = 20;
 const PAPER = '#fbf8f1';
 const DRAG = 4;
 const AMBIENT_FPS = 12;
 /** the painted picture never has more pixels than this; larger windows scale it up (names stay sharp) */
 const MAX_PIXELS = 4.2e6;
+/** … and while the camera moves, never more than this; less on a machine that cannot keep up */
+const MOVING_PIXELS = 2.4e6;
+/** ms after its last movement until the camera counts as resting (and the kept picture is made) */
+const REST_MS = 120;
+/** turning: radians per CSS px of the drag */
+const TURN = 0.0058;
+const TILT = 0.0042;
+/** one press of an arrow key */
+const KEY_TURN = Math.PI / 6;
+/** a flight of the camera, ms */
+const FLY_MS = 700;
+/** the middle of a face above the hip, and the height the camera looks at when it comes close */
+const FACE = 0.675;
+const LOOK_AT = 0.8;
+/** the top of the drawn head above the point HEAD_TOP foreshortens to: a head is round from every angle */
+const ROUND_TOP = (HEAD_TOP - FACE) * 0.829;
+/** what throws a shadow on the ground */
+const CASTS: ReadonlySet<PropKind> = new Set<PropKind>(['plane', 'bird', 'flag', 'stick', 'duckWalk', 'leaf']);
+/** the trunk of the big tree: the one still thing that hides a whole head */
+const TRUNK = { r: 0.34, top: 2.7 };
 /** hidden for longer than this: everyone is where they belong when the window shows again */
 const AWAY_MS = 3000;
 
@@ -41,6 +69,26 @@ interface Hit extends LabelBox {
   bubble: boolean;
   delivered: boolean;
   depth: number;
+  /** a head at the edge of the picture: the person is elsewhere */
+  away?: boolean;
+}
+/** what is under the pointer */
+export type Picked =
+  | { kind: 'person'; id: AgentId; bubble: boolean; delivered: boolean }
+  | { kind: 'touch'; touch: Touch }
+  | { kind: 'ground'; x: number; z: number };
+interface Grab {
+  id: number;
+  x: number;
+  y: number;
+  /** turn the island, or move it aside */
+  pan: boolean;
+  button: number;
+  drag: boolean;
+  /** speed of the hand, radians per second, and when it last moved */
+  vx: number;
+  vy: number;
+  at: number;
 }
 
 export class ParkEngine implements OfficeEngine {
@@ -50,8 +98,15 @@ export class ParkEngine implements OfficeEngine {
   private readonly widget: boolean;
   readonly sim: ParkSim;
   private readonly world: MeshData;
-  private readonly duck: MeshData;
-  private duckGpu!: GpuMesh;
+  private readonly crowns: MeshData[];
+  private readonly orbit: Orbit;
+  private readonly veils: Veils;
+  /** models of the small things, by kind and colour */
+  private readonly propGpu = new Map<string, GpuMesh>();
+  private readonly props: Prop[] = [];
+  private readonly touchList: Touch[] = [];
+  /** painted heads for the edge of the picture, by address */
+  private readonly faces = new Map<string, HTMLImageElement>();
   /** models by look; the ones nobody wears any more are dropped (helpers come and go all day) */
   private readonly meshes = new Map<string, { data: MeshData; gpu: GpuMesh }>();
   private readonly bones = new Map<AgentId, Float32Array>();
@@ -65,6 +120,13 @@ export class ParkEngine implements OfficeEngine {
   private focusMode: boolean;
   private maxFps: number | undefined;
   private scaleOpt: number | 'auto';
+  /** the last picture: where the camera stood, when it last moved, whether it was made in passing */
+  private seen = { x: NaN, y: 0, scale: 0, yaw: 0, pitch: 0 };
+  private movedAt = -1e9;
+  private passing = false;
+  /** share of the pixels drawn while moving, and the time between such pictures (ms, smoothed) */
+  private share = 1;
+  private beatMs = 16;
   private readonly tagsAlways: boolean;
 
   private agents: AgentSnapshot[] = [];
@@ -74,14 +136,17 @@ export class ParkEngine implements OfficeEngine {
 
   private w = 1;
   private h = 1;
-  private readonly view: ViewState = { x: 0, y: 0, scale: 40, dpr: 1 };
-  private target: { x: number; y: number } | null = null;
+  /** the camera as the renderer takes it (owned by `orbit`) */
+  private readonly view: Orbit['view'];
   private followId: AgentId | null = null;
   private selected: AgentId | null = null;
   private hovered: AgentId | null = null;
   private over = false;
   private readonly hits: Hit[] = [];
-  private down: { x: number; y: number; cx: number; cy: number; drag: boolean } | null = null;
+  private down: Grab | null = null;
+  /** a right click opens the menu, the end of a right drag does not */
+  private menu: { x: number; y: number } | null = null;
+  private noMenu = false;
 
   private paused = false;
   private destroyed = false;
@@ -118,7 +183,11 @@ export class ParkEngine implements OfficeEngine {
     const map = this.widget ? WIDGET_MAP : PARK_MAP;
     this.sim = new ParkSim(map, opts.seed ?? 1);
     this.world = sceneryMesh(map);
-    this.duck = duckMesh();
+    const crowns = crownMeshes(map);
+    this.crowns = crowns.map((c) => c.mesh);
+    this.veils = new Veils(this.crowns);
+    this.orbit = new Orbit(map.bounds, outlineOf([this.world.verts, ...this.crowns.map((c) => c.verts)]), this.widget);
+    this.view = this.orbit.view;
     this.upload();
     this.gpu.onRestored = () => {
       this.upload();
@@ -127,14 +196,16 @@ export class ParkEngine implements OfficeEngine {
     };
     this.gpu.onFailed = () => opts.onFailed?.();
     if (opts.pointerInput !== false) this.bindInput();
+    if (!this.widget) this.offs.push(onPeople(() => this.hits.some((h) => h.away) && this.wake()));
     this.listen(document, 'visibilitychange', () => this.wake());
     this.resize();
+    if (typeof this.scaleOpt === 'number') this.orbit.pose = { ...this.orbit.pose, scale: this.scaleOpt };
   }
 
   private upload(): void {
     const { A, B, e } = this.sim.map;
-    this.gpu.setStill(this.world, this.widget ? 5 : 14.5, [A, B, 2 / e]);
-    this.duckGpu = this.gpu.mesh(this.duck);
+    this.gpu.setStill(this.world, this.widget ? 5 : 14.5, [A, B, 2 / e], this.crowns);
+    this.propGpu.clear();
   }
 
   // ------------------------------------------------------------------ data
@@ -194,7 +265,7 @@ export class ParkEngine implements OfficeEngine {
       this.bones.delete(id);
       this.bubbleAt.delete(id);
     }
-    if (this.followId && !this.sim.actors.has(this.followId)) this.followId = null;
+    if (this.followId && !this.sim.actors.has(this.followId)) this.letGo();
     if (this.meshes.size > this.sim.actors.size + 24) this.dropMeshes();
     this.wake();
   }
@@ -235,43 +306,21 @@ export class ParkEngine implements OfficeEngine {
     if (this.canvas.height !== h) this.canvas.height = h;
     this.w = w;
     this.h = h;
-    this.view.dpr = dpr;
-    this.applyScale();
-    this.paint();
+    this.orbit.size(w, h, dpr);
+    this.paint(true);
     this.wake();
   }
 
-  private fit(): number {
-    const [l, b, r, t] = this.sim.map.bounds;
-    return Math.min(this.w / (r - l), this.h / (t - b));
-  }
-  private applyScale(): void {
-    const auto = this.scaleOpt === 'auto' || this.widget;
-    if (auto) {
-      this.view.scale = this.fit();
-    } else this.view.scale = clamp((this.scaleOpt as number) * UNIT * this.view.dpr, this.fit() * 0.8, 260 * this.view.dpr);
-    this.clampView();
-  }
-  /** the nearest place the camera may look at: the park never leaves the window, and is centred when all of it fits */
-  private inside(x: number, y: number): { x: number; y: number } {
-    const [l, b, r, t] = this.sim.map.bounds;
-    const at = (v: number, lo: number, hi: number, px: number): number => {
-      const half = px / this.view.scale / 2;
-      return hi - lo <= half * 2 + 1e-6 ? (lo + hi) / 2 : clamp(v, lo + half, hi - half);
-    };
-    return { x: at(x, l, r, this.w), y: at(y, b, t, this.h) };
-  }
-  private clampView(): void {
-    Object.assign(this.view, this.inside(this.view.x, this.view.y));
-    if (this.target) this.target = this.inside(this.target.x, this.target.y);
-  }
   getScale(): number {
-    return this.view.scale / this.view.dpr / UNIT;
+    return this.orbit.scale;
+  }
+  /** ms of a camera movement of its own: none when the user wants less motion */
+  private ms(ms = FLY_MS): number {
+    return this.reduced || this.widget ? 0 : ms;
   }
   resetView(): void {
     this.followId = null;
-    this.scaleOpt = 'auto';
-    this.applyScale();
+    this.orbit.home(this.ms());
     this.wake();
   }
   setOptions(o: Partial<Pick<EngineOptions, 'reducedMotion' | 'sound' | 'maxFps' | 'scale' | 'focusMode'>>): void {
@@ -281,11 +330,55 @@ export class ParkEngine implements OfficeEngine {
     if (o.maxFps !== undefined) this.maxFps = o.maxFps;
     if (o.scale !== undefined) {
       this.scaleOpt = o.scale;
-      this.applyScale();
+      this.orbit.fly({ scale: o.scale }, this.ms(220));
     }
     if (this.reduced) this.sim.settle();
     this.wake();
   }
+
+  // the camera for others (the widget's handle, the photo)
+
+  /** turn the island by hand: radians; `ms` > 0: smoothly */
+  turnBy(yaw: number, pitch = 0, ms = 0): void {
+    if (ms > 0 && !this.reduced) {
+      const p = this.goal();
+      this.orbit.fly({ yaw: p.yaw + yaw, pitch: p.pitch + pitch }, ms);
+    } else this.orbit.turnBy(yaw, pitch);
+    this.wake();
+  }
+  /** radians from the front, unlimited */
+  getYaw(): number {
+    return this.orbit.pose.yaw;
+  }
+  getPose(): ViewPose {
+    return this.orbit.pose;
+  }
+  /** go to a pose (what is left out stays); ms = 0: at once */
+  setPose(p: Partial<ViewPose>, ms = 0): void {
+    this.orbit.fly(p, this.reduced ? 0 : ms);
+    this.wake();
+  }
+  private goal(): { yaw: number; pitch: number } {
+    return this.orbit.goal;
+  }
+  /** the park as it stands there now, without names and bubbles: a new canvas of w × h px */
+  photo(w: number, h: number): HTMLCanvasElement | null {
+    if (this.gpu.lost) return null;
+    const k = Math.min(w / this.w, h / this.h);
+    // the kept picture belongs to the window: this one is made in passing
+    this.gpu.render(w, h, { ...this.view, scale: this.view.scale * k, dpr: this.view.dpr * k }, this.things(), { moving: true, veils: this.veils.thin });
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d');
+    if (!ctx || this.gpu.lost) return null;
+    ctx.fillStyle = PAPER;
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(this.gpu.canvas, 0, 0);
+    this.wake();
+    return c;
+  }
+
   setLocale(locale: Locale): void {
     this.locale = locale;
     this.wake();
@@ -297,23 +390,62 @@ export class ParkEngine implements OfficeEngine {
   focus(id: AgentId): void {
     const a = this.sim.actors.get(id);
     if (!a || this.widget) return;
-    const [x, y] = toPicture(a.x, 0.8, a.z);
-    this.target = this.inside(x, y);
-    if (this.reduced) Object.assign(this.view, this.target);
+    this.orbit.fly({ x: a.x, y: LOOK_AT, z: a.z }, this.ms(450));
     this.wake();
   }
   follow(id: AgentId | null): void {
+    if (!id || this.widget) {
+      this.letGo();
+      return;
+    }
+    // coming close (a double click) is on its way there already
+    const same = id === this.followId;
     this.followId = id;
-    if (id) this.focus(id);
+    if (!same) this.focus(id);
+    this.wake();
   }
-  private toScreen(x: number, y: number, z: number): [number, number] {
-    const [px, py] = toPicture(x, y, z);
-    return [this.w / 2 + (px - this.view.x) * this.view.scale, this.h / 2 - (py - this.view.y) * this.view.scale];
+  private letGo(): void {
+    this.followId = null;
+    this.orbit.follow(null);
+  }
+  /** close to somebody, and with them wherever they go */
+  private approach(id: AgentId): void {
+    const a = this.sim.actors.get(id);
+    if (!a || this.widget) return;
+    this.followId = id;
+    const close = Math.max(this.orbit.fit() * 1.7, Math.min(this.h / 6.4, 190 * this.view.dpr)) / this.view.dpr / UNIT;
+    this.orbit.fly({ x: a.x, y: LOOK_AT, z: a.z, scale: Math.max(close, this.orbit.scale) }, this.ms(800));
+    this.wake();
+  }
+  /** turn and move so that somebody who is out of sight is in the picture */
+  private goTo(id: AgentId): void {
+    const a = this.sim.actors.get(id);
+    if (!a) return;
+    this.letGo();
+    const { yaw } = this.orbit.pose;
+    let best = yaw;
+    for (let i = 0; i < 12; i++) {
+      // from the nearest side without the trunk in between
+      best = yaw + ((i % 2 ? 1 : -1) * Math.ceil(i / 2) * Math.PI) / 9;
+      if (!this.behindTrunk(a, best)) break;
+    }
+    this.orbit.fly({ yaw: best, x: a.x, y: LOOK_AT, z: a.z }, this.ms());
+    this.wake();
+  }
+  /** the whole face is behind the trunk of the big tree, seen from `yaw` */
+  private behindTrunk(a: Actor, yaw = this.orbit.pose.yaw): boolean {
+    if (this.widget) return false;
+    const f = yaw + Math.PI / 4;
+    const [s, c] = [Math.sin(f), Math.cos(f)];
+    const [dx, dz] = [TREE.x - a.x, TREE.z - a.z];
+    const far = dx * s + dz * c;
+    const aside = Math.abs(dx * c - dz * s);
+    return far > 0.3 && aside < TRUNK.r - 0.18 && (a.pose[P.hipY]! + FACE) * a.scale + far * Math.tan(this.orbit.pose.pitch) < TRUNK.top;
   }
   /** device-px box of a person */
   private boxOf(a: Actor): LabelBox {
-    const [x, y1] = this.toScreen(a.x, 0, a.z);
-    const y0 = this.toScreen(a.x, (a.pose[P.hipY]! + HEAD_TOP) * a.scale, a.z)[1];
+    const [x, y1] = this.orbit.toScreen(a.x, 0, a.z);
+    const y0 = this.orbit.toScreen(a.x, (a.pose[P.hipY]! + FACE) * a.scale, a.z)[1] - ROUND_TOP * a.scale * this.view.scale;
     const w = 0.68 * this.view.scale;
     return { x: x - w / 2, y: y0, w, h: y1 - y0 + 0.12 * this.view.scale };
   }
@@ -358,6 +490,7 @@ export class ParkEngine implements OfficeEngine {
     this.raf = 0;
     if (this.destroyed || this.paused || document.hidden) return;
     const dt = this.last ? Math.min(0.1, (ts - this.last) / 1000) : 1 / 30;
+    if (this.passing && this.last && this.busy()) this.watch(ts - this.last);
     this.last = ts;
     if (this.hiddenAt && performance.now() - this.hiddenAt > AWAY_MS) this.sim.settle();
     this.hiddenAt = 0;
@@ -375,11 +508,24 @@ export class ParkEngine implements OfficeEngine {
     }
     this.schedule(1000 / (this.pace(this.now()) || 1));
   }
+  /** the user is moving the camera, or it flies */
+  private busy(): boolean {
+    return this.orbit.busy || (this.down?.drag ?? false);
+  }
+  /** too slow while turning: fewer pixels, until it rests */
+  private watch(ms: number): void {
+    this.beatMs += (Math.min(ms, 80) - this.beatMs) * 0.15;
+    if (this.beatMs < 25 || this.share < 0.5) return;
+    this.share *= 0.8;
+    this.beatMs = 16;
+  }
   /** frames per second this moment is worth; 0: nothing moves */
   private pace(now: number): number {
     if (this.gpu.lost) return 0;
     const cap = this.maxFps ?? (this.widget ? 15 : 30);
-    if (this.sim.moving || this.target) return cap;
+    if (this.orbit.busy) return this.maxFps ?? 60;
+    // one more picture when the camera has come to rest
+    if (this.sim.moving || this.passing || this.fading) return this.down?.drag ? (this.maxFps ?? 60) : cap;
     if (this.reduced) return 0;
     const life = this.sim.life(now);
     if (life === 'none') return 0;
@@ -390,35 +536,61 @@ export class ParkEngine implements OfficeEngine {
   private quiet(): boolean {
     return this.reduced || this.focusMode;
   }
+  private fading = false;
+  private readonly heads: number[] = [];
   private advance(dt: number): void {
     const now = this.now();
     if (Math.floor(localHour(now)) !== this.presenceHour) this.sync();
     this.sim.step(dt, now, this.quiet());
     if (this.reduced) this.sim.settle();
-    if (this.followId) {
-      const a = this.sim.actors.get(this.followId);
-      if (a) {
-        const [x, y] = toPicture(a.x, 0.8, a.z);
-        const to = this.inside(x, y);
-        if (Math.hypot(to.x - this.view.x, to.y - this.view.y) > 0.01) this.target = to;
-      }
-    }
-    if (this.target) {
-      const f = Math.min(1, dt * 6);
-      this.view.x += (this.target.x - this.view.x) * f;
-      this.view.y += (this.target.y - this.view.y) * f;
-      if (Math.hypot(this.target.x - this.view.x, this.target.y - this.view.y) < 0.01) this.target = null;
-    }
+    const f = this.followId ? this.sim.actors.get(this.followId) : undefined;
+    if (f) this.orbit.follow({ x: f.x, y: LOOK_AT, z: f.z });
+    this.orbit.step(dt);
+    this.heads.length = 0;
+    for (const a of this.sim.actors.values()) this.heads.push(a.x, (a.pose[P.hipY]! + FACE) * a.scale, a.z);
+    this.fading = this.veils.step(dt, this.view.cam, this.heads, this.reduced);
   }
   step(ms: number): void {
     for (let left = ms / 1000; left > 1e-6; left -= 1 / 30) this.advance(Math.min(left, 1 / 30));
-    this.paint();
+    this.paint(true);
   }
 
-  private paint(): void {
-    if (this.destroyed) return;
-    this.paintedAt = performance.now();
-    this.asked = false;
+  /** whether the camera moved since the last picture, or a moment ago; `rest`: take it as resting */
+  private underWay(rest: boolean): boolean {
+    const v = this.view;
+    const s = this.seen;
+    const now = performance.now();
+    if (rest) this.movedAt = -1e9;
+    else if (v.x !== s.x || v.y !== s.y || v.scale !== s.scale || v.cam.yaw !== s.yaw || v.cam.pitch !== s.pitch) this.movedAt = now;
+    s.x = v.x;
+    s.y = v.y;
+    s.scale = v.scale;
+    s.yaw = v.cam.yaw;
+    s.pitch = v.cam.pitch;
+    return now - this.movedAt < REST_MS;
+  }
+  /** everything that moves by itself, small things included */
+  private small(): Prop[] {
+    const out = this.props;
+    out.length = 0;
+    // BEHAVIOUR: `this.sim.props(out)` instead of the two ducks and the closed lids below
+    if (this.widget) return out;
+    const t = this.quiet() ? 0 : this.sim.t;
+    const base = { pitch: 0, roll: 0, fade: 0, tint: 0 };
+    for (const [k, r, s] of [[0, 0.72, 1], [2.1, 0.95, 0.85]] as const) {
+      const u = t * 0.11 + k;
+      out.push({ ...base, kind: 'duck', x: POND.x + Math.sin(u) * r, y: -0.03 + Math.sin(t * 1.6 + k) * 0.008, z: POND.z + Math.cos(u) * r, yaw: u + Math.PI / 2, scale: s });
+    }
+    for (const l of LIDS) out.push({ ...base, ...l, kind: 'lid', scale: 1 });
+    return out;
+  }
+  private propOf(p: Prop): GpuMesh {
+    const key = `${p.kind}|${Math.abs(Math.trunc(p.tint) || 0) % PROP_TINTS[p.kind].length}`;
+    let m = this.propGpu.get(key);
+    if (!m) this.propGpu.set(key, (m = this.gpu.mesh(propMesh(p.kind, p.tint))));
+    return m;
+  }
+  private things(): Drawable[] {
     const list: Drawable[] = [];
     for (const a of this.sim.actors.values()) {
       let b = this.bones.get(a.id);
@@ -426,16 +598,28 @@ export class ParkEngine implements OfficeEngine {
       setBones(b, a.pose);
       list.push({ mesh: this.meshOf(a), model: trs(a.x, 0, a.z, a.yaw, 0, 0, a.scale), bones: b, shadow: true, ghost: a.level === 'unconfirmed' ? 1 : 0 });
     }
-    if (!this.widget) {
-      const t = this.quiet() ? 0 : this.sim.t;
-      for (const [k, r, s] of [[0, 0.72, 1], [2.1, 0.95, 0.85]] as const) {
-        const u = t * 0.11 + k;
-        list.push({ mesh: this.duckGpu, model: trs(POND.x + Math.sin(u) * r, -0.03 + Math.sin(t * 1.6 + k) * 0.008, POND.z + Math.cos(u) * r, u + Math.PI / 2, 0, 0, s) });
-      }
+    for (const p of this.small()) if (p.fade < 1) list.push({ mesh: this.propOf(p), model: trs(p.x, p.y, p.z, p.yaw, p.pitch, p.roll, p.scale), shadow: CASTS.has(p.kind), fade: p.fade });
+    return list;
+  }
+
+  /** `rest`: a finished picture, wherever the camera is on its way to */
+  private paint(rest = false): void {
+    if (this.destroyed) return;
+    this.paintedAt = performance.now();
+    this.asked = false;
+    const list = this.things();
+    const moving = this.underWay(rest);
+    if (moving && !this.passing) {
+      // a new movement gets another chance to be sharp
+      this.share = Math.min(1, this.share * 1.1);
+      this.beatMs = 16;
     }
-    const k = Math.min(1, Math.sqrt(MAX_PIXELS / (this.w * this.h)));
+    this.passing = moving;
+    const px = this.w * this.h;
+    const k = Math.min(1, Math.sqrt(MAX_PIXELS / px), moving ? Math.sqrt(Math.min(1, MOVING_PIXELS / px) * this.share) : 1);
     const [gw, gh] = [Math.max(1, Math.round(this.w * k)), Math.max(1, Math.round(this.h * k))];
-    this.gpu.render(gw, gh, { ...this.view, scale: this.view.scale * k, dpr: this.view.dpr * k }, list);
+    const how: Shown = { moving, veils: this.veils.thin };
+    this.gpu.render(gw, gh, { ...this.view, scale: this.view.scale * k, dpr: this.view.dpr * k }, list, how);
     const c = this.ctx;
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.globalAlpha = 1;
@@ -456,9 +640,9 @@ export class ParkEngine implements OfficeEngine {
     this.hits.length = 0;
     const boxes: LabelBox[] = [];
     const meets = (a: LabelBox, b: LabelBox, p: number): boolean => a.x < b.x + b.w + p && b.x < a.x + a.w + p && a.y < b.y + b.h + p && b.y < a.y + a.h + p;
-    const all = [...this.sim.actors.values()].sort((p, q) => p.x + p.z - q.x - q.z);
+    const all = [...this.sim.actors.values()].sort((p, q) => this.orbit.near(p.x, p.z) - this.orbit.near(q.x, q.z));
     const person = new Map(all.map((a) => [a, this.boxOf(a)]));
-    for (const a of all) if (a.kind !== 'me' && !a.leaving) this.hits.push({ id: a.id, ...person.get(a)!, bubble: false, delivered: false, depth: a.x + a.z });
+    for (const a of all) if (a.kind !== 'me' && !a.leaving) this.hits.push({ id: a.id, ...person.get(a)!, bubble: false, delivered: false, depth: this.orbit.near(a.x, a.z) });
     // a helper's own request is shown by the lead (one bubble per request)
     const speak = this.sim.roster
       .filter((e) => needsMe(e.level) || e.level === 'delivered' || e.level === 'unconfirmed' || e.agent.id === this.hovered || e.agent.id === this.selected)
@@ -495,8 +679,15 @@ export class ParkEngine implements OfficeEngine {
       const p = person.get(mine)!;
       boxes.push(drawName(c, mine.snap.displayName, p.x + p.w / 2, p.y - 8 * d, d, { bold: true }));
     }
+    const away: Actor[] = [];
     for (const a of speak) {
       const p = person.get(a)!;
+      if (!this.widget) {
+        const out = p.x + p.w * 0.6 < 0 || p.x + p.w * 0.4 > this.w || p.y + p.h * 0.6 < 0 || p.y + p.h * 0.35 > this.h;
+        if (a.level === 'waiting' && (out || this.behindTrunk(a))) away.push(a);
+        // nothing is said by somebody who is not in the picture
+        if (out) continue;
+      }
       if (room <= 0) {
         if (this.widget) short.push([a, p]);
         else sign(a, p);
@@ -540,6 +731,15 @@ export class ParkEngine implements OfficeEngine {
     // from the top down, so that no tail runs over somebody's words
     for (const q of draw.sort((q, r) => q.y - r.y)) q.f();
     for (const [a, p] of short) sign(a, p);
+    const heads: LabelBox[] = [];
+    for (const a of away.slice(0, 6)) {
+      const p = person.get(a)!;
+      const [x, y] = [p.x + p.w / 2, p.y + 0.27 * this.view.scale];
+      const b = headBox(x, y, this.w, this.h, d, heads);
+      heads.push(b);
+      drawHead(c, b, this.faceOf(a), x, y, d, a.id === this.hovered);
+      this.hits.push({ id: a.id, ...b, bubble: false, delivered: false, depth: 1e4, away: true });
+    }
     // the widget has no names, and the folded people are a chip of its page (ui/widget/forms.tsx)
     if (this.widget) return;
     for (const a of all) {
@@ -555,6 +755,21 @@ export class ParkEngine implements OfficeEngine {
       if (!near && boxes.some((q) => meets(box, q, 0))) continue;
       boxes.push(drawName(c, a.snap.displayName, x, y, d, { muted: a.kind === 'resident' }));
     }
+  }
+
+  /** the painted head of somebody; null until it is there */
+  private faceOf(a: Actor): HTMLImageElement | null {
+    const url = parkAvatar(a.snap.avatarSeed, 32, { kind: a.snap.kind, appearance: this.staff.get(a.snap.staffId ?? '')?.appearance });
+    if (!url) return null;
+    let img = this.faces.get(url);
+    if (!img) {
+      if (this.faces.size > 24) this.faces.clear();
+      img = new Image();
+      img.onload = () => this.wake();
+      img.src = url;
+      this.faces.set(url, img);
+    }
+    return img.complete && img.naturalWidth > 0 ? img : null;
   }
 
   /** the nearest free place for a bubble that hides nobody's face; null when all are taken */
@@ -592,20 +807,37 @@ export class ParkEngine implements OfficeEngine {
     el.addEventListener(type, fn as EventListener, o);
     this.offs.push(() => el.removeEventListener(type, fn as EventListener, o));
   }
-  private hit(e: MouseEvent): Hit | null {
+  /** device px of the picture under the pointer */
+  private at(clientX: number, clientY: number): [number, number] {
     const r = this.canvas.getBoundingClientRect();
-    const x = (e.clientX - r.left) * this.view.dpr;
-    const y = (e.clientY - r.top) * this.view.dpr;
+    return [(clientX - r.left) * this.view.dpr, (clientY - r.top) * this.view.dpr];
+  }
+  private hit(e: { clientX: number; clientY: number }): Hit | null {
+    const [x, y] = this.at(e.clientX, e.clientY);
     let best: Hit | null = null;
     for (const h of this.hits) if (x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h && (!best || h.depth >= best.depth)) best = h;
     return best;
   }
   private onIsland(e: MouseEvent): boolean {
-    const r = this.canvas.getBoundingClientRect();
-    const px = ((e.clientX - r.left) * this.view.dpr - this.w / 2) / this.view.scale + this.view.x;
-    const py = (this.h / 2 - (e.clientY - r.top) * this.view.dpr) / this.view.scale + this.view.y;
-    const [x, z] = fromPicture(px, py);
+    const [x, z] = this.orbit.ground(...this.at(e.clientX, e.clientY));
     return edge(this.sim.map, x, z) <= 1.02;
+  }
+  /** what is under the pointer: a person or their bubble, a thing that can be touched, the ground; null beside the island */
+  pick(clientX: number, clientY: number): Picked | null {
+    const h = this.hit({ clientX, clientY });
+    if (h) return { kind: 'person', id: h.id, bubble: h.bubble, delivered: h.delivered };
+    const [sx, sy] = this.at(clientX, clientY);
+    this.touchList.length = 0;
+    // BEHAVIOUR: `this.sim.touches(this.touchList)`
+    let best: Touch | null = null;
+    for (const t of this.touchList) {
+      const [x, y] = this.orbit.toScreen(t.x, t.y, t.z);
+      if (Math.hypot(x - sx, y - sy) > t.r * this.view.scale) continue;
+      if (!best || this.orbit.near(t.x, t.z, t.y) > this.orbit.near(best.x, best.z, best.y)) best = t;
+    }
+    if (best) return { kind: 'touch', touch: best };
+    const [x, z] = this.orbit.ground(sx, sy);
+    return edge(this.sim.map, x, z) <= 1 ? { kind: 'ground', x, z } : null;
   }
   private setOver(over: boolean): void {
     if (over === this.over) return;
@@ -615,31 +847,50 @@ export class ParkEngine implements OfficeEngine {
   private setHover(id: AgentId | null): void {
     if (id === this.hovered) return;
     this.hovered = id;
-    this.canvas.style.cursor = id ? 'pointer' : '';
+    this.cursor();
     this.emit('hover', id && this.agentId(id));
     this.wake();
+  }
+  private cursor(): void {
+    this.canvas.style.cursor = this.down?.drag && !this.widget ? 'grabbing' : this.hovered ? 'pointer' : '';
   }
   private agentId(id: AgentId): AgentId | null {
     return id === ME_ID || staffIdOfResident(id) !== null ? null : id;
   }
   private bindInput(): void {
     const el = this.canvas;
+    if (!this.widget && el.tabIndex < 0) el.tabIndex = 0;
     this.listen<PointerEvent>(el, 'pointermove', (e) => {
       const g = this.down;
-      if (g) {
-        const dx = e.clientX - g.x;
-        const dy = e.clientY - g.y;
+      if (g && g.id === e.pointerId) {
+        const [dx, dy] = [e.clientX - g.x, e.clientY - g.y];
         if (!g.drag && Math.hypot(dx, dy) > DRAG) {
+          // BEHAVIOUR: a left drag that began on a person lifts them (pick at g.x, g.y) instead of turning
           g.drag = true;
-          this.followId = null;
-          this.target = null;
-          if (!this.widget) el.setPointerCapture?.(e.pointerId);
+          g.at = e.timeStamp;
+          if (!this.widget) {
+            if (g.pan) this.letGo();
+            this.orbit.stop();
+            this.setHover(null);
+            el.setPointerCapture?.(e.pointerId);
+          }
+          this.cursor();
+          // the few px that made it a drag are not caught up on
+          [g.x, g.y] = [e.clientX, e.clientY];
+          return;
         }
         if (g.drag && !this.widget) {
-          const k = this.view.dpr / this.view.scale;
-          this.view.x = g.cx - dx * k;
-          this.view.y = g.cy + dy * k;
-          this.clampView();
+          [g.x, g.y] = [e.clientX, e.clientY];
+          if (g.pan) this.orbit.pan(dx * this.view.dpr, dy * this.view.dpr);
+          else {
+            const [ty, tp] = [-dx * TURN, dy * TILT];
+            this.orbit.turnBy(ty, tp);
+            const s = Math.max(1, e.timeStamp - g.at) / 1000;
+            const k = Math.min(1, s * 18);
+            g.vx += (ty / s - g.vx) * k;
+            g.vy += (tp / s - g.vy) * k;
+          }
+          g.at = e.timeStamp;
           this.wake();
         }
         if (g.drag) return;
@@ -653,15 +904,40 @@ export class ParkEngine implements OfficeEngine {
       if (this.widget) this.setOver(false);
     });
     this.listen<PointerEvent>(el, 'pointerdown', (e) => {
-      if (e.button === 0) this.down = { x: e.clientX, y: e.clientY, cx: this.view.x, cy: this.view.y, drag: false };
+      this.noMenu = false;
+      if (this.down || (e.button !== 0 && (e.button !== 2 || this.widget))) return;
+      // a touch stops an island that still turns
+      if (!this.widget && !this.followId) this.orbit.stop();
+      this.down = { id: e.pointerId, x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey, button: e.button, drag: false, vx: 0, vy: 0, at: e.timeStamp };
     });
-    this.listen<PointerEvent>(window, 'pointercancel', () => (this.down = null));
+    this.listen<PointerEvent>(window, 'pointercancel', () => {
+      this.down = null;
+      this.menu = null;
+      this.cursor();
+    });
     this.listen<PointerEvent>(window, 'pointerup', (e) => {
       const g = this.down;
-      if (!g || e.button !== 0) return;
+      if (!g || e.button !== g.button) return;
       this.down = null;
-      if (g.drag) return;
+      this.cursor();
+      this.wake();
+      if (g.button === 2) {
+        this.noMenu = g.drag;
+        if (this.menu && !g.drag) this.openMenu(this.menu.x, this.menu.y);
+        this.menu = null;
+        return;
+      }
+      if (g.drag) {
+        // a hand that came to rest before it let go gives no push
+        if (!this.widget && !g.pan && !this.reduced && e.timeStamp - g.at < 60) this.orbit.spin(g.vx, g.vy);
+        return;
+      }
       const h = this.hit(e);
+      if (h?.away) {
+        this.goTo(h.id);
+        return;
+      }
+      // BEHAVIOUR: without a person here, `pick()` tells what was touched, or where on the ground
       const staff = h ? staffIdOfResident(h.id) : null;
       if (staff !== null) this.emit('openStaff', staff);
       else if (h?.bubble && h.delivered) this.emit('openDelivery', h.id);
@@ -669,17 +945,22 @@ export class ParkEngine implements OfficeEngine {
         this.selected = h ? this.agentId(h.id) : null;
         this.emit('select', this.selected);
       }
-      this.wake();
     });
     this.listen<MouseEvent>(el, 'dblclick', (e) => {
       const h = this.hit(e);
+      if (h?.away) return;
       const id = h && this.agentId(h.id);
-      if (id) this.emit('activate', id);
+      if (id) {
+        this.approach(id);
+        this.emit('activate', id);
+      } else if (!h && !this.widget) this.resetView();
     });
     this.listen<MouseEvent>(el, 'contextmenu', (e) => {
       e.preventDefault();
-      const h = this.hit(e);
-      this.emit('contextMenu', h && this.agentId(h.id), e.clientX, e.clientY);
+      // where the menu comes with the press, it waits for the release: it may become a drag
+      if (this.down?.button === 2) this.menu = { x: e.clientX, y: e.clientY };
+      else if (!this.noMenu) this.openMenu(e.clientX, e.clientY);
+      this.noMenu = false;
     });
     this.listen<WheelEvent>(
       el,
@@ -687,22 +968,26 @@ export class ParkEngine implements OfficeEngine {
       (e) => {
         if (this.widget) return;
         e.preventDefault();
-        const r = el.getBoundingClientRect();
-        const ox = (e.clientX - r.left) * this.view.dpr - this.w / 2;
-        const oy = this.h / 2 - (e.clientY - r.top) * this.view.dpr;
-        const before = this.view.scale;
-        const { x, y } = this.view;
-        this.scaleOpt = this.getScale() * Math.exp(-clamp(e.deltaY, -240, 240) * 0.001);
-        this.applyScale();
-        const k = 1 / before - 1 / this.view.scale;
-        this.view.x = x + ox * k;
-        this.view.y = y + oy * k;
-        this.target = null;
-        this.clampView();
+        const [x, y] = this.at(e.clientX, e.clientY);
+        const k = Math.exp(-clamp(e.deltaY, -240, 240) * 0.001);
+        // somebody who is followed stays in the middle
+        if (this.followId) this.orbit.zoomBy(k, 0, 0);
+        else this.orbit.zoomBy(k, x - this.w / 2, this.h / 2 - y);
+        this.scaleOpt = this.orbit.scale;
         this.wake();
       },
       { passive: false }
     );
+    if (this.widget) return;
+    this.listen<KeyboardEvent>(el, 'keydown', (e) => {
+      if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.ctrlKey || e.altKey || e.metaKey) return;
+      e.preventDefault();
+      this.turnBy(e.key === 'ArrowRight' ? -KEY_TURN : KEY_TURN, 0, 380);
+    });
+  }
+  private openMenu(x: number, y: number): void {
+    const h = this.hit({ clientX: x, clientY: y });
+    this.emit('contextMenu', h && this.agentId(h.id), x, y);
   }
 
   on<E extends keyof EngineEvents>(event: E, cb: EngineEvents[E]): () => void {

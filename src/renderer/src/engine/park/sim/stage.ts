@@ -68,8 +68,9 @@ export interface Stage {
   drop(): void;
   /** a live moment of the record (engine/api.ts OfficeBeat); false: not played */
   play(kind: 'handover' | 'delivery', id: AgentId): boolean;
-  /** everybody comes together under the big tree for the photo, and goes back afterwards */
-  gather(on: boolean): void;
+  /** everybody comes together under the big tree for the photo, and goes back afterwards
+   *  (up to 16; `yaw` = toward the viewer, as Spot.yaw; called again with another yaw they turn) */
+  gather(on: boolean, yaw?: number): void;
   /** all who are in the photo stand in place */
   readonly gathered: boolean;
   /** the newest delivery on my table, for a click on the pile */

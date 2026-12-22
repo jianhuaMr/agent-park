@@ -6,7 +6,7 @@
  * - Flat shapes (boxes, planks) get explicit ink lines along their edges.
  * - Every vertex belongs to one bone (0 = the model itself); people move by turning bones.
  */
-import { apply, applyDir, cross, dot, ident, mul, norm, rgb, sub, trs, VF, type M4, type V3 } from './math';
+import { apply, applyDir, cross, ident, mul, norm, rgb, sub, trs, type M4, type V3 } from './math';
 
 /** floats per vertex: position 3, normal 3, hull direction 3, colour 3, (flat, outline, bone, paint) */
 export const VERT = 16;
@@ -281,28 +281,6 @@ export class Mesher {
       ry,
       rx
     );
-  }
-
-  /** little curved leaf marks on the visible side of a ball */
-  leafMarks(cx: number, cy: number, cz: number, r: number, count: number, col: Col, size = 0.12): void {
-    const r1 = this.rnd;
-    for (let i = 0; i < count; i++) {
-      const u = r1() * 2 - 1;
-      const a = r1() * Math.PI * 2;
-      const s = Math.sqrt(1 - u * u);
-      const d: V3 = [Math.cos(a) * s, u, Math.sin(a) * s];
-      if (-dot(d, VF) < 0.3) continue;
-      const t1 = norm(cross(d, [0.2, 1, 0.1]));
-      const t2 = cross(d, t1);
-      const w = size * (0.7 + r1() * 0.6);
-      const sg = r1() < 0.5 ? 1 : -1;
-      const pt = (k: number, h: number): V3 => [
-        cx + d[0] * r * 1.012 + (t1[0] * k + t2[0] * h * sg) * w,
-        cy + d[1] * r * 1.012 + (t1[1] * k + t2[1] * h * sg) * w,
-        cz + d[2] * r * 1.012 + (t1[2] * k + t2[2] * h * sg) * w
-      ];
-      this.line([pt(-1, 0), pt(-0.5, 0.45), pt(0, 0.6), pt(0.5, 0.45), pt(1, 0)], 0.9, col, 0.6);
-    }
   }
 
   build(): MeshData {

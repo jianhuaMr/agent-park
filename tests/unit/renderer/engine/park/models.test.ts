@@ -1,0 +1,171 @@
+/** The park's models: whole from every side, nothing new in the opening view, poses that hold together. */
+import { describe, expect, it } from 'vitest';
+import { appearanceFor } from '../../../../../src/renderer/src/engine/core/appearance';
+import { B, newPose, P, personMesh, poseAt, setBones, type PoseName, type SeatKind } from '../../../../../src/renderer/src/engine/park/art/person';
+import { FOLDER_H, propMesh, PROP_TINTS } from '../../../../../src/renderer/src/engine/park/art/props';
+import { crownMeshes, sceneryMesh } from '../../../../../src/renderer/src/engine/park/art/scenery';
+import { MAX_BONES } from '../../../../../src/renderer/src/engine/park/render/bones';
+import { LINE, VERT, type MeshData } from '../../../../../src/renderer/src/engine/park/render/mesher';
+import type { PropKind } from '../../../../../src/renderer/src/engine/park/sim/stage';
+import { BASKET, BLANKETS, LIDS, PARK_MAP, WIDGET_MAP } from '../../../../../src/renderer/src/engine/park/world/map';
+
+const KINDS = Object.keys(PROP_TINTS) as PropKind[];
+
+function box(d: MeshData): { lo: number[]; hi: number[] } {
+  const lo = [9e9, 9e9, 9e9];
+  const hi = [-9e9, -9e9, -9e9];
+  const see = (a: Float32Array, i: number): void => {
+    for (let k = 0; k < 3; k++) {
+      lo[k] = Math.min(lo[k]!, a[i + k]!);
+      hi[k] = Math.max(hi[k]!, a[i + k]!);
+    }
+  };
+  for (let i = 0; i < d.verts.length; i += VERT) see(d.verts, i);
+  for (let i = 0; i < d.lines.length; i += LINE) {
+    see(d.lines, i);
+    see(d.lines, i + 3);
+  }
+  return { lo, hi };
+}
+/** the faces of a closed surface cancel out: what is left over is a hole, as a share of the whole surface */
+function hole({ verts: v }: MeshData): number {
+  const sum = [0, 0, 0];
+  let area = 0;
+  for (let i = 0; i < v.length; i += VERT * 3) {
+    const p = (k: number, j: number): number => v[i + k * VERT + j]!;
+    const [a, b] = [1, 2].map((k) => [0, 1, 2].map((j) => p(k, j) - p(0, j))) as [number[], number[]];
+    const n = [a[1]! * b[2]! - a[2]! * b[1]!, a[2]! * b[0]! - a[0]! * b[2]!, a[0]! * b[1]! - a[1]! * b[0]!];
+    area += Math.hypot(...n);
+    n.forEach((q, k) => (sum[k]! += q));
+  }
+  return Math.hypot(...sum) / area;
+}
+
+describe('the still park', () => {
+  for (const map of [PARK_MAP, WIDGET_MAP]) {
+    it(`${map.kind}: one crown per tree, each inside its ball and closed`, () => {
+      const crowns = crownMeshes(map);
+      expect(crowns).toHaveLength(map.trees.length + (map.kind === 'park' ? 1 : 0));
+      crowns.forEach((c, i) => {
+        const t = map.kind === 'park' ? map.trees[i - 1] : map.trees[i];
+        if (t) expect(Math.hypot(c.x - t.x, c.z - t.z)).toBeLessThan(0.3);
+        const { verts, lines } = c.mesh;
+        expect(verts.length).toBeGreaterThan(0);
+        expect(lines.length).toBeGreaterThan(0);
+        for (let k = 0; k < verts.length; k += VERT) {
+          expect(Math.hypot(verts[k]! - c.x, verts[k + 1]! - c.y, verts[k + 2]! - c.z)).toBeLessThan(c.r + 1e-4);
+          expect(verts[k + 14]).toBe(0);
+        }
+        expect(hole(c.mesh)).toBeLessThan(0.02);
+      });
+      // the same objects again: nothing is built twice
+      expect(crownMeshes(map)).toBe(crowns);
+      expect(sceneryMesh(map)).toBe(sceneryMesh(map));
+    });
+
+    it(`${map.kind}: the rock below reaches down, and stays behind the cliff in the opening view`, () => {
+      const { verts } = sceneryMesh(map);
+      const e = (34 * Math.PI) / 180;
+      const q = Math.SQRT1_2;
+      const cliff = map.kind === 'park' ? -1.3 : -0.55;
+      const low = new Map<number, number>();
+      const cell = map.A / 12;
+      const deep: [number, number][] = [];
+      let bottom = 0;
+      for (let i = 0; i < verts.length; i += VERT) {
+        const [x, y, z] = [verts[i]!, verts[i + 1]!, verts[i + 2]!];
+        const at: [number, number] = [(x - z) * q, y * Math.cos(e) - (x + z) * q * Math.sin(e)];
+        bottom = Math.min(bottom, y);
+        if (y < cliff) deep.push(at);
+        else low.set(Math.round(at[0] / cell), Math.min(low.get(Math.round(at[0] / cell)) ?? 9, at[1]));
+      }
+      expect(bottom).toBeLessThan(-map.B * 0.3);
+      expect(deep.length).toBeGreaterThan(100);
+      for (const [px, py] of deep) expect(py).toBeGreaterThan(low.get(Math.round(px / cell))!);
+    });
+  }
+
+  it('a closed lid sits on its basket', () => {
+    const lid = box(propMesh('lid', 0));
+    LIDS.forEach((l, k) => {
+      const b = BLANKETS[k]!;
+      const [cx, cz] = [l.x + (Math.sin(l.yaw) * BASKET.d) / 2, l.z + (Math.cos(l.yaw) * BASKET.d) / 2];
+      expect(Math.hypot(cx - b.x, cz - b.z)).toBeCloseTo(Math.hypot(BASKET.x, BASKET.z), 5);
+      expect(l.y + 0.01).toBeCloseTo(BASKET.y + BASKET.h, 5);
+    });
+    expect((lid.lo[2]! + lid.hi[2]!) / 2).toBeCloseTo(BASKET.d / 2, 3);
+  });
+});
+
+describe('props', () => {
+  for (const kind of KINDS)
+    it(`${kind}: every colour, whole from all sides, of a sensible size`, () => {
+      PROP_TINTS[kind].forEach((_, tint) => {
+        const d = propMesh(kind, tint);
+        for (const a of [d.verts, d.lines]) expect(a.every(Number.isFinite)).toBe(true);
+        if (kind !== 'ripple') expect(hole(d)).toBeLessThan(0.02);
+        const { lo, hi } = box(d);
+        const size = Math.max(...hi.map((v, k) => v - lo[k]!));
+        expect(size).toBeGreaterThan(0.15);
+        expect(size).toBeLessThan(1.05);
+        if (['flag', 'stick', 'folder', 'paper', 'duckWalk'].includes(kind)) expect(lo[1]).toBeGreaterThan(-0.002);
+      });
+    });
+  it('any tint number finds a colour; the next folder of a pile lies on the last one', () => {
+    expect(propMesh('leaf', 7).verts).toEqual(propMesh('leaf', 1).verts);
+    expect(propMesh('leaf', Number.NaN).verts).toEqual(propMesh('leaf', 0).verts);
+    const { lo, hi } = box(propMesh('folder', 0));
+    expect(hi[1]! - lo[1]!).toBeLessThanOrEqual(FOLDER_H);
+  });
+  it('no flag looks like "someone waits for you" or like an error', () => {
+    for (const c of PROP_TINTS.flag) {
+      const [r, , b] = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) as [number, number, number];
+      expect(r - b).toBeLessThan(40);
+    }
+  });
+});
+
+describe('poses', () => {
+  const NAMES: PoseName[] = ['stand', 'walk', 'lifted', 'land', 'dust', 'wave', 'catch', 'unfold', 'bring', 'ask', 'waitSit', 'carry', 'putDown', 'photoA', 'photoB', 'photoC', 'photoD', 'bookRead', 'eat'];
+  const SEATS: SeatKind[] = ['stand', 'bench', 'table', 'ground'];
+  const bonesOf = (name: PoseName, seat: SeatKind, t: number, ph = 0): Float32Array => {
+    const b = new Float32Array(16 * MAX_BONES);
+    setBones(b, poseAt(newPose(), name, seat, t, ph, 0.37));
+    return b;
+  };
+  it('hold together on every seat, and nobody sinks into the ground', () => {
+    for (const name of NAMES)
+      for (const seat of SEATS)
+        for (let t = 0; t < 6; t += 0.37) {
+          const b = bonesOf(name, seat, t, t * 3);
+          expect(b.every(Number.isFinite), `${name} ${seat}`).toBe(true);
+          for (const s of [B.shinL, B.shinR]) expect(b[s * 16 + 13]! - b[s * 16 + 5]! * 0.28, `${name} ${seat}`).toBeGreaterThan(-0.02);
+        }
+  });
+  it('one thing at a time in the hands, the others far outside of the picture', () => {
+    const { verts } = personMesh(appearanceFor(3));
+    const near = (name: PoseName): number => {
+      const m = bonesOf(name, 'stand', 0.3).subarray(B.thing * 16);
+      let n = 0;
+      for (let i = 0; i < verts.length; i += VERT) {
+        if (verts[i + 14] !== B.thing) continue;
+        const x = m[0]! * verts[i]! + m[4]! * verts[i + 1]! + m[8]! * verts[i + 2]! + m[12]!;
+        const y = m[1]! * verts[i]! + m[5]! * verts[i + 1]! + m[9]! * verts[i + 2]! + m[13]!;
+        if (Math.abs(x) < 1 && y > 0) n++;
+        else expect(Math.abs(x) > 300 || y < -40).toBe(true);
+      }
+      return n;
+    };
+    expect(near('stand')).toBe(0);
+    const counts = (['carry', 'bookRead', 'eat'] as const).map(near);
+    for (const n of counts) expect(n).toBeGreaterThan(30);
+    expect(new Set(counts).size).toBe(3);
+  });
+  it('who waits for long sits on the ground, the sheet in the left hand', () => {
+    const p = poseAt(newPose(), 'waitSit', 'stand', 1, 0, 0.2);
+    expect(p[P.hipY]).toBeLessThan(0.2);
+    expect(p[P.paper]).toBe(1);
+    expect(p[P.one]).toBe(1);
+    expect(p[P.hry]! - p[P.hipY]!).toBeGreaterThan(0.45);
+  });
+});

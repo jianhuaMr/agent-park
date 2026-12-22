@@ -7,6 +7,8 @@ export class PathFinder {
   private readonly nx: number;
   private readonly nz: number;
   private readonly free: Uint8Array;
+  /** free, and there is a way to it from the gate */
+  private readonly open: Uint8Array;
 
   constructor(private readonly m: ParkMap) {
     this.nx = Math.ceil((m.A * 2) / CELL);
@@ -20,6 +22,43 @@ export class PathFinder {
         this.free[k * this.nx + i] = ok ? 1 : 0;
       }
     }
+    this.open = m.gate ? this.reach(this.nearest(m.gate.inside[0], m.gate.inside[1])) : this.free;
+  }
+
+  private reach(start: number): Uint8Array {
+    const seen = new Uint8Array(this.free.length);
+    const todo = [start];
+    seen[start] = 1;
+    while (todo.length) {
+      const c = todo.pop()!;
+      const x = c % this.nx;
+      for (const q of [x > 0 ? c - 1 : c, x < this.nx - 1 ? c + 1 : c, c - this.nx, c + this.nx]) {
+        if (!this.free[q] || seen[q]) continue;
+        seen[q] = 1;
+        todo.push(q);
+      }
+    }
+    return seen;
+  }
+  /** whether somebody can stand at (x, z) and get there */
+  isOpen(x: number, z: number): boolean {
+    return Math.abs(x) < this.m.A && Math.abs(z) < this.m.B && this.open[this.cell(x, z)] === 1;
+  }
+  /** the point itself when it is open ground, else the nearest one that is; `ok` may ask for more */
+  nearestOpen(x: number, z: number, ok?: (x: number, z: number) => boolean): Pt | null {
+    if (this.isOpen(x, z) && (!ok || ok(x, z))) return [x, z];
+    let best: Pt | null = null;
+    let bd = Infinity;
+    for (let c = 0; c < this.open.length; c++) {
+      if (!this.open[c]) continue;
+      const px = ((c % this.nx) + 0.5) * CELL - this.m.A;
+      const pz = (Math.floor(c / this.nx) + 0.5) * CELL - this.m.B;
+      const d = (px - x) ** 2 + (pz - z) ** 2;
+      if (d >= bd || (ok && !ok(px, pz))) continue;
+      bd = d;
+      best = [px, pz];
+    }
+    return best;
   }
 
   private at(i: number, k: number): Pt {
@@ -44,7 +83,8 @@ export class PathFinder {
     }
     return best;
   }
-  private clear(a: Pt, b: Pt): boolean {
+  /** nothing stands between a and b */
+  clear(a: Pt, b: Pt): boolean {
     const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / (CELL * 0.5));
     for (let i = 0; i <= n; i++) if (!this.free[this.cell(a[0] + ((b[0] - a[0]) * i) / n, a[1] + ((b[1] - a[1]) * i) / n)]) return false;
     return true;

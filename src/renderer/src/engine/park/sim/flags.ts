@@ -1,0 +1,133 @@
+/** The little row of flags beside a seat: one per step of the task list (pure). */
+import type { AgentId, AgentSnapshot } from '../../../../../shared/types';
+import { BLANKETS, DROP, edge, GATE, TREE, type ParkMap, type Pt, type Spot } from '../world/map';
+
+export const MAX_FLAGS = 8;
+/** between two sticks: wide enough that the cloths do not hide each other; closer only where there is no room */
+const GAPS = [0.2, 0.17, 0.14];
+export const FLAG_SCALE = 0.72;
+export const POP_S = 0.55;
+
+/** flags and sticks for a list of `n` steps, `done` of them done: longer lists in proportion */
+export function countFlags(done: number, n: number): { done: number; total: number } {
+  if (n <= MAX_FLAGS) return { done, total: n };
+  const k = Math.round((done / n) * MAX_FLAGS);
+  // the first step shows, and the row is full only when everything is done
+  return { done: done >= n ? MAX_FLAGS : Math.min(MAX_FLAGS - 1, done > 0 ? Math.max(1, k) : 0), total: MAX_FLAGS };
+}
+
+interface Row {
+  x: number;
+  z: number;
+  dx: number;
+  dz: number;
+  gap: number;
+}
+export interface FlagSet {
+  row: Row;
+  done: number;
+  total: number;
+  /** sim time the newest flag went up; -1: long ago */
+  pop: number;
+  sig: string;
+  turn: number | undefined;
+  /** the list of the turn before, all done: not about what happens now */
+  stale: boolean;
+}
+
+/** finds and remembers the place of the row that belongs to a seat */
+export class FlagRows {
+  readonly sets = new Map<AgentId, FlagSet>();
+  private readonly rows = new Map<string, Row>();
+  private readonly seats: Spot[];
+  constructor(private readonly map: ParkMap) {
+    this.seats = [...map.desks, ...(map.me ? [map.me] : []), ...map.teams.flat(), ...map.leisure, ...map.naps];
+  }
+
+  private free(x: number, z: number, own: Spot): boolean {
+    const m = this.map;
+    if (edge(m, x, z) > 0.93 || Math.hypot(x - own.x, z - own.z) < 0.35) return false;
+    if (m.rects.some((r) => x > r.x0 - 0.05 && x < r.x1 + 0.05 && z > r.z0 - 0.17 && z < r.z1 + 0.17)) return false;
+    if (m.circles.some((c) => Math.hypot(x - c.x, z - c.z) < c.r + 0.1) || Math.hypot(x - TREE.x, z - TREE.z) < 1.6) return false;
+    for (const b of BLANKETS) {
+      const [c, s] = [Math.cos(b.turn), Math.sin(b.turn)];
+      const [u, v] = [(x - b.x) * c - (z - b.z) * s, (x - b.x) * s + (z - b.z) * c];
+      if (Math.max(Math.abs(u), Math.abs(v)) < 1.27) return false;
+    }
+    if (Math.hypot(x - GATE.x, z - GATE.z) < 1.1 || Math.hypot(x - DROP.x, z - DROP.z) < 0.4) return false;
+    for (const s of m.ask) if (Math.hypot(x - s.x, z - s.z) < 0.3) return false;
+    return this.seats.every((s) => s === own || Math.hypot(x - s.x, z - s.z) > 0.36);
+  }
+
+  rowOf(spot: Spot): Row {
+    const had = this.rows.get(spot.id);
+    if (had) return had;
+    const f: Pt = [Math.sin(spot.yaw), Math.cos(spot.yaw)];
+    const r: Pt = [f[1], -f[0]];
+    let best: Row | null = null;
+    let cost = Infinity;
+    const others = [...this.rows.values()];
+    const look = (gap: number, ahead: number, side: number, d: Pt, base: number): void => {
+      const x = spot.x + f[0] * ahead + r[0] * side;
+      const z = spot.z + f[1] * ahead + r[1] * side;
+      // a row that runs away from the front view closes up in the picture
+      let c = base + Math.abs(d[0] + d[1]) * 0.8;
+      for (let i = 0; i < MAX_FLAGS; i++) {
+        const o = (i - (MAX_FLAGS - 1) / 2) * gap;
+        const px = x + d[0] * o;
+        const pz = z + d[1] * o;
+        if (!this.free(px, pz, spot)) return;
+        for (const q of others) for (let j = 0; j < MAX_FLAGS; j++) {
+          const p = (j - (MAX_FLAGS - 1) / 2) * q.gap;
+          if (Math.hypot(q.x + q.dx * p - px, q.z + q.dz * p - pz) < 0.13) return;
+        }
+        // from the front view: rather not behind somebody's back
+        for (const s of this.seats) if (px + pz < s.x + s.z && Math.abs(px - pz - s.x + s.z) < 0.48 && s.x + s.z - px - pz < 2.2) c += 0.3;
+      }
+      if (c >= cost) return;
+      cost = c;
+      best = { x, z, dx: d[0], dz: d[1], gap };
+    };
+    for (const gap of GAPS) {
+      if (best) break;
+      for (const [i, side] of [0, 0.28, -0.28, 0.5, -0.5, 0.7, -0.7, 0.9, -0.9, 1.05, -1.05].entries()) for (const back of [0.15, 0.42, 0.5, 0.62, 0.78, 0.95, 1.15]) look(gap, -back, side, r, i * 0.05 + back * 0.4);
+      for (const side of [0.55, -0.55, 0.68, -0.68, 0.85, -0.85]) for (const ahead of [0.1, -0.2, 0.35, -0.5]) look(gap, ahead, side, f, 0.2 + Math.abs(side) * 0.3);
+      if (spot.seat === 'ground') for (const ahead of [0.85, 1.05]) look(gap, ahead, 0, r, 0.4);
+    }
+    best ??= { x: spot.x - f[0] * 0.6, z: spot.z - f[1] * 0.6, dx: r[0], dz: r[1], gap: GAPS[2]! };
+    this.rows.set(spot.id, best);
+    return best;
+  }
+
+  /** the row of a person at their seat; null: this person shows none now */
+  sync(id: AgentId, a: AgentSnapshot, seat: Spot | null, t: number): void {
+    const todos = a.todos;
+    const was = this.sets.get(id);
+    if (!todos?.length) {
+      this.sets.delete(id);
+      return;
+    }
+    let done = 0;
+    let sig = '';
+    for (const q of todos) {
+      if (q.status === 'completed') done++;
+      sig += `${q.status[0]}${q.content}\n`;
+    }
+    const same = was?.sig === sig;
+    const stale = was !== undefined && same && (was.stale || (done === todos.length && a.turnStartedAt !== was.turn && a.status === 'working'));
+    const n = countFlags(done, todos.length);
+    this.sets.set(id, {
+      row: seat ? this.rowOf(seat) : was?.row ?? { x: 0, z: -99, dx: 0, dz: 0, gap: 0 },
+      ...n, total: seat ? n.total : 0, sig, stale,
+      turn: stale || !same ? a.turnStartedAt : was.turn,
+      pop: was && was.total && n.done > was.done ? t : (was?.pop ?? -1)
+    });
+  }
+  drop(gone: (id: AgentId) => boolean): void {
+    for (const id of this.sets.keys()) if (gone(id)) this.sets.delete(id);
+  }
+  place(s: FlagSet, i: number): Pt {
+    const o = (i - (s.total - 1) / 2) * s.row.gap;
+    return [s.row.x + s.row.dx * o, s.row.z + s.row.dz * o];
+  }
+}

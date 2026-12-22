@@ -70,6 +70,19 @@ export const BLANKETS: readonly (Circle & { turn: number })[] = [
   { x: -1.6, z: 5.5, r: 1.3, turn: 0.18 },
   { x: 2.3, z: 6.1, r: 1.3, turn: -0.05 }
 ];
+/** the picnic basket on each blanket: its place and turn there, its size (closed), and how high it stands */
+export const BASKET = { x: 0.08, y: 0.03, z: -0.05, turn: 0.5, w: 0.42, d: 0.28, h: 0.2 };
+/** where the lid of each basket belongs: the middle of its hinge. A closed lid has pitch 0, an open one about -1.9 */
+export const LIDS: readonly { x: number; y: number; z: number; yaw: number }[] = BLANKETS.map((b) => {
+  const yaw = b.turn + BASKET.turn;
+  const [c, s] = [Math.cos(b.turn), Math.sin(b.turn)];
+  return {
+    x: b.x + c * BASKET.x + s * BASKET.z - (Math.sin(yaw) * BASKET.d) / 2,
+    y: BASKET.y + BASKET.h - 0.01,
+    z: b.z - s * BASKET.x + c * BASKET.z - (Math.cos(yaw) * BASKET.d) / 2,
+    yaw
+  };
+});
 export const BENCHES: readonly { x: number; z: number; yaw: number }[] = [
   { x: -8.15, z: -0.55, yaw: 0.75 },
   { x: -0.2, z: -5.6, yaw: 0.1 }
@@ -79,7 +92,13 @@ export const GATE = { x: -4.95, z: 7.55 };
 export const PATH: readonly Pt[] = [[9.72, 0.55], [6.8, 0.5], [3.4, 0.42], [0.4, 0.25], [-1.6, -0.9], [-2.8, -2.4]];
 export const PATH2: readonly Pt[] = [[-0.5, 0.0], [-3.3, 0.35], [-4.35, 2.6], [-4.2, 5.2], [-4.9, 7.4], [-5.2, 8.6]];
 
-const TO_VIEWER = Math.PI / 4;
+export const TO_VIEWER = Math.PI / 4;
+
+/** my table place: where deliveries lie (beside my laptop, at the end of the long table), and who brings one stands */
+export const PILE = { x: TABLE.x + TABLE.len / 2 - 0.27, y: 0.765, z: TABLE.z - 0.22 };
+export const DROP: Spot = { id: 'drop', x: TABLE.x + TABLE.len / 2 + 0.36, z: PILE.z, yaw: -Math.PI / 2, seat: 'stand' };
+/** nice points to stroll to; all on open ground */
+export const STROLLS: readonly Pt[] = [[-0.5, 0.05], [-3.4, 0.5], [-4.1, 3.4], [3.6, 0.6], [7.2, 0.7], [0.3, 4.1], [-3.9, 6.2], [8.0, -0.9], [0.3, -4.0], [4.0, 4.5], [7.4, 4.6], [-6.6, 5.2]];
 
 /** distance from a point to a polyline */
 export function toLine(pts: readonly Pt[], x: number, z: number): number {
@@ -151,7 +170,8 @@ function build(): ParkMap {
   const bench = BENCHES.flatMap((b, k) => [0.42, -0.42].map((d, i): Spot => ({ id: `bench${k}${i}`, x: b.x + Math.cos(b.yaw) * d + Math.sin(b.yaw) * 0.05, z: b.z - Math.sin(b.yaw) * d + Math.cos(b.yaw) * 0.05, yaw: b.yaw, seat: 'bench' })));
   const leisure: Spot[] = [
     ring(0.15, 0), bench[0]!, { id: 'pond0', x: -5.0, z: 4.35, yaw: -2.5, seat: 'stand' }, ring(1.35, 1), bench[2]!, bench[1]!,
-    { id: 'pond1', x: -6.1, z: -0.55, yaw: 0.25, seat: 'stand' }, ring(2.35, 4), bench[3]!, { id: 'grass0', x: -7.2, z: 5.0, yaw: 0.9, seat: 'ground' }
+    { id: 'pond1', x: -6.1, z: -0.55, yaw: 0.25, seat: 'stand' }, ring(2.35, 4), bench[3]!, { id: 'grass0', x: -7.2, z: 5.0, yaw: 0.9, seat: 'ground' },
+    { id: 'pond2', x: -3.95, z: 2.95, yaw: -1.95, seat: 'stand' }, { id: 'grass1', x: 0.2, z: 2.6, yaw: 0.6, seat: 'ground' }, { id: 'grass2', x: 7.9, z: 2.0, yaw: 0.5, seat: 'ground' }
   ];
   const naps: Spot[] = [ring(0.78, 2), ring(-0.55, 3), { id: 'nap0', x: 7.3, z: -3.0, yaw: 0.6, seat: 'ground' }];
 

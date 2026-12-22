@@ -1,0 +1,261 @@
+/**
+ * The two ducks (pure). They swim their rounds; a touch on the pond calls them over, and three
+ * quick touches on one of them make it climb out and waddle along behind me for one lap (around the
+ * pond when I am not here), and then go home.
+ */
+import { clamp, turn } from '../render/math';
+import { DROP, POND, type ParkMap, type Pt } from '../world/map';
+import type { PathFinder } from '../world/path';
+import { onPond, type PropList } from './props';
+
+const ROUNDS = [{ k: 0, r: 0.72, s: 1 }, { k: 2.1, r: 0.95, s: 0.85 }] as const;
+const SWIM = 0.75;
+const WADDLE = 1.25;
+export const TAP_S = 2.5;
+/** it does not follow for longer than this, whatever I do */
+const FOLLOW_S = 45;
+const BEHIND = 0.75;
+
+/** where a duck gets out of the water and back in, and the dry place next to it */
+const EDGE: Pt = [POND.x + 1.45, POND.z + 0.35];
+export const SHORE: Pt = [POND.x + 2.2, POND.z + 0.5];
+
+type Mode = 'round' | 'swim' | 'stay' | 'back' | 'toShore' | 'out' | 'wait' | 'follow' | 'lap' | 'home' | 'in';
+interface Duck {
+  mode: Mode;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  roll: number;
+  tx: number;
+  tz: number;
+  /** sim time the mode began */
+  at: number;
+  taps: number[];
+  way: Pt[];
+  phase: number;
+  look: number;
+}
+
+/** a round on dry land around the pond, from the shore place to the shore place; `r0` = how far from the middle; it gives way to people's places there */
+export function pondLap(map: ParkMap, paths: PathFinder, r0: number): Pt[] {
+  const out: Pt[] = [];
+  const a0 = Math.atan2(SHORE[0] - POND.x, SHORE[1] - POND.z);
+  for (let i = 0; i <= 12; i++) {
+    const a = a0 + (i / 12) * Math.PI * 2;
+    let r = r0;
+    const at = (): Pt => [POND.x + Math.sin(a) * r, POND.z + Math.cos(a) * r];
+    if ([...map.leisure, DROP].some((s) => Math.hypot(s.x - at()[0], s.z - at()[1]) < 0.62)) r = Math.max(r, 3.25);
+    const p = paths.nearestOpen(...at());
+    if (p) out.push(p);
+  }
+  return out;
+}
+
+export class Ducks {
+  readonly list: Duck[] = ROUNDS.map(() => ({ mode: 'round', x: 0, y: 0, z: 0, yaw: 0, roll: 0, tx: 0, tz: 0, at: 0, taps: [], way: [], phase: 0, look: 0 }));
+  /** the clock of the rounds: stands still while everything is to be calm */
+  private t = 0;
+  private lapWay: Pt[] | null = null;
+
+  constructor(private readonly map: ParkMap, private readonly paths: PathFinder) {
+    for (let i = 0; i < this.list.length; i++) this.round(i);
+  }
+  get busy(): boolean {
+    for (const d of this.list) if (d.mode !== 'round') return true;
+    return false;
+  }
+  /** one of them is on land */
+  get walking(): boolean {
+    for (const d of this.list) if (d.mode !== 'round' && d.mode !== 'swim' && d.mode !== 'stay' && d.mode !== 'back') return true;
+    return false;
+  }
+  private round(i: number): void {
+    const d = this.list[i]!;
+    const u = this.t * 0.11 + ROUNDS[i]!.k;
+    d.x = POND.x + Math.sin(u) * ROUNDS[i]!.r;
+    d.z = POND.z + Math.cos(u) * ROUNDS[i]!.r;
+    d.y = -0.03 + Math.sin(this.t * 1.6 + ROUNDS[i]!.k) * 0.008;
+    d.yaw = u + Math.PI / 2;
+    d.roll = 0;
+  }
+  private set(d: Duck, mode: Mode, t: number): void {
+    d.mode = mode;
+    d.at = t;
+  }
+
+  /** they come to a point of the pond */
+  call(x: number, z: number, t: number): void {
+    this.list.forEach((d, i) => {
+      if (d.mode !== 'round' && d.mode !== 'swim' && d.mode !== 'stay' && d.mode !== 'back') return;
+      // side by side, not into each other
+      const side = i ? -0.26 : 0.26;
+      [d.tx, d.tz] = onPond(x + side * Math.SQRT1_2, z - side * Math.SQRT1_2, 0.8);
+      this.set(d, 'swim', t);
+    });
+  }
+  /** a touch on duck `i`; true: that was the third quick one, and it is on its way out */
+  tap(i: number, t: number): boolean {
+    const d = this.list[i];
+    if (!d) return false;
+    d.taps = d.taps.filter((q) => t - q < TAP_S);
+    d.taps.push(t);
+    if (d.taps.length < 3 || this.walking) return false;
+    d.taps = [];
+    [d.tx, d.tz] = EDGE;
+    this.set(d, 'toShore', t);
+    return true;
+  }
+  /** nobody leads: once around the pond by itself */
+  private alone(d: Duck, t: number): void {
+    this.lapWay ??= pondLap(this.map, this.paths, 2.35);
+    d.way = [...this.lapWay, SHORE];
+    this.set(d, 'lap', t);
+  }
+  /** the lap is over */
+  release(t: number): void {
+    for (const d of this.list) if (d.mode === 'follow' || d.mode === 'wait') this.goHome(d, t);
+  }
+  private goHome(d: Duck, t: number): void {
+    d.way = this.paths.find([d.x, d.z], SHORE);
+    this.set(d, 'home', t);
+  }
+  /** back on their rounds at once */
+  reset(): void {
+    this.list.forEach((d, i) => {
+      d.mode = 'round';
+      d.taps = [];
+      d.way = [];
+      this.round(i);
+    });
+  }
+
+  /** moves toward (x, z); true: there */
+  private go(d: Duck, x: number, z: number, speed: number, dt: number, near = 0.03): boolean {
+    const dx = x - d.x;
+    const dz = z - d.z;
+    const l = Math.hypot(dx, dz);
+    if (l > 0.02) d.yaw += turn(d.yaw, Math.atan2(dx, dz)) * Math.min(1, dt * 6);
+    const s = Math.min(speed * dt, Math.max(0, l - near * 0.5));
+    if (l > 1e-4) {
+      d.x += (dx / l) * s;
+      d.z += (dz / l) * s;
+    }
+    return l - s <= near;
+  }
+  private along(d: Duck, speed: number, dt: number): boolean {
+    const p = d.way[0];
+    if (!p) return true;
+    if (this.go(d, p[0], p[1], speed, dt, 0.06)) d.way.shift();
+    d.phase += dt * speed * 9;
+    return !d.way.length;
+  }
+
+  /** `lead`: me, while I walk the lap; null: I am not here */
+  step(dt: number, t: number, calm: boolean, lead: { x: number; z: number } | null): void {
+    if (!calm) this.t += dt;
+    for (let i = 0; i < this.list.length; i++) {
+      const d = this.list[i]!;
+      const s = t - d.at;
+      const waddles = d.mode === 'follow' || d.mode === 'lap' || d.mode === 'home';
+      if (!waddles) d.roll *= Math.max(0, 1 - dt * 8);
+      if (d.mode !== 'round' && d.mode !== 'out' && d.mode !== 'in' && !waddles && d.mode !== 'wait') d.y = -0.03 + Math.sin(t * 2.2 + i) * 0.008;
+      switch (d.mode) {
+        case 'round':
+          this.round(i);
+          break;
+        case 'swim':
+          if (this.go(d, d.tx, d.tz, SWIM, dt)) this.set(d, 'stay', t);
+          break;
+        case 'stay':
+          if (s > 2.6) this.set(d, 'back', t);
+          break;
+        case 'back': {
+          const u = this.t * 0.11 + ROUNDS[i]!.k;
+          const x = POND.x + Math.sin(u) * ROUNDS[i]!.r;
+          const z = POND.z + Math.cos(u) * ROUNDS[i]!.r;
+          if (Math.hypot(x - d.x, z - d.z) > 0.08) this.go(d, x, z, 0.5, dt, 0.02);
+          else {
+            const q = turn(d.yaw, u + Math.PI / 2);
+            d.yaw += q * Math.min(1, dt * 5);
+            d.x += (x - d.x) * Math.min(1, dt * 5);
+            d.z += (z - d.z) * Math.min(1, dt * 5);
+            if (Math.abs(q) < 0.04) this.set(d, 'round', t);
+          }
+          break;
+        }
+        case 'toShore':
+          if (this.go(d, d.tx, d.tz, SWIM * 1.3, dt)) this.set(d, 'out', t);
+          break;
+        case 'out':
+        case 'in': {
+          // one hop over the stones
+          const u = clamp(s / 0.55, 0, 1);
+          const [a, b] = d.mode === 'out' ? [EDGE, SHORE] : [SHORE, EDGE];
+          d.x = a[0] + (b[0] - a[0]) * u;
+          d.z = a[1] + (b[1] - a[1]) * u;
+          d.y = (d.mode === 'out' ? -0.03 * (1 - u) : -0.03 * u) + 0.34 * 4 * u * (1 - u);
+          d.yaw += turn(d.yaw, Math.atan2(b[0] - a[0], b[1] - a[1])) * Math.min(1, dt * 12);
+          if (u >= 1) {
+            if (d.mode === 'in') this.set(d, 'back', t);
+            else if (lead) this.set(d, 'wait', t);
+            else this.alone(d, t);
+          }
+          break;
+        }
+        case 'wait':
+          if (!lead) this.alone(d, t);
+          else {
+            d.yaw += turn(d.yaw, Math.atan2(lead.x - d.x, lead.z - d.z)) * Math.min(1, dt * 5);
+            // shakes the water off
+            d.roll = s < 0.9 ? Math.sin(s * 30) * 0.16 * (1 - s / 0.9) : 0;
+            if (Math.hypot(lead.x - d.x, lead.z - d.z) < 1.15) this.set(d, 'follow', t);
+            else if (s > FOLLOW_S / 2) this.goHome(d, t);
+          }
+          break;
+        case 'follow': {
+          if (!lead || s > FOLLOW_S) {
+            this.goHome(d, t);
+            break;
+          }
+          const l = Math.hypot(lead.x - d.x, lead.z - d.z);
+          if (l <= BEHIND) {
+            d.y *= Math.max(0, 1 - dt * 10);
+            break;
+          }
+          const v = WADDLE * clamp((l - BEHIND) * 2.2, 0.25, 1.75);
+          if (this.paths.clear([d.x, d.z], [lead.x, lead.z])) {
+            d.way.length = 0;
+            this.go(d, lead.x, lead.z, v, dt, BEHIND);
+            d.phase += dt * v * 9;
+          } else {
+            if (!d.way.length || t - d.look > 0.6) {
+              d.look = t;
+              d.way = this.paths.find([d.x, d.z], [lead.x, lead.z]);
+            }
+            this.along(d, v, dt);
+          }
+          break;
+        }
+        case 'lap':
+          if (this.along(d, WADDLE, dt)) this.set(d, 'in', t);
+          break;
+        case 'home':
+          if (this.along(d, WADDLE * 1.2, dt)) this.set(d, 'in', t);
+          break;
+      }
+      if (waddles && (d.mode === 'follow' || d.mode === 'lap' || d.mode === 'home')) {
+        d.roll = Math.sin(d.phase) * 0.17;
+        d.y = Math.abs(Math.sin(d.phase)) * 0.025;
+      }
+    }
+  }
+  draw(out: PropList): void {
+    for (let i = 0; i < this.list.length; i++) {
+      const d = this.list[i]!;
+      const land = d.mode === 'out' || d.mode === 'wait' || d.mode === 'follow' || d.mode === 'lap' || d.mode === 'home' || d.mode === 'in';
+      out.put(land ? 'duckWalk' : 'duck', d.x, d.y, d.z, d.yaw, 0, d.roll, ROUNDS[i]!.s);
+    }
+  }
+}

@@ -12,8 +12,9 @@ import { mulberry32 } from '../../core/rng';
 import { INK, Mesher, type MeshData } from '../render/mesher';
 import { apply, cross, dot, mul, norm, sub, trs, type M4, type V3 } from '../render/math';
 import { MAX_BONES } from '../render/bones';
+import { folderOn, PROP_TINTS, sandwichOn } from './props';
 
-export const B = { hip: 0, torso: 1, head: 2, eyes: 3, armL: 4, foreL: 5, armR: 6, foreR: 7, thighL: 8, shinL: 9, thighR: 10, shinR: 11, laptop: 12, paper: 13, mug: 14 } as const;
+export const B = { hip: 0, torso: 1, head: 2, eyes: 3, armL: 4, foreL: 5, armR: 6, foreR: 7, thighL: 8, shinL: 9, thighR: 10, shinR: 11, laptop: 12, paper: 13, mug: 14, thing: 15 } as const;
 
 const UPPER = 0.2;
 const FORE = 0.2;
@@ -35,12 +36,31 @@ export const P = {
   hipY: 0, hipZ: 1, torsoX: 2, torsoY: 3, torsoZ: 4, headX: 5, headY: 6, headZ: 7,
   hlx: 8, hly: 9, hlz: 10, hrx: 11, hry: 12, hrz: 13,
   flx: 14, fly: 15, flz: 16, frx: 17, fry: 18, frz: 19,
-  kneeOut: 20, blink: 21, laptop: 22, laptopY: 23, laptopZ: 24, paper: 25, mug: 26, size: 27
+  kneeOut: 20, blink: 21, laptop: 22, laptopY: 23, laptopZ: 24, paper: 25, mug: 26,
+  /** one of these at a time: a folder in both hands, an open book, a sandwich in the right hand */
+  folder: 27, book: 28, food: 29,
+  /** 1 = the sheet of paper is in the left hand alone */
+  one: 30, size: 31
 } as const;
 export type Pose = Float32Array;
 export const newPose = (): Pose => new Float32Array(P.size);
 
-export type PoseName = 'stand' | 'walk' | 'type' | 'think' | 'read' | 'raise' | 'error' | 'hold' | 'still' | 'rest' | 'nap' | 'mug';
+export type PoseName =
+  | 'stand' | 'walk' | 'type' | 'think' | 'read' | 'raise' | 'error' | 'hold' | 'still' | 'rest' | 'nap' | 'mug'
+  | 'lifted' // hangs in the air (the caller lifts the model), legs kicking
+  | 'land' // both feet down, knees bent
+  | 'dust' // pats the clothes
+  | 'wave'
+  | 'catch' // both arms up for the plane
+  | 'unfold' // looks at the sheet that just came
+  | 'bring' // walks with a sheet in the left hand
+  | 'ask' // `raise` with a sheet in the left hand
+  | 'waitSit' // the same after a long time: on the ground, whatever the seat, the hand half way up
+  | 'carry' // walks with a folder in front; stands with it when the phase is 0
+  | 'putDown' // bends over a table with the folder
+  | 'photoA' | 'photoB' | 'photoC' | 'photoD' // cheerful, on their feet, looking up to the camera
+  | 'bookRead'
+  | 'eat'; // a sandwich in the right hand
 export type SeatKind = 'stand' | 'bench' | 'table' | 'ground';
 
 const S = Math.sin;
@@ -49,6 +69,7 @@ const S = Math.sin;
 export function poseAt(out: Pose, name: PoseName, seat: SeatKind, t: number, ph: number, k: number): Pose {
   out.fill(0);
   const p = out;
+  if (name === 'waitSit') seat = 'ground';
   p[P.blink] = (t * 0.27 + k) % 1 < 0.03 ? 0.12 : 1;
   const breathe = S(t * 1.7 + k * 9) * 0.006;
   // legs
@@ -82,7 +103,18 @@ export function poseAt(out: Pose, name: PoseName, seat: SeatKind, t: number, ph:
   p[P.laptopY] = deskY;
   p[P.laptopZ] = deskZ;
   switch (name) {
-    case 'walk': {
+    case 'walk':
+    case 'bring':
+    case 'carry': {
+      if (name === 'carry') {
+        p[P.folder] = 1;
+        p[P.headX] = -0.04;
+      }
+      const both = (): void => hand([0.17, hy + 0.2, 0.27], [-0.17, hy + 0.2, 0.27]);
+      if (name === 'carry' && ph === 0) {
+        both();
+        break;
+      }
       const a = S(ph);
       const c = Math.cos(ph);
       p[P.hipY] = 0.6 + Math.abs(c) * 0.022;
@@ -90,6 +122,15 @@ export function poseAt(out: Pose, name: PoseName, seat: SeatKind, t: number, ph:
       p[P.frz] = -a * 0.21; p[P.fry] = 0.05 + Math.max(0, -c) * 0.11;
       hand([0.24, 0.64 + Math.abs(a) * 0.04, -a * 0.2], [-0.24, 0.64 + Math.abs(a) * 0.04, a * 0.2]);
       p[P.torsoX] = 0.06; p[P.torsoY] = -a * 0.1; p[P.headY] = a * 0.07;
+      if (name === 'carry') {
+        // both hands are full: less swing, the folder rides along
+        p[P.torsoY] = -a * 0.04; p[P.torsoX] = 0;
+        both();
+        p[P.hly]! += Math.abs(c) * 0.012; p[P.hry]! += Math.abs(c) * 0.012;
+      } else if (name === 'bring') {
+        p[P.paper] = p[P.one] = 1;
+        p[P.hlx] = 0.27; p[P.hly] = 0.78; p[P.hlz] = 0.2 - a * 0.04;
+      }
       break;
     }
     case 'type': {
@@ -111,7 +152,12 @@ export function poseAt(out: Pose, name: PoseName, seat: SeatKind, t: number, ph:
       hand([0.13, hy + 0.33, 0.3], [-0.13, hy + 0.33, 0.3]);
       break;
     }
+    case 'ask':
     case 'raise': {
+      if (name === 'ask') {
+        p[P.paper] = p[P.one] = 1;
+        p[P.hlx] = 0.25; p[P.hly] = hy + 0.2; p[P.hlz] = 0.24;
+      }
       const w = S(t * 4.2 + k) * 0.05;
       p[P.torsoZ] = 0.05; p[P.headX] = -0.08; p[P.headZ] = 0.05;
       hand([p[P.hlx]!, p[P.hly]!, p[P.hlz]!], [-0.43 + w, hy + SHOULDER[1] + 0.37, 0.05]);
@@ -140,6 +186,101 @@ export function poseAt(out: Pose, name: PoseName, seat: SeatKind, t: number, ph:
       const sip = Math.max(0, S(t * 0.5 + k * 11) - 0.86) * 7;
       p[P.mug] = 1; p[P.headY] = S(t * 0.33 + k * 5) * 0.35; p[P.headX] = -0.05 * sip;
       hand([p[P.hlx]!, p[P.hly]!, p[P.hlz]!], [-0.1, hy + 0.22 + sip * 0.17, 0.27 - sip * 0.02]);
+      break;
+    }
+    case 'waitSit': {
+      // it has been a while: the head leans, the hand is still up, only lower
+      p[P.paper] = p[P.one] = 1;
+      p[P.torsoX] = 0.07; p[P.headZ] = -0.14; p[P.headX] = -0.06; p[P.headY] = S(t * 0.5 + k * 6) * 0.14;
+      hand([0.27, hy + 0.17, 0.27], [-0.37, hy + 0.56 + S(t * 1.4 + k * 3) * 0.022, 0.16]);
+      break;
+    }
+    case 'lifted': {
+      const a = S(t * 9 + k * 6);
+      const swing = S(t * 3.1 + k * 6);
+      p[P.blink] = 1;
+      p[P.flx] = 0.11; p[P.frx] = -0.11;
+      p[P.flz] = 0.05 + a * 0.2; p[P.frz] = 0.05 - a * 0.2;
+      p[P.fly] = 0.1 + Math.max(0, -a) * 0.1; p[P.fry] = 0.1 + Math.max(0, a) * 0.1;
+      p[P.torsoZ] = swing * 0.07; p[P.torsoX] = 0.06; p[P.headX] = 0.1; p[P.headY] = swing * 0.22; p[P.headZ] = -swing * 0.08;
+      hand([0.44, hy + 0.42 + a * 0.05, 0.1], [-0.44, hy + 0.42 - a * 0.05, 0.1]);
+      break;
+    }
+    case 'land':
+      p[P.hipY] = 0.41; p[P.hipZ] = -0.05;
+      p[P.flx] = 0.15; p[P.frx] = -0.15; p[P.flz] = 0.04; p[P.frz] = 0.0;
+      p[P.torsoX] = 0.26; p[P.headX] = -0.12; p[P.blink] = 1;
+      hand([0.45, 0.72, 0.16], [-0.45, 0.72, 0.16]);
+      break;
+    case 'dust': {
+      // pat, pat: one hand, then the other
+      const a = S(t * 11 + k);
+      p[P.torsoX] = 0.17; p[P.headX] = 0.26; p[P.headY] = S(t * 2.75) * 0.22; p[P.torsoY] = S(t * 2.75) * 0.1;
+      hand([0.21 + Math.max(0, a) * 0.09, hy + 0.05, 0.17], [-0.21 - Math.max(0, -a) * 0.09, hy + 0.05, 0.17]);
+      break;
+    }
+    case 'wave': {
+      const a = S(t * 8.5 + k);
+      p[P.torsoZ] = 0.04; p[P.headZ] = -0.09; p[P.headX] = -0.06;
+      hand([p[P.hlx]!, p[P.hly]!, p[P.hlz]!], [-0.42 + a * 0.09, hy + SHOULDER[1] + 0.27, 0.16]);
+      break;
+    }
+    case 'catch':
+      p[P.torsoX] = -0.06; p[P.headX] = -0.26; p[P.blink] = 1;
+      if (seat === 'stand') {
+        p[P.flz] = 0.07; p[P.frz] = -0.07;
+      }
+      hand([0.34, hy + 0.7 + S(t * 7) * 0.02, 0.17], [-0.34, hy + 0.7 + S(t * 7 + 1) * 0.02, 0.17]);
+      break;
+    case 'unfold':
+      p[P.paper] = 1;
+      p[P.torsoX] = 0.04; p[P.headX] = 0.24; p[P.headY] = S(t * 2.4 + k * 4) * 0.13;
+      hand([0.14, hy + 0.27, 0.3], [-0.14, hy + 0.27, 0.3]);
+      break;
+    case 'putDown':
+      p[P.folder] = 1;
+      p[P.hipZ] = -0.05; p[P.torsoX] = 0.56; p[P.headX] = -0.18;
+      p[P.flz] = 0.05; p[P.frz] = -0.08;
+      hand([0.17, 0.82, 0.5], [-0.17, 0.82, 0.5]);
+      break;
+    case 'photoA': {
+      // one hand high
+      p[P.headX] = -0.2; p[P.headZ] = 0.1; p[P.torsoZ] = -0.05; p[P.torsoX] = 0;
+      hand([0.27, hy + 0.03, 0.06], [-0.42 + S(t * 5 + k * 9) * 0.03, hy + SHOULDER[1] + 0.36, 0.08]);
+      break;
+    }
+    case 'photoB':
+      // hurray
+      p[P.hipY] = 0.6 + Math.abs(S(t * 3 + k * 9)) * 0.012;
+      p[P.headX] = -0.24; p[P.torsoX] = -0.05;
+      p[P.flx] = 0.13; p[P.frx] = -0.13;
+      hand([0.45, hy + SHOULDER[1] + 0.32, 0.06], [-0.45, hy + SHOULDER[1] + 0.32, 0.06]);
+      break;
+    case 'photoC':
+      // proud: both hands on the hips
+      p[P.headX] = -0.17; p[P.headZ] = -0.16; p[P.torsoZ] = 0.06; p[P.torsoY] = 0.12;
+      p[P.frz] = 0.07; p[P.frx] = -0.13;
+      hand([0.24, hy + 0.1, 0.05], [-0.24, hy + 0.1, 0.05]);
+      break;
+    case 'photoD':
+      // ta-da
+      p[P.headX] = -0.2; p[P.headZ] = 0.13; p[P.torsoZ] = 0.05; p[P.torsoX] = 0.02;
+      p[P.flx] = 0.17; p[P.frx] = -0.08; p[P.flz] = 0.07;
+      hand([0.53, hy + 0.43, 0.14], [-0.53, hy + 0.36, 0.14]);
+      break;
+    case 'bookRead': {
+      const u = (t * 0.11 + k) % 1; // now and then a page is turned
+      const turn = u < 0.07 ? S((u / 0.07) * Math.PI) : 0;
+      p[P.book] = 1;
+      p[P.torsoX] = 0.05 + breathe; p[P.headX] = 0.25; p[P.headY] = S(t * 0.55 + k * 4) * 0.09;
+      hand([0.13, hy + 0.19, 0.27], [-0.13 + turn * 0.12, hy + 0.19 + turn * 0.07, 0.27]);
+      break;
+    }
+    case 'eat': {
+      const bite = Math.max(0, S(t * 1.3 + k * 9));
+      p[P.food] = 1;
+      p[P.headX] = 0.05 + (1 - bite) * 0.03; p[P.headY] = S(t * 0.4 + k * 5) * 0.2 * (1 - bite);
+      hand([p[P.hlx]!, p[P.hly]!, p[P.hlz]!], [-0.13 + bite * 0.05, hy + 0.3 + bite * 0.13, 0.32]);
       break;
     }
     case 'rest':
@@ -175,6 +316,11 @@ function reach(s: V3, t: V3, a: number, b: number, pole: V3, fwd: V3): [M4, M4] 
   return [limbBone(s, norm(sub(m, s)), fwd), limbBone(m, norm(sub(e, m)), fwd)];
 }
 
+/**
+ * There is one bone for the folder, the book and the sandwich: they lie `FAR` from each other, and
+ * the bone brings the one that is wanted to the hands. The others stay far outside of any picture.
+ */
+const FAR = 400;
 const GONE = trs(0, -50, 0, 0, 0, 0, 0.0001);
 
 /** fill `bones` (MAX_BONES matrices) from a pose */
@@ -190,8 +336,10 @@ export function setBones(bones: Float32Array, p: Pose): void {
   const sl = apply(torso, SHOULDER[0], SHOULDER[1], SHOULDER[2]);
   const sr = apply(torso, -SHOULDER[0], SHOULDER[1], SHOULDER[2]);
   const hr: V3 = [p[P.hrx]!, p[P.hry]!, p[P.hrz]!];
+  const hl: V3 = [p[P.hlx]!, p[P.hly]!, p[P.hlz]!];
   const up = hr[1] > sr[1] + 0.1;
-  const L = reach(sl, [p[P.hlx]!, p[P.hly]!, p[P.hlz]!], UPPER, FORE, [0.7, -0.6, -0.5], [0, 0.3, 1]);
+  const upL = hl[1] > sl[1] + 0.1;
+  const L = reach(sl, hl, UPPER, FORE, upL ? [1, -0.1, -0.1] : [0.7, -0.6, -0.5], [0, 0.3, 1]);
   const R = reach(sr, hr, UPPER, FORE, up ? [-1, -0.1, -0.1] : [-0.7, -0.6, -0.5], [0, 0.3, 1]);
   put(B.armL, L[0]);
   put(B.foreL, L[1]);
@@ -208,22 +356,41 @@ export function setBones(bones: Float32Array, p: Pose): void {
   put(B.shinR, lR[1]);
   const s = (v: number): number => (v > 0.98 ? 1 : v);
   put(B.laptop, p[P.laptop]! > 0.03 ? trs(0, p[P.laptopY]!, p[P.laptopZ]!, 0, 0, 0, s(p[P.laptop]!)) : GONE);
-  put(B.paper, p[P.paper]! > 0.03 ? trs((p[P.hlx]! + p[P.hrx]!) / 2, (p[P.hly]! + p[P.hry]!) / 2 + 0.07, (p[P.hlz]! + p[P.hrz]!) / 2 + 0.03, 0, -0.35, 0, s(p[P.paper]!)) : GONE);
+  // between the hands, or in the left one: q goes from the middle to that hand
+  const q = 0.5 + p[P.one]! / 2;
+  const mid = (i: 0 | 1 | 2): number => hl[i] * q + hr[i] * (1 - q);
+  put(B.paper, p[P.paper]! > 0.03 ? trs(mid(0), mid(1) + 0.07, mid(2) + 0.03, 0, -0.35, p[P.one]! * -0.12, s(p[P.paper]!)) : GONE);
   put(B.mug, p[P.mug]! > 0.03 ? trs(p[P.hrx]!, p[P.hry]! + 0.02, p[P.hrz]! + 0.06, 0, 0, 0, s(p[P.mug]!)) : GONE);
-  for (let i = B.mug + 1; i < MAX_BONES; i++) put(i, GONE);
+  const [folder, book, food] = [p[P.folder]!, p[P.book]!, p[P.food]!];
+  const most = Math.max(folder, book, food);
+  if (most <= 0.03) put(B.thing, GONE);
+  else if (folder === most) put(B.thing, trs(mid(0), mid(1) + 0.035, mid(2) + 0.025, 0, Math.max(0, 1.05 - p[P.torsoX]! * 1.9), 0, s(most)));
+  else if (book === most) put(B.thing, mul(trs(0, hl[1] + 0.05, hl[2] + 0.02, 0, -0.85, 0, s(most)), trs(-FAR, 0, 0)));
+  else put(B.thing, mul(trs(hr[0] + 0.03, hr[1] + 0.08, hr[2] + 0.04, 0.2, 0, 0, s(most)), trs(-2 * FAR, 0, 0)));
+  for (let i = B.thing + 1; i < MAX_BONES; i++) put(i, GONE);
+}
+
+/**
+ * Part of a ball from the top down to `limit`, its edge folded inward: without the fold the ink
+ * has nothing to hold on to where the shell ends, and comes off when seen from behind.
+ */
+function shell(m: Mesher, c: V3, r: V3, col: string, nLon: number, nLat: number, limit: (phi: number) => number): void {
+  const more = (nLat + 1) / nLat;
+  m.ball(c[0], c[1], c[2], r[0], r[1], r[2], col, {
+    nLon,
+    nLat: nLat + 1,
+    limit: (phi) => limit(phi) * more,
+    bump: (th, phi) => (th > limit(phi > Math.PI ? phi - Math.PI * 2 : phi) * (more + 1) * 0.5 ? 0.2 : 1)
+  });
 }
 
 function hair(m: Mesher, a: Appearance, col: string): void {
   const c = 0.255;
   const cap = (front: number, side: number, back: number, r = 1.07): void =>
-    m.ball(0, c + 0.008, -0.012, 0.272 * r, 0.268 * r, 0.262 * r, col, {
-      nLon: 24,
-      nLat: 8,
-      limit: (phi) => {
-        const q = Math.abs(phi) / Math.PI;
-        const s = q < 0.5 ? front + (side - front) * Math.min(1, Math.max(0, (q - 0.2) / 0.16)) : side + (back - side) * ((q - 0.5) / 0.5);
-        return s + Math.sin(phi * 5 + 0.6) * (q < 0.3 ? 0.055 : 0);
-      }
+    shell(m, [0, c + 0.008, -0.012], [0.272 * r, 0.268 * r, 0.262 * r], col, 24, 8, (phi) => {
+      const q = Math.abs(phi) / Math.PI;
+      const s = q < 0.5 ? front + (side - front) * Math.min(1, Math.max(0, (q - 0.2) / 0.16)) : side + (back - side) * ((q - 0.5) / 0.5);
+      return s + Math.sin(phi * 5 + 0.6) * (q < 0.3 ? 0.055 : 0);
     });
   const hat = a.accessory === 'cap' || a.accessory === 'beanie';
   switch (a.hairStyle) {
@@ -301,12 +468,12 @@ function accessory(m: Mesher, a: Appearance, acc: string): void {
       break;
     }
     case 'cap':
-      m.ball(0, 0.275, -0.012, 0.3, 0.29, 0.292, acc, { nLon: 20, nLat: 6, limit: () => 1.22 });
+      shell(m, [0, 0.275, -0.012], [0.3, 0.29, 0.292], acc, 20, 6, () => 1.22);
       m.at(0, 0.375, 0.2, () => m.ball(0, 0, 0.09, 0.2, 0.022, 0.16, acc, { nLon: 16, nLat: 6 }), 0, 0.16);
       break;
     case 'beanie':
-      m.ball(0, 0.265, -0.014, 0.302, 0.315, 0.294, acc, { nLon: 20, nLat: 6, limit: () => 1.2 });
-      m.at(0, 0.375, -0.014, () => m.tube([{ y: -0.04, rx: 0.292, rz: 0.284 }, { y: 0.0, rx: 0.306, rz: 0.298 }, { y: 0.045, rx: 0.292, rz: 0.284 }], mixHex(acc, '#ffffff', 0.25), { n: 20, capTop: false, capBottom: false }));
+      shell(m, [0, 0.265, -0.014], [0.302, 0.315, 0.294], acc, 20, 6, () => 1.2);
+      m.at(0, 0.375, -0.014, () => m.tube([{ y: -0.04, rx: 0.292, rz: 0.284 }, { y: 0.0, rx: 0.306, rz: 0.298 }, { y: 0.045, rx: 0.262, rz: 0.254 }], mixHex(acc, '#ffffff', 0.25), { n: 20, capTop: false, capBottom: false }));
       m.ball(0, 0.6, -0.014, 0.06, 0.055, 0.06, '#f3ede0', { nLon: 10, nLat: 7 });
       break;
     case 'bow': {
@@ -321,6 +488,16 @@ function accessory(m: Mesher, a: Appearance, acc: string): void {
     }
     default:
   }
+}
+
+/** lying open, the reader at -z */
+function openBook(m: Mesher, cover: string): void {
+  for (const s of [1, -1])
+    m.at(0, 0, 0, () => {
+      m.box(s * 0.078, -0.004, 0, 0.156, 0.01, 0.216, cover, { ink: 1 });
+      m.box(s * 0.071, 0.01, 0, 0.142, 0.018, 0.196, '#fffdf6', { ink: 0.6 });
+      for (let i = 0; i < 4; i++) m.line([[s * 0.025, 0.02, 0.06 - i * 0.038], [s * (i === 3 ? 0.08 : 0.12), 0.02, 0.06 - i * 0.038]], 0.8, '#9aa3ad');
+    }, 0, 0, s * 0.24);
 }
 
 /** the model of a look; `helper` = a subagent (smaller scale is the caller's, badge is ours) */
@@ -380,13 +557,18 @@ export function personMesh(a: Appearance): MeshData {
   m.ball(0, 0.255, 0, 0.272, 0.262, 0.258, skin, { nLon: 20, nLat: 13 });
   if (a.hairStyle !== 'long' && a.hairStyle !== 'bob' && a.accessory !== 'headphones') for (const x of [0.268, -0.268]) m.ball(x, 0.225, 0, 0.034, 0.05, 0.036, skin, { nLon: 8, nLat: 6 });
   m.outline = 0;
-  for (const x of [0.165, -0.165]) m.ball(x, 0.172, 0.194, 0.046, 0.026, 0.022, mixHex(skin, '#e0705f', 0.36), { nLon: 8, nLat: 5 });
+  // the cheeks follow the face: seen from the side they stay on it
+  m.paint = 3;
+  for (const x of [0.165, -0.165]) m.at(x, 0.172, 0.187, () => m.ball(0, 0, 0, 0.05, 0.027, 0.013, mixHex(skin, '#e0705f', 0.4), { nLon: 12, nLat: 7 }), Math.sign(x) * 0.62);
+  m.paint = 0;
   m.ball(0, 0.205, 0.257, 0.022, 0.017, 0.016, mixHex(skin, '#c0604a', 0.28), { nLon: 7, nLat: 5 });
   m.outline = 1;
   if (a.beard) {
     m.ball(0, 0.1, 0.045, 0.2, 0.12, 0.2, hairC, { nLon: 16, nLat: 8 });
   }
-  m.line([[-0.05, 0.148, 0.254], [-0.022, 0.134, 0.262], [0.022, 0.134, 0.262], [0.05, 0.148, 0.254]], 1.5, a.beard ? '#54302b' : '#7c3f38', 0.4);
+  // the mouth lies on the skin; a beard is thicker
+  const lip = a.beard ? 0.254 : 0.24;
+  m.line([[-0.05, 0.148, lip], [-0.022, 0.134, lip], [0.022, 0.134, lip], [0.05, 0.148, lip]], 1.5, a.beard ? '#54302b' : '#7c3f38', 0.4);
   const brow = a.hairStyle === 'bald' ? '#6b5145' : mixHex(hairC, INK, 0.5);
   for (const s of [1, -1]) m.line([[0.06 * s, 0.312, 0.25], [0.1 * s, 0.324, 0.238], [0.14 * s, 0.31, 0.22]], 1.4, brow, 0.4);
   hair(m, a, hairC);
@@ -419,5 +601,10 @@ export function personMesh(a: Appearance): MeshData {
 
   m.bone = B.mug;
   m.tube([{ y: -0.05, rx: 0.042 }, { y: 0.05, rx: 0.046 }], '#f6f1e6', { n: 12, edge: 0.8 });
+
+  m.bone = B.thing;
+  folderOn(m, PROP_TINTS.folder[0]!);
+  m.at(FAR, 0, 0, () => openBook(m, mixHex(acc, '#8a7f8c', 0.35)));
+  m.at(2 * FAR, 0, 0, () => sandwichOn(m, PROP_TINTS.sandwich[0]!), 0, 0, 0, 0.85);
   return m.build();
 }
