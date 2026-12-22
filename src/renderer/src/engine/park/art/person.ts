@@ -9,7 +9,7 @@ import type { Appearance } from '../../core/appearance';
 import { ACCESSORY_COLORS, HAIR_COLORS, PANTS_COLORS, SHIRT_COLORS, SHOE_COLORS, SKIN_TONES } from '../../core/appearance';
 import { mixHex } from '../../core/palette';
 import { mulberry32 } from '../../core/rng';
-import { AFAR, INK, Mesher, type MeshData } from '../render/mesher';
+import { AFAR, INK, Mesher, VERT, type MeshData } from '../render/mesher';
 import { apply, cross, dot, mul, norm, sub, trs, type M4, type V3 } from '../render/math';
 import { MAX_BONES } from '../render/bones';
 import { atOnce } from '../later';
@@ -508,7 +508,17 @@ export function* personSteps(a: Appearance): Generator<void, MeshData> {
   const near = yield* shape(a, 0);
   yield;
   const { verts } = yield* shape(a, AFAR);
-  return { ...near, afar: verts };
+  return { ...near, verts: outsideIn(near.verts), afar: outsideIn(verts) };
+}
+/**
+ * What is made last lies outside: the hair over the head, the head over the neck. Drawn first, it
+ * spares the card the paint of everything it hides
+ */
+function outsideIn(v: Float32Array): Float32Array {
+  const size = 3 * VERT;
+  const out = new Float32Array(v.length);
+  for (let i = 0; i < v.length; i += size) out.set(v.subarray(i, i + size), v.length - size - i);
+  return out;
 }
 function* shape(a: Appearance, bend: number): Generator<void, MeshData> {
   const rnd = mulberry32(a.seed ^ 0x51a7);

@@ -498,6 +498,8 @@ const SOFTER = [1.35, 1.8] as const;
 /** floats of the camera block, and of one bone (three rows) */
 const EYE_SIZE = 44;
 const BONE = 12;
+/** in the stencil: somebody stands here (1: a shadow lies here) */
+const STANDS = 2;
 /** what is drawn in one go: a person, something that fades, or equal things */
 interface Lot {
   mesh: GpuMesh;
@@ -925,7 +927,9 @@ export class Gpu {
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.depthMask(true);
-    gl.disable(gl.CULL_FACE);
+    // everything is closed: the sides toward the sun throw the whole shadow
+    gl.enable(gl.CULL_FACE);
+    gl.cullFace(gl.BACK);
     gl.disable(gl.BLEND);
     gl.disable(gl.STENCIL_TEST);
     gl.clearDepth(1);
@@ -1037,8 +1041,11 @@ export class Gpu {
     if (many > 1) for (let i = 1; i < 6; i++) gl.vertexAttribDivisor(i, 1);
   }
 
-  /** the still park without its ink lines: how far everything is first, so that each pixel is painted once. Not `paint`: only that depth */
-  private park(paint: boolean): void {
+  /**
+   * The still park without its ink lines: how far everything is first, so that each pixel is painted
+   * once; `before` that paint comes whoever stands in front of it. Not `paint`: only that depth
+   */
+  private park(paint: boolean, before?: () => void): void {
     const gl = this.gl;
     const list = this.solid;
     gl.enable(gl.CULL_FACE);
@@ -1048,6 +1055,7 @@ export class Gpu {
     for (let i = 0; i < list.length; i++) this.bare(list[i]!.mesh);
     if (paint) {
       gl.colorMask(true, true, true, true);
+      before?.();
       gl.useProgram(this.level.p);
       gl.uniform2f(this.level.hold, HOLD_WORLD[0], HOLD_WORLD[1]);
       for (let i = 0; i < list.length; i++) this.levelOf(list[i]!.mesh);
@@ -1160,17 +1168,17 @@ export class Gpu {
     gl.bindBufferRange(gl.UNIFORM_BUFFER, 1, this.boneBuf, l.at * BONE * 4, TOGETHER * BONE * 4);
   }
 
-  /** everything that moves by itself */
-  private people(list: readonly Drawable[], hold: readonly [number, number]): void {
-    this.gather(list);
+  /** everything that moves by itself (`gather`): its shadows on the ground … */
+  private shadows(): void {
     const { gl, lots, lotN: n } = this;
-    if (!n) return;
-    // shadows on the ground first: where they are, then each of those pixels once
-    gl.disable(gl.CULL_FACE);
+    // where they are, then each of those pixels once; never on whoever stands there already. (Laid on
+    // the ground, a side toward the sun looks up, and those are enough: everything is closed)
+    gl.enable(gl.CULL_FACE);
+    gl.cullFace(gl.BACK);
     gl.useProgram(this.cast.p);
     gl.enable(gl.STENCIL_TEST);
-    gl.stencilFunc(gl.ALWAYS, 1, 0xff);
-    gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+    gl.stencilFunc(gl.EQUAL, 0, 0xff);
+    gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR);
     gl.colorMask(false, false, false, false);
     gl.depthMask(false);
     // a mat is as high as the shade: a little nearer, or at rest (one depth for a pixel) half of it would be missing there
@@ -1191,6 +1199,7 @@ export class Gpu {
       // (nothing written here: with that, the card would work out the shade of the whole ground before it looks)
       gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
       gl.disable(gl.DEPTH_TEST);
+      gl.disable(gl.CULL_FACE);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       gl.useProgram(this.shade.p);
@@ -1201,6 +1210,11 @@ export class Gpu {
     }
     gl.depthMask(true);
     gl.disable(gl.STENCIL_TEST);
+  }
+  /** … its paint … */
+  private bodies(hold: readonly [number, number]): void {
+    const { gl, lots, lotN: n } = this;
+    if (!n) return;
     gl.enable(gl.CULL_FACE);
     gl.cullFace(gl.BACK);
     gl.useProgram(this.body.bones.p);
@@ -1213,9 +1227,14 @@ export class Gpu {
       ghost = this.washOut(this.body.bones, l.ghost, ghost);
       this.paintOf(l.mesh, l.of.length);
     }
+  }
+  /** … and its outlines and lines */
+  private pens(): void {
+    const { gl, lots, lotN: n } = this;
+    gl.enable(gl.CULL_FACE);
     gl.cullFace(gl.FRONT);
     gl.useProgram(this.hull.bones.p);
-    ghost = this.washOut(this.hull.bones, 0, -1);
+    let ghost = this.washOut(this.hull.bones, 0, -1);
     for (let i = 0; i < n; i++) {
       const l = lots[i]!;
       if (l.fade || !l.mesh.near.round) continue;
@@ -1240,6 +1259,14 @@ export class Gpu {
     // whoever draws a line after this draws one thing
     if (was !== 1) gl.uniform1i(this.line.bones.many, 1);
     this.endInk();
+  }
+  /** all of it, over what is there */
+  private people(list: readonly Drawable[], hold: readonly [number, number]): void {
+    this.gather(list);
+    if (!this.lotN) return;
+    this.shadows();
+    this.bodies(hold);
+    this.pens();
   }
   /** what of them comes or goes just now, over everything else */
   private faded(): void {
@@ -1380,8 +1407,19 @@ export class Gpu {
     if (how.moving) {
       const k = how.share ?? 1;
       this.begin(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)));
-      this.park(true);
-      this.people(people, HOLD_MODEL);
+      this.gather(people);
+      this.park(true, () => {
+        // a shadow lies a little above the ground: it would run over their feet
+        gl.enable(gl.STENCIL_TEST);
+        gl.stencilFunc(gl.ALWAYS, STANDS, 0xff);
+        gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+        this.bodies(HOLD_MODEL);
+        gl.disable(gl.STENCIL_TEST);
+      });
+      if (this.lotN) {
+        this.shadows();
+        this.pens();
+      }
       // the lines of the park last: they run over people behind them, with soft edges
       this.parkInk();
     } else {

@@ -151,3 +151,24 @@ describe('equal things', () => {
     expect(drawn(gpu, [])).toEqual([]);
   });
 });
+
+describe('while the island turns', () => {
+  it('people are painted before the ground behind them, and no shadow runs over their feet', () => {
+    const gpu = new Gpu();
+    gpu.setStill(propMesh('folder', 0), 5, [5, 5, 2]);
+    const island = (gpu as unknown as { still: { mesh: GpuMesh } }).still.mesh;
+    const who = gpu.mesh(propMesh('duck', 0));
+    calls = [];
+    gpu.render(400, 300, VIEW, [person(who, 0)], { moving: true });
+    expect(bad).toEqual([]);
+    const names = new Map<unknown, string>([[island.near.bare, 'how far the island is'], [island.near.body, 'island'], [who.near.bare, 'shadow'], [who.near.body, 'person']]);
+    const order = calls.map((c) => names.get(c.vao)).filter((n) => n !== undefined);
+    // (the first of all is the map of the sun)
+    expect(order.filter((n, i) => n !== order[i - 1])).toEqual(['how far the island is', 'person', 'island', 'shadow', 'person']);
+    const [paint, outline] = calls.filter((c) => c.vao === who.near.body);
+    expect(paint!.stencil).toBe('ALWAYS 2 REPLACE');
+    expect(outline!.stencil).toBe('');
+    // a shadow lies only where nobody stands
+    expect(calls.find((c) => c.vao === who.near.bare)!.stencil).toBe('EQUAL 0 INCR');
+  });
+});
