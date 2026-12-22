@@ -8,7 +8,7 @@ import type { AgentActivity, Delivery } from '@shared/types';
 import { deliveryKindOf, KIND_PRIORITY, primaryKind, type DeliveryItem } from '@shared/delivery';
 import { demoPath } from '@shared/demoStaff';
 import { collectCandidates, replyPaths, shellCommandPaths, writeToolPath, type DeliveryCandidate } from '../../delivery/candidates';
-import { newWork, type AgentState, type TurnWork } from '../agentState';
+import { newWork, type AgentState, type Piece, type TurnWork } from '../agentState';
 import { DELIVERY_FILES_MAX, DELIVERY_KEEP_MS, DELIVERY_TEXT_MAX, LIVE_TEXT_MAX, WORK_CANDIDATES_MAX } from '../config';
 import { baseName, clip, deliverySummary, editedFile, plainLines, str } from '../helpers';
 import { ofPreviousTurn } from '../intake';
@@ -29,7 +29,9 @@ export class WorkLayer extends StatusLayer {
   protected deliver(a: AgentState, at: number, work?: TurnWork, recordOnly = false, live = false): void {
     if (a.kind !== 'main') return;
     const w = work ?? a.work ?? (a.work = newWork(a.turnStartedAt ?? at));
+    if (w.endedAt !== at || !w.endedPiece) w.endedPiece = w.piece; // else the same end once more
     w.endedAt = at;
+    w.endedPiece.endedAt = at;
     if (live) w.endLive = true;
     if (!w.text && w.files.length === 0 && w.writes.size === 0) {
       // nothing to show yet; a reply that arrives late (transcript behind the Stop hook) delivers
@@ -69,11 +71,12 @@ export class WorkLayer extends StatusLayer {
   protected publishWork(a: AgentState, w: TurnWork, revision: boolean, recordOnly = false): void {
     const at = w.endedAt;
     if (at === undefined) return;
-    if (w.handedInAt === undefined && this.candidatesOf(w, at).length > 0) w.handedInAt = at;
+    const piece = w.endedPiece ?? w.piece;
+    if (piece.handedInAt === undefined && this.candidatesOf(w, at, w.split ? piece : undefined).length > 0) piece.handedInAt = at;
     if (!this.initialLoaded && this.verifier && a.origin !== 'demo') {
       // (WP10) history replay: verify once the replay is done, and only what will be used
       const list = this.deferredPublish.get(a) ?? [];
-      if (!list.some((x) => x.w === w && x.revision === revision)) list.push({ w, revision });
+      if (!list.some((x) => x.w === w && x.revision === revision && x.piece === piece)) list.push({ w, revision, piece });
       this.deferredPublish.set(a, list);
       // keeps its seat meanwhile — only a turn that will really be shown: one the user already
       // saw (acks.json, or before the first run) or older than 12 h must not keep a long-gone
@@ -111,16 +114,15 @@ export class WorkLayer extends StatusLayer {
       return d;
     };
     const gen = ++w.verifyGen;
-    const apply = (d: Delivery): void => {
+    const apply = (d: Delivery, handedIn?: boolean): void => {
       if (report && staff) {
         this.staffCall(() =>
           staff.turnDone({
             agentId: a.id,
             kind: 'main',
             endedAt: at,
-            startedAt: w.recordedAt ?? w.startAt,
-            ...(w.prompted ? { prompted: true } : {}),
-            ...(w.handedInAt !== undefined ? { handedInAt: w.handedInAt } : {}),
+            ...pieceOutcome(piece),
+            ...(handedIn !== undefined ? { handedIn } : {}),
             deliveryKind: d.kind ?? 'note',
             ...(d.summary ? { summary: d.summary } : {}),
             ...(d.items ? { items: d.items } : {}),
@@ -143,6 +145,8 @@ export class WorkLayer extends StatusLayer {
     if (a.origin === 'demo') return apply(finish(demoItems(a.project.cwd, this.candidatesOf(w, at))));
     if (!this.verifier) return apply(finish([]));
     const verifier = this.verifier;
+    // a delivery made of several pieces: which files are this one's is looked up by itself
+    const own = report && w.split ? this.pieceFiles(a, w, piece) : undefined;
     const req = { candidates: this.candidatesOf(w, at), cwd: a.project.cwd, turnStartedAt: w.startAt, turnEndedAt: at };
     if (show) a.pendingDeliveryAt = at;
     // still worth verifying when its turn comes: recorded, or shown and not superseded meanwhile
@@ -163,18 +167,67 @@ export class WorkLayer extends StatusLayer {
       .then((items) => {
         if (items === undefined) return; // superseded before it was verified
         if (a.pendingDeliveryAt === at && w.verifyGen === gen) a.pendingDeliveryAt = undefined;
-        apply(finish(items));
+        if (!own) return apply(finish(items));
+        return own().then((handedIn) => apply(finish(items), handedIn));
       });
     a.verifyChain = job;
   }
 
-  /** (WP10) the three candidate sources of a unit of work (§2.4), strongest first, <= 50 */
-  protected candidatesOf(w: TurnWork, at: number): DeliveryCandidate[] {
+  /**
+   * (v0.1.1) Did `piece` of `w` hand in a file? As for a unit of work: written during it, there now.
+   * The candidates are those of this moment (the next piece may write the same file again); the
+   * disk is asked when the answer is wanted.
+   */
+  private pieceFiles(a: AgentState, w: TurnWork, piece: Piece): () => Promise<boolean> {
+    const end = piece.endedAt;
+    const candidates = end === undefined ? [] : this.candidatesOf(w, end, piece);
+    const verifier = this.verifier;
+    if (!verifier || end === undefined || !candidates.length) return () => Promise.resolve(false);
+    const req = { candidates, cwd: a.project.cwd, turnStartedAt: piece.startAt, turnEndedAt: end };
+    return () =>
+      verifier(req).then(
+        (items) => items.length > 0,
+        (err: unknown) => {
+          console.warn('[registry] delivery verification failed', err);
+          return false;
+        }
+      );
+  }
+
+  /**
+   * (v0.1.1) History replay: an earlier piece of a unit of work whose delivery is reported with its
+   * last end. The day's count wants it by itself.
+   */
+  protected countPiece(a: AgentState, w: TurnWork, piece: Piece): void {
+    const staff = this.staff;
+    const at = piece.endedAt;
+    if (!staff || a.origin === 'demo' || at === undefined || at < this.day.start) return;
+    this.staffCall(() => {
+      if (!staff.wantsTurn(a.id, at)) return;
+      a.verifyChain = (a.verifyChain ?? Promise.resolve())
+        .then(this.pieceFiles(a, w, piece))
+        .then((handedIn) => {
+          this.staffCall(() => staff.turnDone({ agentId: a.id, kind: 'main', endedAt: at, ...pieceOutcome(piece), deliveryKind: 'note', handedIn, countOnly: true }));
+          this.statsDirty = true;
+          this.scheduleFlush();
+        });
+    });
+  }
+
+  /**
+   * (WP10) the three candidate sources of a unit of work (§2.4), strongest first, <= 50;
+   * (v0.1.1) only those of one `piece` of it when given
+   */
+  protected candidatesOf(w: TurnWork, at: number, piece?: Piece): DeliveryCandidate[] {
+    const from = piece ? Math.min(piece.startAt, piece.recordedAt ?? piece.startAt) : Number.NEGATIVE_INFINITY;
+    const to = piece ? at + REGISTRY_TIMING.reorderWindowMs : Number.POSITIVE_INFINITY;
+    const inside = (t: number): boolean => t >= from && t <= to;
     const writes: DeliveryCandidate[] = [];
-    for (const [path, t] of w.writes) writes.push({ path, source: 1, at: t });
+    for (const [path, t] of w.writes) if (inside(t)) writes.push({ path, source: 1, at: t });
     const commands: DeliveryCandidate[] = [];
-    for (const [path, t] of w.commandPaths) commands.push({ path, source: 2, at: t });
-    const reply = (w.text ? replyPaths(w.text) : []).map((path): DeliveryCandidate => ({ path, source: 3, at }));
+    for (const [path, t] of w.commandPaths) if (inside(t)) commands.push({ path, source: 2, at: t });
+    const text = inside(w.textAt ?? at) ? w.text : piece?.reply;
+    const reply = (text ? replyPaths(text) : []).map((path): DeliveryCandidate => ({ path, source: 3, at }));
     return collectCandidates([writes, commands, reply]);
   }
 
@@ -248,6 +301,11 @@ export class WorkLayer extends StatusLayer {
       if (parent && parent.turnOpen) add(parent.work);
     }
   }
+}
+
+/** (v0.1.1) what the day's count knows a piece of work by */
+function pieceOutcome(p: Piece): { startedAt: number; prompted?: boolean; handedInAt?: number } {
+  return { startedAt: p.recordedAt ?? p.startAt, ...(p.askedBy ? { prompted: true } : {}), ...(p.handedInAt !== undefined ? { handedInAt: p.handedInAt } : {}) };
 }
 
 /**

@@ -162,8 +162,10 @@ export class ToolLayer extends WaitLayer {
     if (t.activity === 'running') a.counters.commands++;
     this.addToolToWork(a, t.name, t.activity, input, at, work);
     // (v0.3.0) the result of a turn that already ended (its end overtook it): that turn's delivery
-    // includes it, as it would have in order
-    if (work && work.endedAt !== undefined && a.kind === 'main') this.reconsiderEndedWork(a, work);
+    // includes it, as it would have in order. (v0.1.1) Not a result of the same work going on after
+    // that end: it belongs to the next one, and a file written anew would be missing from the last
+    const goingOn = work === a.work && a.turnOpen && work?.endedAt !== undefined && at > work.endedAt + REGISTRY_TIMING.reorderWindowMs;
+    if (work && work.endedAt !== undefined && a.kind === 'main' && !goingOn) this.reconsiderEndedWork(a, work);
     if (at >= this.day.start && (t.activity === 'writing' || t.activity === 'running')) {
       if (t.activity === 'writing') this.today.edits++;
       else this.today.commands++;

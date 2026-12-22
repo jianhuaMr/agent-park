@@ -92,6 +92,8 @@
 
 `src/main/core/transcript/promptKind.ts` 的 `classifyPrompt` 是唯一的分类函数，转录解析和 hook 映射共用。只有 `human` 会成为 `user.prompt`。
 
+你输入的斜杠命令另外产生 `user.command`（`isTypedCommand`）：只告诉合影的当天计数这里开始了新的一件（`docs/PARK.md`「合影」），不改变状态、轮数、动态和桌上的交付。转录里等模型真的开始回应才产生，所以程序自己回答的命令没有它；`!` 命令模式、定时发出的命令也没有。
+
 一条用户记录里有多个文字块时，程序或 IDE 加在你输入的文字旁边的上下文块（`<ide_opened_file>`、`<ide_selection>` 等 `<ide_…>` 块，以及下表 `injected` 里列出的程序写入内容）不算提示的一部分；剩下的块合起来才拿去分类。只有上下文块的记录不是提示。
 
 | 分类 | 怎么认出来 |

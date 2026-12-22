@@ -106,6 +106,34 @@ describe('the parser emits a prompt only for the person (synthetic transcript li
     expect(prompts(parse(record({ isMeta: true }, [{ type: 'text', text: 'Placeholder expanded command text' }])))).toEqual([]);
   });
 
+  it('(v0.1.1) a typed slash command that asks the model says where a piece of work begins, at its own time', () => {
+    const REVIEW = '<command-message>review</command-message>\n<command-name>/review</command-name>';
+    const reply = JSON.stringify({ type: 'assistant', timestamp: '2026-12-14T10:00:20.000Z', message: { id: 'm1', role: 'assistant', model: 'claude-x', content: [{ type: 'text', text: 'Placeholder' }], stop_reason: 'end_turn' } });
+    const after = (...lines: string[]): { type: string; at: number }[] => {
+      const ctx = createParseContext({ sessionId: 'sess-pk' });
+      for (const l of lines) expect(parseLine(l, ctx).filter((e) => e.type === 'user.command')).toEqual([]);
+      return parseLine(reply, ctx).filter((e) => e.type === 'user.command').map(({ type, at }) => ({ type, at }));
+    };
+    const yes = [{ type: 'user.command', at: Date.parse(TS) }];
+    expect(after(record({}, REVIEW), record({ isMeta: true }, [{ type: 'text', text: 'Placeholder expanded text' }]))).toEqual(yes);
+    expect(after(record({ origin: { kind: 'human' } }, REVIEW))).toEqual(yes);
+    // answered by the program itself, in either form the records have
+    expect(after(record({}, REVIEW), record({}, '<local-command-stdout></local-command-stdout>'))).toEqual([]);
+    expect(after(record({}, REVIEW), JSON.stringify({ type: 'system', subtype: 'local_command', timestamp: TS, content: '<local-command-stdout>ok</local-command-stdout>' }))).toEqual([]);
+    // not typed, not a request to the model, or something else asked since
+    expect(after(record({ origin: { kind: 'scheduled' } }, REVIEW))).toEqual([]);
+    expect(after(record({ promptSource: 'system' }, REVIEW))).toEqual([]);
+    expect(after(record({ isSidechain: true }, REVIEW))).toEqual([]);
+    expect(after(record({}, '<bash-input>ls</bash-input>'))).toEqual([]);
+    expect(after(record({}, REVIEW), record({}, 'Placeholder task'))).toEqual([]);
+    expect(after(record({}, REVIEW), record({}, '[Request interrupted by user]'))).toEqual([]);
+    // the hook says it at once
+    const hook = (extra: object): string[] => mapHookInput({ session_id: 'sess-pk', hook_event_name: 'UserPromptSubmit', prompt: '/review it', ...extra }, 1).map((e) => e.type);
+    expect(hook({ source: 'user' })).toEqual(['user.command', 'heartbeat']);
+    expect(hook({ source: 'schedule_wakeup' })).toEqual(['heartbeat']);
+    expect(hook({ agent_id: 'a1' })).toEqual(['heartbeat']);
+  });
+
   it("a subagent's task is not (it is kept as the subagent's first prompt)", () => {
     const es = parse(record({ isSidechain: true, agentId: 'a1' }, 'Placeholder subtask'), 'a1');
     expect(prompts(es)).toEqual([]);

@@ -4,7 +4,8 @@
  * many files it has; a turn that only answered in words is none. Demo people never come here (the
  * registry reports real turns only).
  *
- * A turn is known by where it began, never by its end: the model may go on by itself after an end
+ * What the person asked for once is one turn here, by a prompt or by a slash command (which is no
+ * prompt anywhere else, docs/STATE-TABLE.md §4). It is known by where it began, never by its end: the model may go on by itself after an end
  * (a task in the background is done), and a live signal and the transcript give the same end
  * different times. Its piece belongs to the day it was first handed in.
  *
@@ -22,11 +23,11 @@ import { REGISTRY_TIMING } from '../model/config';
 import { localDayKey } from './day';
 import type { StaffFile } from './file';
 
-/** a turn: the time of its prompt (or of the first thing seen of it) up to its latest end */
+/** a turn: the time of its prompt or command (or of the first thing seen of it) up to its latest end */
 interface Span {
   from: number;
   to: number;
-  /** `from` is the time of its prompt, not of a line somewhere in the middle */
+  /** `from` is the time the person asked, not of a line somewhere in the middle */
   prompted?: true;
 }
 
@@ -39,9 +40,9 @@ export interface HandedIn {
 
 export interface EndedTurn {
   agentId: AgentId;
-  /** when it began: its prompt as the transcript dates it, else the first thing seen; absent: not known */
+  /** when it began: its prompt or command as the transcript dates it, else the first thing seen; absent: not known */
   startedAt?: number;
-  /** `startedAt` is the time of a prompt */
+  /** `startedAt` is the time of a prompt or a command */
   prompted?: boolean;
   endedAt: number;
   /** the first end that had something to hand in, when the turn went on after it */

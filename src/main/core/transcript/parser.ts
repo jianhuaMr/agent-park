@@ -10,7 +10,7 @@
 import type { AgentRef, NormalizedEvent, NormalizedEventBody, SourceKind, TurnEndReason } from '@shared/events';
 import { isDeniedToolResult, isInterruptedToolResult } from '@shared/tools';
 import type { TodoItem, TokenUsage } from '@shared/types';
-import { classifyPrompt, isContextBlock, type PromptKind, type PromptSignal } from './promptKind';
+import { classifyPrompt, isContextBlock, isTypedCommand, type PromptKind, type PromptSignal } from './promptKind';
 
 export interface ParseOptions {
   /** default 'transcript' */
@@ -44,6 +44,11 @@ export interface ParseContext {
   endedMessageIds: Set<string>;
   /** turn.end deferred until the rest of the message's blocks have been seen */
   pendingEnd?: { messageId: string; reason: TurnEndReason; at: number };
+  /**
+   * (v0.1.1) time of a slash command the person typed, until it is known whether it asks the model:
+   * the model's next output says yes (`user.command`), output of the program itself says no
+   */
+  command?: number;
   /** epoch ms of the last timestamped record */
   lastAt?: number;
   /** diagnostics */
@@ -87,6 +92,8 @@ export function createParseContext(ref: AgentRef, opts: ParseOptions = {}): Pars
 type Rec = Record<string, unknown>;
 
 const INTERRUPT_PREFIX = '[Request interrupted by user';
+/** what a command answered by the program itself (`/model`, `/clear`) printed */
+const LOCAL_OUTPUT = /^\s*<local-command-std(?:out|err)>/;
 /**
  * Record types written by Claude Code that carry nothing to show (2.1.x). Any other type is a
  * signal this parser does not understand (docs/STATE-TABLE.md row `unknown`).
@@ -448,7 +455,7 @@ function parseUser(rec: Rec, ctx: ParseContext, em: Emitter, at: number): void {
   const content = msg.content;
 
   if (typeof content === 'string') {
-    handleUserText([content], rec, ctx, em, false);
+    handleUserText([content], rec, ctx, em, at, false);
   } else if (Array.isArray(content)) {
     const texts: string[] = [];
     let withToolResult = false;
@@ -472,7 +479,7 @@ function parseUser(rec: Rec, ctx: ParseContext, em: Emitter, at: number): void {
         texts.push(b.text);
       }
     }
-    if (texts.length) handleUserText(texts, rec, ctx, em, withToolResult);
+    if (texts.length) handleUserText(texts, rec, ctx, em, at, withToolResult);
   }
   // Some tools end the turn without a final assistant message (e.g. a subagent's hand-back).
   if (rec.toolEndsTurn === true) {
@@ -489,8 +496,9 @@ function parseUser(rec: Rec, ctx: ParseContext, em: Emitter, at: number): void {
  * record is one message, however many blocks it has) when — and only when — the person typed it
  * (docs/STATE-TABLE.md §4). A subagent's task is kept as its first prompt (what it was asked).
  */
-function handleUserText(texts: string[], rec: Rec, ctx: ParseContext, em: Emitter, withToolResult: boolean): void {
+function handleUserText(texts: string[], rec: Rec, ctx: ParseContext, em: Emitter, at: number, withToolResult: boolean): void {
   const parts: string[] = [];
+  if (texts.some((t) => LOCAL_OUTPUT.test(t) || t.trimStart().startsWith(INTERRUPT_PREFIX))) ctx.command = undefined;
   for (const text of texts) {
     if (text.trimStart().startsWith(INTERRUPT_PREFIX)) {
       ctx.pendingEnd = undefined;
@@ -508,7 +516,11 @@ function handleUserText(texts: string[], rec: Rec, ctx: ParseContext, em: Emitte
     return;
   }
   const prompt = typed.join('\n\n');
-  const kind: PromptKind = classifyPrompt(promptSignalOf(rec, ctx, prompt, withToolResult));
+  const signal = promptSignalOf(rec, ctx, prompt, withToolResult);
+  const kind: PromptKind = classifyPrompt(signal);
+  // its expansion ('injected') follows a command; anything else that asks the model comes after it
+  if (isTypedCommand(signal)) ctx.command = at;
+  else if (kind !== 'injected' && kind !== 'tool_result') ctx.command = undefined;
   if (kind === 'sidechain' && ctx.ref.subagentId && !ctx.meta.firstPrompt) {
     ctx.meta.firstPrompt = prompt.slice(0, 500);
     em.push({ type: 'session.meta', firstPrompt: ctx.meta.firstPrompt });
@@ -553,6 +565,10 @@ function parseAssistant(rec: Rec, ctx: ParseContext, em: Emitter, at: number): v
       em.push({ type: 'turn.end', reason: 'interrupted' });
     }
     return;
+  }
+  if (ctx.command !== undefined) {
+    em.push({ type: 'user.command' }, ctx.command);
+    ctx.command = undefined;
   }
   // a late block of a message whose turn.end was already emitted: re-close the turn after it
   const alreadyEnded = ctx.endedMessageIds.has(messageId);
@@ -644,6 +660,7 @@ function parseSystem(rec: Rec, ctx: ParseContext, em: Emitter): void {
       break;
     }
     default:
+      if (typeof rec.content === 'string' && LOCAL_OUTPUT.test(rec.content)) ctx.command = undefined;
       // local_command, stop_hook_summary, informational, ... -> no semantic content
       ctx.ignored++;
       break;

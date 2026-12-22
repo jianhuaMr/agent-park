@@ -86,7 +86,10 @@ export class AgentRegistry extends SessionMachine {
     for (const [a, list] of deferred) {
       if (this.agents.get(a.id) !== a) continue;
       a.pendingDeliveryAt = undefined;
-      list.forEach((x, i) => this.publishWork(a, x.w, x.revision, i < list.length - 1));
+      list.forEach((x, i) => {
+        if (x.piece === x.w.endedPiece) this.publishWork(a, x.w, x.revision, i < list.length - 1);
+        else if (!x.revision) this.countPiece(a, x.w, x.piece);
+      });
     }
     for (const a of this.agents.values()) this.markDirty(a);
   }

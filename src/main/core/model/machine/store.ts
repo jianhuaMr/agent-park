@@ -21,7 +21,7 @@ import type {
   ToolCall
 } from '@shared/types';
 import type { DeliveryItem } from '@shared/delivery';
-import type { AgentState, TurnWork } from '../agentState';
+import type { AgentState, Piece, TurnWork } from '../agentState';
 import { DEFAULT_THRESHOLDS, type AgentRegistryOptions, type DeliveryAcks, type RegistryThresholds, type TimerFns } from '../config';
 import { clipLine, localMidnight, nextLocalMidnight, zeroUsage } from '../helpers';
 import type { DeliveryVerifier, StaffHooks } from '../identity';
@@ -61,7 +61,7 @@ export class RegistryStore {
 
   protected initialLoaded = false;
   /** (WP10) units of work that ended during the history replay, verified after it */
-  protected readonly deferredPublish = new Map<AgentState, { w: TurnWork; revision: boolean }[]>();
+  protected readonly deferredPublish = new Map<AgentState, { w: TurnWork; revision: boolean; piece: Piece }[]>();
   /** (WP10) the delivery each agent had when last acknowledged: its files stay openable (§2.5) */
   protected readonly seenDeliveries = new Map<AgentId, { at: number; seenAt: number; items: DeliveryItem[]; demo: boolean }>();
 

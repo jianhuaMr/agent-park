@@ -34,6 +34,7 @@ export function createsAgent(type: NormalizedEventType): boolean {
   switch (type) {
     case 'session.end':
     case 'heartbeat':
+    case 'user.command':
     case 'waiting.cleared':
     case 'tool.end':
     case 'turn.end':

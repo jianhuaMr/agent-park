@@ -4,7 +4,7 @@
  * (docs/STATE-TABLE.md rows prompt.human / assistant / stop / stop.error / interrupt, §5). PURE TS.
  */
 import type { NormalizedEvent } from '@shared/events';
-import { newWork, type AgentState, type Live } from '../agentState';
+import { askedPiece, newWork, type AgentState, type Live } from '../agentState';
 import { REGISTRY_TIMING } from '../config';
 import { clip, clipLine } from '../helpers';
 import { endsPreviousTurn, isStale, promptVerdict, repeatsPreviousEnd } from '../intake';
@@ -18,7 +18,8 @@ export class TurnLayer extends ToolLayer {
     const verdict = promptVerdict(a, e, text);
     if (verdict === 'duplicate') {
       a.srcPromptSeq[e.source] = a.promptSeq;
-      if (e.source === 'transcript' && a.work?.prompted) a.work.recordedAt ??= e.at;
+      const p = a.work?.piece;
+      if (e.source === 'transcript' && p?.askedBy && p.startAt === a.lastPromptAt) p.recordedAt ??= e.at;
       return;
     }
     if (verdict === 'stale') return;
@@ -44,7 +45,7 @@ export class TurnLayer extends ToolLayer {
     a.lastPromptText = text;
     a.lastPromptAt = e.at;
     // a new prompt starts a new unit of work: the user has seen the previous result (in the terminal)
-    a.work = { ...newWork(e.at), prompted: true, ...(e.source === 'transcript' ? { recordedAt: e.at } : {}) };
+    a.work = newWork(e.at, askedPiece(e.at, e.source));
     a.liveText = undefined;
     a.delivery = undefined;
     a.pendingDeliveryAt = undefined;
@@ -57,6 +58,35 @@ export class TurnLayer extends ToolLayer {
       if (revived) this.feedArrived(a, e.at, true);
       this.feed(a, 'prompt', 'info', e.at, { text: clipLine(text, 120) });
     }
+  }
+
+  /**
+   * (v0.1.1) The person asked for something with a slash command: a new piece of work for the
+   * day's count, and nothing else — the unit of work, its delivery and the status go on as they
+   * are (docs/STATE-TABLE.md §4: a command is not a prompt).
+   */
+  protected onCommand(a: AgentState, e: Extract<NormalizedEvent, { type: 'user.command' }>): void {
+    if (a.kind !== 'main') return;
+    const w = a.work;
+    if (!w) {
+      a.work = newWork(e.at, askedPiece(e.at, e.source));
+      return;
+    }
+    const p = w.piece;
+    const dt = e.at - p.startAt;
+    if (!p.askedBy && dt <= 0) {
+      // its first tool overtook it
+      w.piece = Object.assign(p, askedPiece(e.at, e.source));
+      return;
+    }
+    if (p.askedBy && dt <= (p.askedBy === e.source ? 0 : REGISTRY_TIMING.promptCrossSourceMs)) {
+      // the same one from a second source, or an older one of re-read history
+      if (e.source === 'transcript' && -dt <= REGISTRY_TIMING.promptCrossSourceMs) p.recordedAt ??= e.at;
+      return;
+    }
+    if (w.text && (w.textAt ?? 0) >= (p.recordedAt ?? p.startAt)) p.reply = w.text;
+    w.piece = askedPiece(e.at, e.source);
+    w.split = true;
   }
 
   protected onAssistant(

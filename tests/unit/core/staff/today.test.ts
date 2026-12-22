@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { NormalizedEvent, NormalizedEventBody } from '@shared/events';
 import type { DeliveryItem } from '@shared/delivery';
 import { AckStore } from '../../../../src/main/core/acks';
+import { mapHookInput } from '../../../../src/main/linkage/hooks/mapping';
 import { createParseContext, parseLine } from '../../../../src/main/core/transcript/parser';
 import { AgentRegistry } from '../../../../src/main/core/model/registry';
 import { emptyStaffFile, parseStaffFileReport, STAFF_FILE } from '../../../../src/main/core/staff/file';
@@ -160,7 +161,10 @@ function userData(): string {
 
 type Ev = [body: NormalizedEventBody, session: string, at: number];
 
-async function boot(ud: string, clock: FakeClock, replay: Ev[] = [], readFile?: (p: string) => Promise<string>) {
+/** when each file was last written; a file that is not named here counts as written in time */
+type Written = Record<string, number>;
+
+async function boot(ud: string, clock: FakeClock, replay: Ev[] = [], readFile?: (p: string) => Promise<string>, written: Written = {}) {
   const acks = await AckStore.open({ filePath: join(ud, 'acks.json'), now: clock.now, debounceMs: 1, log: () => {} });
   const store = await StaffStore.open({ filePath: join(ud, STAFF_FILE), now: clock.now, debounceMs: 1, log: () => {}, ...(readFile ? { readFile, retryDelaysMs: [1] } : {}) });
   const staff = new StaffService({
@@ -185,7 +189,8 @@ async function boot(ud: string, clock: FakeClock, replay: Ev[] = [], readFile?: 
     // every .md that a turn names is there
     verifyDelivery: async (req) => {
       checked++;
-      return req.candidates.filter((c) => c.path.endsWith('.md')).map((c): DeliveryItem => ({ path: c.path, name: c.path.split('/').pop()!, kind: 'doc' }));
+      const inTime = (name: string): boolean => written[name] === undefined || (written[name]! >= req.turnStartedAt && written[name]! <= (req.turnEndedAt ?? Infinity));
+      return req.candidates.filter((c) => c.path.endsWith('.md') && inTime(c.path.split('/').pop()!)).map((c): DeliveryItem => ({ path: c.path, name: c.path.split('/').pop()!, kind: 'doc' }));
     }
   });
   staff.attach(reg);
@@ -353,15 +358,15 @@ describe('through the registry', () => {
   /* one turn, one piece: the model may go on by itself after its end (a task in the background is done) */
   const goesOn = (session: string, end: number, file?: string): Ev[] => turn(session, end, file).filter(([b]) => b.type !== 'user.prompt' && b.type !== 'session.meta');
   /** the count followed live, after a restart, and on a first run over the same records */
-  const threeWays = async (evs: Ev[], replayed: Ev[] = evs): Promise<{ live: number; restart: number; firstRun: number }> => {
+  const threeWays = async (evs: Ev[], replayed: Ev[] = evs, written: Written = {}): Promise<{ live: number; restart: number; firstRun: number }> => {
     const ud = userData();
     const clock = new FakeClock(at(8));
-    const b = await boot(ud, clock);
+    const b = await boot(ud, clock, [], undefined, written);
     await live(b, clock, [], evs);
     const n1 = b.finished()!;
     await b.save();
     clock.t += MIN;
-    return { live: n1, restart: (await boot(ud, clock, replayed)).finished()!, firstRun: (await boot(userData(), clock, replayed)).finished()! };
+    return { live: n1, restart: (await boot(ud, clock, replayed, undefined, written)).finished()!, firstRun: (await boot(userData(), clock, replayed, undefined, written)).finished()! };
   };
   const all = (n: number) => ({ live: n, restart: n, firstRun: n });
 
@@ -370,6 +375,20 @@ describe('through the registry', () => {
     expect(await threeWays([...turn('s1', at(10), 'a.md'), ...goesOn('s1', at(10, 5), 'b.md'), ...goesOn('s1', at(10, 9))]), 'writes one more').toEqual(all(1));
     expect(await threeWays([...turn('s1', at(10)), ...goesOn('s1', at(10, 5), 'b.md')]), 'its file comes later').toEqual(all(1));
     expect(await threeWays([...turn('s1', at(10), 'a.md'), ...goesOn('s1', at(10, 5)), ...turn('s1', at(10, 20), 'b.md')]), 'then a new prompt').toEqual(all(2));
+  });
+
+  it('it goes on and writes the same file anew: the piece stays where it was handed in', async () => {
+    const clock = new FakeClock(at(23));
+    const written: Written = { 'a.md': at(23, 50) - 30_000 };
+    const b = await boot(userData(), clock, [], undefined, written);
+    await live(b, clock, [], turn('s1', at(23, 50), 'a.md'));
+    expect(b.finished()).toBe(1);
+    const more = goesOn('s1', at(23, 58), 'a.md');
+    written['a.md'] = more[1]![2];
+    await live(b, clock, [], more.slice(0, 2));
+    expect(b.finished(), 'not taken back meanwhile').toBe(1);
+    await live(b, clock, [], more.slice(2));
+    expect(b.finished()).toBe(1);
   });
 
   it('it went on while the program was closed: still one; a file that came only then is counted', async () => {
@@ -442,5 +461,153 @@ describe('through the registry', () => {
     expect(evs.filter(([b]) => b.type === 'user.prompt')).toHaveLength(1);
     expect(evs.filter(([b]) => b.type === 'turn.end')).toHaveLength(2);
     expect(await threeWays(evs)).toEqual(all(1));
+  });
+
+  /* what the person asks for with a slash command is a piece of its own, though it is no prompt */
+
+  /** the lines of one session, written the way the records have them, read by the real parser */
+  const session = (id = 's1') => {
+    let n = 0;
+    const lines: string[] = [];
+    const add = (time: number, o: object): void => void lines.push(JSON.stringify({ uuid: `${id}-${++n}`, sessionId: id, isSidechain: false, cwd: REPO, timestamp: new Date(time).toISOString(), ...o }));
+    const user = (time: number, content: unknown, extra: object = {}): void => add(time, { type: 'user', message: { role: 'user', content }, ...extra });
+    const says = (time: number, content: object, stop: string): void =>
+      add(time, { type: 'assistant', message: { id: `${id}-m${++n}`, role: 'assistant', model: 'claude-x', content: [content], stop_reason: stop } });
+    const named = (name: string): string => `<command-message>${name}</command-message>\n<command-name>/${name}</command-name>\n<command-args></command-args>`;
+    const s = {
+      prompt: (time: number) => (user(time, 'placeholder task', { origin: { kind: 'human' }, promptSource: 'typed' }), s),
+      command: (time: number, name = 'report', extra: object = {}) => {
+        user(time, named(name), extra);
+        user(time, [{ type: 'text', text: 'Placeholder expanded command text' }], { isMeta: true });
+        return s;
+      },
+      /** a command the program answers by itself: the model is not asked */
+      local: (time: number, name = 'model') => (user(time, named(name)), user(time, '<local-command-stdout>ok</local-command-stdout>'), s),
+      bash: (time: number) => (user(time, '<bash-input>ls</bash-input>'), user(time, '<bash-stdout>a.md</bash-stdout><bash-stderr></bash-stderr>'), s),
+      notice: (time: number) => (user(time, '<task-notification>placeholder</task-notification>', { origin: { kind: 'task-notification' }, promptSource: 'system' }), s),
+      wakeUp: (time: number) => (user(time, 'placeholder wake-up', { origin: { kind: 'scheduled' }, promptSource: 'system' }), s),
+      /** the model works from `from` on, writes `file` if one is given, and is done two minutes later */
+      works: (from: number, file?: string, reply = 'Done.') => {
+        if (file) {
+          const call = `${id}-w${++n}`;
+          says(from, { type: 'tool_use', id: call, name: 'Write', input: { file_path: `${REPO}/${file}`, content: 'x' } }, 'tool_use');
+          user(from + MIN, [{ type: 'tool_result', tool_use_id: call, content: 'ok' }]);
+        }
+        says(from + 2 * MIN, { type: 'text', text: reply }, 'end_turn');
+        return s;
+      },
+      events: (): Ev[] => {
+        const ctx = createParseContext({ sessionId: id });
+        return lines.flatMap((l) => parseLine(l, ctx)).map((e): Ev => [e, id, e.at]);
+      }
+    };
+    return s;
+  };
+
+  it('work asked for with a slash command: a piece each, live, after a restart and on a first run', async () => {
+    const three = session().command(at(10)).works(at(10, 1), 'a.md').command(at(11)).works(at(11, 1), 'b.md').command(at(12)).works(at(12, 1), 'c.md').events();
+    expect(three.filter(([b]) => b.type === 'user.prompt')).toHaveLength(0);
+    expect(await threeWays(three), 'three commands').toEqual(all(3));
+    const mixed = session().prompt(at(10)).works(at(10, 1), 'a.md').command(at(11)).works(at(11, 1), 'b.md').command(at(12)).works(at(12, 1), 'c.md').prompt(at(13)).works(at(13, 1), 'd.md');
+    expect(await threeWays(mixed.events()), 'between two prompts').toEqual(all(4));
+    const same = session().command(at(10)).works(at(10, 1), 'a.md').command(at(11)).works(at(11, 1), 'a.md');
+    expect((await threeWays(same.events())).live, 'the same file twice').toBe(2);
+  });
+
+  it('a file yesterday, two commands with a file each today: two', async () => {
+    const day2 = (s: ReturnType<typeof session>): Ev[] => s.command(at(9, 0, 18)).works(at(9, 1, 18), 'b.md').command(at(10, 0, 18)).works(at(10, 1, 18), 'c.md').events();
+    expect(await threeWays(day2(session().prompt(at(20)).works(at(20, 1), 'a.md'))), 'by a prompt').toEqual(all(2));
+    expect(await threeWays(day2(session().command(at(20)).works(at(20, 1), 'a.md'))), 'by a command').toEqual(all(2));
+  });
+
+  it('a command that only gets an answer in words hands in nothing, also when the answer names an older file', async () => {
+    const evs = session().command(at(10)).works(at(10, 1), 'a.md').command(at(11)).works(at(11, 1), undefined, `It is all in ${REPO}/a.md.`).events();
+    expect(await threeWays(evs, evs, { 'a.md': at(10, 2) })).toEqual(all(1));
+    const words = session().prompt(at(10)).works(at(10, 1)).command(at(11)).works(at(11, 1), 'b.md').command(at(12)).works(at(12, 1)).events();
+    expect(await threeWays(words)).toEqual(all(1));
+  });
+
+  it('what goes on after a command without a new instruction is still its piece', async () => {
+    const evs = session().command(at(10)).works(at(10, 1), 'a.md').notice(at(10, 20)).works(at(10, 21), 'b.md').notice(at(10, 40)).works(at(10, 41)).command(at(11)).works(at(11, 1), 'c.md').events();
+    expect(await threeWays(evs)).toEqual(all(2));
+    const later = session().command(at(10)).works(at(10, 1)).notice(at(10, 20)).works(at(10, 21), 'b.md').events();
+    expect(await threeWays(later), 'its file comes later').toEqual(all(1));
+  });
+
+  it('a command the program answers by itself, bash mode and a wake-up ask the model for nothing: no new piece', async () => {
+    const between = (f: (s: ReturnType<typeof session>) => unknown): Ev[] => {
+      const s = session().prompt(at(10)).works(at(10, 1), 'a.md');
+      f(s);
+      return s.works(at(11), 'b.md').events();
+    };
+    expect(await threeWays(between((s) => s.local(at(10, 30)).notice(at(10, 50)))), '/model, then a notice').toEqual(all(1));
+    expect(await threeWays(between((s) => s.bash(at(10, 30)).notice(at(10, 50)))), 'bash mode').toEqual(all(1));
+    expect(await threeWays(between((s) => s.wakeUp(at(10, 50)))), 'a wake-up').toEqual(all(1));
+    expect(await threeWays(between((s) => s.command(at(10, 50), 'report', { origin: { kind: 'scheduled' } }))), 'a scheduled command').toEqual(all(1));
+  });
+
+  it('a command reported by a hook and by the transcript is one piece, after a restart too', async () => {
+    const s = session().prompt(at(9, 30)).works(at(9, 31), 'z.md').command(at(10)).works(at(10, 1), 'a.md').command(at(11)).works(at(11, 1), 'b.md');
+    const lines = s.events();
+    const hook = (time: number, body: object): { ev: NormalizedEvent; seen: number }[] =>
+      mapHookInput({ session_id: 's1', cwd: REPO, ...body }, time).map((ev) => ({ ev, seen: time }));
+    // hooks arrive a little after the record's own time, the transcript is read up to 2.5 s later
+    const all3 = [
+      ...lines.map(([body, , time]) => ({ ev: { ...body, ref: { sessionId: 's1' }, at: time, source: 'transcript' } as NormalizedEvent, seen: time + 2_400 })),
+      ...hook(at(9, 30) + 200, { hook_event_name: 'UserPromptSubmit', prompt: 'placeholder task', source: 'user' }),
+      ...hook(at(9, 33) + 300, { hook_event_name: 'Stop' }),
+      ...hook(at(10) + 200, { hook_event_name: 'UserPromptSubmit', prompt: '/report', source: 'user' }),
+      ...hook(at(10, 3) + 300, { hook_event_name: 'Stop' }),
+      ...hook(at(11) + 200, { hook_event_name: 'UserPromptSubmit', prompt: '/report', source: 'user' }),
+      ...hook(at(11, 3) + 300, { hook_event_name: 'Stop' })
+    ].sort((x, y) => x.seen - y.seen);
+    const ud = userData();
+    const clock = new FakeClock(at(8));
+    const b = await boot(ud, clock);
+    for (const { ev, seen } of all3) {
+      clock.t = seen;
+      b.reg.ingest(ev);
+      if (ev.type === 'turn.end') await b.reg.whenSettled();
+    }
+    await b.reg.whenSettled();
+    expect(b.finished()).toBe(3);
+    expect(b.reg.get('s1')?.counters.turns).toBe(1);
+    await b.save();
+    clock.t = at(11, 30);
+    expect((await boot(ud, clock, lines)).finished()).toBe(3);
+    const branch = lines.map(([body, , time]): Ev => [body, 'branch', time]);
+    expect((await boot(ud, clock, [...lines, ...branch])).finished(), 'and a session branched off').toBe(3);
+  });
+
+  it('commands given while the program was closed are counted at the next start, the ones before not again', async () => {
+    const ud = userData();
+    const clock = new FakeClock(at(8));
+    const s = session().command(at(10)).works(at(10, 1), 'a.md');
+    const b = await boot(ud, clock);
+    await live(b, clock, [], s.events());
+    await b.save();
+    clock.t = at(13);
+    s.command(at(11)).works(at(11, 1), 'b.md').command(at(11, 30)).works(at(11, 31)).command(at(12)).works(at(12, 1), 'c.md');
+    const again = await boot(ud, clock, s.events());
+    expect(again.finished()).toBe(3);
+    expect(again.reg.get('s1')?.counters.turns).toBe(0);
+    await again.save();
+    expect((await boot(ud, clock, s.events())).finished()).toBe(3);
+  });
+
+  it('a file only the answer names counts for the command it was written for, on a first run too', async () => {
+    const evs = session().command(at(10)).works(at(10, 1), undefined, `Saved as ${REPO}/a.md.`).command(at(11)).works(at(11, 1), undefined, `Saved as ${REPO}/b.md.`).events();
+    expect(await threeWays(evs, evs, { 'a.md': at(10, 2), 'b.md': at(11, 2) })).toEqual(all(2));
+  });
+
+  it('the desk and the person see a command as before: no prompt, one delivery that grows', async () => {
+    const clock = new FakeClock(at(8));
+    const b = await boot(userData(), clock);
+    await live(b, clock, [], session().prompt(at(10)).works(at(10, 1), 'a.md').command(at(11)).works(at(11, 1), 'b.md').events());
+    const a = b.reg.get('s1')!;
+    expect(a.counters.turns).toBe(1);
+    expect(a.lastPrompt).toBe('placeholder task');
+    expect(a.delivery?.items?.map((i) => i.name)).toEqual(['b.md', 'a.md']);
+    expect(a.delivery?.edits).toBe(2);
   });
 });

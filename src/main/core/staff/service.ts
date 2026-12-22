@@ -197,9 +197,10 @@ export class StaffService implements StaffHooks {
   }
 
   turnDone(o: TurnOutcome): void {
-    if (o.kind === 'main' && countToday(this.file, { ...o, files: !!o.items?.length }, this.clock())) {
+    if (o.kind === 'main' && countToday(this.file, { ...o, files: o.handedIn ?? !!o.items?.length }, this.clock())) {
       this.store.changed();
     }
+    if (o.countOnly) return;
     // looked at for the day's count only: the person's record has it, or began later
     if (!o.revision && !turnCountable(this.file, o.agentId, o.endedAt)) return;
     const sid = this.bound.get(o.agentId);
