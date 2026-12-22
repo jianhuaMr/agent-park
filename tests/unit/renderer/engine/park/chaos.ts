@@ -191,6 +191,7 @@ export function chaos({ people: n, seconds, hz, seed, calm = false, reduced = fa
   };
   interface Was { x: number; y: number; z: number; air: boolean; outside: boolean; lost: number; up: number; inside: number; from: { x: number; z: number } }
   const was = new WeakMap<Actor, Was>();
+  let shown: Actor[] = [];
   const own = new Set(PARK_MAP.desks.concat(PARK_MAP.ask, PARK_MAP.leisure, PARK_MAP.naps, ...PARK_MAP.teams).map((q) => q.id));
   const solid = (x: number, z: number): boolean =>
     ((x - POND.x) / POND.rx) ** 2 + ((z - POND.z) / POND.rz) ** 2 < 0.98 || PARK_MAP.circles.some((c) => Math.hypot(c.x - x, c.z - z) < c.r - 0.1) || PARK_MAP.rects.some((r) => x > r.x0 + 0.1 && x < r.x1 - 0.1 && z > r.z0 + 0.1 && z < r.z1 - 0.1);
@@ -201,12 +202,16 @@ export function chaos({ people: n, seconds, hz, seed, calm = false, reduced = fa
     const tos = new Set<string>();
     let moves = plays.planes.length > 0;
     planes = Math.max(planes, plays.planes.length);
+    // people go through the gate; only who turns out to be the one in the hand is there at once
+    const [gx, gz] = PARK_MAP.gate!.outside;
+    if (!reduced && !plays.held) for (const a of shown) if (!all.includes(a) && dist(a, { x: gx, z: gz }) > 0.3) bad('vanishes', `${a.id} ${a.x.toFixed(1)} ${a.z.toFixed(1)}`);
+    shown = all.filter((a) => !a.outside);
     for (const a of all) {
       const say = `${a.id} ${a.level} ${a.play?.kind ?? '-'} at ${a.spot?.id ?? '-'} to ${a.to?.id ?? '-'}`;
       const held = plays.held?.a === a;
       const l = was.get(a) ?? { x: a.x, y: a.y, z: a.z, air: a.air !== null, outside: a.outside, lost: 0, up: 0, inside: 0, from: { x: a.x, z: a.z } };
       if (![a.x, a.y, a.z, a.yaw, a.v, a.w, ...a.pose].every(Number.isFinite)) bad('bad numbers', say);
-      if (!reduced && !held && !(l.air && !a.air)) {
+      if (!reduced && !held && !(l.air && !a.air) && !(l.outside && a.spot)) {
         const d = Math.hypot(a.x - l.x, a.z - l.z);
         if (d > (a.air ? 8.5 : FASTEST) * dt + 1e-6) bad('jumps', `${say} ${d.toFixed(2)} m`);
         if (Math.abs(a.y - l.y) > 5.5 * dt) bad('jumps up or down', `${say} ${(a.y - l.y).toFixed(2)} m`);

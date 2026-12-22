@@ -6,7 +6,7 @@ import type { Actor } from '../../../../../src/renderer/src/engine/park/sim/sim'
 import { DROP, PARK_MAP, ROUND, STROLLS, TABLE } from '../../../../../src/renderer/src/engine/park/world/map';
 import { PathFinder, WAYS_A_STEP } from '../../../../../src/renderer/src/engine/park/world/path';
 import { ME_ID, residentId } from '../../../../../src/renderer/src/engine/sim/presence';
-import { agent, delivered, dist, failed, idle, NOW, steps, waiting, World } from './people';
+import { agent, delivered, dist, failed, idle, known, NOW, steps, waiting, World } from './people';
 
 type Agents = ReturnType<typeof agent>[];
 const many = (n: number, id = 'a'): Agents => Array.from({ length: n }, (_, i) => agent(`${id}${String(i).padStart(2, '0')}`));
@@ -26,6 +26,13 @@ const twice = (w: World): boolean => {
     if (p && p === q) two = true;
   });
   return two;
+};
+/** who was seen before something happened and is not there any more, although they are not at the gate */
+const vanished = (w: World, f: () => void): string[] => {
+  const seen = all(w).filter((a) => !a.outside);
+  f();
+  const [x, z] = PARK_MAP.gate!.outside;
+  return seen.filter((a) => !all(w).includes(a) && dist(a, { x, z }) > 0.3).map((a) => a.id);
 };
 
 describe('nobody stays in the air', () => {
@@ -138,9 +145,9 @@ describe('one place, one person', () => {
   });
   it('who stands for the photo does not stand in somebody who is not in it, and newcomers keep off them', () => {
     for (let i = 0; i < 12; i++) {
-      const w = new World(many(30), true, ['r0', 'r1', 'r2', 'r3', 'r4', 'r5']);
+      const w = new World(known(many(30)), true, ['r0', 'r1', 'r2', 'r3', 'r4', 'r5']);
       w.sim.gather(true, (i / 12) * Math.PI * 2);
-      w.set([...many(30), ...many(6, 'late')]);
+      w.set(known([...many(30), ...many(6, 'late')]));
       const l = all(w);
       expect(l.filter((a) => a.play?.kind === 'photo').length).toBe(16);
       for (const a of l) if (a.play?.kind === 'photo') for (const b of l) if (b.play?.kind !== 'photo') for (const p of [b.to!, b.home ?? b.to!]) expect(dist(a.to!, p), `${a.to!.id} ${p.id}`).toBeGreaterThan(0.45);
@@ -391,9 +398,9 @@ describe('the gate', () => {
     for (const a of out) expect(w.sim.actors.has(a.id)).toBe(false);
   });
   it('nobody has to wait who was there from the start, nor when everything is to be at once', () => {
-    const w = new World(many(20), true, ['r0', 'r1']);
+    const w = new World(known(many(20)), true, ['r0', 'r1']);
     expect(all(w).some((a) => a.outside)).toBe(false);
-    w.set([...many(20), ...many(6, 'n')]);
+    w.set(known([...many(20), ...many(6, 'n')]));
     w.sim.settle();
     for (const a of all(w)) {
       expect(a.outside).toBe(false);
@@ -434,10 +441,16 @@ describe('the same person', () => {
     w.set([agent('s1')]);
     w.until(() => w.a('s1').spot !== null, 40);
     const home = w.a('s1').home;
-    w.set([agent('s1', { staffId: 'st' })]);
+    const other = w.a('s1');
+    expect(vanished(w, () => w.set([agent('s1', { staffId: 'st' })]))).toEqual([]);
     expect(w.a('s1').home).toBe(home);
+    // whoever sat there for them gets up and walks out
+    expect(other.leaving).toBe(true);
+    expect(other.level).toBe('calm');
+    expect(all(w).filter((a) => !a.leaving).length).toBe(2);
+    w.run(30, () => expect(twice(w)).toBe(false));
+    expect(w.a('s1').spot).toBe(home);
     expect(all(w).length).toBe(2);
-    w.until(() => w.a('s1').spot === home, 30);
   });
   it('… and in the hand', () => {
     const w = new World([], true, ['st']);
@@ -484,6 +497,52 @@ describe('the same person', () => {
     w.set([agent('lead'), agent('h1', { kind: 'subagent', parentId: 'lead', staffId: 'in1' })]);
     expect(w.a('h1')).toBe(a);
     w.run(20, () => expect(twice(w)).toBe(false));
+  });
+  it('… also when both change in one update, or the next one begins before the first ends', () => {
+    const h = (id: string, staffId?: string): Agents[number] => agent(id, { kind: 'subagent', parentId: 'lead', staffId });
+    for (const early of [0, 0.3, 1, 1.5])
+      for (const late of [0.6, 1, 2, 2.2]) {
+        if (late <= early) continue;
+        const w = new World([agent('lead'), h('h0', 'in1')]);
+        w.run(8);
+        const a = w.a('h0');
+        const say = `begins ${early} s before the end, known after ${late} s`;
+        if (early) w.set([agent('lead'), h('h0', 'in1'), h('h1')]);
+        w.run(early);
+        w.set([agent('lead'), h('h1')]);
+        w.run(late - early, () => expect(w.a('h1').outside, say).toBe(true));
+        expect(vanished(w, () => w.set([agent('lead'), h('h1', 'in1')])), say).toEqual([]);
+        expect(w.a('h1'), say).toBe(a);
+        w.run(20, () => expect(twice(w)).toBe(false));
+        expect(a.spot?.id).toMatch(/^team0/);
+        expect(all(w).length).toBe(3);
+      }
+  });
+  it('… also when it takes longer than anybody waits outside: they change over, nobody vanishes', () => {
+    const h = (id: string, staffId?: string): Agents[number] => agent(id, { kind: 'subagent', parentId: 'lead', staffId });
+    const w = new World([agent('lead'), h('h0', 'in1')]);
+    w.run(8);
+    const a = w.a('h0');
+    w.set([agent('lead'), h('h1')]);
+    w.run(3.5);
+    const b = w.a('h1');
+    expect(b.outside).toBe(false);
+    expect(a.leaving).toBe(true);
+    expect(vanished(w, () => w.set([agent('lead'), h('h1', 'in1')]))).toEqual([]);
+    expect(w.a('h1')).toBe(a);
+    expect(b.leaving).toBe(true);
+    w.run(20, () => {
+      expect(twice(w)).toBe(false);
+      expect(vanished(w, () => w.run(0.03))).toEqual([]);
+    });
+    expect(all(w)).not.toContain(b);
+    expect(a.spot?.id).toMatch(/^team0/);
+  });
+  it('a helper of whom nothing is known yet comes in at once when there is no other one', () => {
+    const w = new World([agent('lead')]);
+    w.run(5);
+    w.set([agent('lead'), kid('h')]);
+    expect(w.a('h').outside).toBe(false);
   });
   it('… during the photo: they are in it, and their place at the edge of it stays free', () => {
     const w = new World([...many(17), agent('s1')], true, ['st']);
@@ -602,6 +661,89 @@ describe('the same person', () => {
     }, 30);
     w.run(1);
     expect(w.props('sandwich').length).toBe(bread - 1);
+  });
+});
+
+describe('the park opens', () => {
+  const rest = ['s0', 's1', 's2', 's3', 's4', 's5'];
+  const at = (staff: boolean): Agents => [0, 1, 2].map((i) => agent(`n${i}`, { statusSince: NOW - 60_000, ...(staff ? { staffId: `s${i}` } : {}) }));
+  it('who sits at work stays there when it comes out who they are, and was not on a bench meanwhile', () => {
+    for (const late of [0.2, 0.5, 1.5, 2.3]) {
+      const w = new World(at(false), true, rest);
+      const seats = [0, 1, 2].map((i) => w.a(`n${i}`));
+      const spots = seats.map((a) => a.spot);
+      expect(spots).not.toContain(null);
+      w.run(late, () => {
+        expect(all(w).filter((a) => !a.outside).length).toBe(4);
+        // the picture goes on, or nobody would see them come
+        expect(w.sim.moving).toBe(true);
+      });
+      expect(vanished(w, () => w.set(at(true)))).toEqual([]);
+      seats.forEach((a, i) => {
+        expect(w.a(`n${i}`)).toBe(a);
+        expect(a.spot).toBe(spots[i]);
+      });
+      // and the others are in place at once
+      expect(all(w).length).toBe(7);
+      for (const a of all(w)) expect(a.spot).toBe(a.goal);
+      w.run(1);
+      expect(w.sim.moving).toBe(false);
+    }
+  });
+  it('nor do they walk in one by one when nobody can say who it is, or when the staff list comes later', () => {
+    const w = new World(at(false), true, rest);
+    w.until(() => all(w).every((a) => !a.outside), 3);
+    for (const a of all(w)) expect(a.spot).toBe(a.goal);
+    // a picture of them follows, although nobody moves
+    expect(w.sim.moving).toBe(true);
+    w.run(1);
+    expect(w.sim.moving).toBe(false);
+
+    const v = new World(at(true));
+    v.run(1.5);
+    v.come(rest);
+    expect(all(v).length).toBe(7);
+    for (const a of all(v)) expect(a.spot).toBe(a.goal);
+    // later on they come through the gate
+    v.run(5);
+    v.come([...rest, 'new']);
+    expect(v.a(residentId('new')).spot).toBeNull();
+    const u = new World(at(true));
+    u.run(5);
+    u.come(rest);
+    expect(all(u).filter((a) => a.outside).length).toBe(2);
+  });
+  it('the sessions a moment after the staff list: nobody is seen on a bench before', () => {
+    const w = new World([], true, rest);
+    w.run(0.1);
+    expect(all(w).filter((a) => !a.outside)).toEqual([w.me]);
+    w.set(at(true));
+    for (const a of all(w)) expect(a.spot).toBe(a.goal);
+    // without any session it takes no longer than that
+    const v = new World([], true, rest);
+    expect(v.until(() => all(v).every((a) => !a.outside), 3)).toBeLessThan(0.6);
+  });
+  it('with reduced motion as well', () => {
+    const w = new World(at(false), true, rest);
+    w.sim.settle();
+    w.run(1.5, () => {
+      w.sim.settle();
+      expect(all(w).filter((a) => !a.outside).length).toBe(4);
+    });
+    w.set(at(true));
+    w.sim.settle();
+    expect(all(w).length).toBe(7);
+    for (const a of all(w)) expect(a.spot).toBe(a.goal);
+  });
+  it('when it takes longer: they change over, nobody vanishes', () => {
+    const w = new World(at(false), true, rest);
+    w.run(3.5);
+    expect(vanished(w, () => w.set(at(true)))).toEqual([]);
+    w.run(30, () => {
+      expect(twice(w)).toBe(false);
+    });
+    expect(all(w).length).toBe(7);
+    for (const i of [0, 1, 2]) expect(w.a(`n${i}`).spot).toBe(w.a(`n${i}`).home);
   });
 });
 
@@ -733,7 +875,7 @@ describe('a delivery while a helper asks something', () => {
 describe('after the photo', () => {
   it('everybody is back in the place they had', () => {
     for (let i = 0; i < 8; i++) {
-      const w = new World([...many(10), agent('w', waiting), agent('l'), kid('h', 'l')], true, ['r0', 'r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7']);
+      const w = new World(known([...many(10), agent('w', waiting), agent('l'), kid('h', 'l')]), true, ['r0', 'r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7']);
       w.run(1);
       w.calm = true;
       const had = new Map(all(w).map((a) => [a.id, a.spot!.id]));

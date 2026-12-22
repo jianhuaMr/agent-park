@@ -5,7 +5,7 @@ import { turn } from '../../../../../src/renderer/src/engine/park/render/math';
 import { edge, DROP, GATE, LIDS, PARK_MAP, PILE, POND, WIDGET_MAP } from '../../../../../src/renderer/src/engine/park/world/map';
 import { FLAG_SCALE } from '../../../../../src/renderer/src/engine/park/sim/flags';
 import { PathFinder } from '../../../../../src/renderer/src/engine/park/world/path';
-import { agent, delivered, dist, failed, idle, NOW, steps, waiting, World } from './people';
+import { agent, delivered, dist, failed, idle, known, NOW, steps, waiting, World } from './people';
 
 const paths = new PathFinder(PARK_MAP);
 const paper = (w: World, id: string): boolean => w.a(id).pose[P.paper]! > 0.5;
@@ -473,7 +473,7 @@ describe('smoke', () => {
 });
 
 describe('the photo', () => {
-  const crowd = (): World => new World([agent('a'), agent('w', waiting), agent('l'), agent('h', { kind: 'subagent', parentId: 'l' }), agent('d', delivered())], true, ['r0', 'r1']);
+  const crowd = (): World => new World(known([agent('a'), agent('w', waiting), agent('l'), agent('h', { kind: 'subagent', parentId: 'l' }), agent('d', delivered())]), true, ['r0', 'r1']);
   it('everybody comes, looks to the viewer, with me in the middle; then back to what the states want', () => {
     const w = crowd();
     w.run(1);
@@ -630,7 +630,7 @@ describe('touching things', () => {
     expect(w.sim.moving).toBe(false);
   });
   it('a basket: the lid opens, the two nearest free people come, eat and go back', () => {
-    const w = new World([agent('busy'), agent('i', idle)], true, ['r0', 'r1', 'r2']);
+    const w = new World(known([agent('busy'), agent('i', idle)]), true, ['r0', 'r1', 'r2']);
     w.run(1);
     expect(w.props('lid').every((p) => p.pitch === 0)).toBe(true);
     expect(w.sim.touch('basket', 2, 0, 0)).toBe(true);
@@ -718,7 +718,7 @@ describe('habits', () => {
 
 describe('at once, and always the same', () => {
   it('settle puts everybody where they belong whatever was going on', () => {
-    const w = new World([agent('a'), agent('w', waiting), agent('d')], true, ['r0', 'r1']);
+    const w = new World(known([agent('a'), agent('w', waiting), agent('d')]), true, ['r0', 'r1']);
     w.run(1);
     w.sim.walkMe(0, 3.5);
     w.sim.play('handover', 'a');

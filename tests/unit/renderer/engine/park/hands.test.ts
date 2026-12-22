@@ -6,7 +6,7 @@ import { hiddenFaces, PHOTO_PITCH_MIN, type Shape } from '../../../../../src/ren
 import { Flight } from '../../../../../src/renderer/src/engine/park/sim/lift';
 import { pull, spring } from '../../../../../src/renderer/src/engine/park/sim/spring';
 import { PARK_MAP, PILE, POND, TREE } from '../../../../../src/renderer/src/engine/park/world/map';
-import { agent, delivered, dist, failed, idle, NOW, steps, waiting, World } from './people';
+import { agent, delivered, dist, failed, idle, known, NOW, steps, waiting, World } from './people';
 
 /** open ground where nobody has a place */
 const LAWN = { x: 0, z: 4 };
@@ -386,9 +386,9 @@ describe('the pond', () => {
 });
 
 describe('the photo from any side', () => {
-  const crowd = (n: number): World => new World(Array.from({ length: n }, (_, i) => agent(`a${i}`, i % 5 ? {} : waiting)), true, ['r0', 'r1', 'r2', 'r3']);
+  const crowd = (n: number): World => new World(known(Array.from({ length: n }, (_, i) => agent(`a${i}`, i % 5 ? {} : waiting))), true, ['r0', 'r1', 'r2', 'r3']);
   it('helpers do not come; me and the main colleagues first', () => {
-    const w = new World([agent('l'), agent('h', { kind: 'subagent', parentId: 'l' }), ...Array.from({ length: 13 }, (_, i) => agent(`a${i}`))], true, ['r0', 'r1']);
+    const w = new World(known([agent('l'), agent('h', { kind: 'subagent', parentId: 'l' }), ...Array.from({ length: 13 }, (_, i) => agent(`a${i}`))]), true, ['r0', 'r1']);
     w.run(1);
     w.sim.gather(true);
     const who = [...w.sim.actors.values()].filter((a) => a.play?.kind === 'photo').map((a) => a.id);
