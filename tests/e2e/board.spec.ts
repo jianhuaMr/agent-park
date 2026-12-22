@@ -65,6 +65,12 @@ function primaryDisplay(electronApp: ElectronApplication): Promise<{ id: number;
   });
 }
 
+/** with a second real screen the board picks it by itself and the widget moves there instead of hiding */
+async function onlyWithOneScreen(electronApp: ElectronApplication): Promise<void> {
+  const screens = await electronApp.evaluate(({ screen }) => screen.getAllDisplays().length);
+  test.skip(screens > 1, 'needs a computer with a single screen');
+}
+
 function mainBounds(electronApp: ElectronApplication): Promise<Rect> {
   return electronApp.evaluate(({ BrowserWindow }) => {
     const w = BrowserWindow.getAllWindows().find((b) => !b.isDestroyed() && /index\.html/.test(b.webContents.getURL()));
@@ -92,6 +98,7 @@ test('explicit display: frameless, unfocused, over the work area; the park; stri
   const main = await app.mainWindow();
   await waitForUi(main);
   const before = await mainBounds(electronApp);
+  await onlyWithOneScreen(electronApp);
   const primary = await primaryDisplay(electronApp);
 
   // nothing to put it on unless picked: the only display is not chosen automatically
@@ -350,6 +357,7 @@ test('a widget opened while the board is on its display is throttled until the b
   const electronApp = app.electronApp;
   const main = await app.mainWindow();
   await waitForUi(main);
+  await onlyWithOneScreen(electronApp);
   const primary = await primaryDisplay(electronApp);
   await main.evaluate((id) => (globalThis as unknown as OfficeWindow).office.setBoard!(true, id), primary.id);
   await boardPage(electronApp);
@@ -374,6 +382,7 @@ test('the widget hides under the board and comes back; a widget hidden for anoth
   const electronApp = app.electronApp;
   const main = await app.mainWindow();
   await waitForUi(main);
+  await onlyWithOneScreen(electronApp);
   const primary = await primaryDisplay(electronApp);
   const widgetVisible = (): Promise<boolean | null> =>
     electronApp.evaluate(({ BrowserWindow }) => {

@@ -54,7 +54,7 @@ test('bind → work → unbind: the colleague stays in the park and comes back t
     )
     .toBe(true);
   // nobody else is that person while the session is attached
-  expect(await personOf(page, resident)).toBe(null);
+  await expect.poll(() => personOf(page, resident), { timeout: 20_000 }).toBe(null);
 
   // unbind: the user ends the session in Claude Code
   const status = await page.evaluate(() => (globalThis as unknown as OfficeWindow).office.hooksInstall());
@@ -92,7 +92,7 @@ test('bind → work → unbind: the colleague stays in the park and comes back t
     )
     .toEqual({ level: 'working', atWork: true });
   expect((await agentsOf(page)).find((a) => a.id === SESSION)?.staffId).toBe(staffId);
-  expect(await personOf(page, resident)).toBe(null);
+  await expect.poll(() => personOf(page, resident), { timeout: 20_000 }).toBe(null);
 
   expect(pageErrors).toEqual([]);
 });

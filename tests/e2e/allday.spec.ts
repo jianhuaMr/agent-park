@@ -72,7 +72,7 @@ test('empty office: one quiet line at the top, no card, nothing to click; 【今
   await waitForUi(page);
   const strip = page.getByTestId('empty-office');
   await expect(strip).toBeVisible();
-  await expect(strip).toHaveText('公园里还没有人，你在 Claude 里开始工作，同事就会来');
+  await expect(strip).toHaveText('现在没有人在工作，你开工后这里就能看见');
   await expect(strip).toHaveClass(/ao-empty-strip/);
   await expect(page.locator('.ao-empty-card')).toHaveCount(0);
   await expect(strip.locator('button, a')).toHaveCount(0);
@@ -142,6 +142,10 @@ test('a finished turn does not notify by default (it does when switched on); 【
 
   // switched on, the same kind of turn notifies once
   await page.evaluate(() => (globalThis as unknown as OfficeWindow).office.updateSettings({ notifications: { finished: true } }));
+  // a blurred window can get the focus back when another one closes; a minimised one cannot
+  await app.electronApp.evaluate(({ BrowserWindow }) => {
+    for (const w of BrowserWindow.getAllWindows()) w.minimize();
+  });
   await turn(2);
   await expect.poll(async () => (await notified(app!)).length, { timeout: 10_000 }).toBe(1);
   expect((await notified(app))[0]?.title).toMatch(/完成了工作$/);

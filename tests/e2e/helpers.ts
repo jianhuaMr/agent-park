@@ -480,7 +480,7 @@ export function sceneState(page: Page, which: SceneWindow = 'main'): Promise<Sce
     }
     const g = globalThis as unknown as Record<string, Engine | undefined>;
     const e = g[w === 'main' ? '__aoEngine' : w === 'widget' ? '__aoWidgetEngine' : '__aoBoardEngine'];
-    if (!e) return null;
+    if (!e?.sim?.actors) return null;
     if (e.__paints === undefined) {
       const paint = e.paint;
       e.__paints = 0;
