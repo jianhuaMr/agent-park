@@ -8,7 +8,7 @@
 import { mixHex } from '../../core/palette';
 import { mulberry32 } from '../../core/rng';
 import type { PropKind } from '../sim/stage';
-import { INK, Mesher, PAINT, type MeshData } from '../render/mesher';
+import { AFAR, INK, Mesher, PAINT, type MeshData } from '../render/mesher';
 import type { V3 } from '../render/math';
 import { BASKET } from '../world/map';
 import { duckMesh, joined } from './scenery';
@@ -207,10 +207,15 @@ function paper(m: Mesher, col: string): void {
   }
 }
 
+/** flags and sticks come by the hundred: with fewer corners as well, for the whole island in sight (mesher.ts) */
 export function propMesh(kind: PropKind, tint: number): MeshData {
+  const near = made(kind, tint, 0);
+  return kind === 'flag' || kind === 'stick' ? { ...near, afar: made(kind, tint, AFAR).verts } : near;
+}
+function made(kind: PropKind, tint: number, bend: number): MeshData {
   const cols = PROP_TINTS[kind];
   const col = cols[Math.abs(Math.trunc(tint) || 0) % cols.length]!;
-  const m = new Mesher(mulberry32(31));
+  const m = new Mesher(mulberry32(31), bend);
   switch (kind) {
     case 'plane': plane(m, col); break;
     case 'flag': flag(m, col); break;
