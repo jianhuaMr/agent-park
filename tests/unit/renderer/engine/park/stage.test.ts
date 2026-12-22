@@ -245,8 +245,10 @@ describe('the paper plane', () => {
     w.now_('a', {});
     expect(w.sim.play('handover', 'a')).toBe(true);
     w.until(() => w.a('a').play?.kind === 'catch');
+    // nobody stands still from one moment to the next
+    w.run(0.4);
     const at = { ...w.a('a') };
-    w.run(1);
+    w.run(0.6);
     expect(dist(at, w.a('a'))).toBe(0);
     w.until(() => w.a('a').spot === w.a('a').home);
   });
@@ -281,6 +283,8 @@ describe('steps of the task list', () => {
   });
   it('30 rows stand on free ground, clear of seats and of each other', () => {
     const w = new World(Array.from({ length: 30 }, (_, i) => agent(`a${i}`, steps(4, 8))));
+    // their places are found one in a step
+    w.run(1.2);
     const all = w.props('flag').concat(w.props('stick'));
     expect(all.length).toBe(240);
     const r = PARK_MAP.rects[0]!;

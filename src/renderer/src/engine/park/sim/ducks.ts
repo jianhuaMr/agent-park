@@ -34,6 +34,8 @@ interface Duck {
   at: number;
   taps: number[];
   way: Pt[];
+  /** the way home has to be found yet */
+  seek: boolean;
   phase: number;
   look: number;
 }
@@ -54,7 +56,7 @@ export function pondLap(map: ParkMap, paths: PathFinder, r0: number): Pt[] {
 }
 
 export class Ducks {
-  readonly list: Duck[] = ROUNDS.map(() => ({ mode: 'round', x: 0, y: 0, z: 0, yaw: 0, roll: 0, tx: 0, tz: 0, at: 0, taps: [], way: [], phase: 0, look: 0 }));
+  readonly list: Duck[] = ROUNDS.map(() => ({ mode: 'round', x: 0, y: 0, z: 0, yaw: 0, roll: 0, tx: 0, tz: 0, at: 0, taps: [], way: [], seek: false, phase: 0, look: 0 }));
   /** the clock of the rounds: stands still while everything is to be calm */
   private t = 0;
   private lapWay: Pt[] | null = null;
@@ -118,7 +120,8 @@ export class Ducks {
     for (const d of this.list) if (d.mode === 'follow' || d.mode === 'wait') this.goHome(d, t);
   }
   private goHome(d: Duck, t: number): void {
-    d.way = this.paths.find([d.x, d.z], SHORE);
+    d.way = [];
+    d.seek = true;
     this.set(d, 'home', t);
   }
   /** back on their rounds at once */
@@ -127,6 +130,7 @@ export class Ducks {
       d.mode = 'round';
       d.taps = [];
       d.way = [];
+      d.seek = false;
       this.round(i);
     });
   }
@@ -230,7 +234,7 @@ export class Ducks {
             this.go(d, lead.x, lead.z, v, dt, BEHIND);
             d.phase += dt * v * 9;
           } else {
-            if (!d.way.length || t - d.look > 0.6) {
+            if (this.paths.left > 0 && (!d.way.length || t - d.look > 0.6)) {
               d.look = t;
               d.way = this.paths.find([d.x, d.z], [lead.x, lead.z]);
             }
@@ -242,6 +246,11 @@ export class Ducks {
           if (this.along(d, WADDLE, dt)) this.set(d, 'in', t);
           break;
         case 'home':
+          if (d.seek) {
+            if (this.paths.left <= 0) break;
+            d.way = this.paths.find([d.x, d.z], SHORE);
+            d.seek = false;
+          }
           if (this.along(d, WADDLE * 1.2, dt)) this.set(d, 'in', t);
           break;
       }

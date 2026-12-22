@@ -80,8 +80,18 @@ export class FolderPile {
       f.put = -1;
     }
   }
-  tick(now: number, t: number): void {
-    for (const f of this.list) if (!f.placed && now >= f.due) this.put(f.id, t);
+  /** `by`: who carries theirs over right now; it lies there when they put it down, not before */
+  tick(now: number, t: number, by: AgentId | null): void {
+    for (const f of this.list) if (!f.placed && now >= f.due && f.id !== by) this.put(f.id, t);
+  }
+  /** nobody carries anything over now: all of them come down where they belong */
+  landAll(t: number): void {
+    for (const f of this.list) this.put(f.id, t);
+  }
+  /** the clock was set back by `ms` */
+  shift(ms: number): void {
+    for (const f of this.list) f.due -= ms;
+    for (const [id, until] of this.early) this.early.set(id, until - ms);
   }
   has(id: AgentId): boolean {
     for (const f of this.list) if (f.id === id) return f.placed;

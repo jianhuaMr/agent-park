@@ -4,15 +4,17 @@
  * invents activity: only `working` with fresh evidence types, thinks or reads.
  */
 import { attentionOf, buildRoster, needsMe, type AttentionLevel, type RosterEntry } from '../../../../../shared/attention';
+import type { CollabBeatKind } from '../../../../../shared/collab';
 import type { AgentId, AgentSnapshot } from '../../../../../shared/types';
 import { hash01, hashString } from '../../core/rng';
 import { newPose, P, poseAt, type Pose, type PoseName, type SeatKind } from '../art/person';
 import { residentId, staffIdOfResident } from '../../sim/presence';
 import { turn } from '../render/math';
 import { TO_VIEWER, type ParkMap, type Pt, type Spot } from '../world/map';
-import { PathFinder } from '../world/path';
+import { PathFinder, WAYS_A_STEP } from '../world/path';
+import { face, lengthen, pace, stride, tread } from './gait';
 import { habitOf, placesFor, type Habit } from './life';
-import { Plays, type Host, type Play } from './plays';
+import { LIFT_Y, Plays, type Host, type Play } from './plays';
 import type { Prop, Stage, Touch, TouchKind } from './stage';
 
 /** idle for this long: off for a stroll (before that they stay where they worked) */
@@ -23,6 +25,22 @@ const TEAM_HOLD_MS = 15_000;
 const OPENING_MS = 4000;
 /** a request open for longer than this no longer needs a lively picture */
 const LONG_WAIT_MS = 120_000;
+/** people come in through the gate one after the other, this far apart (s) */
+const GATE_S = 0.6;
+/** a session whose person is not known yet waits this long outside: they may be in the park already */
+const UNKNOWN_S = 1;
+/** nobody is given a place this close to where somebody stands */
+const FEET = 0.5;
+/** m/s and more per second, for who comes down with nothing under them */
+const FALL = [0.6, 14] as const;
+
+/** the live moments that are played, by the record's own kind (src/shared/collab.ts) */
+const MOMENTS: Readonly<Partial<Record<CollabBeatKind, (p: Plays, id: AgentId, now: number) => boolean>>> = {
+  handover: (p, id) => p.handover(id),
+  delivery: (p, id, now) => p.delivery(id, now)
+};
+/** since when something is so; a time to come (the clock was set back) counts as long ago */
+const since = (at: number, now: number): number => (at > now + 5000 ? Infinity : now - at);
 
 export interface Actor {
   id: AgentId;
@@ -32,12 +50,24 @@ export interface Actor {
   /** the snapshot the level comes from (a helper's, when it needs the user) */
   who: AgentSnapshot;
   helper: boolean;
+  /** not through the gate yet: waits for the turn, and is not drawn, named or picked */
+  outside: boolean;
+  /** outside: not before this sim time */
+  from: number;
   x: number;
-  /** above the ground: only while somebody holds them up */
+  /** above the ground: only while somebody holds them up, or on the way down */
   y: number;
   z: number;
   yaw: number;
   way: Pt[];
+  /** the way has to be found yet (a few people at a time) */
+  seek: boolean;
+  /** how fast they walk (m/s) and turn (rad/s) right now */
+  v: number;
+  w: number;
+  /** the walking pose of the step before, while they walk */
+  gait: PoseName | null;
+  tread: Pose;
   /** the place they are at; null: on the way, or carried */
   spot: Spot | null;
   home: Spot | null;
@@ -108,6 +138,12 @@ export class ParkSim implements Stage, Host {
   private readonly everyLeisure: Spot[];
   private readonly lawnUsed = new Map<AgentId, number>();
   private readonly teamOf = new Map<AgentId, { k: number; until: number }>();
+  /** the last place at a table of everybody, by person (`staffId`), else by session: it stays theirs while it is free */
+  private readonly desks = new Map<string, Spot>();
+  /** nobody comes through the gate before this sim time */
+  private gateAt = 0;
+  /** where people stand for a while besides the places of the map (while planning) */
+  private feet: readonly { x: number; z: number }[] = [];
   private seeded = false;
   private openedAt: number | null = null;
   private meSeen = false;
@@ -132,20 +168,39 @@ export class ParkSim implements Stage, Host {
     this.agents = agents;
     this.residents = residents;
     this.me = me;
-    this.now = now;
+    this.clock(now);
     if (this.map.kind === 'park') this.plays.pile.sync(agents, now, this.seeded);
     this.plan(now);
+    this.plays.flags.work(false);
     if (me) this.meSeen = true;
     if (!ready) return;
     this.openedAt ??= now;
     if (agents.length || now - this.openedAt > OPENING_MS) this.seeded = true;
   }
 
-  /** a session starts or ends: the same person stays where they are, under the other id */
-  private adopt(id: AgentId, staffId: string | null | undefined, current: ReadonlySet<AgentId>): Actor | undefined {
+  /** the clock of the computer was set back: whatever was to happen in a minute still happens in a minute */
+  private clock(now: number): void {
+    const back = this.now - now;
+    if (back > 0) {
+      this.plays.shift(back);
+      this.replanAt -= back;
+      if (this.openedAt !== null) this.openedAt -= back;
+      for (const t of this.teamOf.values()) t.until -= back;
+    }
+    this.now = now;
+  }
+
+  /** the person `staffId`, here without a session or with one that is over */
+  private known(staffId: string | null | undefined, current: ReadonlySet<AgentId>): Actor | undefined {
     if (!staffId) return undefined;
     const from = this.actors.get(residentId(staffId)) ?? [...this.actors.values()].find((o) => o.snap.staffId === staffId && !o.helper && !current.has(o.id));
-    if (!from || current.has(from.id)) return undefined;
+    return from && !current.has(from.id) ? from : undefined;
+  }
+  /** a session starts or ends: the same person stays where they are, under the other id */
+  private adopt(id: AgentId, staffId: string | null | undefined, current: ReadonlySet<AgentId>): Actor | undefined {
+    const from = this.known(staffId, current);
+    if (!from) return undefined;
+    this.plays.rename(from.id, id);
     this.actors.delete(from.id);
     this.lawnUsed.delete(from.id);
     this.teamOf.delete(from.id);
@@ -162,13 +217,25 @@ export class ParkSim implements Stage, Host {
   }
 
   private actor(id: AgentId, kind: Actor['kind'], snap: AgentSnapshot): Actor {
-    let a = this.actors.get(id) ?? this.adopt(id, staffIdOfResident(id) ?? snap.staffId, this.current);
+    let a = this.actors.get(id);
+    if (a && snap.staffId && !a.snap.staffId) {
+      // only now it is known who this is, and they are here already: nobody is in the park twice
+      const twin = this.known(snap.staffId, this.current);
+      if (twin && this.plays.held?.a === a) this.gone(twin);
+      else if (twin) {
+        const home = a.home;
+        this.plays.become(a, twin);
+        a = this.adopt(id, snap.staffId, this.current)!;
+        a.home = home;
+      }
+    }
+    a ??= this.adopt(id, staffIdOfResident(id) ?? snap.staffId, this.current);
     if (!a) {
       const g = this.map.gate;
       const k = hash01(hashString(id), this.seed);
       a = {
-        id, kind, snap, level: 'calm', who: snap, helper: false, x: g ? g.outside[0] : 0, y: 0, z: g ? g.outside[1] : 0, yaw: g ? Math.PI : Math.PI / 4,
-        way: [], spot: null, home: null, goal: null, to: null, leaving: false, phase: 0, k, pose: newPose(), settled: false, scale: 1,
+        id, kind, snap, level: 'calm', who: snap, helper: false, outside: g !== null, from: this.t + (kind === 'agent' && snap.kind !== 'subagent' && !snap.staffId ? UNKNOWN_S : 0), x: g ? g.outside[0] : 0, y: 0, z: g ? g.outside[1] : 0, yaw: g ? Math.PI : Math.PI / 4,
+        way: [], seek: false, v: 0, w: 0, gait: null, tread: newPose(), spot: null, home: null, goal: null, to: null, leaving: false, phase: 0, k, pose: newPose(), settled: false, scale: 1,
         free: false, habit: habitOf(snap.staffId ?? id), play: null, waved: -Infinity, waveTill: 0, strollAt: 0, rounds: 0
       };
       this.actors.set(id, a);
@@ -179,19 +246,43 @@ export class ParkSim implements Stage, Host {
     return a;
   }
 
-  /** a free place out of a list, never one that belongs to somebody else */
+  /** out of the park */
+  private gone(a: Actor): void {
+    this.actors.delete(a.id);
+    this.lawnUsed.delete(a.id);
+    if (!a.snap.staffId) this.desks.delete(a.id);
+    this.plays.forget(a);
+  }
+
+  /** the place they have already */
   private keep(a: Actor, list: readonly Spot[], used: Set<string>, held: Set<Actor>): void {
     if (!a.goal || used.has(a.goal.id) || !list.includes(a.goal)) return;
     used.add(a.goal.id);
     held.add(a);
   }
-  private take(list: readonly Spot[], used: Set<string>): Spot | null {
+  private onFeet(s: { x: number; z: number }): boolean {
+    for (const q of this.feet) if (Math.hypot(q.x - s.x, q.z - s.z) < FEET) return true;
+    return false;
+  }
+  /** a free place out of a list, never one that belongs to somebody else; `last`: rather not these */
+  private take(list: readonly Spot[], used: Set<string>, last?: ReadonlySet<string>): Spot | null {
+    let some: Spot | null = null;
     for (const s of list) {
-      if (used.has(s.id)) continue;
-      used.add(s.id);
-      return s;
+      if (used.has(s.id) || this.onFeet(s)) continue;
+      if (last?.has(s.id)) {
+        some ??= s;
+        continue;
+      }
+      some = s;
+      break;
     }
-    return null;
+    if (some) used.add(some.id);
+    return some;
+  }
+  /** somebody else on the lawn has place `n` */
+  private onLawn(n: number, but: AgentId): boolean {
+    for (const [o, k] of this.lawnUsed) if (k === n && o !== but && this.actors.has(o)) return true;
+    return false;
   }
   private lawn(id: AgentId, used: Set<string>): Spot {
     const had = this.lawnUsed.get(id);
@@ -200,10 +291,41 @@ export class ParkSim implements Stage, Host {
       return this.map.lawn(had);
     }
     let i = 0;
-    while (used.has(`lawn${i}`) || [...this.lawnUsed].some(([o, n]) => o !== id && n === i && this.actors.has(o))) i++;
+    while (used.has(`lawn${i}`) || this.onLawn(i, id) || this.onFeet(this.map.lawn(i))) i++;
     this.lawnUsed.set(id, i);
     used.add(`lawn${i}`);
     return this.map.lawn(i);
+  }
+
+  private static deskKey(a: Actor): string {
+    return a.snap.staffId ?? a.id;
+  }
+  /** everybody without a place at a table gets the one they had before, if it is free; the others keep off the rest of those */
+  private seats(people: readonly { a: Actor }[], used: Set<string>): void {
+    const theirs = new Set<string>();
+    for (const r of this.residents) {
+      const s = this.desks.get(staffIdOfResident(r.id) ?? r.id);
+      if (s) theirs.add(s.id);
+    }
+    const need: Actor[] = [];
+    for (const { a } of people) {
+      const had = this.desks.get(ParkSim.deskKey(a));
+      if (this.teamOf.has(a.id)) {
+        if (had) theirs.add(had.id);
+        continue;
+      }
+      if (a.home) continue;
+      const lawn = had?.id.startsWith('lawn') ? Number(had.id.slice(4)) : -1;
+      if (!had || used.has(had.id) || this.onFeet(had) || (lawn >= 0 && this.onLawn(lawn, a.id))) {
+        need.push(a);
+        continue;
+      }
+      if (lawn >= 0) this.lawnUsed.set(a.id, lawn);
+      used.add(had.id);
+      a.home = had;
+    }
+    for (const a of need) a.home = this.take(this.map.desks, used, theirs) ?? this.lawn(a.id, used);
+    for (const { a } of people) if (a.home) this.desks.set(ParkSim.deskKey(a), a.home);
   }
 
   /** the leisure places as this person likes them */
@@ -255,13 +377,15 @@ export class ParkSim implements Stage, Host {
         goals.set(a, this.plays.mySpot ?? this.map.me);
         seen.add(a.id);
       }
-      // while I stand somewhere, nobody sits down on my feet or on those of who waits there
-      if (meHere && this.plays.mySpot) for (const s of this.everyLeisure) if ([this.plays.mySpot, ...this.plays.ring].some((q) => Math.hypot(q.x - s.x, q.z - s.z) < 0.5)) used.add(s.id);
+      // while I stand somewhere, nobody sits down on my feet or on those of who waits there (or stands for the photo)
+      this.feet = this.plays.feet();
       // teams: a person with helpers sits with them on a blanket
       const teamUsed = new Set<number>();
       for (const [id, t] of this.teamOf) {
         const p = people.find((q) => q.a.id === id);
-        if (p?.e.children.length) t.until = now + TEAM_HOLD_MS;
+        // it counts from the moment the last helper is gone
+        if (p?.e.children.length) t.until = Infinity;
+        else if (t.until === Infinity) t.until = now + TEAM_HOLD_MS;
         if (!p || t.until <= now) this.teamOf.delete(id);
         else {
           teamUsed.add(t.k);
@@ -270,18 +394,19 @@ export class ParkSim implements Stage, Host {
       }
       for (const { a, e } of people) {
         if (!e.children.length || this.teamOf.has(a.id)) continue;
-        const k = this.map.teams.findIndex((_, i) => !teamUsed.has(i));
+        const k = this.map.teams.findIndex((t, i) => !teamUsed.has(i) && !t.some((s) => this.onFeet(s)));
         if (k < 0) continue;
         teamUsed.add(k);
-        this.teamOf.set(a.id, { k, until: now + TEAM_HOLD_MS });
+        this.teamOf.set(a.id, { k, until: Infinity });
         // the desk is free for somebody else meanwhile
         a.home = null;
       }
       // everybody else keeps the desk they have
       for (const { a } of people) if (a.home && !this.teamOf.has(a.id)) used.add(a.home.id);
+      this.seats(people, used);
       // whoever has a place that still fits their state keeps it: nobody moves because of others
       const held = new Set<Actor>();
-      const away = (e: RosterEntry): boolean => now - e.agent.statusSince >= IDLE_LEAVES_MS;
+      const away = (e: RosterEntry): boolean => since(e.agent.statusSince, now) >= IDLE_LEAVES_MS;
       for (const { a, e } of people) {
         if (a.level === 'waiting' && meHere) {
           // nobody runs after me: they come when I stand still again
@@ -302,14 +427,16 @@ export class ParkSim implements Stage, Host {
       for (const { a, e } of people) {
         const team = this.teamOf.get(a.id);
         const team0 = team ? this.map.teams[team.k]![0]! : null;
-        if (!team0) {
-          a.home ??= this.take(this.map.desks, used) ?? this.lawn(a.id, used);
-          if (a.home.id.startsWith('lawn')) used.add(a.home.id);
-        }
+        // the lead's place is taken like any other: no guest of a picnic stays on it
+        if (team0) used.add(team0.id);
         const place = team0 ?? a.home!;
         let goal = place;
         if (held.has(a)) goal = a.goal!;
-        else if (a.level === 'waiting' && meHere) goal = this.take(ask, used) ?? place;
+        else if (a.level === 'waiting' && meHere) {
+          // the places around me are made for this
+          const free = ask.find((s) => !used.has(s.id));
+          if (free) used.add((goal = free).id);
+        }
         else if (a.level === 'calm' && !team0) {
           if (e.agent.status === 'resting') goal = this.take(this.map.naps, used) ?? place;
           else if (away(e)) goal = this.take(this.likes(a), used) ?? place;
@@ -349,10 +476,7 @@ export class ParkSim implements Stage, Host {
     }
     for (const a of this.actors.values()) {
       if (seen.has(a.id)) continue;
-      if (widget || !this.map.gate || !this.seeded) {
-        this.actors.delete(a.id);
-        this.plays.forget(a);
-      }
+      if (widget || !this.map.gate || !this.seeded || a.outside) this.gone(a);
       else if (!a.leaving) {
         a.leaving = true;
         a.goal = null;
@@ -371,8 +495,32 @@ export class ParkSim implements Stage, Host {
       a.scale = (a.helper ? 0.86 : 1) * (widget ? 1.18 : 1);
       a.goal = goal;
       if (a.play && !this.plays.fits(a, used)) this.plays.end(a);
+      // the state has something to say: no more greeting
+      if (!this.plays.idle(a)) a.waveTill = 0;
       this.head(a);
     }
+    this.admit();
+  }
+
+  // ------------------------------------------------------------------ the gate
+
+  /** lets the next one in: whoever comes together does not walk in as one. Me first, then who needs me, then in turn */
+  private admit(): void {
+    if (this.t < this.gateAt) return;
+    const rank = (a: Actor): number => (a.kind === 'me' ? 0 : needsMe(a.level) ? 1 : 2);
+    let next: Actor | null = null;
+    for (const a of this.actors.values()) if (a.outside && a.from <= this.t && (!next || rank(a) < rank(next))) next = a;
+    if (!next) return;
+    next.outside = false;
+    this.gateAt = this.t + GATE_S;
+  }
+  queued(a: Actor): number {
+    let n = 0;
+    for (const o of this.actors.values()) {
+      if (o.outside) n++;
+      if (o === a) break;
+    }
+    return n;
   }
 
   // ------------------------------------------------------------------ moving
@@ -391,12 +539,42 @@ export class ParkSim implements Stage, Host {
     a.to = to;
     a.spot = null;
     a.settled = false;
+    a.way = [];
     if (!this.seeded || this.map.kind === 'widget' || (a.kind === 'me' && !this.meSeen)) this.place(a);
-    else a.way = this.paths.find([a.x, a.z], [to.x, to.z]);
+    else a.seek = true;
   }
   exit(a: Actor): void {
-    const g = this.map.gate!;
-    a.way = [...this.paths.find([a.x, a.z], g.inside), g.outside];
+    a.way = [];
+    a.seek = true;
+  }
+
+  /** the ways of this step: me first, then who is walking already, then the others; no more than a few */
+  private ways(): void {
+    for (const first of [true, false]) {
+      for (const a of this.actors.values()) {
+        if (!a.seek || a.outside || (a.kind === 'me' || a.v > 0) !== first) continue;
+        if (this.paths.left <= 0) return;
+        const at: Pt = [a.x, a.z];
+        const people = this.sitting(a);
+        if (a.leaving) a.way = [...this.paths.find(at, this.map.gate!.inside, people), this.map.gate!.outside];
+        else if (a.play?.kind === 'lap') {
+          const way = this.plays.lapFrom(a, people);
+          if (!way) continue;
+          a.way = way;
+        } else if (a.to) a.way = this.paths.find(at, [a.to.x, a.to.z], people);
+        a.seek = false;
+      }
+    }
+  }
+  /** where somebody sits or stands, or will by the time others come by */
+  private sitting(but: Actor): Spot[] {
+    const out: Spot[] = [];
+    for (const o of this.actors.values()) {
+      if (o === but || o.leaving) continue;
+      const s = o.spot ?? (o.play?.kind === 'photo' || o.play?.kind === 'stroll' || o.play?.kind === 'lap' ? null : o.to);
+      if (s) out.push(s);
+    }
+    return out;
   }
 
   private place(a: Actor): void {
@@ -405,6 +583,9 @@ export class ParkSim implements Stage, Host {
     a.z = g.z;
     a.yaw = g.yaw;
     a.way = [];
+    a.seek = a.outside = false;
+    a.v = a.w = 0;
+    a.gait = null;
     a.spot = g;
     this.plays.arrived(a, this.now);
     if (a.to !== g) return;
@@ -421,8 +602,7 @@ export class ParkSim implements Stage, Host {
       for (const a of this.actors.values()) {
         if (this.plays.held?.a === a) continue;
         if (a.leaving) {
-          this.actors.delete(a.id);
-          this.plays.forget(a);
+          this.gone(a);
           continue;
         }
         this.head(a);
@@ -446,7 +626,7 @@ export class ParkSim implements Stage, Host {
   /** whether somebody walks or changes pose right now */
   get moving(): boolean {
     if (this.plays.busy) return true;
-    for (const a of this.actors.values()) if (a.way.length || !a.settled || a.waveTill > this.t || (a.play && a.play.kind !== 'photo' && a.play.kind !== 'picnic')) return true;
+    for (const a of this.actors.values()) if (a.way.length || a.seek || a.outside || !a.settled || a.y > 0 || a.waveTill > this.t || (a.play && a.play.kind !== 'photo' && a.play.kind !== 'picnic')) return true;
     return false;
   }
   /** how much moves in place: rest costs no frames, and a request nobody answers for long only a few */
@@ -462,18 +642,34 @@ export class ParkSim implements Stage, Host {
 
   /** `calm`: only people who need the user keep moving (focus mode, reduced motion) */
   step(dt: number, now: number, calm: boolean): void {
-    this.now = now;
+    this.clock(now);
+    this.paths.left = WAYS_A_STEP;
     if (!this.seeded && this.openedAt !== null && now - this.openedAt > OPENING_MS) this.seeded = true;
     if (now >= this.replanAt) this.plan(now);
     this.t += dt;
+    this.admit();
     this.plays.tick(dt, now, calm);
+    this.ways();
     for (const a of this.actors.values()) {
+      if (a.outside) continue;
+      // nobody stays in the air, whatever ended what they were doing
+      if (this.plays.falls(a)) a.y = Math.max(0, a.y - Math.sqrt(FALL[0] ** 2 + 2 * FALL[1] * Math.max(0, LIFT_Y - a.y)) * dt);
       let seat: SeatKind;
       let name: PoseName;
       const frozen = this.plays.frozen(a);
-      if (!frozen && a.way.length) {
-        let left = this.plays.speed(a) * dt;
-        a.phase += Math.min(left, 0.2) * (left > 2 * dt ? 5 : 6.1);
+      if (a.way.length && (!frozen || a.v > 0)) {
+        // who has to stop on the way takes a step to do it
+        let far = 0;
+        let [px, pz] = [a.x, a.z];
+        for (const [x, z] of a.way) {
+          far += Math.hypot(x - px, z - pz);
+          [px, pz] = [x, z];
+        }
+        const top = this.plays.speed(a);
+        if (!a.v) a.phase = 0;
+        a.v = pace(a.v, top, far, dt, frozen);
+        let left = a.v * dt;
+        a.phase = tread(a.phase, Math.min(left, 0.3) / a.scale, stride(top));
         let want = a.yaw;
         while (left > 0 && a.way.length) {
           const [tx, tz] = a.way[0]!;
@@ -492,36 +688,48 @@ export class ParkSim implements Stage, Host {
             left = 0;
           }
         }
-        a.yaw += turn(a.yaw, want) * Math.min(1, dt * 9);
+        face(a, want, dt);
         name = this.plays.walkPose(a);
         seat = 'stand';
         if (!a.way.length) {
+          a.v = 0;
           if (a.leaving) {
-            this.actors.delete(a.id);
-            this.plays.forget(a);
+            this.gone(a);
             continue;
           }
           a.spot = a.to;
           this.plays.arrived(a, now);
         }
       } else {
+        if (!a.seek) a.v = 0;
         this.plays.progress(a, now);
         [name, seat] = this.poseNow(a);
-        if (name === 'wave' && seat === 'stand') a.yaw += this.plays.look(a) * Math.min(1, dt * 7);
-        else if (a.spot && !frozen) a.yaw += turn(a.yaw, a.spot.yaw) * Math.min(1, dt * 7);
+        if (name === 'wave' && seat === 'stand') face(a, a.yaw + this.plays.look(a), dt);
+        else if (a.spot && !frozen) face(a, a.spot.yaw, dt);
+        else a.w = 0;
       }
       const still = calm && !needsMe(a.level) && !a.way.length && !frozen && !a.play;
       poseAt(this.want, name, seat, still ? a.k * 10 : this.t, a.phase, a.k);
       if (name === 'wave') this.want[P.headY] = this.plays.look(a);
-      const f = Math.min(1, dt * (name === 'walk' || name === 'carry' || name === 'lifted' || name === 'land' ? 14 : 8));
+      const walks = a.v > 0 && (name === 'walk' || name === 'bring' || name === 'carry');
+      if (walks) {
+        lengthen(this.want, stride(this.plays.speed(a)));
+        // the steps themselves are not softened: a foot that lags behind slides over the ground
+        if (a.gait === name) for (let i = 0; i < a.pose.length; i++) a.pose[i]! += this.want[i]! - a.tread[i]!;
+        a.tread.set(this.want);
+      }
+      a.gait = walks ? name : null;
+      const f = 1 - Math.exp(-dt * (walks || name === 'lifted' || name === 'land' ? 16 : 8.6));
       let far = 0;
       for (let i = 0; i < a.pose.length; i++) {
         const d = this.want[i]! - a.pose[i]!;
         a.pose[i] = i === P.blink ? this.want[i]! : a.pose[i]! + d * f;
         if (i !== P.blink) far = Math.max(far, Math.abs(d));
       }
-      a.settled = !a.way.length && far < 0.12 && (!a.spot || Math.abs(turn(a.yaw, a.spot.yaw)) < 0.03);
+      a.settled = !a.way.length && !a.seek && far < 0.12 && (!a.spot || (Math.abs(turn(a.yaw, a.spot.yaw)) < 0.03 && Math.abs(a.w) < 0.3));
     }
+    // places for flags take a moment to find: one in a step, those for later while nothing else goes on
+    if (this.map.kind === 'park' && !this.plays.flags.work(!this.moving) && !this.moving) this.plays.prepare();
   }
 
   // ------------------------------------------------------------------ Stage (stage.ts)
@@ -545,6 +753,7 @@ export class ParkSim implements Stage, Host {
     return this.plays.walkMe(x, z);
   }
   lift(id: AgentId): boolean {
+    this.touched();
     return this.plays.lift(id);
   }
   carry(x: number, z: number): void {
@@ -553,8 +762,8 @@ export class ParkSim implements Stage, Host {
   drop(): void {
     this.plays.drop();
   }
-  play(kind: 'handover' | 'delivery', id: AgentId): boolean {
-    return kind === 'handover' ? this.plays.handover(id) : this.plays.delivery(id, this.now);
+  play(kind: CollabBeatKind, id: AgentId): boolean {
+    return MOMENTS[kind]?.(this.plays, id, this.now) ?? false;
   }
   gather(on: boolean, yaw = TO_VIEWER): void {
     this.touched();

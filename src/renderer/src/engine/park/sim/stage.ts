@@ -6,6 +6,7 @@
  * somebody who is free, or the picture of something the records say (a step done, a file delivered,
  * a request open, an error).
  */
+import type { CollabBeatKind } from '../../../../../shared/collab';
 import type { AgentId } from '../../../../../shared/types';
 
 /** things that come and go or move; each is one model of art/props.ts */
@@ -66,8 +67,8 @@ export interface Stage {
   lift(id: AgentId): boolean;
   carry(x: number, z: number): void;
   drop(): void;
-  /** a live moment of the record (engine/api.ts OfficeBeat); false: not played */
-  play(kind: 'handover' | 'delivery', id: AgentId): boolean;
+  /** a live moment of the record, by the record's own kind (engine/api.ts OfficeBeat); false: not played */
+  play(kind: CollabBeatKind, id: AgentId): boolean;
   /** everybody comes together under the big tree for the photo, and goes back afterwards
    *  (up to 16; `yaw` = toward the viewer, as Spot.yaw; called again with another yaw they turn) */
   gather(on: boolean, yaw?: number): void;
