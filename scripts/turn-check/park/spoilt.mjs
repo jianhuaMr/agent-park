@@ -83,7 +83,7 @@ export const SPOILT = {
   snore: { what: 'a nap is written as "resting", with zZ' },
 
   // things
-  numb: { what: 'things answer two seconds late', on: (sim) => { const go = sim.touch.bind(sim); sim.todo = []; sim.doTouch = go; sim.touch = (...q) => (sim.todo.push([sim.t + 2, q]), true); }, before: (sim) => { while (sim.todo.length && sim.todo[0][0] <= sim.t) sim.doTouch(...sim.todo.shift()[1]); } },
+  numb: { what: 'things answer two seconds late', on: (sim) => { const go = sim.touch.bind(sim); sim.todo = []; sim.doTouch = go; sim.touch = (...q) => (sim.todo.push([null, q]), true); }, before: (sim, _dt, now) => { for (const q of sim.todo) q[0] ??= now + 2000; while (sim.todo.length && sim.todo[0][0] <= now) sim.doTouch(...sim.todo.shift()[1]); } },
   bigballs: { what: 'what can be touched is twice as large', on: (sim) => { const get = sim.touches.bind(sim); sim.touches = (out) => { const n = out.length; get(out); for (let i = n; i < out.length; i++) out[i] = { ...out[i], r: out[i].r * 2 }; }; } },
   dblhome: { what: 'a double click on anything but a person goes home' },
   lastpress: { what: 'a double click goes by where its second press lands' },
@@ -117,7 +117,7 @@ export const SPOILT = {
   boast: { what: 'one flag more than steps done, for everybody', on: (sim) => { const get = sim.props.bind(sim); sim.props = (out) => { get(out); const a = [...sim.actors.values()].find((q) => q.kind === 'agent'); if (a) out.push({ kind: 'flag', x: a.x, y: 0, z: a.z + 0.5, yaw: 0, pitch: 0, roll: 0, scale: 1, fade: 0, tint: 0 }); }; } },
   rounded: { what: 'shares rounded: 1 of 20 shows none, 19 of 20 shows all', on: (sim) => { const f = sim.plays.flags; const go = f.sync.bind(f); f.sync = (id, a, seat, t) => { go(id, a, seat, t); const s = f.sets.get(id); const n = a.todos?.length ?? 0; if (s && n > 8) s.done = Math.round((a.todos.filter((q) => q.status === 'completed').length / n) * 8); }; } },
   fence: { what: 'rows a metre further on and twice as wide', on: (sim) => { const f = sim.plays.flags; const go = f.rowOf.bind(f); f.rowOf = (s) => { const r = go(s); if (!r.moved) (r.moved = true), (r.x += 1), (r.z += 0.3), (r.gap *= 2.2); return r; }; } },
-  sideways: { what: 'flags half as large that always face the front', on: (sim) => { const get = sim.props.bind(sim); sim.props = (out) => { get(out); for (const p of out) if (p.kind === 'flag') (p.scale *= 0.5), (p.yaw = Math.PI / 4); }; } },
+  sideways: { what: 'flags a quarter as large that always face the front', on: (sim) => { const get = sim.props.bind(sim); sim.props = (out) => { get(out); for (const p of out) if (p.kind === 'flag') (p.scale *= 0.25), (p.yaw = Math.PI / 4); }; } },
   hurry: { what: 'all rows are worked out in the step in which they are missing', on: (sim) => { const f = sim.plays.flags; const go = f.work.bind(f); f.work = (rest) => { let r = go(rest); for (let i = 0; i < 8 && f.missing; i++) r = go(false) || r; return r; }; } },
   unready: { what: 'nothing is worked out beforehand', on: (sim) => { const f = sim.plays.flags; const go = f.work.bind(f); f.work = () => go(false); } },
 
@@ -143,7 +143,7 @@ export const SPOILT = {
   loiter: { what: 'the courier stays at the table', on: (sim) => { const p = sim.plays; const go = p.end.bind(p); sim.stay = new Set(); p.end = (a) => { if (a.play?.kind === 'deliver') sim.stay.add(a); go(a); }; }, before: (sim) => { for (const a of sim.stay) (a.way = []), (a.seek = false), (a.v = 0); } },
   hoard: { what: 'folders pile up and never get less', on: (sim) => { const get = sim.props.bind(sim); let kept = []; sim.props = (out) => { const n = out.length; get(out); const f = out.slice(n).filter((p) => p.kind === 'folder'); if (f.length >= kept.length) kept = f.map((p) => ({ ...p })); else { for (let i = out.length - 1; i >= n; i--) if (out[i].kind === 'folder') out.splice(i, 1); out.push(...kept.map((p) => ({ ...p }))); } }; } },
   oldest: { what: 'the pile opens the oldest', on: (sim) => { Object.defineProperty(sim, 'topFolder', { get: () => sim.plays.pile.list.find((f) => f.placed)?.id ?? null }); } },
-  clingy: { what: 'one that was looked at goes only after 3 s', on: (sim) => { const f = sim.plays.pile; const go = f.sync.bind(f); let had = -1; sim.dueSync = null; f.sync = (agents, now, since) => { const n = agents.filter((a) => a.delivery).length; if (n >= had) go(agents, now, since); else sim.dueSync = [now + 3000, () => go(agents, now + 3000, since)]; had = n; }; }, before: (sim, _dt, now) => { if (sim.dueSync && now >= sim.dueSync[0]) sim.dueSync[1](), (sim.dueSync = null); } },
+  clingy: { what: 'one that was looked at goes only after 3 s', on: (sim) => { const f = sim.plays.pile; const go = f.sync.bind(f); let had = -1; sim.dueSync = null; f.sync = (agents, now, since) => { const n = agents.filter((a) => a.delivery).length; const late = () => go(agents, now, since); if (sim.dueSync) sim.dueSync[1] = late; else if (n >= had) late(); else sim.dueSync = [now + 3000, late]; had = n; }; }, before: (sim, _dt, now) => { if (sim.dueSync && now >= sim.dueSync[0]) sim.dueSync[1](), (sim.dueSync = null); } },
   blink: { what: 'one that was looked at is gone from one picture to the next', before: (sim) => { sim.plays.pile.old.length = 0; } },
 
   // the photo

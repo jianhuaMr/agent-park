@@ -345,8 +345,10 @@ piece('crown.part crown.back crown.jumps', async ({ open, say, map }) => {
         }
         const [slow, fast] = /** @type {[Row[], Row[]]} */ (runs);
         if (Math.max(...slow.map((x) => Number(x.scale))) > 90) times++;
-        const j = jumps(slow, fast, 'scale');
-        if (j > 40) notes.push(`yaw ${q.yaw}: ${Math.max(...fast.map((x, i) => (i ? Math.abs(Number(x.scale) - Number(/** @type {Row} */ (fast[i - 1]).scale)) : 0))).toFixed(0)}% in one picture of 480`);
+        // all of it within one picture is no push at all, and `jumps` looks at pushes
+        const once = Math.max(...fast.map((x, i) => (i ? Math.abs(Number(x.scale) - Number(/** @type {Row} */ (fast[i - 1]).scale)) : 0)));
+        const j = Math.max(jumps(slow, fast, 'scale'), once);
+        if (j > 40) notes.push(`yaw ${q.yaw}: ${once.toFixed(0)}% in one picture of 480`);
         jump = Math.max(jump, j);
       }
       await s.eval(`__park.e().setPose({ yaw: ${(q.yaw * Math.PI) / 180} }, 0)`);

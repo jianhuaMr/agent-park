@@ -104,11 +104,11 @@ piece('alive.median alive.p95 alive.max alive.gap', async ({ open, say, log }) =
       for (const id of await flagsUp(s)) up.add(id);
     }
     const flags = up.size;
-    // a plane is in the air for a second: a slow page may be frozen between two of them
-    for (let k = 0; k < 6 && !px.plane; k++) {
+    // a plane is in the air for a second, and leaves may fall behind a tree: a slow page may be frozen between two
+    for (let k = 0; k < 8 && KINDS.some((q) => !px[q]); k++) {
       for (const { do: throwOne } of everything(s, 100)) await throwOne();
       await s.stage.play({ hz: 60, ms: 350 });
-      px.plane = (await s.drawn('plane')).n;
+      for (const q of KINDS) if (!px[q]) px[q] = (await s.drawn(q)).n;
     }
     const n = KINDS.filter((k) => (px[k] ?? 0) > 0).length;
     const c = turning(cold);

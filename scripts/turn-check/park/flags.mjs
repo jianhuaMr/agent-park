@@ -129,5 +129,5 @@ piece('flag.size flag.edge', async ({ open, say }) => {
 /** @type {Record<string, string>} */
 export const SPOILS = {
   // whatever way the engine turns them for the eye: half as large, and always for the same side
-  sideways: `(e) => { const go = e.gpu.render.bind(e.gpu); e.gpu.render = (w, h, v, list, how) => { const flags = e.propGpu?.get('flag') ?? []; for (const d of list) if (flags.includes(d.mesh)) { const [c, s, k] = [Math.cos(Math.PI / 4), Math.sin(Math.PI / 4), 0.5], m = d.model; m[0] = c * k; m[1] = 0; m[2] = -s * k; m[4] = 0; m[5] = k; m[6] = 0; m[8] = s * k; m[9] = 0; m[10] = c * k; } return go(w, h, v, list, how); }; }`
+  sideways: `(e) => { const go = e.gpu.render.bind(e.gpu); e.gpu.render = (w, h, v, list, how) => { const flags = e.propGpu?.get('flag') ?? []; for (const d of list) if (flags.includes(d.mesh)) { const [c, s, k] = [Math.cos(Math.PI / 4), Math.sin(Math.PI / 4), 0.25], m = d.model; m[0] = c * k; m[1] = 0; m[2] = -s * k; m[4] = 0; m[5] = k; m[6] = 0; m[8] = s * k; m[9] = 0; m[10] = c * k; } return go(w, h, v, list, how); }; }`
 };

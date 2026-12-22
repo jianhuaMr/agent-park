@@ -293,5 +293,6 @@ piece('folder.less', async ({ open, say }) => {
 
 /** @type {Record<string, string>} */
 export const SPOILS = {
+  gossip: `(e) => { const p = e.sim.plays, go = p.handover.bind(p); p.handover = (id) => { const had = p.planes.splice(0), r = go(id); p.planes.unshift(...had); return r; }; const o = window.office, had = new Set(), on = o.emit.bind(o); o.emit = (n, u) => { on(n, u); if (n === 'agents:update') for (const m of u.collab?.moments ?? []) if (!had.has(m.id) && m.agentId) { had.add(m.id); e.sim.play('handover', m.agentId); e.wake?.(); } }; }`,
   retold: `(e) => { let had = new Set(); const o = window.office; o.on?.('agents:update', (u) => { for (const m of u.collab?.moments ?? []) if (!had.has(m.id) && m.agentId) { had.add(m.id); e.sim.play('handover', m.agentId); e.wake?.(); } }); const go = o.emit.bind(o); o.emit = (n, u) => { go(n, u); if (n !== 'agents:update') return; for (const m of u.collab?.moments ?? []) if (!had.has(m.id) && m.agentId) { had.add(m.id); setTimeout(() => (e.sim.play('handover', m.agentId), e.wake?.()), 0); } }; }`
 };
