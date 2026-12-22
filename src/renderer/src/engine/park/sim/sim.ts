@@ -45,8 +45,6 @@ const MOMENTS: Readonly<Partial<Record<CollabBeatKind, (p: Plays, id: AgentId) =
   handover: (p, id) => p.handover(id),
   delivery: (p, id) => p.delivery(id)
 };
-/** since when something is so; a time to come (the clock was set back) counts as long ago */
-const since = (at: number, now: number): number => (at > now + 5000 ? Infinity : now - at);
 /** which person this is, when that is known */
 const personOf = (a: Actor): string | null | undefined => staffIdOfResident(a.id) ?? a.snap.staffId;
 
@@ -57,6 +55,12 @@ export interface Actor {
   level: AttentionLevel;
   /** the snapshot the level comes from (a helper's, when it needs the user) */
   who: AgentSnapshot;
+  /**
+   * since when that is so (epoch ms): `who.statusSince`, unless the clock was set back since then.
+   * `began` is the time as the snapshot has it
+   */
+  since: number;
+  began: number;
   helper: boolean;
   /** not through the gate yet: waits for the turn, and is not drawn, named or picked */
   outside: boolean;
@@ -201,6 +205,7 @@ export class ParkSim implements Stage, Host {
       if (this.openedAt !== null) this.openedAt -= back;
       if (this.steppedAt !== null) this.steppedAt -= back;
       for (const t of this.teamOf.values()) t.until -= back;
+      for (const a of this.actors.values()) a.since -= back;
     }
     this.now = now;
   }
@@ -281,7 +286,7 @@ export class ParkSim implements Stage, Host {
         else for (const o of this.actors.values()) if (o.leaving && o.helper) wait = UNKNOWN_HELPER_S;
       }
       a = {
-        id, kind, snap, level: 'calm', who: snap, helper: false, outside: g !== null, from: this.t + wait, x: g ? g.outside[0] : 0, y: 0, z: g ? g.outside[1] : 0, yaw: g ? Math.PI : Math.PI / 4,
+        id, kind, snap, level: 'calm', who: snap, since: 0, began: NaN, helper: false, outside: g !== null, from: this.t + wait, x: g ? g.outside[0] : 0, y: 0, z: g ? g.outside[1] : 0, yaw: g ? Math.PI : Math.PI / 4,
         way: [], seek: false, v: 0, w: 0, gait: null, tread: newPose(), spot: null, home: null, goal: null, to: null, air: null, leaving: false, phase: 0, k, pose: newPose(), settled: false, scale: 1,
         free: false, habit: habitOf(snap.staffId ?? id), play: null, waved: -Infinity, waveTill: 0, strollAt: 0, rounds: 0
       };
@@ -294,6 +299,16 @@ export class ParkSim implements Stage, Host {
     a.snap = snap;
     a.kind = kind;
     return a;
+  }
+
+  /** what they have to say, because of whom, and since when */
+  private says(a: Actor, level: AttentionLevel, who: AgentSnapshot): void {
+    a.level = level;
+    a.who = who;
+    if (a.began === who.statusSince) return;
+    a.began = who.statusSince;
+    // a time to come: from before the clock was set back, so long ago
+    a.since = a.began > this.now + 5000 ? -Infinity : a.began;
   }
 
   /** out of the park */
@@ -407,8 +422,7 @@ export class ParkSim implements Stage, Host {
     const people: { a: Actor; e: RosterEntry }[] = [];
     for (const e of shown) {
       const a = this.actor(e.agent.id, 'agent', e.agent);
-      a.level = e.level;
-      a.who = e.urgentChild ?? e.agent;
+      this.says(a, e.level, e.urgentChild ?? e.agent);
       a.helper = e.agent.kind === 'subagent';
       a.leaving = false;
       seen.add(a.id);
@@ -427,8 +441,7 @@ export class ParkSim implements Stage, Host {
       const ask = this.plays.meAt === 'stand' ? this.plays.ring : meWalks ? [] : this.map.ask;
       if (this.me && this.map.me) {
         const a = this.actor(this.me.id, 'me', this.me.snap);
-        a.level = 'calm';
-        a.who = a.snap;
+        this.says(a, 'calm', a.snap);
         a.leaving = false;
         a.home = this.map.me;
         used.add(this.map.me.id);
@@ -464,7 +477,7 @@ export class ParkSim implements Stage, Host {
       this.seats(people, used);
       // whoever has a place that still fits their state keeps it: nobody moves because of others
       const held = new Set<Actor>();
-      const away = (e: RosterEntry): boolean => since(e.agent.statusSince, now) >= IDLE_LEAVES_MS;
+      const away = (a: Actor): boolean => now - a.since >= IDLE_LEAVES_MS;
       for (const { a, e } of people) {
         if (a.level === 'waiting' && meHere) {
           // nobody runs after me: they come when I stand still again
@@ -475,7 +488,7 @@ export class ParkSim implements Stage, Host {
         }
         else if (a.level === 'calm' && !this.teamOf.has(a.id)) {
           if (e.agent.status === 'resting') this.keep(a, this.map.naps, used, held);
-          else if (away(e)) this.keep(a, this.everyLeisure, used, held);
+          else if (away(a)) this.keep(a, this.everyLeisure, used, held);
         }
       }
       for (const r of this.residents) {
@@ -497,18 +510,17 @@ export class ParkSim implements Stage, Host {
         }
         else if (a.level === 'calm' && !team0) {
           if (e.agent.status === 'resting') goal = this.take(this.map.naps, used) ?? place;
-          else if (away(e)) goal = this.take(this.likes(a), used) ?? place;
-          else this.replanAt = Math.min(this.replanAt, e.agent.statusSince + IDLE_LEAVES_MS);
+          else if (away(a)) goal = this.take(this.likes(a), used) ?? place;
+          else this.replanAt = Math.min(this.replanAt, a.since + IDLE_LEAVES_MS);
         }
-        a.free = a.level === 'calm' && !team0 && e.agent.status !== 'resting' && away(e);
+        a.free = a.level === 'calm' && !team0 && e.agent.status !== 'resting' && away(a);
         goals.set(a, goal);
         this.plays.flags.sync(a.id, a.snap, a.level === 'calm' ? null : place, this.t);
         const places = team ? this.map.teams[team.k]!.slice(1) : [];
         for (const c of e.children) this.keep(this.actor(c.id, 'agent', c), places, used, held);
         for (const c of e.children) {
           const h = this.actors.get(c.id)!;
-          h.level = attentionOf(c);
-          h.who = c;
+          this.says(h, attentionOf(c), c);
           h.helper = true;
           h.free = false;
           h.leaving = false;
@@ -520,8 +532,7 @@ export class ParkSim implements Stage, Host {
       for (const r of this.residents) {
         if (seen.has(r.id)) continue;
         const a = this.actor(r.id, 'resident', r.snap);
-        a.level = 'calm';
-        a.who = r.snap;
+        this.says(a, 'calm', r.snap);
         a.leaving = false;
         seen.add(a.id);
         goals.set(a, held.has(a) ? a.goal! : (this.take(this.likes(a), used) ?? this.lawn(a.id, used)));
@@ -702,7 +713,7 @@ export class ParkSim implements Stage, Host {
     let life: 'slow' | 'none' = 'none';
     for (const a of this.actors.values()) {
       if (a.play?.kind === 'photo') continue;
-      if (a.level === 'working' || a.play?.kind === 'picnic' || (needsMe(a.level) && now - a.who.statusSince < LONG_WAIT_MS && !this.plays.sits(a, now))) return 'work';
+      if (a.level === 'working' || a.play?.kind === 'picnic' || (needsMe(a.level) && now - a.since < LONG_WAIT_MS && !this.plays.sits(a, now))) return 'work';
       if (needsMe(a.level)) life = 'slow';
     }
     return life;

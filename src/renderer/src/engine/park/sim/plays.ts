@@ -288,7 +288,7 @@ export class Plays {
   }
   /** waits next to me for so long that they sit down */
   sits(a: Actor, now: number): boolean {
-    return a.level === 'waiting' && a.spot !== null && a.spot.id.startsWith('ask') && now - a.who.statusSince >= SIT_MS;
+    return a.level === 'waiting' && a.spot !== null && a.spot.id.startsWith('ask') && now - a.since >= SIT_MS;
   }
 
   arrived(a: Actor, now: number): void {
@@ -401,7 +401,7 @@ export class Plays {
     for (const a of this.h.actors.values()) {
       if (!this.smokes(a) || a.way.length || !a.spot || a.air || a.play) continue;
       const f = a.pose[P.laptopZ]! * a.scale;
-      this.smoke.feed(a.id, a.x + Math.sin(a.yaw) * f, (a.pose[P.laptopY]! + 0.12) * a.scale, a.z + Math.cos(a.yaw) * f, a.yaw, t, now - a.who.statusSince >= SMOKE_SLOW_MS);
+      this.smoke.feed(a.id, a.x + Math.sin(a.yaw) * f, (a.pose[P.laptopY]! + 0.12) * a.scale, a.z + Math.cos(a.yaw) * f, a.yaw, t, now - a.since >= SMOKE_SLOW_MS);
     }
     this.smoke.step(t);
   }
