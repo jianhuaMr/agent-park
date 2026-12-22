@@ -328,9 +328,7 @@ describe('walking', () => {
           return a.spot !== null;
         }, 1 / hz);
         expect(slid.length, who).toBeGreaterThan(3);
-        slid.sort((p, q) => p - q);
-        // the first steps still come out of the pose before
-        expect(slid[Math.floor(slid.length * 0.8)]!, `${who} at ${hz}`).toBeLessThan(0.04);
+        expect(Math.max(...slid), `${who} at ${hz}`).toBeLessThan(0.04);
       }
     }
   });
