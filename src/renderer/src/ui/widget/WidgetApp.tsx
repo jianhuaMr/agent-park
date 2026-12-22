@@ -10,7 +10,8 @@
  *
  * Interactions (§5, the same in every form): hover 300 ms → hover card; click an employee →
  * quick card (and an unseen delivery counts as seen); double-click an employee → the office
- * opens on them; right click → native menu (which also switches the form); drag → move.
+ * opens on them; right click → native menu (which also switches the form); drag → move. The island
+ * also turns: by the wheel, or by the small handle under it (turn.ts).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildRoster, countAttention, type RosterEntry } from '@shared/attention';
@@ -37,6 +38,7 @@ import {
 } from './model';
 import { AwayCard, HoverCard, PillList, QuickCard, type QuickActions } from './overlays';
 import { FORMS, PLAIN_FORM } from './registry';
+import { HoverCard as HoverTimer, Taking, WindowSize, type Hover } from './pointer';
 import './widget.css';
 
 const HOVER_DELAY_MS = 300;
@@ -55,11 +57,6 @@ type Pinned =
   | { kind: 'away'; since: number; awayMs: number }
   /** `folded`: the people behind "+N"; else who needs the user (the status bar) */
   | { kind: 'pillList'; folded?: AgentId[] };
-
-interface Hover {
-  id: AgentId;
-  center: number;
-}
 
 function initialAnchor(): WidgetAnchor {
   if (typeof location === 'undefined') return 'bottom-right';
@@ -139,28 +136,26 @@ export function WidgetApp(): React.JSX.Element {
 
   /* ------------------------------------------------------------ click-through */
 
-  const interactiveRef = useRef<boolean | null>(null);
-  const domHit = useRef(false);
-  const engineOver = useRef(false);
+  const [taking] = useState(() => new Taking((on) => window.office.setWidgetInteractive(on)));
   const dragging = useRef(false);
+  /** a hand holds the island's handle: neither the window's place nor its size changes */
+  const turning = useRef(false);
   const [dragActive, setDragActive] = useState(false);
-  const syncInteractive = useCallback(() => {
-    const v = domHit.current || engineOver.current || dragging.current;
-    if (v === interactiveRef.current) return;
-    interactiveRef.current = v;
-    window.office.setWidgetInteractive(v);
-  }, []);
+  const setDragging = useCallback(
+    (on: boolean) => {
+      dragging.current = on;
+      setDragActive(on);
+      taking.set('drag', on);
+    },
+    [taking]
+  );
   useEffect(() => {
-    syncInteractive();
+    taking.sync();
     const onMove = (e: MouseEvent): void => {
       const el = e.target instanceof Element ? e.target : null;
-      domHit.current = !!el?.closest('[data-hit]');
-      syncInteractive();
+      taking.set('dom', !!el?.closest('[data-hit]'));
     };
-    const onLeave = (): void => {
-      domHit.current = false;
-      syncInteractive();
-    };
+    const onLeave = (): void => taking.set('dom', false);
     document.addEventListener('mousemove', onMove);
     document.addEventListener('mouseover', onMove);
     document.documentElement.addEventListener('mouseleave', onLeave);
@@ -169,42 +164,26 @@ export function WidgetApp(): React.JSX.Element {
       document.removeEventListener('mouseover', onMove);
       document.documentElement.removeEventListener('mouseleave', onLeave);
     };
-  }, [syncInteractive]);
+  }, [taking]);
 
   /* ------------------------------------------------------------ window size */
 
+  const [size] = useState(() => new WindowSize((wpx, hpx) => window.office.resizeWidget(wpx, hpx), SHRINK_DELAY_MS));
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame) return;
-    let last = { w: 0, h: 0 };
-    let shrinkTimer: ReturnType<typeof setTimeout> | null = null;
-    const send = (wpx: number, hpx: number): void => {
-      last = { w: wpx, h: hpx };
-      window.office.resizeWidget(wpx, hpx);
-    };
     const measure = (): void => {
       const r = frame.getBoundingClientRect();
-      const wpx = Math.ceil(r.width);
-      const hpx = Math.ceil(r.height);
-      if (wpx <= 0 || hpx <= 0) return;
-      if (shrinkTimer) clearTimeout(shrinkTimer);
-      shrinkTimer = null;
-      if (wpx >= last.w && hpx >= last.h) {
-        if (wpx !== last.w || hpx !== last.h) send(wpx, hpx);
-      } else {
-        // grow the dimension that grew right away, shrink a moment later (hover hops between cards)
-        if (wpx > last.w || hpx > last.h) send(Math.max(wpx, last.w), Math.max(hpx, last.h));
-        shrinkTimer = setTimeout(() => send(wpx, hpx), SHRINK_DELAY_MS);
-      }
+      size.fit(Math.ceil(r.width), Math.ceil(r.height));
     };
     const ro = new ResizeObserver(measure);
     ro.observe(frame);
     measure();
     return () => {
       ro.disconnect();
-      if (shrinkTimer) clearTimeout(shrinkTimer);
+      size.stop();
     };
-  }, []);
+  }, [size]);
 
   /* ------------------------------------------------------------ actions */
 
@@ -258,30 +237,22 @@ export function WidgetApp(): React.JSX.Element {
     [openMain]
   );
 
-  /* ------------------------------------------------------------ hover (DOM forms) */
+  /* ------------------------------------------------------------ hover */
 
-  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const hoverTarget = useRef<AgentId | null>(null);
-  const scheduleHover = useCallback((id: AgentId | null, center: number) => {
-    if (hoverTarget.current === id) return;
-    hoverTarget.current = id;
-    if (hoverTimer.current) clearTimeout(hoverTimer.current);
-    hoverTimer.current = null;
-    if (!id) {
-      setHover(null);
-      return;
-    }
-    hoverTimer.current = setTimeout(() => {
-      hoverTimer.current = null;
-      if (!dragging.current) setHover({ id, center });
-    }, HOVER_DELAY_MS);
-  }, []);
-  useEffect(
-    () => () => {
-      if (hoverTimer.current) clearTimeout(hoverTimer.current);
-    },
-    []
+  const [hoverCard] = useState(
+    () =>
+      new HoverTimer({
+        delay: HOVER_DELAY_MS,
+        show: setHover,
+        busy: () => dragging.current || turning.current,
+        yaw: () => engineRef.current?.getYaw?.(),
+        center: (id) => {
+          const r = engineRef.current?.agentScreenRect(id);
+          return r ? r.x + r.width / 2 : null;
+        }
+      })
   );
+  useEffect(() => () => hoverCard.stop(), [hoverCard]);
 
   const centerOf = useCallback((el: Element): number => {
     const body = bodyRef.current?.getBoundingClientRect();
@@ -301,25 +272,19 @@ export function WidgetApp(): React.JSX.Element {
     const drag = attachDrag(body, {
       canStart: (e) => !(e.target instanceof Element && e.target.closest('button')),
       onStart: () => {
-        dragging.current = true;
-        setDragActive(true);
-        scheduleHover(null, 0);
+        setDragging(true);
+        hoverCard.over(null, 0);
         setPinned((p) => (p?.kind === 'away' ? p : null));
-        syncInteractive();
       },
-      onEnd: () => {
-        dragging.current = false;
-        setDragActive(false);
-        syncInteractive();
-      },
+      onEnd: () => setDragging(false),
       move: (dx, dy) => window.office.dragWidget(dx, dy),
       end: () => window.office.endWidgetDrag()
     });
     const onOver = (e: MouseEvent): void => {
       const el = agentEl(e);
-      scheduleHover(el?.dataset.agentId ?? null, el ? centerOf(el) : 0);
+      hoverCard.over(el?.dataset.agentId ?? null, el ? centerOf(el) : 0);
     };
-    const onLeave = (): void => scheduleHover(null, 0);
+    const onLeave = (): void => hoverCard.over(null, 0);
     const onClick = (e: MouseEvent): void => {
       if (drag.justDragged()) return;
       const el = agentEl(e);
@@ -355,7 +320,7 @@ export function WidgetApp(): React.JSX.Element {
       body.removeEventListener('dblclick', onDbl);
       body.removeEventListener('contextmenu', onCtx);
     };
-  }, [form, drawn, ready, scheduleHover, centerOf, openQuick, openPerson, menu, syncInteractive]);
+  }, [form, drawn, ready, hoverCard, centerOf, openQuick, openPerson, menu, setDragging]);
 
   /* ------------------------------------------------------------ dismissal */
 
@@ -443,7 +408,7 @@ export function WidgetApp(): React.JSX.Element {
 
   const handlers: BodyHandlers = useMemo(
     () => ({
-      hover: (id: AgentId | null, center: number) => scheduleHover(id, center),
+      hover: (id: AgentId | null, center: number) => hoverCard.over(id, center),
       delivery: (id: AgentId, center: number) => openQuick(id, center),
       click: (id: AgentId | null, center: number) => {
         if (id) {
@@ -454,26 +419,31 @@ export function WidgetApp(): React.JSX.Element {
       },
       activate: (id: AgentId) => openPerson(id),
       context: (id: AgentId | null) => menu(id),
-      over: (over: boolean) => {
-        engineOver.current = over;
-        syncInteractive();
-      },
+      over: (over: boolean) => taking.set('island', over),
       drag: (dx: number, dy: number) => window.office.dragWidget(dx, dy),
       dragStart: () => {
-        dragging.current = true;
-        setDragActive(true);
-        scheduleHover(null, 0);
+        setDragging(true);
+        hoverCard.over(null, 0);
         setPinned((p) => (p?.kind === 'away' ? p : null));
-        syncInteractive();
       },
       dragEnd: () => {
-        dragging.current = false;
-        setDragActive(false);
         window.office.endWidgetDrag();
-        syncInteractive();
-      }
+        setDragging(false);
+      },
+      turn: (on: boolean, x: number, y: number) => {
+        turning.current = on;
+        if (on) {
+          hoverCard.away();
+          setPinned((p) => (p?.kind === 'away' ? p : null));
+        }
+        // let go outside, no move may ever tell where the pointer is
+        else taking.set('dom', !!document.elementFromPoint(x, y)?.closest('[data-hit]'));
+        taking.set('turn', on);
+        size.hold(on);
+      },
+      wheel: () => hoverCard.away()
     }),
-    [scheduleHover, openQuick, openPerson, menu, syncInteractive]
+    [hoverCard, openQuick, openPerson, menu, setDragging, taking, size]
   );
 
   /* ------------------------------------------------------------ render */

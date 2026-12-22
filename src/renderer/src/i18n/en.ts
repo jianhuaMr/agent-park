@@ -426,6 +426,7 @@ export const en: Record<MessageKey, string> = {
   'board.underMinute': '<1m',
   'board.empty': 'Nobody is in the park yet',
   'widget.empty': 'Park is empty',
+  'wdg.turn': 'Turn the island',
   'wdg.dur.s': '{n}s',
   'wdg.dur.m': '{n}m',
   'wdg.dur.h': '{h}h{m}m',

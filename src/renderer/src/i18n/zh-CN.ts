@@ -427,6 +427,7 @@ export const zhCN = {
   'board.underMinute': '不到1分',
   'board.empty': '公园里还没有人',
   'widget.empty': '公园没人',
+  'wdg.turn': '转动小岛',
   'wdg.dur.s': '{n}秒',
   'wdg.dur.m': '{n}分',
   'wdg.dur.h': '{h}时{m}分',
