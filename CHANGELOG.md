@@ -14,3 +14,5 @@ Agent Park 从 Agent Office 分出来，成为独立的软件。
 
 ### 开发记录
 
+- `bc828ff` [Park] Split from Agent Office: own name, data, port, hook address, shortcut, icon; no update channel
+  - 为什么：公园和像素办公室要往不同方向发展。两个软件会同时安装，标识不分开就会互删事件条目、互相更新。
