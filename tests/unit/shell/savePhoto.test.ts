@@ -4,7 +4,7 @@
  * about exactly that one, and "cancelled" is not "failed".
  */
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { rm, writeFile } from 'node:fs/promises';
+import { rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { deflateSync } from 'node:zlib';
@@ -48,7 +48,8 @@ function setup(answers: (string | null)[]) {
       return a === null ? { canceled: true, filePath: '' } : { canceled: false, filePath: join(dir, a) };
     },
     exists: existsSync,
-    write: (p, data, fresh) => writeFile(p, data, { flag: fresh ? 'wx' : 'w' }),
+    create: (p, data) => writeFile(p, data, { flag: 'wx' }),
+    replace: (from, to) => rename(from, to),
     remove: (p) => rm(p, { force: true })
   };
   return { dir, asked, deps };
@@ -126,7 +127,30 @@ describe('saving', () => {
     const { deps, dir } = setup(['old.png']);
     writeFileSync(join(dir, 'old.png'), 'old');
     await expect(savePhoto(png(), 'x', deps)).resolves.toBe('saved');
-    expect(readFileSync(join(dir, 'old.png')).length).toBe(png().length);
+    expect(new Uint8Array(readFileSync(join(dir, 'old.png')))).toEqual(png());
+    expect(readdirSync(dir)).toEqual(['old.png']);
+  });
+
+  it('when replacing fails, at the writing or at the last step, the older file is untouched and nothing else is left', async () => {
+    for (const step of ['create', 'replace'] as const) {
+      const { deps, dir } = setup(['old.png']);
+      writeFileSync(join(dir, 'old.png'), 'the older picture');
+      deps[step] = async (p: string, data: unknown) => {
+        if (data instanceof Uint8Array) await writeFile(p, data.slice(0, 10));
+        throw Object.assign(new Error(`failed at '${p}'`), { code: 'ENOSPC' });
+      };
+      await expect(savePhoto(png(), 'x', deps), step).rejects.toThrow('photo:save-failed (ENOSPC)');
+      expect(readdirSync(dir), step).toEqual(['old.png']);
+      expect(readFileSync(join(dir, 'old.png'), 'utf8'), step).toBe('the older picture');
+    }
+  });
+
+  it('the longest name a file may have can be replaced too', async () => {
+    const name = `${'n'.repeat(200)}.png`;
+    const { deps, dir } = setup([name]);
+    writeFileSync(join(dir, name), 'old');
+    await expect(savePhoto(png(), 'x', deps)).resolves.toBe('saved');
+    expect(new Uint8Array(readFileSync(join(dir, name)))).toEqual(png());
   });
 
   it('a name without its extension gets it; when that file is there, the system is asked again', async () => {
@@ -160,7 +184,7 @@ describe('saving', () => {
 
   it('a failure says so without the path, and leaves no half picture', async () => {
     const { deps, dir } = setup(['mine.png']);
-    deps.write = async (p, data) => {
+    deps.create = async (p, data) => {
       await writeFile(p, data.slice(0, 10));
       throw Object.assign(new Error(`ENOSPC: no space left, write '${p}'`), { code: 'ENOSPC' });
     };

@@ -3,10 +3,12 @@
  * the app's own folders this program writes to (docs/AGENTS.md, rule 7), so:
  * - only the user names the path, in the dialog, for this one picture; the page never does,
  * - only a whole PNG of a sensible size is written,
- * - an existing file is replaced only when the system has asked about exactly that file.
+ * - an existing file is replaced only when the system has asked about exactly that file, and only
+ *   by a picture that is written whole already: when that fails, the older file is as it was.
  * No Electron imports: the dialog and the disk come in from outside.
  */
-import { extname, join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { dirname, extname, join } from 'node:path';
 
 export const PHOTO_MAX_BYTES = 20 * 1024 * 1024;
 const NAME_MAX = 80;
@@ -51,8 +53,10 @@ export interface SavePhotoDeps {
   /** the system's dialog; it asks before it returns a file that is there already */
   ask(defaultPath: string): Promise<{ canceled: boolean; filePath?: string }>;
   exists(path: string): boolean;
-  /** `fresh`: fail when the file is there (it was not asked about) */
-  write(path: string, data: Uint8Array, fresh: boolean): Promise<void>;
+  /** a new file; fails with EEXIST when it is there */
+  create(path: string, data: Uint8Array): Promise<void>;
+  /** put a file in the place of another one, in the same folder */
+  replace(from: string, to: string): Promise<void>;
   remove(path: string): Promise<void>;
 }
 
@@ -71,16 +75,19 @@ export async function savePhoto(png: unknown, name: unknown, deps: SavePhotoDeps
       suggested = path; // the system asked about another name: let it ask about this one
       continue;
     }
+    // replacing: written beside the older file first (a short name: the chosen one may be as long as names get)
+    const target = there ? join(dirname(path), `~agent-park-${randomBytes(6).toString('hex')}.tmp`) : path;
     try {
-      await deps.write(path, data, !asked);
+      await deps.create(target, data);
+      if (there) await deps.replace(target, path);
       return 'saved';
     } catch (err) {
       const code = (err as NodeJS.ErrnoException)?.code ?? 'unknown';
-      if (!asked && code === 'EEXIST') {
+      if (!there && code === 'EEXIST') {
         suggested = path; // it came into being this very moment: somebody else's file
         continue;
       }
-      if (!there) await deps.remove(path).catch(() => undefined); // half a picture is no picture
+      await deps.remove(target).catch(() => undefined); // half a picture is no picture
       throw new Error(`photo:save-failed (${code})`);
     }
   }

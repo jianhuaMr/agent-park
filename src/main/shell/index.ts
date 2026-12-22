@@ -8,7 +8,7 @@
  * second display, ./boardController.ts, docs/BOARD.md).
  */
 import { existsSync, mkdirSync, statSync } from 'node:fs';
-import { rm, writeFile } from 'node:fs/promises';
+import { rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { app, BrowserWindow, Notification, clipboard, dialog, powerMonitor, session, shell as electronShell } from 'electron';
 import { buildRoster, countAttention } from '@shared/attention';
@@ -579,7 +579,9 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
           });
         },
         exists: existsSync,
-        write: (path, data, fresh) => writeFile(path, data, { flag: fresh ? 'wx' : 'w' }),
+        // flush: a full disk or a lost drive is noticed here, before an older file is replaced
+        create: (path, data) => writeFile(path, data, { flag: 'wx', flush: true }),
+        replace: rename,
         remove: (path) => rm(path, { force: true })
       });
     }),
