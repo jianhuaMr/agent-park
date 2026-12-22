@@ -17,7 +17,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { _electron as electron } from '@playwright/test';
-import { endProcess, killTree, makeRoot, openSandbox, removeRoot } from './lib/app-sandbox.mjs';
+import { endProcess, killTree, makeRoot, needBuild, openSandbox, removeRoot } from './lib/app-sandbox.mjs';
 
 /** @typedef {import('@playwright/test').ElectronApplication} ElectronApplication */
 /** @typedef {import('@playwright/test').Page} Page */
@@ -34,6 +34,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** `globalThis` inside page.evaluate callbacks @returns {PerfWindow} */
 const win = () => /** @type {PerfWindow} */ (/** @type {unknown} */ (globalThis));
 
+needBuild(ROOT);
 // folders, home and port of its own (lib/app-sandbox.mjs)
 const tmp = makeRoot('perf');
 const { userData, claude: configDir, env } = await openSandbox(tmp);

@@ -2,7 +2,8 @@
 /**
  * E2E runner: `npm run test:e2e [-- <playwright test args>]`
  *
- *  1. builds the app (`electron-vite build`) unless `--no-build` or E2E_SKIP_BUILD=1
+ *  1. builds the app (`electron-vite build`) unless `--no-build` or E2E_SKIP_BUILD=1, and refuses a build
+ *     in out/ that does not keep away from an installed app (an older one that was left there)
  *  2. runs `playwright test` (config: playwright.config.ts, specs: tests/e2e)
  *  3. on Linux without $DISPLAY, wraps it in `xvfb-run -a` with a 1920x1080x24 screen
  *  4. ends what the tests have left open: only programs with the mark of this very run
@@ -22,7 +23,7 @@ import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { closeRun, isRunId, newRunId } from './lib/app-sandbox.mjs';
+import { closeRun, isRunId, needBuild, newRunId } from './lib/app-sandbox.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
@@ -59,6 +60,16 @@ if (!noBuild) {
   const evBin = join(root, 'node_modules', 'electron-vite', 'bin', 'electron-vite.js');
   const code = run(process.execPath, [evBin, 'build']);
   if (code !== 0) process.exit(code);
+}
+
+// (a list of the tests starts nothing)
+if (!argv.includes('--list')) {
+  try {
+    needBuild(root);
+  } catch (err) {
+    console.error(`[e2e] ${err instanceof Error ? err.message : err}`);
+    process.exit(2);
+  }
 }
 
 const pwCli = require.resolve('@playwright/test/cli');

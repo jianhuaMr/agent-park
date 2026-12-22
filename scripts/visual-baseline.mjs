@@ -30,7 +30,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { endProcess, makeRoot, openSandbox, removeRoot } from './lib/app-sandbox.mjs';
+import { endProcess, makeRoot, needBuild, openSandbox, removeRoot } from './lib/app-sandbox.mjs';
 import { decodePng, diffImages, encodePng } from './lib/png.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -61,8 +61,10 @@ if (v.update && scale !== 1) {
   console.error('[visual] --update takes the 1x pictures only');
   process.exit(2);
 }
-if (!existsSync(join(root, 'out', 'main', 'index.js'))) {
-  console.error('[visual] no build in out/: run `npm run build` first');
+try {
+  needBuild(root);
+} catch (err) {
+  console.error(`[visual] ${err instanceof Error ? err.message : err}`);
   process.exit(2);
 }
 

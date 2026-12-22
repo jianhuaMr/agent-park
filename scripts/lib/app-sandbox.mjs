@@ -12,7 +12,8 @@
  *
  * The app's own part of the rule: AGENT_OFFICE_E2E=1 leaves the login item, the system-wide shortcut,
  * the single-instance lock, the system's notifications and the home folder alone, and starts no other
- * program. A build from before that rule does not know it: needTestable() turns it away.
+ * program. An older build does not know all of it, and no environment can make up for that: a build is
+ * looked into before it is started, needBuild() for the one in out/, needTestable() for a program.
  *
  * No Playwright in here: tests/unit/scripts/appSandbox.test.ts proves the rule without starting anything.
  */
@@ -132,22 +133,50 @@ export function isInstalled(exe, folders = programFolders()) {
   });
 }
 
+/** in every build that has all of the app's own part of the rule (src/main/e2e.ts E2E_RULE) */
+export const RULE_MARK = 'agent-park-e2e-rule-1';
+
+/** the app inside a packaged program @param {string} exe */
+function packedApp(exe) {
+  const dir = dirname(real(exe));
+  return [join(dir, 'resources', 'app.asar'), join(dir, '..', 'Resources', 'app.asar')].find((p) => existsSync(p));
+}
+
 /**
- * Whether a program has the app's own part of the rule: the variable with the port came with it. A program
- * that cannot be looked into (an installer: it would install at once) counts as one that has not.
+ * Whether a packaged program has the app's own part of the rule, all of it. One that cannot be looked into
+ * (an installer: it would install at once) counts as one that has not.
  * @param {string} exe
  */
 export function knowsTheRule(exe) {
-  const file = real(exe);
-  const dir = dirname(file);
-  const packed = [join(dir, 'resources', 'app.asar'), join(dir, '..', 'Resources', 'app.asar')].find((p) => existsSync(p));
-  if (packed) return readFileSync(packed).includes('AGENT_OFFICE_E2E_HOOK_PORT');
-  return /[\\/]node_modules[\\/]/.test(file); // Electron itself, with the app of a work copy
+  const packed = packedApp(exe);
+  return packed !== undefined && readFileSync(packed).includes(RULE_MARK);
 }
 
-/** Only a build of our own that keeps to the rule may be started beside an installed app. @param {string} exe */
-export function needTestable(exe) {
+/**
+ * The build that Electron starts when it is given this folder: it has to be there and to keep to the rule.
+ * @param {string} dir a work copy
+ */
+export function needBuild(dir) {
+  const about = join(dir, 'package.json');
+  /** @type {{ main?: unknown }} */
+  const { main } = existsSync(about) ? JSON.parse(readFileSync(about, 'utf8')) : {};
+  if (typeof main !== 'string') throw new Error('no app in the folder that Electron is to start');
+  const file = join(dir, main);
+  if (!existsSync(file)) throw new Error(`there is no ${main}: build the app first (npm run build)`);
+  if (!readFileSync(file).includes(RULE_MARK)) throw new Error(`${main} is an older build that does not keep away from an installed app: build it again (npm run build)`);
+}
+
+/**
+ * Only a build of our own that keeps to the rule may be started beside an installed app.
+ * @param {string} exe @param {string[]} [args] what it is started with: Electron itself is told there which app
+ */
+export function needTestable(exe, args = []) {
   if (isInstalled(exe)) throw new Error('this is an installed app, and somebody may be using it: give the build in release/');
+  if (!packedApp(exe) && /[\\/]node_modules[\\/]/.test(real(exe))) {
+    const app = args.find((a) => !a.startsWith('-'));
+    if (app === undefined) throw new Error('Electron itself has to be told which app to start: -- <folder>');
+    return needBuild(resolve(app));
+  }
   if (!knowsTheRule(exe)) throw new Error('not a build that is known to keep away from an installed app (an older one, or an installer): only CI may start it');
 }
 

@@ -8,8 +8,9 @@
  *
  * The rule of all window tests (scripts/lib/app-sandbox.mjs, proved by tests/unit/scripts/appSandbox.test.ts
  * and e2eHelpers.test.ts): an app installed on the same computer is never touched. `launchApp` is the only way
- * a spec starts the app, and it gives every start its own temp folder, home folder and free port. `test`
- * comes from here too: after each test, passed or failed, it closes whatever that test started.
+ * a spec starts the app: it refuses a build in out/ that does not keep to the rule, and gives every start
+ * its own temp folder, home folder and free port. `test` comes from here too: after each test, passed or
+ * failed, it closes whatever that test started.
  */
 import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -23,6 +24,7 @@ import {
   isRunId,
   killTree,
   makeRoot,
+  needBuild,
   newRunId,
   openSandbox,
   removeRoot,
@@ -159,6 +161,7 @@ export const test = base.extend<{ closesWhatItStarted: void }>({
 });
 
 export async function launchApp(opts: LaunchOptions = {}): Promise<LaunchedApp> {
+  needBuild(PROJECT_ROOT);
   checkSettings(opts.settings);
   const tmpDir = opts.tmpDir ?? tempRoot();
   const { userData, claude, home, port, env } = await openSandbox(tmpDir, opts.env);

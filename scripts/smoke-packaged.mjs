@@ -27,7 +27,7 @@
  * free port, so it reads and writes nothing outside one temp directory, watches no real ~/.claude
  * and starts no external program. The temp directory is removed at the end. Outside CI, on a computer
  * somebody uses, it refuses before anything starts:
- *   - an installed app, and a build from before the rule (it would not keep to it);
+ *   - an installed app, and a build from before the rule or a part of it (it would not keep to it);
  *   - with `--user-data`, a folder outside the temp folder, or settings with a port next to the one an
  *     installed app uses.
  *
@@ -256,7 +256,7 @@ export async function smoke({ app, seconds, demo, park, shot, desktopShot, userD
   const exe = resolveExecutable(app);
   // CI is a throw-away machine: there the app is installed, an older one as well, and its real data folder used
   if (!process.env.CI) {
-    needTestable(exe);
+    needTestable(exe, extra);
     if (givenData) {
       needTemp(resolve(givenData), '--user-data');
       checkSeeded(resolve(givenData));

@@ -4,11 +4,11 @@
  * Playwright is a stand-in here; the "app" is a plain program that never ends by itself.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { inTemp, isRunning, killTree, nearInstalled, RUN_SWITCH } from '../../../scripts/lib/app-sandbox.mjs';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { inTemp, isRunning, killTree, makeRoot, nearInstalled, removeRoot, RULE_MARK, RUN_SWITCH } from '../../../scripts/lib/app-sandbox.mjs';
 
 interface Launch {
   args: string[];
@@ -24,15 +24,33 @@ const fake = vi.hoisted(() => ({
   /** where the app says its data is; undefined: where it was told */
   data: undefined as string | undefined,
   answersQuit: true,
-  launch: undefined as unknown
+  launch: undefined as unknown,
+  /** a work copy that stands in for this one, which need not be built when this runs */
+  copy: '',
+  lookedAt: [] as string[]
 }));
+vi.mock('../../../scripts/lib/app-sandbox.mjs', async (original) => {
+  const real = await original<typeof import('../../../scripts/lib/app-sandbox.mjs')>();
+  return {
+    ...real,
+    needBuild: (dir: string) => {
+      fake.lookedAt.push(dir);
+      real.needBuild(fake.copy);
+    }
+  };
+});
 vi.mock('@playwright/test', () => ({
   _electron: { launch: (o: { args: string[]; env: Record<string, string> }) => (fake.launch as (o: unknown) => unknown)(o) },
   expect: {},
   test: { extend: (f: Record<string, unknown>) => Object.assign(fake.fixtures, f), info: () => { throw new Error('no test'); } }
 }));
 
-const { copiedText, launchApp, requestedArgs, startProgram, tempRoot } = await import('../../e2e/helpers');
+const { copiedText, launchApp, PROJECT_ROOT, requestedArgs, startProgram, tempRoot } = await import('../../e2e/helpers');
+fake.copy = makeRoot('unit');
+afterAll(() => void removeRoot(fake.copy));
+writeFileSync(join(fake.copy, 'package.json'), JSON.stringify({ main: 'index.js' }));
+/** what is in out/ */
+const built = (code: string): void => writeFileSync(join(fake.copy, 'index.js'), code);
 const launches = fake.launches as Launch[];
 const [fixture, fixtureOptions] = fake.fixtures.closesWhatItStarted as Fixture;
 /** a test, and what Playwright does when it is over */
@@ -55,7 +73,10 @@ fake.launch = (o: { args: string[]; env: Record<string, string> }) => {
   });
 };
 
-beforeEach(() => vi.stubEnv('CI', undefined));
+beforeEach(() => {
+  vi.stubEnv('CI', undefined);
+  built(`the app, ${RULE_MARK}`);
+});
 afterEach(async () => {
   for (const l of launches.splice(0)) killTree(l.proc);
   await testRun(() => Promise.resolve()).catch(() => undefined);
@@ -92,6 +113,18 @@ describe('launchApp', () => {
     await expect(launchApp({ tmpDir: homedir() })).rejects.toThrow(/temp folder/);
     await expect(launchApp({ settings: { hooks: { enabled: true, port: 47830, token: '', transport: 'http' } } })).rejects.toThrow(/next to/);
     expect(launches).toHaveLength(0);
+  });
+
+  it('an older build left in out/ is not started, whatever else is right', async () => {
+    // it knows the port of a test, and still takes the shortcut of the whole computer
+    built('env.AGENT_OFFICE_E2E_HOOK_PORT; globalShortcut.register(TOGGLE_SHORTCUT, toggle)');
+    await expect(launchApp()).rejects.toThrow(/an older build .*npm run build/);
+    expect(launches).toHaveLength(0);
+    // looked at is what Electron is told to start
+    built(`the app, ${RULE_MARK}`);
+    await testRun(async () => void (await launchApp()));
+    expect(fake.lookedAt.at(-1)).toBe(PROJECT_ROOT);
+    expect(launches[0]!.args).toContain(PROJECT_ROOT);
   });
 
   it('an app that does not use the folder it was given is closed at once', async () => {
@@ -204,12 +237,16 @@ describe('no way around it', () => {
     }
   });
 
-  it('every script that starts the app opens a sandbox for it', () => {
+  it('every script that starts the app looks at the build and opens a sandbox for it', () => {
     const scripts = readdirSync(join(root, 'scripts')).filter((f) => f.endsWith('.mjs') && /electron\.launch\(|AGENT_OFFICE_E2E=1/.test(text(`scripts/${f}`)));
     expect(scripts).toEqual(expect.arrayContaining(['perf-check.mjs', 'smoke-packaged.mjs', 'soak.mjs', 'visual-baseline.mjs']));
     for (const f of scripts) {
       const s = text(`scripts/${f}`);
-      expect(s, f).toMatch(/await openSandbox\(/);
+      // the lock-screen probe opens a window of its own, not the app
+      const own = f === 'lock-probe.mjs' && /'lib', 'lock-probe', 'main\.cjs'\), '--no-sandbox'/.test(s) && !/args: \[ROOT/.test(s);
+      const looks = own ? 0 : s.search(/^\s*(needBuild\(ROOT\)|needBuild\(root\)|needTestable\(exe, extra\));/m);
+      expect(looks, `${f}: looks at the build`).toBeGreaterThan(-1);
+      expect(s.search(/await openSandbox\(/), `${f}: before it makes anything`).toBeGreaterThan(looks);
       expect(s, f).not.toMatch(/Object\.entries\(process\.env\)|mkdtemp/);
     }
   });

@@ -4,7 +4,7 @@
  * only what was started here is ended.
  */
 import { spawn, spawnSync, type ChildProcess, type SpawnOptions } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -19,16 +19,19 @@ import {
   killTree,
   knowsTheRule,
   makeRoot,
+  needBuild,
   needTemp,
+  needTestable,
   newRunId,
   openSandbox,
   processesOf,
   removeRoot,
+  RULE_MARK,
   RUN_SWITCH,
   sandboxEnv
 } from '../../../scripts/lib/app-sandbox.mjs';
 import { watchesHomeDir } from '../../../src/main/core/configDirs';
-import { e2eHookPort } from '../../../src/main/e2e';
+import { E2E_RULE, e2eHookPort, installE2EHooks } from '../../../src/main/e2e';
 import { claudeEnvFor, primaryConfigDir } from '../../../src/main/linkage/claudeEnv';
 import { DEFAULT_HOOK_PORT } from '../../../src/shared/settings';
 
@@ -203,7 +206,24 @@ describe('the program', () => {
     for (const f of ['Agent Park.exe', ...beside]) writeFileSync(join(dir, f), '');
     return join(dir, 'Agent Park.exe');
   };
-  const RULE = 'x env.AGENT_OFFICE_E2E_HOOK_PORT x';
+  /** has the port, the first part of the rule, but neither the shortcut's nor the notifications' */
+  const PART = 'x env.AGENT_OFFICE_E2E_HOOK_PORT x';
+  const RULE = `${PART} const E2E_RULE = "${RULE_MARK}"; x`;
+  /** a work copy with this in out/; undefined: not built */
+  const copy = (main?: string): string => {
+    const dir = root();
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ main: 'out/main/index.js' }));
+    mkdirSync(join(dir, 'out', 'main'), { recursive: true });
+    if (main !== undefined) writeFileSync(join(dir, 'out', 'main', 'index.js'), main);
+    return dir;
+  };
+  /** Electron itself, as npm puts it there */
+  const electron = (): string => {
+    const dir = join(root(), 'node_modules', 'electron', 'dist');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'electron.exe'), '');
+    return join(dir, 'electron.exe');
+  };
 
   it('is installed when it lies among the installed ones or next to its uninstaller', () => {
     const exe = build(RULE);
@@ -215,15 +235,43 @@ describe('the program', () => {
     expect(isInstalled(join(programs, 'Agent Park', 'agent-park'))).toBe(true);
   });
 
-  it('knows the rule when its code does; what cannot be looked into does not', () => {
+  it('knows the rule when its code has all of it; what cannot be looked into does not', () => {
     expect(knowsTheRule(build(RULE))).toBe(true);
     expect(knowsTheRule(build('AGENT_OFFICE_E2E and nothing about a port'))).toBe(false);
+    // a build from between two guards would take the shortcut and leave things in the start menu
+    expect(knowsTheRule(build(PART))).toBe(false);
     const setup = join(root(), 'Agent-Park-setup.exe');
     writeFileSync(setup, RULE);
     expect(knowsTheRule(setup)).toBe(false);
-    expect(knowsTheRule('/work/node_modules/electron/dist/electron')).toBe(true);
-    // the variable is the app's own: a new name there needs one here
-    expect(readFileSync(resolve(import.meta.dirname, '../../../src/main/e2e.ts'), 'utf8')).toContain('env.AGENT_OFFICE_E2E_HOOK_PORT');
+  });
+
+  it('says so with the mark that is looked for: the app has the same one, and uses it, so that it is in every build', () => {
+    expect(E2E_RULE).toBe(RULE_MARK);
+    const g = globalThis as Record<string, unknown>;
+    const { log, info, warn, error, debug } = console;
+    try {
+      installE2EHooks();
+      expect(g.__agentParkE2eRule).toBe(RULE_MARK);
+    } finally {
+      Object.assign(console, { log, info, warn, error, debug });
+      delete g.__agentParkE2eRule;
+      delete g.__agentOfficeLogs;
+    }
+  });
+
+  it('is only started from out/ when the build there keeps to the rule', () => {
+    expect(() => needBuild(copy(RULE))).not.toThrow();
+    for (const old of [PART, 'globalShortcut.register(x)', '']) expect(() => needBuild(copy(old)), old).toThrow(/an older build .*npm run build/);
+    expect(() => needBuild(copy())).toThrow(/there is no out\/main\/index\.js: build/);
+    expect(() => needBuild(root())).toThrow(/no app/);
+  });
+
+  it('that is Electron itself counts as the app it is told to start', () => {
+    const exe = electron();
+    expect(() => needTestable(exe, ['--lang=en', copy(RULE)])).not.toThrow();
+    expect(() => needTestable(exe, [copy(PART)])).toThrow(/an older build/);
+    expect(() => needTestable(exe, [copy()])).toThrow(/there is no/);
+    expect(() => needTestable(exe)).toThrow(/which app/);
   });
 
   it('smoke-packaged refuses before it starts anything or makes a folder', () => {
@@ -238,6 +286,8 @@ describe('the program', () => {
     const cases: Array<[[string, ...string[]], RegExp]> = [
       [[build(RULE, ['Uninstall Agent Park.exe'])], /an installed app/],
       [[build('older')], /not a build that is known/],
+      [[build(PART)], /not a build that is known/],
+      [[electron(), '--', copy(PART)], /an older build/],
       [[build(RULE), '--user-data', homedir()], /temp folder/],
       [[build(RULE), '--user-data', data], /next to/]
     ];

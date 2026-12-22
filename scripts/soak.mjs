@@ -46,7 +46,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { _electron as electron } from '@playwright/test';
-import { endProcess, killTree, makeRoot, openSandbox, removeRoot } from './lib/app-sandbox.mjs';
+import { endProcess, killTree, makeRoot, needBuild, openSandbox, removeRoot } from './lib/app-sandbox.mjs';
 import { growth, privateKB, slope } from './lib/soak-stats.mjs';
 
 /** @typedef {import('@playwright/test').Page} Page */
@@ -116,6 +116,7 @@ const elapsedS = () => (Date.now() - t0) / 1000;
 /** @param {number} s */
 const clock = (s) => `${String(Math.floor(s / 60)).padStart(3)}m${String(Math.floor(s % 60)).padStart(2, '0')}s`;
 
+needBuild(ROOT);
 // folders, home and port of its own (lib/app-sandbox.mjs)
 const tmp = makeRoot('soak');
 const { userData, claude: configDir, env } = await openSandbox(tmp);
