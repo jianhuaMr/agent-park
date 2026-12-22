@@ -3,7 +3,7 @@
  * the same computer, its port, its data and the folders of the tools it watches are out of reach, and
  * only what was started here is ended.
  */
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { existsSync, mkdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -195,11 +195,11 @@ describe('folders', () => {
 /** a program that never ends; `inShell`: through a shell, as Playwright starts Electron on Windows; `pid` is the program's own */
 async function program(inShell = false): Promise<{ child: ChildProcess; pid: number }> {
   const code = 'console.log(process.pid); setInterval(() => {}, 1000)';
-  const how = { stdio: ['ignore', 'pipe', 'ignore'], detached: process.platform !== 'win32', windowsHide: true } as const;
+  const how: SpawnOptions = { stdio: ['ignore', 'pipe', 'ignore'], detached: process.platform !== 'win32', windowsHide: true };
   // (a shell with one command would become the program itself: hence the second)
   const child = inShell ? spawn(`"${process.execPath}" -e "${code}" && exit 0`, { ...how, shell: true }) : spawn(process.execPath, ['-e', code], how);
   children.push(child);
-  const pid = Number(await new Promise<string>((done) => child.stdout.once('data', (c: Buffer) => done(c.toString()))));
+  const pid = Number(await new Promise<string>((done) => child.stdout!.once('data', (c: Buffer) => done(c.toString()))));
   return { child, pid };
 }
 const alive = (pid: number): boolean => {
