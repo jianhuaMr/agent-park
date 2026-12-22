@@ -15,11 +15,13 @@ const HIP_X = 0.088;
 /** a body that turns needs its feet sooner: so much of a step for one radian (rad) */
 const TWIST = 0.6;
 /** … and one that has left a foot behind: from this far on (in steps), and how much sooner */
-const BEHIND = 1.2;
+const BEHIND = 1.1;
 const CATCH_UP = 150;
 const CATCH_UP_MOST = 22;
 /** how quickly steps become longer or shorter (1/s) */
 const LONGER = 6;
+/** a foot that has done less of its way than this has hardly left the ground */
+const HARDLY = 0.1;
 /** no step begins later than this (phase): the foot has to have time to get there */
 const LATEST = 0.3;
 /** a foot is lifted this high on the way; for a step on the spot at least so high, at most so high, and so much of it per metre */
@@ -135,7 +137,8 @@ export class Feet {
   /** off: which foot goes first, and the phase to begin with */
   private start(a: Walker, dir: number, r: number): number {
     if (!this.on) this.stand(a);
-    if (this.up < 0) {
+    // a foot that has hardly left the ground goes down again when it is the wrong one
+    if (this.up < 0 || this.q < HARDLY) {
       const d = this.front(a, 0, dir) - this.front(a, 1, dir);
       // the one behind; else the one on the side they turn to
       this.up = Math.abs(d) > 0.08 * a.scale ? (d > 0 ? 1 : 0) : turn(a.yaw, dir) < -0.5 ? 1 : 0;
