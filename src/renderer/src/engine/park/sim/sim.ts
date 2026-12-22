@@ -657,7 +657,8 @@ export class ParkSim implements Stage, Host {
       let seat: SeatKind;
       let name: PoseName;
       const frozen = this.plays.frozen(a);
-      if (a.way.length && (!frozen || a.v > 0)) {
+      const stepped = a.way.length > 0 && (!frozen || a.v > 0);
+      if (stepped) {
         // who has to stop on the way takes a step to do it
         let far = 0;
         let [px, pz] = [a.x, a.z];
@@ -726,7 +727,8 @@ export class ParkSim implements Stage, Host {
         a.pose[i] = i === P.blink ? this.want[i]! : a.pose[i]! + d * f;
         if (i !== P.blink) far = Math.max(far, Math.abs(d));
       }
-      a.settled = !a.way.length && !a.seek && far < 0.12 && (!a.spot || (Math.abs(turn(a.yaw, a.spot.yaw)) < 0.03 && Math.abs(a.w) < 0.3));
+      // who arrived in this very step still has to sit down
+      a.settled = !stepped && !a.way.length && !a.seek && far < 0.12 && (!a.spot || (Math.abs(turn(a.yaw, a.spot.yaw)) < 0.03 && Math.abs(a.w) < 0.3));
     }
     // places for flags take a moment to find: one in a step, those for later while nothing else goes on
     if (this.map.kind === 'park' && !this.plays.flags.work(!this.moving) && !this.moving) this.plays.prepare();

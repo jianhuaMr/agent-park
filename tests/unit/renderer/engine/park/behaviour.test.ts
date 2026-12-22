@@ -671,3 +671,27 @@ describe('rows of flags', () => {
     expect(had).toBe(20);
   });
 });
+
+describe('coming to rest', () => {
+  it('whoever arrives still has to sit down, also when they come from the right side: no pause before it', () => {
+    let came = 0;
+    for (let seed = 1; seed <= 6; seed++) {
+      const all = Array.from({ length: 24 }, (_, i) => agent(`a${seed}${i}`, idle));
+      const w = new World(all, true, [], seed);
+      w.run(3);
+      w.set(all.map((a) => agent(a.id, { statusSince: w.now })));
+      const there = new Set<string>();
+      w.run(25, () => {
+        for (const a of w.sim.actors.values()) {
+          if (!a.spot) there.delete(a.id);
+          else if (!there.has(a.id)) {
+            there.add(a.id);
+            came++;
+            if (w.now > NOW + 3100) expect(a.settled, a.spot.id).toBe(false);
+          }
+        }
+      });
+    }
+    expect(came).toBeGreaterThan(100);
+  });
+});
