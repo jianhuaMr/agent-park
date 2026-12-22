@@ -62,7 +62,7 @@ test('the local log: written under userData/logs, redacted; the self-check opens
   await expect.poll(() => existsSync(path) && readFileSync(path, 'utf8')).toContain(' info app.start version ');
   const text = readFileSync(path, 'utf8');
   // the boot line names userData by its full path on the console; the file keeps the last segment
-  expect(text).toMatch(/info console\.agent-park booted .*userData …\/userData/);
+  expect(text).toMatch(/info console\.agent-park booted .*userData (~\/)?…\/userData/);
   expect(text).not.toContain(app.tmpDir);
   // a normal start: every part started
   expect(text).not.toMatch(/startup\.failed/);
@@ -128,7 +128,7 @@ test('a crashed main window reloads by itself; repeated crashes show the fallbac
   await expect
     .poll(() => inWindow<string>(app!, id, `document.querySelector('[data-testid="window-fallback"]')?.textContent ?? ''`))
     .toContain('这个窗口出了点问题');
-  expect(await inWindow(app, id, `getComputedStyle(document.body).backgroundColor`)).toBe('rgb(27, 24, 32)');
+  expect(await inWindow(app, id, `getComputedStyle(document.body).backgroundColor`)).toBe('rgb(251, 247, 238)');
   await captureWindow(app, id, 'main-fallback');
 
   // "重新打开": the real page again

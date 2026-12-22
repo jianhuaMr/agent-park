@@ -1,9 +1,11 @@
 /** Shared presentational components: avatar, status pill, badges, switch, segmented control. */
-import { memo, useId, type ReactNode } from 'react';
+import { PROVIDER_LABEL, providerOf } from '@shared/provider';
+import { memo, useEffect, useId, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import type { AppearanceOverride } from '@shared/staff';
 import type { AttentionLevel } from '@shared/attention';
 import type { AgentKind, AgentOrigin, AgentSnapshot, AgentStatus, Locale } from '@shared/types';
 import { renderAvatarDataUrl } from '../../engine';
+import { onPeople, parkAvatar, peopleReady } from '../../engine/park/portrait';
 import { toneLabel, toneOf } from '../../store/selectors';
 import { useStaffOf, useT } from '../hooks';
 import { Icon, type IconName } from './Icon';
@@ -12,7 +14,7 @@ import { Icon, type IconName } from './Icon';
 
 const avatarCache = new Map<string, string>();
 
-/** Pixel avatar data URL, memoized per seed/kind/scale/colorHint/wardrobe (the engine draws on canvas). */
+/** Pixel avatar data URL (where the park cannot be drawn), memoized per seed/kind/scale/colorHint/wardrobe (the engine draws on canvas). */
 export function avatarUrl(seed: number, kind: AgentKind = 'main', scale = 3, colorHint?: number, appearance?: AppearanceOverride): string {
   const key = `${seed}|${kind}|${scale}|${colorHint ?? ''}|${appearance ? JSON.stringify(appearance) : ''}`;
   let url = avatarCache.get(key);
@@ -26,6 +28,21 @@ export function avatarUrl(seed: number, kind: AgentKind = 'main', scale = 3, col
     avatarCache.set(key, url);
   }
   return url;
+}
+
+/**
+ * The portrait of a person as the park paints them. While a new one is being drawn the tile keeps
+ * the same person's last picture, so a change of clothes does not blink.
+ */
+function usePortrait(seed: number, kind: AgentKind, size: number, colorHint?: number, appearance?: AppearanceOverride): string {
+  const who = `${seed}|${kind}`;
+  const shown = useRef({ who: '', url: '' });
+  const url = useSyncExternalStore(onPeople, () => (peopleReady() ? parkAvatar(seed, size, { kind, colorHint, appearance }, false) : avatarUrl(seed, kind, Math.max(1, Math.round(size / 16)), colorHint, appearance)));
+  useEffect(() => {
+    if (url === null) parkAvatar(seed, size, { kind, colorHint, appearance });
+    else shown.current = { who, url };
+  });
+  return url ?? (shown.current.who === who ? shown.current.url : '');
 }
 
 export const Avatar = memo(function Avatar({
@@ -47,15 +64,14 @@ export const Avatar = memo(function Avatar({
   status?: DotTone;
   className?: string;
 }): React.JSX.Element {
-  const scale = Math.max(1, Math.round(size / 16));
-  const src = avatarUrl(seed, kind, scale, colorHint, appearance);
+  const src = usePortrait(seed, kind, size, colorHint, appearance);
   return (
     <span
       className={`ao-avatar${className ? ` ${className}` : ''}`}
       style={{ width: size, height: size }}
       data-status={status}
     >
-      {src ? <img src={src} alt="" width={size} height={size} draggable={false} /> : null}
+      {src ? <img src={src} alt="" width={size} height={size} draggable={false} style={{ imageRendering: peopleReady() ? 'auto' : 'pixelated' }} /> : null}
       {status ? <span className={`ao-avatar-dot st-${status}`} /> : null}
     </span>
   );
@@ -104,8 +120,20 @@ export function StatusPill({ agent, locale, suffix }: { agent: AgentSnapshot; lo
   );
 }
 
-export function OriginBadge({ origin }: { origin: AgentOrigin }): React.JSX.Element {
+/** which tool a person's session runs in: a quiet word, never a colour of its own */
+export function ProviderMark({ sessionId }: { sessionId: string }): React.JSX.Element {
+  const provider = providerOf(sessionId);
+  return (
+    <span className="ao-provider" data-provider={provider}>
+      {PROVIDER_LABEL[provider]}
+    </span>
+  );
+}
+
+/** a real session is the normal case and needs no badge; only demo people are marked */
+export function OriginBadge({ origin }: { origin: AgentOrigin }): React.JSX.Element | null {
   const t = useT();
+  if (origin === 'cli') return null;
   return <span className={`ao-badge origin-${origin}`}>{t(`origin.${origin}`)}</span>;
 }
 
@@ -122,7 +150,7 @@ export function Badge({
 }): React.JSX.Element {
   return (
     <span className={`ao-badge tone-${tone}`} title={title}>
-      {icon ? <Icon name={icon} size={7} /> : null}
+      {icon ? <Icon name={icon} size={11} /> : null}
       {children}
     </span>
   );

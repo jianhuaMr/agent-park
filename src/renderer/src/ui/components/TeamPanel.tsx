@@ -2,13 +2,12 @@
  * (WP12) The team view (docs/OFFICE.md §1.7): everyone, grouped by department — also the people
  * who are not here today. A person opens their profile; a department its settings.
  *
- *   [coin] 财务部 · 左上                         [部门设置]
- *     (avatar) 小午  财务助理   ● 在岗 · 已交付     12 项任务
- *     (avatar) 小周  财务助理   ○ 今天没来            3 项任务
- *     帮手 · 2  ▸
+ *   [coin] 财务部                          [部门设置]
+ *     (avatar) 小午  财务助理            ● 已交付
+ *     (avatar) 小周  财务助理            ○ 今天没来
+ *     帮手 2 位  ▸
  */
 import { useState } from 'react';
-import { PERMANENT_AREAS } from '@shared/staff';
 import type { MessageKey, TFunction } from '../../i18n';
 import { teamGroups, type TeamGroup, type TeamMember } from '../../store/staff';
 import { officeActions, useOffice } from '../../store/store';
@@ -18,14 +17,10 @@ import { Avatar } from './common';
 import { Icon } from './Icon';
 import { Modal } from './Modal';
 
+/** what someone is doing says already that they are here */
 export function presenceText(t: TFunction, m: Pick<TeamMember, 'presence' | 'level'>): string {
-  if (m.presence === 'onDuty' && m.level) return `${t('team.onDuty')} · ${t(`wdg.level.${m.level}` as MessageKey)}`;
+  if (m.presence === 'onDuty' && m.level) return t(`wdg.level.${m.level}` as MessageKey);
   return t(`team.${m.presence}` as MessageKey);
-}
-
-export function areaText(t: TFunction, area: number | undefined): string {
-  if (area === undefined) return t('area.none');
-  return t(`area.${Math.min(area, PERMANENT_AREAS)}` as MessageKey);
 }
 
 /** (WP12) the staff record cannot be read: nothing is saved (StaffDirectory.readOnly) */
@@ -48,6 +43,7 @@ export function StaffReadOnlyNote(): React.JSX.Element | null {
 
 export function TeamPanel({ level }: { level: 1 | 2 }): React.JSX.Element {
   const t = useT();
+  const locale = useOffice((s) => s.locale);
   const dir = useOffice((s) => s.staff);
   const agents = useOffice((s) => s.agents);
   const now = useNow(30_000);
@@ -56,7 +52,7 @@ export function TeamPanel({ level }: { level: 1 | 2 }): React.JSX.Element {
   const present = groups.reduce((n, g) => n + g.present, 0);
   const interns = groups.reduce((n, g) => n + g.interns.length, 0);
   // both numbers count staff only; interns get their own count
-  const subtitle = dir && groups.length ? [t('team.subtitle', { depts: groups.length, people, present }), interns > 0 ? t('team.subInterns', { n: interns }) : null].filter(Boolean).join(' · ') : undefined;
+  const subtitle = dir && groups.length ? [t('team.subtitle', { depts: groups.length, people, present }), interns > 0 ? t('team.subInterns', { n: interns }) : null].filter(Boolean).join(locale === 'en' ? ', ' : '，') : undefined;
 
   return (
     <Modal
@@ -106,7 +102,6 @@ function TeamDepartment({ group: g }: { group: TeamGroup }): React.JSX.Element {
             <Icon name={THEME_ICON[d.theme]} size={16} />
           </span>
           <b>{d.name}</b>
-          <span className="ao-team-area">{d.temporary ? t('area.4') : areaText(t, d.area)}</span>
         </button>
         <span className="ao-spacer" />
         <button type="button" className="ao-btn ghost sm" disabled={readOnly} onClick={() => officeActions().openPanel({ kind: 'department', departmentId: d.id })}>
@@ -160,7 +155,6 @@ function TeamRow({ member: m }: { member: TeamMember }): React.JSX.Element {
           <i />
           {presenceText(t, m)}
         </span>
-        <span className="ao-team-tasks">{t('team.tasks', { n: s.tasksDone })}</span>
       </button>
     </li>
   );

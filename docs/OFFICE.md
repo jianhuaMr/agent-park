@@ -1,5 +1,7 @@
 # 大办公室 v2：交付物、空间、同事（WP10–WP12）
 
+> 分家前的文档。哪些部分对 Agent Park 仍然有效，见 [README.md](README.md)。
+
 > 架构师定稿，v0.2.0 的设计依据。与 `docs/DESIGN.md` §4 冲突时以本文为准。状态的显示规则以 `docs/TRUST.md` 为准；挂件以 `docs/WIDGET.md` 为准。
 
 ## 0. 目标

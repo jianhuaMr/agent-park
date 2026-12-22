@@ -30,10 +30,13 @@ const USER_SETTINGS = {
 
 const HTTP_HOOKS = { enabled: false, port: 47831, token: '', transport: 'http' as const };
 
-/** Run a hook command the way Claude Code does: `/bin/sh -c <command>`, hook JSON on stdin. */
+/** The shell Claude Code runs hook commands in: /bin/sh; on Windows the one of Git for Windows. */
+const SH = process.platform === 'win32' ? join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Git', 'bin', 'sh.exe') : '/bin/sh';
+
+/** Run a hook command the way Claude Code does: `sh -c <command>`, hook JSON on stdin. */
 function runHookCommand(command: string, body: unknown): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
-    const child = spawn('/bin/sh', ['-c', command], { stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(SH, ['-c', command], { stdio: ['pipe', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (c: Buffer) => (stdout += c.toString()));
@@ -158,7 +161,7 @@ test('install hooks, hook events show a certain wait, uninstall restores setting
 });
 
 test('command transport: the installed command delivers events through /bin/sh; switching to http reinstalls; silent when closed', async () => {
-  app = await launchApp(); // transport 'auto' → command (Linux, curl on PATH)
+  app = await launchApp(); // transport 'auto' → command (curl on PATH; Windows: Git for Windows)
   const settingsPath = join(app.claudeConfigDir, 'settings.json');
   const original = JSON.stringify(USER_SETTINGS, null, 4); // 4-space indent, no final newline: kept as is
   writeFileSync(settingsPath, original);

@@ -136,7 +136,6 @@ writeFileSync(
       form: 'office',
       placed: true,
       placement: { anchor: 'bottom-right', offsetX: 16, offsetY: 16 },
-      rosterMax: 8,
       awayDigest: true
     }
   })

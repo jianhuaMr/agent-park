@@ -220,7 +220,7 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
           <Icon name="eye" size={14} />
           <span>{t('office.following', { name: followName })}</span>
           <button type="button" className="ao-chip-close" onClick={() => officeActions().setFollow(null)} aria-label={t('office.stopFollow')} title={t('office.stopFollow')}>
-            <Icon name="close" size={7} />
+            <Icon name="close" size={12} />
           </button>
         </div>
       ) : null}

@@ -1,14 +1,17 @@
 /**
  * (v0.3.0) Where the person answers a colleague's request, in their own words: the terminal for
  * a CLI session, the Claude desktop app for a desktop one, the editor for the VS Code
- * extension, and plain "in Claude" when the entry point is not known (never "the terminal" by
+ * extension, and plain "in Claude" / "in Codex" when the entry point is not known (never "the terminal" by
  * default: most people do not run Claude in one). Pure.
  */
+import { providerOf } from '@shared/provider';
 import { sourceOf } from '@shared/sources';
 import type { AgentSnapshot } from '@shared/types';
 import type { MessageKey } from '../../i18n';
 
-export function handleWhereKey(a: Pick<AgentSnapshot, 'entrypoint' | 'origin'>): MessageKey {
+export function handleWhereKey(a: Pick<AgentSnapshot, 'entrypoint' | 'origin'> & Partial<Pick<AgentSnapshot, 'sessionId'>>): MessageKey {
+  const tool = providerOf(a.sessionId ?? '');
+  if (tool !== 'claude' && sourceOf(a) !== 'terminal') return tool === 'codex' ? 'where.codex' : 'where.antigravity';
   switch (sourceOf(a)) {
     case 'terminal':
       return 'where.terminal';
@@ -21,7 +24,7 @@ export function handleWhereKey(a: Pick<AgentSnapshot, 'entrypoint' | 'origin'>):
   }
 }
 
-/** "Continue in terminal" (a second process running `claude --resume`): CLI sessions only. */
+/** "Continue in terminal" (a second process running the tool's resume command): CLI sessions only. */
 export function canResumeInTerminal(a: Pick<AgentSnapshot, 'entrypoint' | 'origin' | 'kind'>): boolean {
   return a.origin !== 'demo' && a.kind === 'main' && sourceOf(a) === 'terminal';
 }

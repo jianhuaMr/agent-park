@@ -213,6 +213,16 @@ export interface ViewState {
   dpr: number;
 }
 
+/** one small picture of a sheet (`Gpu.sheet`): where it goes (px from the top left) and what is in it */
+export interface Tile {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  view: ViewState;
+  list: readonly Drawable[];
+}
+
 const IDENT = ident();
 const IDENT_BONES = (() => {
   const b = new Float32Array(16 * MAX_BONES);
@@ -235,6 +245,11 @@ export class Gpu {
   private empty!: WebGLVertexArrayObject;
   private w = 0;
   private h = 0;
+  /** the part being drawn: the whole picture, or one tile of a sheet */
+  private vw = 0;
+  private vh = 0;
+  /** what the buffers were made for: `kept` = with the still picture */
+  private kept = false;
   private samples = 4;
   private msFb!: WebGLFramebuffer;
   private msCol!: WebGLRenderbuffer;
@@ -252,7 +267,11 @@ export class Gpu {
   private keptKey = '';
   private isle: V3 = [1, 1, 2];
   /** the context is gone; the owner must rebuild when `onRestored` fires */
-  lost = false;
+  get lost(): boolean {
+    // the event comes later than the loss itself: ask the context too
+    return this.gone || this.gl.isContextLost();
+  }
+  private gone = false;
   onRestored: (() => void) | null = null;
   /** the picture will not come back */
   onFailed: (() => void) | null = null;
@@ -266,7 +285,7 @@ export class Gpu {
     this.gl = gl;
     const lost = (e: Event): void => {
       e.preventDefault();
-      this.lost = true;
+      this.gone = true;
       clearTimeout(this.wait);
       this.wait = setTimeout(() => this.onFailed?.(), RESTORE_MS);
     };
@@ -274,11 +293,11 @@ export class Gpu {
       clearTimeout(this.wait);
       try {
         this.init();
-        this.lost = false;
+        this.gone = false;
         this.onRestored?.();
       } catch (err) {
         console.error('[park] the picture could not be rebuilt', err);
-        this.lost = true;
+        this.gone = true;
         this.onFailed?.();
       }
     };
@@ -339,6 +358,12 @@ export class Gpu {
     this.sunTex = gl.createTexture();
     this.samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES) as number);
     this.w = this.h = 0;
+    this.kept = false;
+    // no sun map yet: everything is outside of it, so nothing stands in the shade
+    this.depthTexture(this.sunTex, 1, 1);
+    this.sunM.fill(0);
+    this.sunM[12] = 9;
+    this.sunM[15] = 1;
     this.keptKey = '';
     this.still = null;
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -425,8 +450,9 @@ export class Gpu {
     for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
   }
 
-  private resize(w: number, h: number): void {
-    if (w === this.w && h === this.h) return;
+  private resize(w: number, h: number, kept: boolean): void {
+    if (w === this.w && h === this.h && (this.kept || !kept)) return;
+    this.kept = kept;
     const gl = this.gl;
     this.w = this.canvas.width = w;
     this.h = this.canvas.height = h;
@@ -438,7 +464,8 @@ export class Gpu {
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.msFb);
     gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, this.msCol);
     gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, this.msDep);
-    for (const [fb, t] of [[this.keptFb, this.keptCol], [this.outFb, this.outCol]] as const) {
+    for (const [fb, t] of [[this.outFb, this.outCol], [this.keptFb, this.keptCol]] as const) {
+      if (fb === this.keptFb && !kept) return;
       gl.bindTexture(gl.TEXTURE_2D, t);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
       for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST);
@@ -458,7 +485,7 @@ export class Gpu {
     gl.uniform3f(p.u('uR'), ...VR);
     gl.uniform3f(p.u('uU'), ...VU);
     gl.uniform3f(p.u('uF'), ...VF);
-    gl.uniform4f(p.u('uCam'), v.x, v.y, (2 * v.scale) / this.w, (2 * v.scale) / this.h);
+    gl.uniform4f(p.u('uCam'), v.x, v.y, (2 * v.scale) / this.vw, (2 * v.scale) / this.vh);
     gl.uniform1f(p.u('uPx'), 1 / v.scale);
   }
 
@@ -546,6 +573,8 @@ export class Gpu {
 
   private begin(): void {
     const gl = this.gl;
+    this.vw = this.w;
+    this.vh = this.h;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.msFb);
     gl.viewport(0, 0, this.w, this.h);
     gl.enable(gl.DEPTH_TEST);
@@ -563,7 +592,7 @@ export class Gpu {
   render(w: number, h: number, v: ViewState, moving: readonly Drawable[]): void {
     const gl = this.gl;
     if (this.lost || !this.still || w < 1 || h < 1) return;
-    this.resize(w, h);
+    this.resize(w, h, true);
     const key = `${v.x}|${v.y}|${v.scale}|${v.dpr}`;
     if (key !== this.keptKey) {
       const still: Drawable[] = [{ mesh: this.still, model: IDENT }];
@@ -612,9 +641,32 @@ export class Gpu {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.depthFunc(gl.LEQUAL);
     if (moving.length) this.drawSet(moving, v);
+    this.present();
+  }
+
+  /**
+   * Many small pictures on an empty ground at once (portraits, figures), drawn into `this.canvas`
+   * (w × h). Needs no still world, and does without its buffers.
+   */
+  sheet(w: number, h: number, tiles: readonly Tile[]): void {
+    if (this.lost || w < 1 || h < 1) return;
+    this.resize(w, h, false);
+    this.begin();
+    for (const t of tiles) {
+      this.vw = t.w;
+      this.vh = t.h;
+      this.gl.viewport(t.x, h - t.y - t.h, t.w, t.h);
+      this.drawSet(t.list, t.view);
+    }
+    this.present();
+  }
+
+  /** the finished picture into the canvas */
+  private present(): void {
+    const gl = this.gl;
     this.resolve(this.outFb);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, w, h);
+    gl.viewport(0, 0, this.w, this.h);
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.CULL_FACE);
     gl.useProgram(this.copyP.p);

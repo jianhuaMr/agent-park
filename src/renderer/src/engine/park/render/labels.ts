@@ -39,6 +39,8 @@ export function drawName(ctx: CanvasRenderingContext2D, text: string, x: number,
   return { x: x - w / 2, y: y - s / 2, w, h: s };
 }
 
+const clampTail = (v: number, max: number): number => Math.max(0, Math.min(max, v));
+
 const GLYPH: Partial<Record<AttentionLevel, string>> = { waiting: '!', maybeWaiting: '?', error: '×', unconfirmed: '?' };
 
 export function measureBubble(ctx: CanvasRenderingContext2D, name: string, text: string, level: AttentionLevel, d: number, small = false): { w: number; h: number } {
@@ -49,6 +51,24 @@ export function measureBubble(ctx: CanvasRenderingContext2D, name: string, text:
   w += text ? ctx.measureText(text).width : 0;
   const mark = GLYPH[level] || level === 'delivered' ? s * 1.35 + 5 * d : 0;
   return { w: w + mark + 18 * d, h: s + 13 * d };
+}
+
+/** only the sign of a state, as a round mark (the widget, where a bubble would cover a face) */
+export function drawMark(ctx: CanvasRenderingContext2D, b: LabelBox, level: AttentionLevel, d: number): void {
+  const key = (level === 'offline' ? 'calm' : level) as LegendKey;
+  const r = b.w / 2;
+  ctx.beginPath();
+  ctx.arc(b.x + r, b.y + r, r - 0.7 * d, 0, 7);
+  ctx.fillStyle = LEGEND_COLOR[key];
+  ctx.fill();
+  ctx.lineWidth = 1.3 * d;
+  ctx.strokeStyle = INK;
+  ctx.stroke();
+  ctx.fillStyle = LEGEND_INK[key];
+  ctx.font = `800 ${b.w * 0.72}px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(GLYPH[level] ?? '', b.x + r, b.y + r + 0.4 * d);
 }
 
 /** a hand-drawn paper bubble with its tail at (tx, ty) */
@@ -73,7 +93,8 @@ export function drawBubble(ctx: CanvasRenderingContext2D, b: LabelBox, tx: numbe
   ctx.stroke();
   if (ty > b.y + b.h + 2 * d) {
     const y = b.y + b.h;
-    const tip = Math.min(ty, y + 9 * d);
+    // a bubble that stepped aside reaches further towards its person
+    const tip = Math.min(ty, y + 9 * d + (small ? 0 : clampTail((ty - y - 9 * d) * 0.5, 16 * d)));
     ctx.beginPath();
     ctx.moveTo(cx - 5 * d, y - 0.8 * d);
     ctx.lineTo(cx + (tx - cx) * 0.3, tip);
@@ -128,4 +149,28 @@ export function drawBubble(ctx: CanvasRenderingContext2D, b: LabelBox, tx: numbe
     ctx.font = `500 ${s}px ${FONT}`;
     ctx.fillText(text, x, my);
   }
+}
+
+/** the round mark of a state; for a delivery its small blue page */
+export function drawSignMark(ctx: CanvasRenderingContext2D, b: LabelBox, level: AttentionLevel, d: number): void {
+  if (level !== 'delivered') {
+    drawMark(ctx, b, level, d);
+    return;
+  }
+  const w = b.w * 0.78;
+  const x = b.x + (b.w - w) / 2;
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 1.3 * d;
+  ctx.strokeStyle = INK;
+  ctx.fillStyle = LEGEND_COLOR.delivered;
+  round(ctx, x, b.y, w, b.h, 2.5 * d);
+  ctx.fill();
+  ctx.stroke();
+  ctx.lineWidth = 1.2 * d;
+  ctx.beginPath();
+  for (const q of [0.34, 0.54, 0.74]) {
+    ctx.moveTo(x + w * 0.24, b.y + b.h * q);
+    ctx.lineTo(x + w * (q > 0.7 ? 0.55 : 0.76), b.y + b.h * q);
+  }
+  ctx.stroke();
 }

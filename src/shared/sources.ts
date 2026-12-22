@@ -15,15 +15,21 @@
  *   remote_mobile                         mobile       (SDK classification: remote)
  *   remote, remote_*                      remote       (SDK classification: remote)
  *
+ * The other tools' sources set their own values (src/main/core/sources):
+ *
+ *   codex-cli, agy-cli                    terminal
+ *   codex-exec                            script       (`codex exec`: runs unattended, nobody to answer)
+ *   codex-app                             app          (the Codex desktop app or an editor)
+ *
  * Anything else (e.g. `local-agent`, `mcp`, `claude-code-github-action`) is 'other' and the UI
  * shows the raw value; no entrypoint at all is 'unknown'. There is no verified JetBrains value:
  * the JetBrains plugin runs the CLI, so its sessions are expected to report `cli`.
  */
 import type { AgentSnapshot } from './types';
 
-export type SourceKind = 'terminal' | 'vscode' | 'desktop' | 'sdk' | 'mobile' | 'remote' | 'demo' | 'other' | 'unknown';
+export type SourceKind = 'terminal' | 'vscode' | 'desktop' | 'app' | 'script' | 'sdk' | 'mobile' | 'remote' | 'demo' | 'other' | 'unknown';
 
-export const SOURCE_KINDS: readonly SourceKind[] = ['terminal', 'vscode', 'desktop', 'sdk', 'mobile', 'remote', 'demo', 'other', 'unknown'];
+export const SOURCE_KINDS: readonly SourceKind[] = ['terminal', 'vscode', 'desktop', 'app', 'script', 'sdk', 'mobile', 'remote', 'demo', 'other', 'unknown'];
 
 /** i18n key of a source's label (renderer dictionaries: `source.<kind>`). 'other' takes `{ raw }`. */
 export function sourceI18nKey(kind: SourceKind): `source.${SourceKind}` {
@@ -36,12 +42,18 @@ export function sourceOf(a: Pick<AgentSnapshot, 'entrypoint' | 'origin'>): Sourc
   if (!e) return 'unknown';
   switch (e) {
     case 'cli':
+    case 'codex-cli':
+    case 'agy-cli':
       return 'terminal';
     case 'claude-vscode':
       return 'vscode';
     case 'claude-desktop':
     case 'claude-desktop-3p':
       return 'desktop';
+    case 'codex-app':
+      return 'app';
+    case 'codex-exec':
+      return 'script';
     case 'sdk-ts':
     case 'sdk-py':
     case 'sdk-cli':

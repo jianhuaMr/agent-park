@@ -20,6 +20,7 @@ import { createSettingsStore } from './core/settingsStore';
 import { startCore } from './core';
 import { startShell } from './shell';
 import { startLinkage } from './linkage';
+import { isRemoveHooksRun, removeInstalledHooks } from './linkage/removeHooks';
 import { errorMessage } from './ipc';
 import { e2eClock, installE2EHooks } from './e2e';
 import { beforeQuitPlan, handlesSystemShutdown, type QuitState } from './quitPolicy';
@@ -230,9 +231,22 @@ function fatal(err: unknown): void {
   void disposeAll().finally(() => app.exit(1));
 }
 
-const gotLock = E2E ? true : app.requestSingleInstanceLock();
+/** the uninstaller's run: hook entries out of Claude Code's settings.json, then exit (no window, no lock) */
+const removeHooksRun = isRemoveHooksRun(process.argv);
+const gotLock = removeHooksRun ? false : E2E ? true : app.requestSingleInstanceLock();
 
-if (!gotLock) {
+if (removeHooksRun) {
+  removeInstalledHooks({ userData: app.getPath('userData'), log }).then(
+    (changed) => {
+      logEvent('info', 'hooks.removed-on-uninstall', changed ? 'removed' : 'nothing to remove');
+      app.exit(0);
+    },
+    (err: unknown) => {
+      logEvent('error', 'hooks.remove-on-uninstall-failed', err);
+      app.exit(1);
+    }
+  );
+} else if (!gotLock) {
   app.quit();
 } else {
   app.on('second-instance', () => handles.shell?.showMain());

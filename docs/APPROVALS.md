@@ -6,13 +6,13 @@
 
 ## 一、为什么要有这套规则
 
-- 安装包没有开发者签名，应用内的自动更新会在退出时自动下载并安装新版本。所以任何进了 `release` 分支的东西，都会直接装到用户的电脑上。
+- 安装包没有开发者签名，用户装上的就是我们发布的那个文件。发布出去的东西收不回来。
 - 以前几乎所有提交都直接进 `main`，没有评审；发版流程也不等 CI，曾经在同一个提交的 CI 失败时照样发了版。
 - 出过问题的地方集中在少数几类文件：发布与自动更新、用户数据、启动流程、和 Claude Code 配置打交道的代码。这些地方出错的代价最大，就由人把关；其余的交给自动检查。
 
 ## 二、基本做法
 
-- 改动只通过 PR 进入 `main`。任何人（包括 AI）都不直接往 `main` 或 `release` 提交、推送。
+- 改动只通过 PR 进入 `main`。任何人（包括 AI）都不直接往 `main` 提交、推送。
 - **一个 PR 只做一件事**，并写明它解决的是哪个问题（链接到 issue 或问题描述）。超出这件事的改动拆成另一个 PR。
 - 草稿 PR 不能合并。
 - 每个 PR 都要通过两类检查：
@@ -31,8 +31,8 @@
 
 | 类别 | 路径 | 为什么 |
 | --- | --- | --- |
-| 发布与自动更新 | `.github/workflows/**`、`.github/approval-policy.json`、`electron-builder.yml`、`scripts/release-notes.mjs`、`scripts/pr-policy.mjs`、`src/main/shell/updater.ts`、`package.json`（任何改动，包括版本号和依赖）、`package-lock.json` | 决定什么会被打包、发布，并自动装到用户电脑上 |
-| 凭据与 Claude 配置目录 | `src/main/linkage/hooks/**`、`src/main/core/configDirs.ts`、`src/main/linkage/claudeEnv.ts`、`src/main/linkage/index.ts`、`src/main/diagnostics/logRedact.ts` | 会写用户的 Claude Code 配置，或决定哪些内容会出现在日志里 |
+| 发布与自动更新 | `.github/workflows/**`、`.github/approval-policy.json`、`electron-builder.yml`、`scripts/release-notes.mjs`、`scripts/installer.nsh`、`scripts/check-installer.ps1`、`scripts/pr-policy.mjs`、`src/main/shell/updater.ts`、`package.json`（任何改动，包括版本号和依赖）、`package-lock.json` | 决定什么会被打包、发布，装到用户电脑上 |
+| 凭据与 Claude 配置目录 | `src/main/linkage/hooks/**`、`src/main/linkage/removeHooks.ts`、`src/main/core/configDirs.ts`、`src/main/linkage/claudeEnv.ts`、`src/main/linkage/index.ts`、`src/main/diagnostics/logRedact.ts` | 会写用户的 Claude Code 配置，或决定哪些内容会出现在日志里 |
 | 工具权限 | `src/main/linkage/sdkRunner.ts`、`src/main/sdk.ts` | 决定办公室派出的会话能用哪些工具 |
 | 安全边界 | `src/main/ipc.ts`、`src/preload/**`、`src/shared/ipc.ts`、`src/main/shell/windows.ts`、`src/main/index.ts`、`src/renderer/*.html`（内容安全策略） | 决定界面能调用主进程的哪些能力 |
 | 起进程 / 打开路径 | `src/main/shell/terminal.ts`、`src/main/shell/index.ts`、`src/main/core/delivery/open.ts` | 会启动程序、打开文件或网址 |
@@ -97,7 +97,7 @@ A 类 PR 的描述里必须有这一段（由写代码的人或 AI 填写，用�
 
 - 为了让检查变绿而跳过、关闭或删除测试。审批策略检查会拒绝在 `tests/` 里新增 `it.skip(`、`test.only(`、`describe.skip`、`test.fixme`、`xit(` 这类写法（按平台条件跳过的 `describe.skipIf(...)`、`ctx.skip()` 不算）。
 - 合并草稿 PR。
-- 直接往 `main` 或 `release` 提交、推送。
+- 直接往 `main` 提交、推送。
 
 ## 七、紧急修复（破窗）
 
@@ -109,8 +109,8 @@ A 类 PR 的描述里必须有这一段（由写代码的人或 AI 填写，用�
 
 ## 八、发版
 
-- 只从 CI 全绿的提交发版。发版流程（`.github/workflows/release.yml`）会先在同一个提交上把 CI 完整跑一遍，CI 不通过就不打包、不发布，试用包也一样。
-- 推送到 `release` 分支永远按 A 类对待：发版提交（改 `package.json` 的版本号）本身就是 A 类 PR，合并后才推到 `release`。详见 `docs/RELEASING.md`。
+- 只从 CI 全绿的提交发版。发版流程（`.github/workflows/beta-release.yml`）会先在同一个提交上把 CI 完整跑一遍，CI 不通过就不打包、不发布。
+- 发版提交（改 `package.json` 的版本号）本身就是 A 类 PR，合并后再运行 Beta release。详见 `docs/RELEASING.md`。
 
 ## 九、每次发版后复盘
 
@@ -129,11 +129,7 @@ A 类 PR 的描述里必须有这一段（由写代码的人或 AI 填写，用�
 
 - `main` 的分支保护：
   - 必须通过 PR 合并；
-  - 必须通过的检查：CI 的两个任务 `Typecheck, unit + E2E tests`、`Windows — typecheck, unit tests, build`，以及 `审批策略`；
+  - 必须通过的检查：CI 的三个任务 `Linux — typecheck, unit + E2E tests`、`Windows — tests, installer, installed app`、`macOS — unit + E2E tests`，以及 `审批策略`；
   - 不允许任何人绕过（包括管理员）；不允许强制推送和删除；
   - **不要**打开“Require approvals”（要求评审批准）：PR 作者不能批准自己的 PR，这里的批准就是 `人工已批` 标签。
-- `release` 的分支保护：
-  - **不要求**通过 PR（按 `docs/RELEASING.md`，发版时直接把 `main` 推到 `release`）；
-  - 必须通过的检查：CI 的两个任务 `Typecheck, unit + E2E tests`、`Windows — typecheck, unit tests, build`；
-  - 不允许任何人绕过；不允许强制推送和删除。
 - 仓库里建好两个标签：`人工已批`、`产品改动`。

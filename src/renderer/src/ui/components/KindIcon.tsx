@@ -1,12 +1,13 @@
 /**
- * (WP10) The deliverable's type icon (docs/OFFICE.md §2.3), shared by the main window and the
- * widget: the same object as on the desk, in the same colours — sheet a green folder, document a
- * blue page, slides an orange board, image a picture frame, code a grey-purple folder, a text
+ * (WP10) The deliverable's type icon, shared by the main window and the widget — sheet a green
+ * table, document a blue page, slides an orange board, image a picture frame, code a grey-purple
+ * window, a text
  * answer an off-white sticky note with a blue pin. The note is never yellow: amber only means
  * "waiting for you".
  *
- * Pixel art on a 12 × 12 grid as an SVG (crisp at any size); colours mirror the engine's desk
- * objects (engine/render/deskItems.ts `DELIVERY_COLORS`). No stylesheet needed.
+ * Drawn like the scene: an ink line around soft colours, on a 24 × 24 grid. The kind colours
+ * mirror the engine's desk objects (engine/render/deskItems.ts `DELIVERY_COLORS`). No
+ * stylesheet needed.
  */
 import { memo } from 'react';
 import type { DeliveryKind } from '@shared/delivery';
@@ -21,151 +22,68 @@ export const KIND_COLORS: Readonly<Record<DeliveryKind, readonly [string, string
   note: ['#f3ecdd', '#d6ccb6', '#ffffff']
 };
 
-const INK = '#2a2230';
-const PAPER = '#fbf8f1';
+const INK = '#3b332c';
+const PAPER = '#fdf9ef';
 const PIN = '#6ea8ff';
-const PIN_DARK = '#3d68a8';
-const SKY = '#b9d2f6';
-const HILL = '#5fae6e';
-const HILL_DARK = '#3f8150';
-const SUN = '#fff3d6';
+const SKY = '#c4dff0';
+const HILL = '#6fae62';
+const HILL_DARK = '#4a8a50';
+const SUN = '#fff6dc';
 
-const FOLDER = [
-  '............',
-  '.oooo.......',
-  'odddooooooo.',
-  'odwwwwwwwwdo',
-  'odwgwgwgwwdo',
-  'ommmmmmmmmmo',
-  'omllmmmmmmmo',
-  'ommmmmmmmmmo',
-  'ommmmmmmmmmo',
-  'ommmmmmmmmmo',
-  'oooooooooooo',
-  '............'
-];
+interface Shape {
+  d: string;
+  fill?: string;
+  /** line colour; none = fill only */
+  line?: string;
+  /** line width on the 24 grid */
+  w?: number;
+}
 
-const CODE_FOLDER = FOLDER.map((r, i) => (i === 4 ? 'odwwwwwwwwdo' : r));
+const INK_W = 1.7;
 
-const GRIDS: Record<DeliveryKind, readonly string[]> = {
-  sheet: FOLDER,
-  code: CODE_FOLDER,
-  doc: [
-    '.ooooooo....',
-    '.ommmmmoo...',
-    '.ommmmmolo..',
-    '.ommmmmoooo.',
-    '.ommmmmmmmo.',
-    '.omllllllmo.',
-    '.ommmmmmmmo.',
-    '.omllllllmo.',
-    '.ommmmmmmmo.',
-    '.omllllmmmo.',
-    '.ommmmmmmmo.',
-    '.oooooooooo.'
+/** [main, dark, light] of the kind → its shapes, back to front (24 × 24 grid) */
+const DRAW: Record<DeliveryKind, (c: readonly [string, string, string]) => Shape[]> = {
+  sheet: ([m, d]) => [
+    { d: 'M4.5 3h15A1.5 1.5 0 0 1 21 4.5v15a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 19.5v-15A1.5 1.5 0 0 1 4.5 3z', fill: PAPER },
+    { d: 'M4.5 3h15A1.5 1.5 0 0 1 21 4.5V9H3V4.5A1.5 1.5 0 0 1 4.5 3zM3 9h6v12H4.5A1.5 1.5 0 0 1 3 19.5z', fill: m },
+    { d: 'M9 9v12M15 9v12M9 15h12M3 15h6', line: d, w: 1.4 },
+    { d: 'M4.5 3h15A1.5 1.5 0 0 1 21 4.5v15a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 19.5v-15A1.5 1.5 0 0 1 4.5 3zM3 9h18', line: INK }
   ],
-  slides: [
-    '............',
-    'oooooooooooo',
-    'ommmmmmmmmmo',
-    'omwwwwwwwwmo',
-    'omwwwwwwdwmo',
-    'omwwwwdwdwmo',
-    'omwwdwdwdwmo',
-    'omwwwwwwwwmo',
-    'ommmmmmmmmmo',
-    'oooooooooooo',
-    '.....od.....',
-    '....oooo....'
+  code: ([m]) => [
+    { d: 'M4 3.5h16A1.5 1.5 0 0 1 21.5 5v14a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 19V5A1.5 1.5 0 0 1 4 3.5z', fill: m, line: INK },
+    { d: 'M9.3 8.5L5.8 12l3.5 3.5M14.7 8.5l3.5 3.5-3.5 3.5', line: PAPER, w: 2 }
   ],
-  image: [
-    '............',
-    'oooooooooooo',
-    'ommmmmmmmmmo',
-    'omsssssssumo',
-    'omssssssssmo',
-    'omssssgsssmo',
-    'omsssgggssmo',
-    'omsgggggggmo',
-    'omgggggGGgmo',
-    'ommmmmmmmmmo',
-    'oooooooooooo',
-    '............'
+  doc: ([m, , l]) => [
+    { d: 'M4 20V4a1.5 1.5 0 0 1 1.5-1.5H14L20 8.5V20a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 20z', fill: m, line: INK },
+    { d: 'M14 2.5V7a1.5 1.5 0 0 0 1.5 1.5H20z', fill: l, line: INK },
+    { d: 'M7.5 12.5h9M7.5 16.5h6', line: PAPER, w: 1.8 }
   ],
-  note: [
-    '.....pp.....',
-    '....pPPp....',
-    '.ooooppoooo.',
-    '.ommmmmmmmo.',
-    '.omddddddmo.',
-    '.ommmmmmmmo.',
-    '.omdddddmmo.',
-    '.ommmmmmmmo.',
-    '.omddddmmmo.',
-    '.ommmmmmmdo.',
-    '.ommmmmmddo.',
-    '.oooooooooo.'
+  slides: ([m, d]) => [
+    { d: 'M12 17v4M8 21.5l4-3.5 4 3.5', line: INK },
+    { d: 'M3.5 3h17A1 1 0 0 1 21.5 4v12a1 1 0 0 1-1 1h-17a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z', fill: m, line: INK },
+    { d: 'M5.7 6h12.6v8H5.7z', fill: PAPER },
+    { d: 'M8.5 12.2v-1.5M12 12.2V9.5M15.5 12.2V8', line: d, w: 2 }
+  ],
+  image: ([m]) => [
+    { d: 'M3.5 3.5h17a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1h-17a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1z', fill: m, line: INK },
+    { d: 'M5.7 6.7h12.6v10.6H5.7z', fill: SKY },
+    { d: 'M14 9.3a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0z', fill: SUN },
+    { d: 'M5.7 17.3v-2.6L9.5 10.5l5 6.8z', fill: HILL_DARK },
+    { d: 'M9.5 17.3l4.7-4.3 4.1 2.7v1.6z', fill: HILL }
+  ],
+  note: ([m, d]) => [
+    { d: 'M5 4.5h14A1.5 1.5 0 0 1 20.5 6v10L15.5 21.5H5A1.5 1.5 0 0 1 3.5 20V6A1.5 1.5 0 0 1 5 4.5z', fill: m, line: INK },
+    { d: 'M20.5 16h-3.5a1.5 1.5 0 0 0-1.5 1.5v4z', fill: d, line: INK },
+    { d: 'M7.5 11h9M7.5 15h5', line: '#a89a82', w: 1.8 },
+    { d: 'M9.5 4.5a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0z', fill: PIN, line: INK, w: 1.4 }
   ]
 };
 
-function colorOf(kind: DeliveryKind, ch: string): string | null {
-  const [m, d, l] = KIND_COLORS[kind];
-  switch (ch) {
-    case 'o':
-      return INK;
-    case 'm':
-      return m;
-    case 'd':
-      return d;
-    case 'l':
-      return l;
-    case 'w':
-      return PAPER;
-    case 'g':
-      return kind === 'image' ? HILL : d;
-    case 'G':
-      return HILL_DARK;
-    case 's':
-      return SKY;
-    case 'u':
-      return SUN;
-    case 'p':
-      return PIN;
-    case 'P':
-      return PIN_DARK;
-    default:
-      return null;
-  }
-}
-
-/** run-length rects per row: few DOM nodes, crisp edges */
-function rectsOf(kind: DeliveryKind): { x: number; y: number; w: number; fill: string }[] {
-  const out: { x: number; y: number; w: number; fill: string }[] = [];
-  GRIDS[kind].forEach((row, y) => {
-    let x = 0;
-    while (x < row.length) {
-      const fill = colorOf(kind, row[x] ?? '.');
-      let w = 1;
-      while (x + w < row.length && colorOf(kind, row[x + w] ?? '.') === fill) w++;
-      if (fill) out.push({ x, y, w, fill });
-      x += w;
-    }
-  });
-  return out;
-}
-
-const RECTS: Record<DeliveryKind, { x: number; y: number; w: number; fill: string }[]> = {
-  sheet: rectsOf('sheet'),
-  doc: rectsOf('doc'),
-  slides: rectsOf('slides'),
-  image: rectsOf('image'),
-  code: rectsOf('code'),
-  note: rectsOf('note')
-};
+const SHAPES = Object.fromEntries((Object.keys(DRAW) as DeliveryKind[]).map((k) => [k, DRAW[k](KIND_COLORS[k])])) as Record<DeliveryKind, Shape[]>;
 
 export interface KindIconProps {
   kind: DeliveryKind;
-  /** CSS px (a multiple of 12 is pixel-perfect) */
+  /** CSS px */
   size?: number;
   /** accessible name; omitted = decorative */
   label?: string;
@@ -179,15 +97,17 @@ export const KindIcon = memo(function KindIcon({ kind, size = 24, label, count, 
     <svg
       width={size}
       height={size}
-      viewBox="0 0 12 12"
-      shapeRendering="crispEdges"
+      viewBox="0 0 24 24"
+      fill="none"
+      strokeLinecap="round"
+      strokeLinejoin="round"
       role={label ? 'img' : undefined}
       aria-label={label}
       aria-hidden={label ? undefined : true}
       style={{ display: 'block', flex: 'none' }}
     >
-      {RECTS[kind].map((r) => (
-        <rect key={`${r.x}.${r.y}`} x={r.x} y={r.y} width={r.w} height={1} fill={r.fill} />
+      {SHAPES[kind].map((p) => (
+        <path key={p.d} d={p.d} fill={p.fill} stroke={p.line} strokeWidth={p.line ? (p.w ?? INK_W) : undefined} />
       ))}
     </svg>
   );

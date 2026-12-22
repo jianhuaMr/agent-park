@@ -66,6 +66,16 @@ export class ClaudeCodeSource implements SessionSource {
     this.transcripts.setWindows(w);
   }
 
+  /** the folders that exist, and the sessions followed in all of them */
+  info(): { path: string; exists: boolean; sessionCount: number } {
+    const dirs = this.configDirStats();
+    return {
+      path: dirs[0]?.path ?? '',
+      exists: dirs.some((d) => d.exists),
+      sessionCount: dirs.reduce((n, d) => n + d.sessionCount, 0)
+    };
+  }
+
   /* --------------------------- Claude Code specifics --------------------------- */
 
   /** the config dirs being watched (resolved, absolute) */

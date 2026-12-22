@@ -10,6 +10,8 @@
 import type { EventChannel, IpcEvents, OfficeAPI, Unsubscribe, WindowKind } from '@shared/ipc';
 import { defaultSettings, sanitizeSettings } from '@shared/settings';
 import type { AgentSnapshot, BoardDisplayOption, BoardStatus, ClaudeEnvInfo, Locale, Settings, UpdateStatus } from '@shared/types';
+import { providerOf } from '@shared/provider';
+import { resumeCommand } from '../ui/lib/platform';
 import { readMockParams } from './params';
 import { buildEnv, buildHooksPreview, HOME, PROJECTS } from './scenario';
 import { OfficeSimulation } from './simulation';
@@ -134,7 +136,7 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
   };
 
   const env = (): ClaudeEnvInfo =>
-    buildEnv({ cliFound, hooksInstalled, platform, appVersion, extraDirs: settings.extraConfigDirs });
+    buildEnv({ cliFound, hooksInstalled, platform, appVersion, extraDirs: settings.extraConfigDirs, sources: settings.sources });
   const resolvedLocale = (): Locale =>
     settings.locale === 'auto'
       ? typeof navigator !== 'undefined' && navigator.language.toLowerCase().startsWith('zh')
@@ -157,10 +159,18 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
     }
   };
 
+  let away: AgentSnapshot[] = [];
   const applySettings = (next: Settings): Settings => {
     const prev = settings;
     settings = next;
     emit('settings:changed', settings);
+    // a tool switched off: its people leave; on again: they are back
+    if (JSON.stringify(prev.sources) !== JSON.stringify(next.sources)) {
+      const off = (a: AgentSnapshot): boolean => a.origin !== 'demo' && next.sources?.[providerOf(a.sessionId)] === false;
+      const all = [...sim.list(), ...away];
+      away = all.filter(off);
+      sim.setAll(all.filter((a) => !off(a)));
+    }
     if (prev.locale !== next.locale) staff?.changed();
     if (prev.demoMode !== next.demoMode) {
       if (next.demoMode === 'on' && sim.list().length === 0) {
@@ -244,7 +254,7 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
     },
     resumeInTerminal: async (agentId) => {
       const a = sim.agents.get(agentId);
-      const command = a ? `cd '${a.project.cwd}' && claude --resume ${a.sessionId}` : `claude --resume ${agentId}`;
+      const command = a ? resumeCommand(a, platform) : `claude --resume ${agentId}`;
       return { ok: false, command, error: 'no terminal in the browser mock' };
     },
     showMainWindow: async (focusAgentId, opts) => {
@@ -333,7 +343,6 @@ export function installOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeAPI
           placed: true,
           ...(p.form ? { form: p.form } : {}),
           ...(p.scale ? { scale: p.scale } : {}),
-          ...(p.rosterMax ? { rosterMax: p.rosterMax } : {}),
           ...(focusUntil ? { focusUntil } : {})
         }
       },

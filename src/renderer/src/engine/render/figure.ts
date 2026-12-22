@@ -1,5 +1,5 @@
 /**
- * (WP8) Standalone posed figures for the roster / pill widget forms (contract: api.ts
+ * (WP8) Standalone posed figures for the widget's status bar and cards (contract: api.ts
  * `RenderFigure`): a seated bust behind a tiny desk, in the same character art and with the same
  * pose per attention level as the office and the mini office, plus a compact head marker.
  *

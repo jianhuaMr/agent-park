@@ -164,7 +164,7 @@ export interface IpcSend {
   /** (WP8) widget: user released a drag (main snaps to edges and stores the placement) */
   'shell:widgetDragEnd': [];
   /**
-   * (WP8) widget: the CSS size its content needs (roster / pill grow with content, the quick
+   * (WP8) widget: the CSS size its content needs (the forms grow with their content, the quick
    * card and the away card need room). Main resizes the window keeping the anchored corner fixed,
    * clamped to the work area. Debounced by the renderer; main ignores no-op sizes.
    */

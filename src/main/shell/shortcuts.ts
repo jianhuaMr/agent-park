@@ -14,6 +14,12 @@ export function shortcutLabel(platform: NodeJS.Platform = process.platform): str
   return platform === 'darwin' ? '⌥⇧⌘P' : 'Ctrl+Alt+Shift+P';
 }
 
+let toggleTaken = false;
+/** another app holds the shortcut: Settings says so and the tray hint does not advertise it */
+export function toggleShortcutTaken(): boolean {
+  return toggleTaken;
+}
+
 export function registerToggleShortcut(toggle: () => void, log: (line: string) => void): Disposer {
   let registered = false;
   try {
@@ -21,6 +27,7 @@ export function registerToggleShortcut(toggle: () => void, log: (line: string) =
   } catch (err) {
     log(`global shortcut failed: ${err instanceof Error ? err.message : String(err)}`);
   }
+  toggleTaken = !registered;
   if (!registered) log(`global shortcut ${TOGGLE_SHORTCUT} is not available (in use by another app?)`);
   return () => {
     if (registered) globalShortcut.unregister(TOGGLE_SHORTCUT);

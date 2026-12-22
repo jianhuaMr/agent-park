@@ -19,7 +19,7 @@ let root: string | undefined;
 test.afterEach(async () => {
   await first?.close();
   await app?.close();
-  if (root) rmSync(root, { recursive: true, force: true });
+  if (root) rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   first = app = root = undefined;
 });
 

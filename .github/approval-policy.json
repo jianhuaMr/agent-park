@@ -12,6 +12,8 @@
         ".github/approval-policy.json",
         "electron-builder.yml",
         "scripts/release-notes.mjs",
+        "scripts/installer.nsh",
+        "scripts/check-installer.ps1",
         "scripts/pr-policy.mjs",
         "src/main/shell/updater.ts",
         "package.json",
@@ -22,6 +24,7 @@
       "group": "凭据与 Claude 配置目录",
       "paths": [
         "src/main/linkage/hooks/**",
+        "src/main/linkage/removeHooks.ts",
         "src/main/core/configDirs.ts",
         "src/main/linkage/claudeEnv.ts",
         "src/main/linkage/index.ts",

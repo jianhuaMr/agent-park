@@ -29,7 +29,6 @@ interface RendererSelectors {
   };
 }
 interface WidgetModel {
-  rosterLayout(entries: readonly RosterEntry[], max: number): { shown: RosterEntry[]; more: unknown };
   hotLevel(c: { waiting: number; error: number; maybeWaiting: number }): 'waiting' | 'error' | 'maybeWaiting' | null;
   needsMeEntries(entries: readonly RosterEntry[]): RosterEntry[];
   poseFor(entry: RosterEntry): { pose: string; uncertain: boolean };
@@ -165,9 +164,7 @@ describe('every surface reads the same derived state', () => {
 
   it('widget: the same cards in the same order, drawn by their shared level', async () => {
     const { widget } = await renderer();
-    const { shown } = widget.rosterLayout(roster, 50);
-    expect(shown).toEqual(trayAgents(agents));
-    for (const e of shown) {
+    for (const e of roster) {
       // with no subagent more urgent, a card's level is the agent's own, as in the main window
       if (!e.urgentChild) expect(e.level, e.agent.id).toBe(attentionOf(e.agent));
       const { pose, uncertain } = widget.poseFor(e);

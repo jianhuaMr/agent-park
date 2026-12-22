@@ -412,10 +412,10 @@ export class DemoScenario {
       .think(2 * SEC)
       .end('error', this.l(T.apiError));
     this.flaky(Math.max(t0 + 40 * SEC, failed.t + this.between(70, 90) * SEC), false);
-    // docs: finished a turn ~3 minutes ago that the user has not looked at (holds a document)
+    // (a Codex person) docs: finished a turn ~3 minutes ago that the user has not looked at (holds a document)
     const d = PROJECTS.docs.cwd;
-    const doc = new Seq(this, { sessionId: 'demo-writer' }, t0 - 4 * MIN, true)
-      .meta(PROJECTS.docs, 'claude-sonnet-4-5', 'acceptEdits', { title: 'Onboarding' })
+    const doc = new Seq(this, { sessionId: 'codex:demo-writer' }, t0 - 4 * MIN, true)
+      .meta(PROJECTS.docs, 'gpt-5-codex', 'on-request', { title: 'Onboarding', entrypoint: 'codex-cli' })
       .prompt(this.l(T.writerPrompts[0] as L10n))
       .think(3 * SEC, this.th(T.writerThoughts))
       .tool('Read', { file_path: `${d}/${this.l(F.handbookSrc)}` }, 2 * SEC)
@@ -571,7 +571,7 @@ export class DemoScenario {
   private writer(t: number): void {
     const d = PROJECTS.docs.cwd;
     const word = this.rand() < 0.5;
-    const s = new Seq(this, { sessionId: 'demo-writer' }, t)
+    const s = new Seq(this, { sessionId: 'codex:demo-writer' }, t)
       .prompt(this.l((word ? T.writerPrompts[1] : this.pick([T.writerPrompts[0], T.writerPrompts[2]])) as L10n))
       .think(this.between(2, 4) * SEC, this.th(T.writerThoughts))
       .tool('Read', { file_path: `${d}/${this.l(F.handbookSrc)}` }, this.between(1, 2) * SEC)
@@ -604,13 +604,13 @@ export class DemoScenario {
       .then((next) => this.sleepy(next));
   }
 
-  /** a researcher who arrives, answers in words (a plain note) and leaves (alternating identities) */
+  /** (Antigravity) a researcher who arrives, answers in words (a plain note) and leaves (alternating identities) */
   private visitor(t: number): void {
-    const id = `demo-visitor-${this.visitorCycle++ % 2}`;
+    const id = `agy:demo-visitor-${this.visitorCycle++ % 2}`;
     const finance = this.visitorCycle % 2 === 1;
     const proj = finance ? PROJECTS.finance : PROJECTS.docs;
     new Seq(this, { sessionId: id }, t)
-      .meta(proj, 'claude-opus-4-5', 'plan', { title: 'Research' })
+      .meta(proj, 'gemini-3-pro', 'default', { title: 'Research', entrypoint: 'agy-cli' })
       .wait(1 * SEC)
       .prompt(this.l((finance ? T.visitorPrompts[0] : T.visitorPrompts[1]) as L10n))
       .think(this.between(2, 4) * SEC, this.th(T.visitorThoughts))

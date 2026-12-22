@@ -17,7 +17,7 @@ let netDir: string | undefined;
 test.afterEach(async () => {
   await app?.close();
   app = undefined;
-  if (netDir) rmSync(netDir, { recursive: true, force: true });
+  if (netDir) rmSync(netDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   netDir = undefined;
 });
 

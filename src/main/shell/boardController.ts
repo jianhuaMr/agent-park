@@ -43,7 +43,7 @@ import { HEARTBEAT_E2E, RendererGuard } from './rendererGuard';
 import { keepThrottlingInStep } from './throttling';
 import { debounce, DISPLAY_SETTLE_MS } from './windowState';
 
-const BG = '#1b1820';
+const BG = '#fbf7ee';
 const E2E = process.env.AGENT_OFFICE_E2E === '1';
 /** (v0.3.0) the board's page: E2E may shorten its heartbeat (recovery.ts heartbeatTimingFromEnv) */
 const BOARD_QUERY = E2E ? { e2e: '1', ...(HEARTBEAT_E2E ? { hb: String(HEARTBEAT_E2E.beatMs) } : {}) } : undefined;

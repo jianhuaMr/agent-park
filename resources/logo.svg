@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Agent Park: a round tree on a small island of grass, someone under it with a laptop.
+       Master drawing for 40 px and up; logo-small.svg is the simplified one. `npm run icons`. -->
+  <defs>
+    <linearGradient id="leaf" x1=".2" y1="0" x2=".75" y2="1">
+      <stop offset="0" stop-color="#83ba66"/>
+      <stop offset="1" stop-color="#5f9d55"/>
+    </linearGradient>
+    <linearGradient id="light" x1=".2" y1="0" x2=".7" y2="1">
+      <stop offset="0" stop-color="#b3d987"/>
+      <stop offset="1" stop-color="#8dc26d"/>
+    </linearGradient>
+    <linearGradient id="grass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#bfdf8f"/>
+      <stop offset="1" stop-color="#98c56f"/>
+    </linearGradient>
+    <linearGradient id="soil" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#c8926d"/>
+      <stop offset="1" stop-color="#a06c4c"/>
+    </linearGradient>
+    <linearGradient id="bark" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#bd835a"/>
+      <stop offset="1" stop-color="#8a5a3c"/>
+    </linearGradient>
+    <clipPath id="crown">
+      <path d="M158 288A78 78 0 0 1 72 178A84 84 0 0 1 146 74A98 98 0 0 1 322 52A88 88 0 0 1 432 156A80 80 0 0 1 366 282A76 76 0 0 1 262 296A72 72 0 0 1 158 288Z"/>
+    </clipPath>
+    <clipPath id="top">
+      <path d="M56 404C56 370 144 348 256 348C368 348 456 370 456 404C456 438 368 460 256 460C144 460 56 438 56 404Z"/>
+    </clipPath>
+  </defs>
+
+  <g transform="translate(18 26) scale(.93)">
+  <!-- paper edge: keeps the drawing readable on any taskbar -->
+  <g fill="#fdf9ef" stroke="#fdf9ef" stroke-width="40" stroke-linejoin="round">
+    <path d="M158 288A78 78 0 0 1 72 178A84 84 0 0 1 146 74A98 98 0 0 1 322 52A88 88 0 0 1 432 156A80 80 0 0 1 366 282V362H118C150 346 158 316 142 284Z"/>
+    <path d="M56 404C56 370 144 348 256 348C368 348 456 370 456 404C452 450 368 488 256 488C144 488 60 450 56 404Z"/>
+  </g>
+
+  <!-- island -->
+  <path d="M56 404C58 436 84 462 128 472C150 486 186 480 206 487C240 494 268 484 300 487C330 488 352 476 384 472C428 462 454 436 456 404Z" fill="url(#soil)" stroke="#3b332c" stroke-width="11" stroke-linejoin="round"/>
+  <path d="M56 404C56 370 144 348 256 348C368 348 456 370 456 404C456 438 368 460 256 460C144 460 56 438 56 404Z" fill="url(#grass)"/>
+  <g clip-path="url(#top)">
+    <path d="M150 414C142 388 204 374 268 374C348 372 426 388 428 412C430 434 366 444 292 444C214 446 156 436 150 414Z" fill="#6fa455" opacity=".62"/>
+    <path d="M70 420C120 448 190 456 250 455L250 466H60Z" fill="#83b562" opacity=".5"/>
+  </g>
+  <path d="M56 404C56 370 144 348 256 348C368 348 456 370 456 404C456 438 368 460 256 460C144 460 56 438 56 404Z" fill="none" stroke="#3b332c" stroke-width="11"/>
+  <g stroke-linecap="round" fill="none">
+    <path d="M112 402L108 390M118 402L122 388M142 432L138 421M148 432L152 419" stroke="#4f8747" stroke-width="6"/>
+  </g>
+
+  <!-- trunk -->
+  <path d="M214 270C218 330 210 372 172 402C200 398 216 404 232 418C250 404 274 402 306 408C272 376 264 330 270 270Z" fill="url(#bark)" stroke="#3b332c" stroke-width="12" stroke-linejoin="round"/>
+  <path d="M232 318C234 344 230 364 222 382M250 330C250 346 252 358 256 370" fill="none" stroke="#70462f" stroke-width="6" stroke-linecap="round"/>
+
+  <!-- crown: shade, body, light, then the ink line -->
+  <g clip-path="url(#crown)">
+    <rect x="40" y="0" width="430" height="330" fill="#437f49"/>
+    <path d="M40 0H400C452 70 440 138 404 180C410 224 366 254 326 238C300 274 248 280 214 252C180 280 124 276 104 238C78 240 60 226 40 200Z" fill="url(#leaf)"/>
+    <path d="M50 160C50 110 86 70 138 78C150 34 196 14 236 24C284 24 316 54 312 92C318 124 292 146 264 142C250 170 210 178 184 160C172 190 132 200 108 184C86 196 54 190 50 160Z" fill="url(#light)"/>
+    <path d="M336 96C352 80 384 88 392 110C404 130 394 152 374 154C354 164 334 152 332 136C322 122 324 106 336 96Z" fill="#93c671"/>
+    <g fill="none" stroke-linecap="round" stroke-width="30">
+      <path d="M96 172L168 116M150 158L262 70M224 142L296 86" stroke="#d3eba6" opacity=".3"/>
+      <path d="M132 246L250 160M262 246L396 140M356 246L420 196" stroke="#3f7a48" opacity=".13"/>
+    </g>
+    <g fill="none" stroke-linecap="round" stroke="#2f6539" stroke-width="7">
+      <path d="M206 222Q214 232 226 228M230 212Q238 222 250 218M132 218Q140 228 152 224M340 196Q348 206 360 202M364 186Q372 196 384 192M392 240Q400 248 410 243M284 254Q292 263 303 259"/>
+    </g>
+  </g>
+  <path d="M158 288A78 78 0 0 1 72 178A84 84 0 0 1 146 74A98 98 0 0 1 322 52A88 88 0 0 1 432 156A80 80 0 0 1 366 282A76 76 0 0 1 262 296A72 72 0 0 1 158 288Z" fill="none" stroke="#3b332c" stroke-width="13" stroke-linejoin="round"/>
+
+  <!-- the person -->
+  <g stroke="#3b332c" stroke-width="9" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M306 432C294 416 310 402 330 404H386C406 402 422 416 410 432C398 444 318 444 306 432Z" fill="#4d6c88"/>
+    <path d="M320 408C314 372 332 352 358 352C384 352 402 372 396 408Z" fill="#d9695f"/>
+    <circle cx="358" cy="326" r="37" fill="#f4cda9"/>
+    <path d="M320 330C312 296 332 278 360 278C388 278 404 298 397 330C386 326 378 316 374 304C360 318 338 324 320 330Z" fill="#6a4632"/>
+    <path d="M326 386C326 382 329 380 332 380H384C387 380 390 382 390 386L396 428H320Z" fill="#fdf9ef"/>
+  </g>
+  <circle cx="345" cy="336" r="4.6" fill="#3b332c"/>
+  <circle cx="371" cy="336" r="4.6" fill="#3b332c"/>
+  <circle cx="358" cy="405" r="6" fill="#a89a82"/>
+  </g>
+</svg>

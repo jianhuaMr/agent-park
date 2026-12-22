@@ -2,27 +2,30 @@
  * Settings dialog with tabs: General, Office, Claude, Precise mode (hooks), Desktop widget,
  * About. Every change goes through `updateSettings` (text/number inputs debounced).
  */
-import { useEffect, useState, type ReactNode } from 'react';
-import type { DeepPartial, PastOfficeSession } from '@shared/ipc';
-import type { Locale, LocaleSetting, Place, Settings, UpdateStatus, WidgetForm } from '@shared/types';
-import { formatDateTime, formatRelativeTime } from '../../i18n/format';
+import { useEffect, type ReactNode } from 'react';
+import type { DeepPartial } from '@shared/ipc';
+import type { Locale, LocaleSetting, Settings } from '@shared/types';
+import { formatRelativeTime } from '../../i18n/format';
 import type { MessageKey } from '../../i18n';
 import { officeActions, SETTINGS_TABS, useOffice, type SettingsTab } from '../../store/store';
 import { useDebouncedCallback, useDraft, useNow, useT } from '../hooks';
 import { localizeError } from '../lib/errors';
 import { CLAUDE_DOCS_URL, isMac, modKey, otherHooksPaths, prettyPath } from '../lib/platform';
 import { Badge, Segmented, SettingRow, SwitchRow } from './common';
+import { WidgetFormPicker } from './WidgetFormPicker';
 import { Coverage } from './Coverage';
 import { SelfCheck } from './SelfCheck';
 import { Icon, LogoMark, type IconName } from './Icon';
 import { Modal } from './Modal';
+import { PROVIDER_PRODUCT, PROVIDERS, type Provider } from '@shared/provider';
+import { defaultSourceSettings } from '@shared/settings';
 import { BoardSettingsGroup } from '../board/BoardSettings';
 import { MeTab } from './MeSettings';
 
 const TAB_ICON: Record<SettingsTab, IconName> = {
   general: 'gear',
   me: 'shirt',
-  office: 'door',
+  office: 'tree',
   claude: 'terminal',
   hooks: 'plug',
   widget: 'widget',
@@ -95,7 +98,7 @@ export function SettingsDialog({ tab }: { tab: SettingsTab }): React.JSX.Element
           {tab === 'general' ? <GeneralTab /> : null}
           {tab === 'me' ? <MeTab /> : null}
           {tab === 'office' ? <OfficeTab /> : null}
-          {tab === 'claude' ? <ClaudeTab /> : null}
+          {tab === 'claude' ? <ConnectionsTab /> : null}
           {tab === 'hooks' ? <HooksTab /> : null}
           {tab === 'widget' ? <WidgetTab /> : null}
           {/* (v0.3.0) board mode on a second display (docs/BOARD.md) */}
@@ -261,7 +264,38 @@ function StatusLine({ ok, children }: { ok: boolean | null; children: ReactNode 
   );
 }
 
-function ClaudeTab(): React.JSX.Element {
+/** One switch per tool: found on this computer or not, sessions followed. */
+function SourcesGroup(): React.JSX.Element {
+  const t = useT();
+  const env = useOffice((st) => st.env);
+  const locale = useOffice((st) => st.locale);
+  const on = useOffice((st) => st.settings.sources) ?? defaultSourceSettings();
+  const line = (p: Provider): string => {
+    if (!on[p]) return t('settings.sources.off');
+    const s = env?.sources?.find((x) => x.provider === p);
+    if (!s) return t('settings.cli.checking');
+    return s.exists ? `${t('settings.sources.found')}${locale === 'en' ? ', ' : '，'}${t('settings.sources.sessions', { n: s.sessionCount })}` : t('settings.sources.notFound');
+  };
+  return (
+    <Group title={t('settings.sources')}>
+      <div data-testid="sources">
+        {PROVIDERS.map((p) => (
+          <div key={p} data-testid={`source-${p}`}>
+            <SwitchRow
+              label={p === 'antigravity' ? t('settings.sources.antigravity') : PROVIDER_PRODUCT[p]}
+              description={line(p)}
+              checked={on[p]}
+              onChange={(v) => void patchSettings({ sources: { [p]: v } }, locale).then(refreshEnv)}
+            />
+          </div>
+        ))}
+      </div>
+      <p className="ao-group-desc">{t('settings.sources.precision')}</p>
+    </Group>
+  );
+}
+
+function ConnectionsTab(): React.JSX.Element {
   const t = useT();
   const env = useOffice((st) => st.env);
   const envLoading = useOffice((st) => st.envLoading);
@@ -297,6 +331,7 @@ function ClaudeTab(): React.JSX.Element {
 
   return (
     <>
+      <SourcesGroup />
       <Group title={t('settings.cli')}>
         <div className="ao-env-card" data-testid="cli-status">
           <div className="ao-env-head">
@@ -367,50 +402,7 @@ function ClaudeTab(): React.JSX.Element {
           </button>
         </div>
       </Group>
-
-      <PastSessions />
     </>
-  );
-}
-
-/**
- * (v0.3.0) Sessions an earlier version started from the office, read-only: a plain note and the
- * list, nothing that acts on a session. Shown only when there are any.
- */
-function PastSessions(): React.JSX.Element | null {
-  const t = useT();
-  const locale = useOffice((st) => st.locale);
-  const [list, setList] = useState<PastOfficeSession[]>([]);
-  useEffect(() => {
-    let live = true;
-    window.office.pastOfficeSessions?.().then(
-      (l) => {
-        if (live) setList(l);
-      },
-      () => undefined
-    );
-    return () => {
-      live = false;
-    };
-  }, []);
-  if (list.length === 0) return null;
-  return (
-    <Group title={t('settings.past.title')}>
-      <p className="ao-group-desc">{t('settings.past.note')}</p>
-      <ul className="ao-past-list" data-testid="past-sessions">
-        {list.map((s) => (
-          <li key={s.sessionId} data-testid="past-session">
-            <div className="ao-past-head">
-              <Icon name="folder" size={14} />
-              <strong>{s.cwd.split(/[\\/]/).filter(Boolean).pop() ?? s.cwd}</strong>
-              <code title={s.cwd}>{prettyPath(s.cwd)}</code>
-              <span className="ao-dir-meta">{t('settings.past.started', { time: formatDateTime(s.startedAt, locale) })}</span>
-            </div>
-            <code className="ao-past-cmd">claude --resume {s.sessionId}</code>
-          </li>
-        ))}
-      </ul>
-    </Group>
   );
 }
 
@@ -454,6 +446,7 @@ function HooksTab(): React.JSX.Element {
         <div>
           <h3>{t('hooks.title')}</h3>
           <p>{t('hooks.intro')}</p>
+          <p className="ao-dim-small">{t('hooks.claudeOnly')}</p>
         </div>
       </div>
       <div className="ao-callout tone-info">
@@ -474,7 +467,7 @@ function HooksTab(): React.JSX.Element {
             <span className={`ao-hook-state is-${state}`} data-testid="hooks-state">
               <span className="ao-dot" />
               {t(`hooks.${state}` as MessageKey)}
-              {present && hooks?.transport ? ` · ${t(`hooks.via.${hooks.transport}`)}` : ''}
+              {present && hooks?.transport ? <span className="ao-dim-small">{t(`hooks.via.${hooks.transport}`)}</span> : null}
             </span>
           ) : (
             '—'
@@ -588,22 +581,7 @@ function WidgetTab(): React.JSX.Element {
   return (
     <Group>
       <SwitchRow label={t('widget.enable')} description={t('widget.enable.desc')} checked={w.enabled} onChange={(v) => void toggle(v)} />
-      <SettingRow label={t('widget.form')} description={t('widget.form.desc')}>
-        <Segmented<WidgetForm>
-          label={t('widget.form')}
-          value={w.form}
-          onChange={(v) => set({ form: v, placed: true })}
-          options={(['office', 'roster', 'pill'] as const).map((f) => ({ value: f, label: t(`widget.form.${f}`) }))}
-        />
-      </SettingRow>
-      <SettingRow label={t('widget.rosterMax')} description={t('widget.rosterMax.desc')}>
-        <Segmented<number>
-          label={t('widget.rosterMax')}
-          value={w.rosterMax}
-          onChange={(v) => set({ rosterMax: v })}
-          options={[4, 6, 8, 10, 12].map((n) => ({ value: n, label: t('widget.rosterMax.unit', { n }) }))}
-        />
-      </SettingRow>
+      <WidgetFormPicker value={w.form} onChange={(v) => set({ form: v, placed: true })} />
       <SwitchRow label={t('widget.awayDigest')} description={t('widget.awayDigest.desc')} checked={w.awayDigest} onChange={(v) => set({ awayDigest: v })} />
       <SwitchRow label={t('widget.alwaysOnTop')} description={t('widget.alwaysOnTop.desc')} checked={w.alwaysOnTop} onChange={(v) => set({ alwaysOnTop: v })} />
       <SwitchRow label={t('widget.clickThrough')} description={t('widget.clickThrough.desc')} checked={w.clickThrough} onChange={(v) => set({ clickThrough: v })} />
@@ -612,7 +590,7 @@ function WidgetTab(): React.JSX.Element {
           label={t('widget.scale')}
           value={w.scale}
           onChange={(v) => set({ scale: v })}
-          options={[1, 2, 3].map((n) => ({ value: n, label: `${n}×` }))}
+          options={([1, 2, 3] as const).map((n) => ({ value: n as number, label: t(`widget.scale.${n}`) }))}
         />
       </SettingRow>
     </Group>
@@ -624,6 +602,7 @@ function WidgetTab(): React.JSX.Element {
 function AboutTab(): React.JSX.Element {
   const t = useT();
   const version = useOffice((st) => st.appVersion);
+  const shortcutTaken = useOffice((st) => st.env?.globalShortcutTaken === true);
   const mod = modKey(window.office.platform);
   const alt = isMac(window.office.platform) ? '⌥' : 'Alt';
   const shortcuts: [string[], MessageKey][] = [
@@ -641,7 +620,7 @@ function AboutTab(): React.JSX.Element {
         <div>
           <h3>Agent Park</h3>
           <p>{t('about.tagline')}</p>
-          <p className="ao-dim-small">{t('about.version', { version: version || '—' })}</p>
+          <p className="ao-dim-small" data-testid="about-version">{t('about.version', { version: version || '—' })}</p>
         </div>
       </div>
       <div className="ao-callout tone-teal">
@@ -667,7 +646,10 @@ function AboutTab(): React.JSX.Element {
         <ul className="ao-shortcuts">
           {shortcuts.map(([keys, label]) => (
             <li key={label}>
-              <span>{t(label)}</span>
+              <span>
+                {t(label)}
+                {shortcutTaken && label === 'shortcut.toggleWindow' ? <span className="ao-dim-small" data-testid="shortcut-taken"> {t('shortcut.taken')}</span> : null}
+              </span>
               <span className="ao-keys">
                 {keys.map((k) => (
                   <kbd key={k}>{k}</kbd>

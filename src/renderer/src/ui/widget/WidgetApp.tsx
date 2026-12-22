@@ -1,9 +1,6 @@
 /**
- * Desktop widget (docs/WIDGET.md): one transparent window, three forms —
- *   office  the engine's mini-office island (OfficeBody)
- *   roster  a row of employee cards (forms.tsx RosterBody)
- *   pill    a minimal status capsule (forms.tsx PillBody)
- * plus overlay cards (hover / quick / away digest / pill list, overlays.tsx).
+ * Desktop widget (docs/WIDGET.md): one transparent window, one of the forms in registry.tsx,
+ * plus overlay cards (hover / quick / away digest / list, overlays.tsx).
  *
  * Layout: the content "frame" sits in the window corner the widget is anchored to (main pushes
  * `widget:anchor`); overlay cards stack on the inner side of the body, so they open toward the
@@ -13,19 +10,19 @@
  *
  * Interactions (§5, the same in every form): hover 300 ms → hover card; click an employee →
  * quick card (and an unseen delivery counts as seen); double-click an employee → the office
- * opens on them; double-click empty space → next form; right click → native menu; drag → move.
+ * opens on them; right click → native menu (which also switches the form); drag → move.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { buildRoster, countAttention, needsMe, type RosterEntry } from '@shared/attention';
-import type { AgentId, AgentSnapshot, Delivery, WidgetAnchor } from '@shared/types';
+import { buildRoster, countAttention, type RosterEntry } from '@shared/attention';
+import type { AgentId, AgentSnapshot, Delivery, WidgetAnchor, WidgetForm } from '@shared/types';
 import type { OfficeEngine } from '../../engine/api';
 import { connectOffice } from '../../store/bridge';
 import { officeStore, useOffice } from '../../store/store';
 import { useNow, useT } from '../hooks';
 import { dndText, useMeState } from '../lib/me';
 import { readWidgetDevParams } from './devParams';
+import type { BodyHandlers } from './body';
 import { attachDrag } from './drag';
-import { PillBody, RosterBody } from './forms';
 import {
   anchorIsBottom,
   anchorIsRight,
@@ -38,8 +35,8 @@ import {
   pinnedLeaveDelay,
   refAgent
 } from './model';
-import { OfficeBody } from './OfficeBody';
 import { AwayCard, HoverCard, PillList, QuickCard, type QuickActions } from './overlays';
+import { FORMS, PLAIN_FORM } from './registry';
 import './widget.css';
 
 const HOVER_DELAY_MS = 300;
@@ -54,23 +51,14 @@ const CARD_ROOM = { width: 300, height: 340 } as const;
 const AWAY_SHOW_MS = 10_000;
 
 type Pinned =
-  /** `order`: roster order when it opened — kept while it is open, so acknowledging the
-   *  delivery does not move cards under the pointer */
-  | { kind: 'quick'; id: AgentId; center: number; delivery?: Delivery; acked: boolean; order: AgentId[] }
+  | { kind: 'quick'; id: AgentId; center: number; delivery?: Delivery; acked: boolean }
   | { kind: 'away'; since: number; awayMs: number }
-  | { kind: 'pillList' };
+  /** `folded`: the people behind "+N"; else who needs the user (the status bar) */
+  | { kind: 'pillList'; folded?: AgentId[] };
 
 interface Hover {
   id: AgentId;
   center: number;
-}
-
-/** `entries` in the `order` captured earlier; newcomers that need the user go first, others last. */
-function keepOrder(entries: RosterEntry[], order: AgentId[]): RosterEntry[] {
-  const idx = new Map(order.map((id, i) => [id, i]));
-  const known = entries.filter((e) => idx.has(e.agent.id)).sort((a, b) => (idx.get(a.agent.id) ?? 0) - (idx.get(b.agent.id) ?? 0));
-  const fresh = entries.filter((e) => !idx.has(e.agent.id));
-  return [...fresh.filter((e) => needsMe(e.level)), ...known, ...fresh.filter((e) => !needsMe(e.level))];
 }
 
 function initialAnchor(): WidgetAnchor {
@@ -110,8 +98,10 @@ export function WidgetApp(): React.JSX.Element {
 
   const focusOn = isFocusOn(w.focusUntil, now);
   const calm = focusOn || reducedMotion;
-  const form = w.form;
-  const zoom = domZoom(w.scale);
+  // a form that cannot be drawn here gives way to the status bar until another one is chosen
+  const [broken, setBroken] = useState<WidgetForm | null>(null);
+  const form = broken === w.form ? PLAIN_FORM : w.form;
+  const { Body, drawn } = FORMS[form];
 
   const frameRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -140,6 +130,7 @@ export function WidgetApp(): React.JSX.Element {
     if (wall) document.documentElement.classList.add(`ao-wall-${wall}`);
   }, []);
 
+  useEffect(() => setBroken(null), [w.form]);
   // form switch: overlays belong to the old layout
   useEffect(() => {
     setHover(null);
@@ -228,7 +219,7 @@ export function WidgetApp(): React.JSX.Element {
     // clicking an employee with an unseen delivery = the user has seen it (§1.1)
     if (delivery) void window.office.acknowledge(id, delivery.at).catch(() => undefined);
     setHover(null);
-    setPinned({ kind: 'quick', id, center, delivery, acked: !!delivery, order: entriesRef.current.map((x) => x.agent.id) });
+    setPinned({ kind: 'quick', id, center, delivery, acked: !!delivery });
   }, []);
 
   const closePinned = useCallback(() => setPinned(null), []);
@@ -300,14 +291,12 @@ export function WidgetApp(): React.JSX.Element {
 
   /* ------------------------------------------------------------ pointer (DOM forms) */
 
-  const formRef = useRef(form);
-  formRef.current = form;
   const pinnedRef = useRef(pinned);
   pinnedRef.current = pinned;
 
   useEffect(() => {
     const body = bodyRef.current;
-    if (!body || form === 'office') return;
+    if (!body || drawn) return;
     const agentEl = (e: Event): HTMLElement | null => (e.target instanceof Element ? (e.target.closest('[data-agent-id]') as HTMLElement | null) : null);
     const drag = attachDrag(body, {
       canStart: (e) => !(e.target instanceof Element && e.target.closest('button')),
@@ -341,10 +330,9 @@ export function WidgetApp(): React.JSX.Element {
         else openQuick(id, centerOf(el));
         return;
       }
-      if (formRef.current === 'pill') setPinned((p) => (p?.kind === 'pillList' ? null : { kind: 'pillList' }));
-      else setPinned((p) => (p?.kind === 'quick' ? null : p));
+      setPinned((p) => (p?.kind === 'pillList' ? null : { kind: 'pillList' }));
     };
-    // (v0.2.1) a double click on blank space does nothing: the form is chosen in Settings only
+    // (v0.2.1) a double click on blank space does nothing
     const onDbl = (e: MouseEvent): void => {
       if (drag.justDragged()) return;
       const id = agentEl(e)?.dataset.agentId;
@@ -367,7 +355,7 @@ export function WidgetApp(): React.JSX.Element {
       body.removeEventListener('dblclick', onDbl);
       body.removeEventListener('contextmenu', onCtx);
     };
-  }, [form, ready, scheduleHover, centerOf, openQuick, openMain, menu, syncInteractive]);
+  }, [form, drawn, ready, scheduleHover, centerOf, openQuick, openPerson, menu, syncInteractive]);
 
   /* ------------------------------------------------------------ dismissal */
 
@@ -433,8 +421,8 @@ export function WidgetApp(): React.JSX.Element {
         const e = list[i];
         if (!e) return null;
         const id = e.agent.id;
-        if (formRef.current === 'office') {
-          const r = engineRef.current?.agentScreenRect(id);
+        if (engineRef.current) {
+          const r = engineRef.current.agentScreenRect(id);
           return { id, center: r ? r.x + r.width / 2 : 0 };
         }
         const el = bodyRef.current?.querySelector(`[data-agent-id="${CSS.escape(id)}"]`);
@@ -451,9 +439,9 @@ export function WidgetApp(): React.JSX.Element {
     return () => clearTimeout(timer);
   }, [ready, centerOf, openQuick]);
 
-  /* ------------------------------------------------------------ office form handlers */
+  /* ------------------------------------------------------------ handlers of the drawn forms */
 
-  const officeHandlers = useMemo(
+  const handlers: BodyHandlers = useMemo(
     () => ({
       hover: (id: AgentId | null, center: number) => scheduleHover(id, center),
       delivery: (id: AgentId, center: number) => openQuick(id, center),
@@ -462,7 +450,7 @@ export function WidgetApp(): React.JSX.Element {
           const p = pinnedRef.current;
           if (p?.kind === 'quick' && p.id === id) setPinned(null);
           else openQuick(id, center);
-        } else setPinned((p) => (p?.kind === 'quick' ? null : p));
+        } else setPinned((p) => (p?.kind === 'quick' || p?.kind === 'pillList' ? null : p));
       },
       activate: (id: AgentId) => openPerson(id),
       context: (id: AgentId | null) => menu(id),
@@ -485,7 +473,7 @@ export function WidgetApp(): React.JSX.Element {
         syncInteractive();
       }
     }),
-    [scheduleHover, openQuick, openMain, menu, syncInteractive]
+    [scheduleHover, openQuick, openPerson, menu, syncInteractive]
   );
 
   /* ------------------------------------------------------------ render */
@@ -528,11 +516,14 @@ export function WidgetApp(): React.JSX.Element {
     }
   } else if (pinned?.kind === 'pillList') {
     const needs = needsMeEntries(entries);
-    overlay = (
+    const ids = pinned.folded;
+    const folded = ids ? entries.filter((e) => ids.includes(e.agent.id)) : null;
+    const list = folded ?? (needs.length > 0 ? needs : entries.slice(0, 5));
+    if (list.length > 0) overlay = (
       <PillList
         {...common}
-        entries={needs.length > 0 ? needs : entries.slice(0, 5)}
-        needsMe={needs.length > 0}
+        entries={list}
+        title={folded ? t('wdg.more.mixed', { n: folded.length }) : needs.length > 0 ? t('wdg.list.title') : t('wdg.list.team')}
         onPick={(e) => openQuick(e.agent.id, bodyWidth / 2)}
       />
     );
@@ -549,34 +540,36 @@ export function WidgetApp(): React.JSX.Element {
     .filter(Boolean)
     .join(' ');
 
-  const frozen = pinned?.kind === 'quick' ? pinned.order : null;
-  const shownEntries = useMemo(() => (frozen ? keepOrder(entries, frozen) : entries), [entries, frozen]);
-  const formProps = { entries: shownEntries, counts, t, locale, now, calm, focus: focusOn, zoom };
   return (
     <div className="ao-widget-root" data-testid="widget" data-form={form} data-anchor={anchor}>
       <div className={frameClass} ref={frameRef} data-testid="widget-frame" style={dragActive ? undefined : { minWidth: CARD_ROOM.width }}>
-        <div className="ao-wbody" ref={bodyRef} style={form === 'office' ? undefined : { zoom }}>
-          {form === 'office' ? (
-            <OfficeBody
-              staff={staff}
+        <div className="ao-wbody" ref={bodyRef} style={drawn ? undefined : { zoom: domZoom(w.scale) }}>
+          {drawn || ready ? (
+            <Body
+              key={form}
               agents={agents}
+              entries={entries}
+              counts={counts}
               stats={stats}
+              staff={staff}
+              ready={ready}
               locale={locale}
+              now={now}
+              anchor={anchor}
               scale={w.scale}
               place={place}
               reducedMotion={reducedMotion}
               sound={sound}
               focusMode={focusOn}
-              handlers={officeHandlers}
+              listOpen={pinned?.kind === 'pillList'}
+              handlers={handlers}
               engineRef={engineRef}
+              onFolded={(ids) => setPinned((p) => (p?.kind === 'pillList' ? null : { kind: 'pillList', folded: ids }))}
+              onBroken={() => setBroken(w.form)}
             />
-          ) : !ready ? null : form === 'roster' ? (
-            <RosterBody {...formProps} max={w.rosterMax} />
-          ) : (
-            <PillBody {...formProps} open={pinned?.kind === 'pillList'} />
-          )}
+          ) : null}
           {demoCount > 0 ? (
-            <span className="ao-wdemo" title={t('top.demoHint')} data-testid="widget-demo-tag">
+            <span className={`ao-wdemo${anchorIsBottom(anchor) ? '' : ' is-below'}`} title={t('top.demoHint')} data-testid="widget-demo-tag">
               {t('wdg.demo')}
             </span>
           ) : null}

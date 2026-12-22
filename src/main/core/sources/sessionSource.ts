@@ -5,7 +5,7 @@
  * fires, which field says who typed a prompt) and turns them into `NormalizedEvent`s; the state
  * core consumes those events only. What the core still has to know about the tool — the meaning
  * of a few tool names and permission modes — comes from the source's `SourceDialect`, so no tool
- * name is spelled inside the state machine. Structure only: one source exists today.
+ * name is spelled inside the state machine. The sources run side by side (./all.ts).
  */
 import type { EventSink } from '../../contracts';
 

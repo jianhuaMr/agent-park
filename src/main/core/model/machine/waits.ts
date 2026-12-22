@@ -173,7 +173,7 @@ export class WaitLayer extends WorkLayer {
   /** (v0.3.0) the most recent open tool that may be waiting for permission */
   protected permissionCandidate(a: AgentState): ToolCall | undefined {
     let candidate: ToolCall | undefined;
-    for (const t of a.open.values()) if (this.dialect.mayAskPermission(t.name)) candidate = t;
+    for (const t of a.open.values()) if (this.dialectOf(a).mayAskPermission(t.name)) candidate = t;
     return candidate;
   }
 
@@ -215,12 +215,12 @@ export class WaitLayer extends WorkLayer {
   protected applyPermissionHeuristic(a: AgentState, now: number, live: Live): void {
     if (a.lastSemantic !== 'tool.start' || a.open.size === 0) return;
     if (this.hooksActive(a, now)) return;
-    const policy = this.dialect.permissionPolicy(this.permissionModeOf(a));
+    const policy = this.dialectOf(a).permissionPolicy(this.permissionModeOf(a));
     if (policy === 'never') return;
     let candidate: ToolCall | undefined;
     for (const t of a.open.values()) {
-      if (!this.dialect.mayAskPermission(t.name)) continue;
-      if (policy === 'notEdits' && this.dialect.isEditTool(t.name)) continue;
+      if (!this.dialectOf(a).mayAskPermission(t.name)) continue;
+      if (policy === 'notEdits' && this.dialectOf(a).isEditTool(t.name)) continue;
       candidate = t;
     }
     if (!candidate) return;

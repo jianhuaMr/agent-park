@@ -3,7 +3,8 @@
  * Packaged-app smoke test: start a PACKAGED build (or any Electron executable), check that the
  * main window really comes up, keep it running for a while, then stop it.
  *
- *   node scripts/smoke-packaged.mjs <app> [--seconds <n>] [-- <extra args for the app>]
+ *   node scripts/smoke-packaged.mjs <app> [--seconds <n>] [--demo] [--park]
+ *        [--shot <page.png>] [--desktop-shot <screen.png>] [-- <extra args for the app>]
  *
  *   <app>  the executable, or a macOS `.app` bundle (its Contents/MacOS/<CFBundleExecutable>
  *          is started), e.g.
@@ -11,6 +12,11 @@
  *            release/linux-unpacked/agent-park
  *            release/win-unpacked/Agent Park.exe
  *          To try the script without packaging: `node_modules/.bin/electron -- .` after a build.
+ *
+ *   --demo          starts past the welcome page, in Chinese, with the demo people
+ *   --park          the main window must really draw the park (exit code 3 when it does not)
+ *   --shot          a picture of the main window's page
+ *   --desktop-shot  a picture of the whole screen, window frame and all (Windows only)
  *
  * Isolation (the same mechanism as tests/e2e/helpers.ts `launchApp`): the app runs in E2E mode
  * (AGENT_OFFICE_E2E=1) with a temp userData (AGENT_OFFICE_USER_DATA) and a temp
@@ -24,33 +30,68 @@
  *     DevToolsActivePort file in userData), looks for a page target whose URL is index.html,
  *     and evaluates `[data-testid="app"][data-ready="true"]` in it over the DevTools protocol
  *     (needs the global WebSocket of Node >= 22; without it only the target is checked);
- *  3. the process is still running after `--seconds` (default 15) since launch.
+ *  3. with `--park`: the scene is the park, not its stand-in without WebGL 2, I am in it, and its
+ *     picture is not one flat colour;
+ *  4. the process is still running after `--seconds` (default 15) since launch.
  * Then the app is stopped (SIGTERM, SIGKILL after 10 s if it does not exit).
  *
  * `--no-sandbox` is passed on Linux only (CI containers may run as root); on macOS and Windows
  * the packaged app runs with the Chromium sandbox as users get it.
  */
-import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { get } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const BOOT_LINE = /\[agent-park\] booted/;
 const DEVTOOLS_LINE = /DevTools listening on ws:\/\/[^:]+:(\d+)\//;
 
+/** exit code: the app runs, but its main window does not draw the park */
+export const NO_PARK = 3;
+
+/**
+ * Is the park painted? `colours`: how many different colours a coarse grid of the picture has (a
+ * blank or half-made picture has a handful, the park hundreds).
+ */
+const PARK_PROBE = `(() => {
+  const place = document.querySelector('[data-testid="office"]')?.getAttribute('data-place') ?? null;
+  const canvas = document.querySelector('[data-testid="office-canvas"]');
+  const me = !!window.__aoEngine?.agentScreenRect?.('@me');
+  if (!canvas || !canvas.width || !canvas.height) return { place, me, colours: 0 };
+  const small = document.createElement('canvas');
+  small.width = 160;
+  small.height = 100;
+  const ctx = small.getContext('2d');
+  ctx.drawImage(canvas, 0, 0, small.width, small.height);
+  const d = ctx.getImageData(0, 0, small.width, small.height).data;
+  const seen = new Set();
+  for (let i = 0; i < d.length; i += 4) seen.add((d[i] >> 3) * 1024 + (d[i + 1] >> 3) * 32 + (d[i + 2] >> 3));
+  return { place, me, colours: seen.size };
+})()`;
+
 /* ----------------------------------- arguments ----------------------------------- */
 
 /**
+ * @typedef {{ app: string, seconds: number, demo: boolean, park: boolean, shot?: string, desktopShot?: string, extra: string[] }} SmokeOptions
+ */
+
+/**
  * @param {string[]} argv
- * @returns {{ app: string, seconds: number, extra: string[] }}
+ * @returns {SmokeOptions}
  */
 export function parseArgs(argv) {
   const dash = argv.indexOf('--');
   const own = dash === -1 ? argv : argv.slice(0, dash);
   const extra = dash === -1 ? [] : argv.slice(dash + 1);
   let seconds = 15;
+  let demo = false;
+  let park = false;
+  /** @type {string | undefined} */
+  let shot;
+  /** @type {string | undefined} */
+  let desktopShot;
   /** @type {string | undefined} */
   let app;
   for (let i = 0; i < own.length; i++) {
@@ -58,6 +99,15 @@ export function parseArgs(argv) {
     if (a === '--seconds') {
       seconds = Number(own[++i]);
       if (!Number.isFinite(seconds) || seconds <= 0) throw new Error(`--seconds needs a positive number`);
+    } else if (a === '--demo') {
+      demo = true;
+    } else if (a === '--park') {
+      park = true;
+    } else if (a === '--shot' || a === '--desktop-shot') {
+      const file = own[++i];
+      if (!file || file.startsWith('--')) throw new Error(`${a} needs a file name`);
+      if (a === '--shot') shot = file;
+      else desktopShot = file;
     } else if (a.startsWith('--')) {
       throw new Error(`unknown option ${a}`);
     } else if (app === undefined) {
@@ -66,8 +116,8 @@ export function parseArgs(argv) {
       throw new Error(`unexpected argument ${a}`);
     }
   }
-  if (!app) throw new Error('usage: node scripts/smoke-packaged.mjs <app> [--seconds <n>] [-- <extra args>]');
-  return { app, seconds, extra };
+  if (!app) throw new Error('usage: node scripts/smoke-packaged.mjs <app> [--seconds <n>] [--demo] [--park] [--shot <png>] [--desktop-shot <png>] [-- <extra args>]');
+  return { app, seconds, demo, park, ...(shot ? { shot } : {}), ...(desktopShot ? { desktopShot } : {}), extra };
 }
 
 /**
@@ -121,20 +171,22 @@ function getJson(port, path) {
 }
 
 /**
- * Evaluate an expression in a page over the DevTools protocol.
+ * One DevTools protocol command to a page.
  * @param {string} wsUrl
- * @param {string} expression
- * @returns {Promise<unknown>}
+ * @param {string} method
+ * @param {Record<string, unknown>} params
+ * @param {number} [timeoutMs]
+ * @returns {Promise<any>}
  */
-function cdpEvaluate(wsUrl, expression) {
+function cdp(wsUrl, method, params, timeoutMs = 10_000) {
   return new Promise((resolvePromise, reject) => {
     const ws = new WebSocket(wsUrl);
     const timer = setTimeout(() => {
       ws.close();
-      reject(new Error('DevTools evaluate timed out'));
-    }, 5000);
+      reject(new Error(`DevTools ${method} timed out`));
+    }, timeoutMs);
     ws.addEventListener('open', () => {
-      ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true } }));
+      ws.send(JSON.stringify({ id: 1, method, params }));
     });
     ws.addEventListener('message', (ev) => {
       const msg = JSON.parse(String(ev.data));
@@ -142,7 +194,7 @@ function cdpEvaluate(wsUrl, expression) {
       clearTimeout(timer);
       ws.close();
       if (msg.error) reject(new Error(msg.error.message));
-      else resolvePromise(msg.result?.result?.value);
+      else resolvePromise(msg.result);
     });
     ws.addEventListener('error', () => {
       clearTimeout(timer);
@@ -151,19 +203,49 @@ function cdpEvaluate(wsUrl, expression) {
   });
 }
 
+/**
+ * Evaluate an expression in a page.
+ * @param {string} wsUrl
+ * @param {string} expression
+ * @returns {Promise<any>}
+ */
+async function cdpEvaluate(wsUrl, expression) {
+  return (await cdp(wsUrl, 'Runtime.evaluate', { expression, returnByValue: true }))?.result?.value;
+}
+
+/**
+ * The whole screen as a PNG, through the .NET that every Windows has.
+ * @param {string} file
+ */
+function captureScreen(file) {
+  const out = resolve(file).replace(/'/g, "''");
+  const ps = [
+    'Add-Type -AssemblyName System.Windows.Forms, System.Drawing',
+    '$b = [System.Windows.Forms.SystemInformation]::VirtualScreen',
+    '$i = New-Object System.Drawing.Bitmap $b.Width, $b.Height',
+    '$g = [System.Drawing.Graphics]::FromImage($i)',
+    '$g.CopyFromScreen($b.Left, $b.Top, 0, 0, $i.Size)',
+    `$i.Save('${out}', [System.Drawing.Imaging.ImageFormat]::Png)`
+  ].join('; ');
+  const res = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', timeout: 60_000 });
+  if (res.status !== 0) throw new Error(`the screen could not be captured: ${res.stderr || res.error?.message || `code ${res.status}`}`);
+}
+
 /* --------------------------------------- run --------------------------------------- */
 
 /**
- * @param {{ app: string, seconds: number, extra: string[] }} opts
+ * @param {SmokeOptions} opts
  * @returns {Promise<number>} exit code
  */
-export async function smoke({ app, seconds, extra }) {
+export async function smoke({ app, seconds, demo, park, shot, desktopShot, extra }) {
   const exe = resolveExecutable(app);
   const root = mkdtempSync(join(tmpdir(), 'agent-park-smoke-'));
   const userData = join(root, 'userData');
   const claudeDir = join(root, 'claude');
   mkdirSync(userData, { recursive: true });
   mkdirSync(join(claudeDir, 'projects'), { recursive: true });
+
+  if (demo) writeFileSync(join(userData, 'settings.json'), JSON.stringify({ onboardingDone: true, demoMode: 'on', locale: 'zh-CN' }));
 
   /** @type {Record<string, string>} */
   const env = {};
@@ -215,6 +297,7 @@ export async function smoke({ app, seconds, extra }) {
   }
 
   let failure = '';
+  let code = 1;
   try {
     await waitFor('the boot line', async () => output.some((l) => BOOT_LINE.test(l)), 30_000);
     log('boot line seen');
@@ -253,6 +336,28 @@ export async function smoke({ app, seconds, extra }) {
         20_000
       );
       log('UI mounted');
+      if (park) {
+        /** @type {{ place: string | null, me: boolean, colours: number } | undefined} */
+        let seen;
+        const drawn = await waitFor(
+          'the park',
+          async () => {
+            seen = await cdpEvaluate(wsUrl, PARK_PROBE);
+            return seen?.place === 'park' && seen.me && seen.colours > 60;
+          },
+          30_000
+        ).catch((err) => {
+          if (!running()) throw err;
+          return false;
+        });
+        if (!drawn) {
+          code = NO_PARK;
+          throw new Error(`the main window does not draw the park: ${JSON.stringify(seen)}`);
+        }
+        log(`the park is drawn: ${JSON.stringify(seen)}`);
+      }
+    } else if (park || shot) {
+      throw new Error('no global WebSocket (Node >= 22) or no debugger URL: the park cannot be checked');
     } else {
       log('no global WebSocket (or no debugger URL): the UI mount check is skipped, the window target is the assertion');
     }
@@ -262,6 +367,25 @@ export async function smoke({ app, seconds, extra }) {
       log(`keeping it running for ${Math.ceil(left / 1000)} more s`);
       const until = Date.now() + left;
       while (Date.now() < until && running()) await sleep(250);
+    }
+    // at the end: everybody has arrived where they belong
+    if (shot && target.webSocketDebuggerUrl && running()) {
+      const png = await cdp(target.webSocketDebuggerUrl, 'Page.captureScreenshot', { format: 'png' }, 30_000);
+      mkdirSync(dirname(resolve(shot)), { recursive: true });
+      writeFileSync(shot, Buffer.from(String(png.data), 'base64'));
+      log(`picture of the window's page: ${shot}`);
+    }
+    if (desktopShot && running()) {
+      if (process.platform === 'win32') {
+        mkdirSync(dirname(resolve(desktopShot)), { recursive: true });
+        // only an extra picture: a locked desktop must not fail the check
+        try {
+          captureScreen(desktopShot);
+          log(`picture of the screen: ${desktopShot}`);
+        } catch (err) {
+          log(`the screen could not be captured: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      } else log('--desktop-shot is for Windows only: skipped');
     }
     if (!running()) throw new Error(`the app ${exited()} before ${seconds} s`);
     log(`still running after ${Math.round((Date.now() - started) / 1000)} s`);
@@ -281,13 +405,14 @@ export async function smoke({ app, seconds, extra }) {
     }
     log(`stopped (${exited()})`);
   }
-  rmSync(root, { recursive: true, force: true });
+  // Windows: the helper processes let go of the files a moment after the main one
+  rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
 
   if (failure) {
     console.error(`[smoke] FAILED: ${failure}`);
     console.error('[smoke] app output (last 200 lines):');
     for (const l of output.slice(-200)) console.error(`  ${l}`);
-    return 1;
+    return code;
   }
   log('PASSED');
   return 0;

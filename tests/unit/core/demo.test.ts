@@ -36,7 +36,7 @@ describe('DemoScenario', () => {
     let last = -Infinity;
     for (const e of es) {
       expect(e.source).toBe('demo');
-      expect(e.ref.sessionId.startsWith('demo-')).toBe(true);
+      expect(/^(codex:|agy:)?demo-/.test(e.ref.sessionId)).toBe(true);
       if (!e.historical) {
         expect(e.at).toBeGreaterThanOrEqual(last);
         last = e.at;
@@ -126,7 +126,7 @@ describe('DemoScenario (WP8): every widget state on stage when the office opens'
       const working = main.filter((a) => a.status === 'working');
       expect(waiting.map((a) => a.id)).toEqual(['demo-ops']);
       expect(errors.map((a) => a.id)).toEqual(['demo-flaky']);
-      expect(delivered.map((a) => a.id).sort()).toEqual(['demo-sleepy', 'demo-writer']);
+      expect(delivered.map((a) => a.id).sort()).toEqual(['codex:demo-writer', 'demo-sleepy']);
       expect(working.length).toBeGreaterThanOrEqual(2);
       for (const d of delivered) {
         expect(d.delivery?.summary, d.id).toBeTruthy();
@@ -194,13 +194,13 @@ describe('DemoScenario (WP12): the four showcase departments deliver realistic k
       has('demo-ops', 'sheet');
       has('demo-flaky', 'image', 'slides');
       has('demo-sleepy', 'sheet');
-      has('demo-writer', 'doc');
+      has('codex:demo-writer', 'doc');
       has('demo-coder', 'code');
       has('demo-lead', 'code');
-      has('demo-visitor', 'note');
+      has('agy:demo-visitor', 'note');
       expect(cwds.get('demo-ops')).toBe('/work/finance-reports');
       expect(cwds.get('demo-flaky')).toBe('/work/sales-analytics');
-      expect(cwds.get('demo-writer')).toBe('/work/handbook');
+      expect(cwds.get('codex:demo-writer')).toBe('/work/handbook');
       expect(cwds.get('demo-coder')).toBe('/work/pixel-shop');
     });
   }

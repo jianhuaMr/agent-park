@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * WP8 widget UI screenshots (docs/WIDGET.md §9) from the browser mock — no Electron, no build:
- *   node tests/e2e/widget-shots.mjs [--out artifacts/screenshots/wp8] [--only ui-roster-w5] [--small]
+ *   node tests/e2e/widget-shots.mjs [--out artifacts/screenshots/wp8] [--only ui-queue-w5] [--small]
  *   node tests/e2e/widget-shots.mjs --out artifacts/screenshots/wp9 --only wp9- --small   (WP9 trust shots)
  *   node tests/e2e/widget-shots.mjs --out artifacts/screenshots/v020/ui --only v020- --small   (v0.2.0 deliveries)
  *
@@ -33,54 +33,54 @@ const SHOTS = [
   ['ui-office-w1', 'mock=w1&form=office'],
   ['ui-office-w5', 'mock=w5&form=office'],
   ['ui-office-w20', 'mock=w20&form=office'],
-  ['ui-roster-w1', 'mock=w1&form=roster'],
-  ['ui-roster-w1wait', 'mock=w1wait&form=roster'],
-  ['ui-roster-w5', 'mock=w5&form=roster'],
-  ['ui-roster-w20', 'mock=w20&form=roster'],
-  ['ui-roster-w20hot', 'mock=w20hot&form=roster'],
+  ['ui-queue-w1', 'mock=w1&form=queue'],
+  ['ui-queue-w1wait', 'mock=w1wait&form=queue'],
+  ['ui-queue-w5', 'mock=w5&form=queue'],
+  ['ui-queue-w20', 'mock=w20&form=queue'],
+  ['ui-queue-w20hot', 'mock=w20hot&form=queue'],
   ['ui-pill-w1', 'mock=w1&form=pill'],
   ['ui-pill-w5', 'mock=w5&form=pill'],
   ['ui-pill-w20', 'mock=w20&form=pill'],
   ['ui-pill-calm', 'mock=w1&form=pill&focus=1'],
   ['ui-pill-open', 'mock=w20&form=pill&pillOpen=1'],
-  ['ui-hover-working', 'mock=w20&form=roster&hover=5'],
-  ['ui-hover-waiting', 'mock=w5&form=roster&hover=0'],
-  ['ui-hover-delivered', 'mock=w5&form=roster&hover=3'],
+  ['ui-hover-working', 'mock=w20&form=queue&hover=5'],
+  ['ui-hover-waiting', 'mock=w5&form=queue&hover=0'],
+  ['ui-hover-delivered', 'mock=w5&form=queue&hover=3'],
   ['ui-hover-office', 'mock=w5&form=office&hover=0'],
-  ['ui-quick-waiting', 'mock=w5&form=roster&quick=0'],
-  ['ui-quick-delivered', 'mock=w5&form=roster&quick=3'],
-  ['ui-away', 'mock=w20&form=roster&away=32'],
+  ['ui-quick-waiting', 'mock=w5&form=queue&quick=0'],
+  ['ui-quick-delivered', 'mock=w5&form=queue&quick=3'],
+  ['ui-away', 'mock=w20&form=queue&away=32'],
   ['ui-away-pill', 'mock=w5&form=pill&away=32'],
-  ['ui-roster-topleft', 'mock=w5&form=roster&anchor=top-left&hover=1'],
-  ['ui-roster-en', 'mock=w20&form=roster&locale=en'],
-  ['ui-wall-light-roster', 'mock=w20&form=roster&wall=light', { full: true }],
-  ['ui-wall-dark-roster', 'mock=w20&form=roster&wall=dark', { full: true }],
+  ['ui-queue-topleft', 'mock=w5&form=queue&anchor=top-left&hover=1'],
+  ['ui-queue-en', 'mock=w20&form=queue&locale=en'],
+  ['ui-wall-light-queue', 'mock=w20&form=queue&wall=light', { full: true }],
+  ['ui-wall-dark-queue', 'mock=w20&form=queue&wall=dark', { full: true }],
   ['ui-wall-photo-pill', 'mock=w5&form=pill&wall=photo', { full: true }],
   ['ui-wall-light-office', 'mock=w5&form=office&wall=light', { full: true }],
   ['ui-wall-dark-pill', 'mock=w20&form=pill&wall=dark&pillOpen=1', { full: true }],
   // (WP9) docs/TRUST.md: "unconfirmed" in every form, sure and guessed waits counted apart
   ['wp9-office-trust', 'mock=trust&form=office'],
-  ['wp9-roster-trust', 'mock=trust&form=roster'],
+  ['wp9-queue-trust', 'mock=trust&form=queue'],
   ['wp9-pill-trust', 'mock=trust&form=pill'],
   ['wp9-pill-unconfirmed', 'mock=w1unc&form=pill'],
   ['wp9-office-unconfirmed', 'mock=w1unc&form=office'],
-  ['wp9-roster-unconfirmed', 'mock=w1unc&form=roster'],
-  ['wp9-hover-unconfirmed', 'mock=trust&form=roster&hover=2'],
-  ['wp9-hover-maybe', 'mock=trust&form=roster&hover=1'],
-  ['wp9-away-trust', 'mock=trust&form=roster&away=32'],
+  ['wp9-queue-unconfirmed', 'mock=w1unc&form=queue'],
+  ['wp9-hover-unconfirmed', 'mock=trust&form=queue&hover=2'],
+  ['wp9-hover-maybe', 'mock=trust&form=queue&hover=1'],
+  ['wp9-away-trust', 'mock=trust&form=queue&away=32'],
   ['wp9-away-pill-trust', 'mock=trust&form=pill&away=32'],
-  // (v0.2.0, OFFICE.md §2.6) deliveries in the widget: roster desks, hover / quick / away files, pill kind
-  ['v020-roster-deliveries', 'mock=wdlv&form=roster'],
-  ['v020-hover-delivery', 'mock=wdlv&form=roster&hover=2'],
-  ['v020-quick-delivery', 'mock=wdlv&form=roster&quick=0'],
-  ['v020-away-deliveries', 'mock=wdlv&form=roster&away=32'],
+  // (v0.2.0, OFFICE.md §2.6) deliveries in the widget: the queue, hover / quick / away files, pill kind
+  ['v020-queue-deliveries', 'mock=wdlv&form=queue'],
+  ['v020-hover-delivery', 'mock=wdlv&form=queue&hover=2'],
+  ['v020-quick-delivery', 'mock=wdlv&form=queue&quick=0'],
+  ['v020-away-deliveries', 'mock=wdlv&form=queue&away=32'],
   ['v020-pill-deliveries', 'mock=wdlv&form=pill'],
   ['v020-office-deliveries', 'mock=wdlv&form=office'],
   // (v0.2.0 review) the pill and "+N" take the most urgent colour; "+N" names hidden deliveries
   ['v020-pill-error', 'mock=werr&form=pill'],
   ['v020-pill-maybe', 'mock=wmaybe&form=pill'],
   ['v020-pill-waiting', 'mock=w5&form=pill'],
-  ['v020-more-deliveries', 'mock=wdlv12&form=roster']
+  ['v020-more-deliveries', 'mock=wdlv12&form=queue']
 ];
 
 const rs = await startRendererServer();

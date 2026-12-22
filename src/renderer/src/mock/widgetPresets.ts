@@ -4,7 +4,7 @@
  *   w1wait one employee raising a hand
  *   w5     1 waiting · 1 maybe-waiting · 1 error · 2 delivered
  *   w20    the same five + 15 working (one with two interns)
- *   w20hot 10 people need the user (more than the roster shows: the "+N" card turns amber)
+ *   w20hot 10 people need the user (more than the widget shows: the "+N" chip turns amber)
  *   trust  (WP9) 1 waiting · 1 maybe-waiting · 1 "unconfirmed" (silent for 5 min) · 2 working
  *   w1unc  (WP9) one employee whose state cannot be confirmed right now
  * plus the live-thought phrases and delivery generator used by the living simulation.

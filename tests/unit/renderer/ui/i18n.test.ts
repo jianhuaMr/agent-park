@@ -52,7 +52,7 @@ describe('dictionaries', () => {
   });
 
   it('carries the required product copy', () => {
-    expect(zhCN['office.empty.strip']).toBe('还没有会话 · 你在 Claude 里开始工作，同事就会坐回位子');
+    expect(zhCN['office.empty.strip']).toBe('现在没有人在工作，你开工后这里就能看见');
     expect(zhCN['about.privacyBody']).toContain('所有数据都在本地处理，不上传任何内容');
   });
 });

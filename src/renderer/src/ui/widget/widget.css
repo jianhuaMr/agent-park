@@ -1,7 +1,9 @@
-/* Desktop widget: transparent window; three forms (office / roster / pill) + overlay cards.
- * Colour = attention level (docs/WIDGET.md §1, legend docs/TRUST.md §2.6 = src/shared/legend.ts):
- * amber waits for me, red failed, pale amber may wait, blue delivered, low-saturation green works,
- * grey unconfirmed, light purple rests. No blinking: only "needs me" breathes softly. */
+/* Desktop widget: a transparent window with one of three forms (queue / office = island / pill) and
+ * overlay cards. Everything that is not a painted scene is a small paper card with an ink outline,
+ * so it reads on any wallpaper. Colour = attention level (docs/WIDGET.md §1, the shared legend
+ * src/shared/legend.ts): amber is only for "waits for you", red failed, pale amber may wait, blue
+ * delivered, green works, grey unconfirmed, light purple rests. No blinking: only the pill
+ * breathes softly while somebody needs the user. */
 html,
 body,
 #root {
@@ -14,7 +16,8 @@ body,
 body {
   font-family: system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC',
     'WenQuanYi Zen Hei', sans-serif;
-  color: #f2e9dc;
+  color: #362f28;
+  color-scheme: light;
   -webkit-font-smoothing: antialiased;
   user-select: none;
 }
@@ -28,18 +31,73 @@ body {
   --lg-error: #e5484d;
   --lg-unconfirmed: #9c99ae;
   --lg-calm: #b9a7e6;
-  --amber: var(--lg-waiting);
-  --amber-ink: #2b1d00;
-  --amber-pale: var(--lg-maybeWaiting);
-  --red: var(--lg-error);
-  --blue: var(--lg-delivered);
-  --panel: rgba(29, 24, 35, 0.95);
-  --panel-edge: #463c54;
-  --muted: #b3a8bf;
-  --notch: polygon(0 2px, 2px 2px, 2px 0, calc(100% - 2px) 0, calc(100% - 2px) 2px, 100% 2px, 100% calc(100% - 2px), calc(100% - 2px) calc(100% - 2px), calc(100% - 2px) 100%, 2px 100%, 2px calc(100% - 2px), 0 calc(100% - 2px));
+  /* the same values as theme.css (the widget does not load it) */
+  --paper: #fdf9ef;
+  --paper-2: #f7f1e3;
+  --paper-3: #efe7d5;
+  --border: #d9cdb5;
+  --border-strong: #a89a82;
+  --ink: #3b332c;
+  --text: #362f28;
+  --text-2: #51483e;
+  --muted: #6f6557;
+  --accent: #3f7a48;
+  --accent-hover: #356a3e;
+  --focus: #2f7488;
+  --shadow: 0 1px 2px rgba(59, 51, 44, 0.28);
+  /* a state on paper; .lv-* below */
+  --lv-bg: transparent;
+  --lv-edge: var(--border);
+  --lv-text: var(--text);
+  --lv-sub: var(--muted);
   position: relative;
   width: 100%;
   height: 100%;
+}
+
+/* state colours (cards, rows, tags, chips); every text tone is at least 4.5:1 on its own fill */
+.lv-waiting {
+  --lv-bg: var(--lg-waiting);
+  --lv-edge: var(--ink);
+  --lv-text: #2b1d00;
+  --lv-sub: #4a3606;
+}
+.lv-maybeWaiting {
+  --lv-bg: #faf1d3;
+  --lv-edge: #a98d3f;
+  --lv-text: #3d2f08;
+  --lv-sub: #5c4a1c;
+}
+.lv-error {
+  --lv-bg: #fbdedb;
+  --lv-edge: #b93a3f;
+  --lv-text: #4a1b1c;
+  --lv-sub: #8c2b2f;
+}
+.lv-delivered {
+  --lv-bg: #e4edfc;
+  --lv-edge: #7ba0d8;
+  --lv-text: #22324d;
+  --lv-sub: #34517f;
+}
+.lv-working {
+  --lv-bg: #eef3e6;
+  --lv-edge: #bccfb3;
+  --lv-text: var(--text);
+  --lv-sub: #48604b;
+}
+/* (WP9) grey: we cannot confirm it is still working */
+.lv-unconfirmed {
+  --lv-bg: #eeecee;
+  --lv-edge: #a5a1b0;
+  --lv-text: #4a4753;
+  --lv-sub: #5f5b6a;
+}
+.lv-calm {
+  --lv-bg: transparent;
+  --lv-edge: var(--border);
+  --lv-text: var(--text-2);
+  --lv-sub: var(--muted);
 }
 
 /* ------------------------------------------------------------------ frame (anchored corner) */
@@ -68,35 +126,63 @@ body {
   flex: none;
   position: relative;
 }
-/* Between the body and the cards, on the inside of whichever edge is anchored. */
+/* between the body and the cards, on the inside of whichever edge is anchored */
 .ao-wdnd {
   flex: none;
-  padding: 3px 9px;
-  clip-path: var(--notch);
-  background: var(--panel);
-  color: #c6d9fc;
+  margin: 0 3px;
+  padding: 2px 10px;
+  border: 1px solid var(--ink);
+  border-radius: 999px;
+  background: var(--paper);
   font-size: 12px;
   line-height: 16px;
   white-space: nowrap;
   pointer-events: none;
 }
-/* demo mode on: a small "演示" tag on the body (never takes the pointer) */
+/* demo people: a small label on the upper edge of the body (never takes the pointer) */
 .ao-wdemo {
   position: absolute;
-  top: 2px;
-  left: 2px;
+  top: -8px;
+  left: 14px;
   z-index: 3;
-  padding: 0 5px;
-  font-size: 10px;
-  font-weight: 700;
+  padding: 0 7px;
+  border: 1px solid var(--ink);
+  border-radius: 999px;
+  background: var(--paper-3);
+  font-size: 11px;
   line-height: 15px;
-  color: #2a1027;
-  background: #e58bd6;
+  white-space: nowrap;
   pointer-events: none;
 }
+.ao-wdemo.is-below {
+  top: auto;
+  bottom: -8px;
+}
+.form-queue .ao-wdemo,
+.form-office .ao-wdemo {
+  top: auto;
+  bottom: 4px;
+  left: 4px;
+}
+/* clear of the "+N" chip, which can take the whole width of the smallest park */
+.form-office:has(.ao-wfolded) .ao-wdemo {
+  bottom: 31px;
+}
+.form-queue.is-left .ao-wdemo {
+  left: auto;
+  right: 4px;
+}
+/* clear of the heads */
+.form-pill .ao-wdemo {
+  left: auto;
+  right: 14px;
+}
 .ao-wdemo-mark {
+  margin-left: 6px;
+  padding: 0 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
   font-style: normal;
-  color: #e58bd6;
 }
 .ao-woverlay-slot {
   flex: none;
@@ -114,7 +200,74 @@ body {
   cursor: grabbing;
 }
 
-/* ------------------------------------------------------------------ office form */
+:where(.ao-widget-root) :where(button) {
+  font: inherit;
+  color: inherit;
+  text-align: left;
+}
+.ao-widget-root :focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+/* ------------------------------------------------------------------ marks: ! ? × paper dot */
+.ao-wmark {
+  box-sizing: border-box;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--ink);
+  border-radius: 50%;
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 800;
+  line-height: 1;
+}
+.mk-waiting {
+  background: var(--ink);
+  color: var(--lg-waiting);
+}
+.mk-maybeWaiting {
+  background: var(--lg-maybeWaiting);
+  color: #3d2f08;
+}
+.mk-error {
+  background: var(--lg-error);
+  color: #fff;
+}
+.mk-unconfirmed {
+  background: var(--lg-unconfirmed);
+  color: #1f1d26;
+}
+.mk-delivered {
+  width: 12px;
+  border-radius: 2px;
+  background: linear-gradient(var(--ink), var(--ink)) 50% 5px / 6px 1px no-repeat, linear-gradient(var(--ink), var(--ink)) 50% 8px / 6px 1px no-repeat,
+    var(--lg-delivered);
+}
+.mk-working,
+.mk-calm,
+.mk-offline {
+  width: 10px;
+  height: 10px;
+  background: var(--lg-working);
+}
+.mk-calm,
+.mk-offline {
+  background: var(--lg-calm);
+}
+.ao-wpart {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------------------------------------------ drawn forms: queue, island */
+.ao-wqueue,
 .ao-woffice {
   position: relative;
 }
@@ -126,306 +279,150 @@ body {
   display: block;
   touch-action: none;
 }
-
-/* ------------------------------------------------------------------ roster form */
-.ao-wroster {
-  display: flex;
-  align-items: stretch;
-  padding: 4px;
-  background: rgba(18, 14, 23, 0.82);
-  clip-path: var(--notch);
-  touch-action: none;
-}
-.ao-wroster.is-empty {
-  padding: 8px 14px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--muted);
-}
-
-.ao-wrc {
-  --bg: #2b2535;
-  --edge: var(--panel-edge);
-  --ink: #f2e9dc;
-  --sub: #c9bfd3;
-  position: relative;
-  box-sizing: border-box;
-  width: 72px;
-  min-height: 88px;
-  padding: 3px 4px 4px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  background: var(--bg);
-  box-shadow: inset 0 0 0 2px var(--edge);
-  clip-path: var(--notch);
-  color: var(--ink);
-  cursor: default;
-}
-.ao-wrc-fig {
-  position: relative;
-  width: 100%;
-  min-height: 40px;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  flex: none;
-}
-.ao-wrc-kids {
+/* the people without a place on the island, and the empty park */
+.ao-wchip {
   position: absolute;
-  right: 0;
-  top: 3px;
-  padding: 0 3px;
-  font-size: 9px;
-  font-weight: 700;
-  line-height: 12px;
-  background: rgba(0, 0, 0, 0.35);
-  color: var(--ink);
-}
-.ao-wrc-name {
-  max-width: 100%;
-  margin-top: 1px;
-  font-size: 11.5px;
-  line-height: 14px;
-  font-weight: 700;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.ao-wrc-line {
-  align-self: stretch;
-  font-size: 10px;
-  line-height: 13px;
-  white-space: nowrap;
-  overflow: hidden;
-  color: var(--sub);
-  text-align: center;
-  -webkit-mask-image: linear-gradient(90deg, #000 78%, transparent);
-  mask-image: linear-gradient(90deg, #000 78%, transparent);
-}
-.ao-wrc-time {
-  font-size: 9.5px;
-  line-height: 12px;
-  font-variant-numeric: tabular-nums;
-  color: var(--sub);
-  opacity: 0.9;
-  white-space: nowrap;
-}
-
-/* level colours (shared by cards, chips, rows) */
-.lv-waiting {
-  --bg: var(--amber);
-  --edge: #fff0b8;
-  --ink: var(--amber-ink);
-  --sub: #4a3606;
-}
-.lv-maybeWaiting {
-  --bg: var(--amber-pale);
-  --edge: #c9a640;
-  --ink: #3d2f08;
-  --sub: #5c4a1c;
-}
-.lv-error {
-  --bg: var(--red);
-  --edge: #ff9a9d;
-  --ink: #fff;
-  --sub: #ffe1e2;
-}
-.lv-delivered {
-  --bg: #172540;
-  --edge: var(--blue);
-  --ink: #d3e4ff;
-  --sub: #9dbcec;
-}
-.lv-working {
-  --bg: #26292b;
-  --edge: #46604c;
-  --ink: #e6efe7;
-  --sub: #b4cdb9;
-}
-/* (WP9) grey: we cannot confirm it is still working */
-.lv-unconfirmed {
-  --bg: #2a2930;
-  --edge: #5c5a68;
-  --ink: #c9c7d3;
-  --sub: var(--lg-unconfirmed);
-}
-.lv-calm {
-  --bg: rgba(38, 32, 48, 0.92);
-  --edge: #3f3552;
-  --ink: #c4b8de;
-  --sub: #9488ad;
-}
-.ao-wrc.lv-calm .ao-wrc-fig {
-  opacity: 0.72;
-}
-.ao-wrc.lv-waiting,
-.ao-wrc.lv-error {
-  box-shadow: inset 0 0 0 2px var(--edge), inset 0 -3px 0 2px rgba(0, 0, 0, 0.18);
-}
-
-.ao-wmore {
-  justify-content: center;
-  gap: 4px;
-  padding: 6px 4px;
-  --bg: #241f2c;
-  --edge: #3a3245;
-  --sub: var(--muted);
-  cursor: pointer;
-}
-.ao-wmore-n {
-  font-size: 22px;
-  line-height: 26px;
-  font-weight: 800;
-  font-variant-numeric: tabular-nums;
-}
-.ao-wmore-sub {
-  font-size: 10px;
-  line-height: 13px;
-  text-align: center;
-  color: var(--sub);
-}
-.ao-wmore.is-hot {
-  --bg: var(--amber);
-  --edge: #fff0b8;
-  --ink: var(--amber-ink);
-  --sub: #4a3606;
-}
-/* the most urgent hidden level: an error (no certain wait) is red, only guesses pale amber */
-.ao-wmore.hot-error {
-  --bg: var(--red);
-  --edge: #ffb3b5;
-  --ink: #fff;
-  --sub: #ffe3e4;
-}
-.ao-wmore.hot-maybeWaiting {
-  --bg: var(--amber-pale);
-  --edge: #fff6dc;
-  --ink: var(--amber-ink);
-  --sub: #5a4a1e;
-}
-
-.ao-wsolo {
+  right: 3px;
+  bottom: 3px;
   box-sizing: border-box;
-  width: 156px;
-  padding: 8px 10px 8px 8px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 3px;
-}
-.ao-wsolo b {
-  font-size: 13px;
-  line-height: 16px;
-}
-.ao-wsolo span {
-  font-size: 11.5px;
-  line-height: 15px;
-  color: #d9cfe2;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.ao-wsolo.lv-waiting b {
-  color: var(--amber);
-}
-/* a guessed wait is pale amber, like the card beside it (TRUST.md §2.6) */
-.ao-wsolo.lv-maybeWaiting b {
-  color: var(--amber-pale);
-}
-.ao-wsolo.lv-error b {
-  color: #ff8589;
-}
-.ao-wsolo.lv-delivered b {
-  color: var(--blue);
-}
-.ao-wsolo.lv-working b {
-  color: var(--lg-working);
-}
-.ao-wsolo.lv-unconfirmed b {
-  color: var(--lg-unconfirmed);
-}
-
-/* ------------------------------------------------------------------ pill form */
-.ao-wpill {
-  box-sizing: border-box;
-  height: 36px;
-  vertical-align: top; /* inline-flex: no baseline gap under the capsule (window height = 36) */
-  min-width: 180px;
-  max-width: 320px;
-  padding: 0 14px 0 12px;
+  max-width: calc(100% - 6px);
+  height: 24px;
+  padding: 0 9px;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  background: var(--panel);
-  box-shadow: inset 0 0 0 2px var(--panel-edge);
-  clip-path: polygon(0 4px, 2px 4px, 2px 2px, 4px 2px, 4px 0, calc(100% - 4px) 0, calc(100% - 4px) 2px, calc(100% - 2px) 2px, calc(100% - 2px) 4px, 100% 4px, 100% calc(100% - 4px), calc(100% - 2px) calc(100% - 4px), calc(100% - 2px) calc(100% - 2px), calc(100% - 4px) calc(100% - 2px), calc(100% - 4px) 100%, 4px 100%, 4px calc(100% - 2px), 2px calc(100% - 2px), 2px calc(100% - 4px), 0 calc(100% - 4px));
-  font-size: 13px;
-  font-weight: 700;
+  gap: 7px;
+  border: 1px solid var(--ink);
+  border-radius: 999px;
+  background: var(--paper);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+  line-height: 16px;
   white-space: nowrap;
-  color: #ddd3e6;
+}
+.ao-wfolded {
+  cursor: pointer;
+}
+.ao-wfolded b {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.ao-wfolded:hover {
+  background: var(--paper-2);
+}
+.ao-wfolded.is-hot {
+  border-width: 1.5px;
+  background: var(--lv-bg);
+  color: var(--lv-text);
+  font-weight: 650;
+}
+.ao-wempty {
+  right: 50%;
+  bottom: 38%;
+  transform: translateX(50%);
+  pointer-events: none;
+}
+
+/* the queue's signpost at the far end: who has no place on the ground */
+.ao-wsign {
+  position: absolute;
+  bottom: 14px;
+  padding-bottom: 34px;
+  pointer-events: none;
+}
+.is-right > .ao-wsign {
+  left: 8px;
+}
+.is-left > .ao-wsign {
+  right: 8px;
+}
+.ao-wsign::before {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  box-sizing: border-box;
+  width: 7px;
+  height: 40px;
+  margin-left: -3px;
+  border: 1.2px solid var(--ink);
+  border-radius: 2px;
+  background: #c39c7a;
+  box-shadow: 0 0 0 1.5px #fffaf0;
+}
+.ao-wsign .ao-wchip {
+  position: relative;
+  inset: auto;
+  max-width: none;
+  border-radius: 8px;
+  pointer-events: auto;
+}
+.ao-wqueue .ao-wempty {
+  right: auto;
+  bottom: 62px;
+  transform: none;
+}
+.ao-wqueue.is-right .ao-wempty {
+  right: 60px;
+}
+.ao-wqueue.is-left .ao-wempty {
+  left: 60px;
+}
+
+/* ------------------------------------------------------------------ pill form (36 px with its margin) */
+.ao-wpill {
+  box-sizing: border-box;
+  height: 32px;
+  margin: 1px 3px 3px;
+  vertical-align: top;
+  min-width: 120px;
+  padding: 0 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border: 1.5px solid var(--ink);
+  border-radius: 999px;
+  background: var(--paper);
+  box-shadow: var(--shadow);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
   touch-action: none;
 }
-.ao-wpill-dot {
-  width: 8px;
-  height: 8px;
-  flex: none;
-  background: #7d7389;
-}
-.ao-wpill-dot.is-busy {
-  background: var(--lg-working);
-}
-.ao-wpill-dot.has-delivery {
-  background: var(--blue);
-}
-.ao-wpill-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-variant-numeric: tabular-nums;
+.ao-wpill .ao-wpart {
+  gap: 6px;
 }
 .ao-wpill-focus {
   flex: none;
-  margin-left: auto;
-  padding: 1px 5px;
-  font-size: 10.5px;
-  font-weight: 600;
-  line-height: 14px;
+  padding: 0 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
   color: var(--muted);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
 }
 .ao-wpill.is-hot {
-  min-width: 240px;
-  padding-left: 6px;
-  background: var(--amber);
-  box-shadow: inset 0 0 0 2px #fff0b8;
-  color: var(--amber-ink);
-  font-size: 14px;
-  font-weight: 800;
+  padding-left: 9px;
+  background: var(--lv-bg);
+  color: var(--lv-text);
+  font-weight: 700;
   animation: ao-w-breathe 2s ease-in-out infinite;
-}
-/* the capsule follows the most urgent level: errors red, only guessed waits pale amber */
-.ao-wpill.hot-error {
-  background: var(--red);
-  box-shadow: inset 0 0 0 2px #ffb3b5;
-  color: #fff;
-}
-.ao-wpill.hot-maybeWaiting {
-  background: var(--amber-pale);
-  box-shadow: inset 0 0 0 2px #fff6dc;
-  color: var(--amber-ink);
 }
 .ao-wpill-heads {
   display: inline-flex;
   align-items: flex-end;
-  height: 32px;
-  margin-top: 2px;
+  height: 28px;
+  overflow: hidden;
 }
 .ao-wpill-head {
   display: inline-flex;
   align-items: flex-end;
-  margin-right: -2px;
+}
+.ao-wpill-kind {
+  display: inline-grid;
+  place-items: center;
 }
 @keyframes ao-w-breathe {
   0%,
@@ -433,7 +430,7 @@ body {
     filter: brightness(1);
   }
   50% {
-    filter: brightness(1.1) saturate(1.08);
+    filter: brightness(1.05) saturate(1.06);
   }
 }
 .is-reduced .ao-wpill.is-hot {
@@ -444,43 +441,48 @@ body {
 .ao-woverlay {
   position: relative;
   box-sizing: border-box;
-  padding: 8px 10px 9px;
-  background: rgba(27, 22, 33, 0.97);
-  box-shadow: inset 0 0 0 2px #514563;
-  clip-path: var(--notch);
-  font-size: 12px;
-  line-height: 1.4;
-  color: #efe6f5;
+  /* the margin keeps outline and shadow inside the window; widths + 6 = OVERLAY_WIDTH (model.ts) */
+  margin: 0 3px 3px;
+  padding: 10px 12px 11px;
+  border: 1.5px solid var(--ink);
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow: 0 2px 3px rgba(59, 51, 44, 0.22);
+  font-size: 12.5px;
+  line-height: 1.45;
 }
 .ao-whover {
-  width: 248px;
+  width: 242px;
   pointer-events: none;
 }
 .ao-wquick {
-  width: 272px;
+  width: 266px;
 }
 .ao-waway {
-  width: 288px;
+  width: 282px;
 }
 .ao-wpill-list {
-  width: 300px;
-  padding: 6px;
+  width: 294px;
+  padding: 8px;
 }
 .ao-wcard-head {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 4px;
+  margin-bottom: 6px;
 }
 .ao-wcard-fig {
   flex: none;
-  width: 34px;
-  height: 34px;
+  box-sizing: border-box;
+  width: 36px;
+  height: 36px;
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  background: var(--bg);
-  box-shadow: inset 0 0 0 2px var(--edge);
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--paper-2);
 }
 .ao-wcard-id {
   min-width: 0;
@@ -489,14 +491,16 @@ body {
   flex-direction: column;
 }
 .ao-wcard-id b {
-  font-size: 13.5px;
-  line-height: 17px;
+  font-size: 14px;
+  line-height: 18px;
+  font-weight: 650;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .ao-wcard-id span {
-  font-size: 11px;
+  font-size: 11.5px;
+  line-height: 16px;
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
@@ -504,45 +508,69 @@ body {
 }
 .ao-wtag {
   flex: none;
-  padding: 1px 6px;
-  font-size: 10.5px;
-  font-weight: 700;
-  background: var(--bg);
-  color: var(--ink);
-  box-shadow: inset 0 0 0 1px var(--edge);
+  padding: 1px 8px 1px 5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--lv-edge);
+  border-radius: 999px;
+  background: var(--lv-bg);
+  color: var(--lv-text);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 17px;
+}
+.ao-wtag .ao-wmark {
+  width: 14px;
+  height: 14px;
+  font-size: 11px;
+}
+.ao-wtag .mk-delivered {
+  width: 11px;
+}
+.ao-wtag .mk-working,
+.ao-wtag .mk-calm {
+  width: 9px;
+  height: 9px;
 }
 .ao-wquick .ao-wtag {
-  margin-right: 16px;
+  margin-right: 18px;
 }
 .ao-wline {
-  margin: 3px 0 0;
+  margin: 4px 0 0;
   overflow-wrap: anywhere;
 }
 .ao-wline.is-strong {
-  font-weight: 650;
+  font-weight: 600;
 }
 .ao-wline.is-muted {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 11.5px;
 }
 .ao-wline.is-thought {
-  color: #e4d9ff;
-  font-style: italic;
+  color: var(--text-2);
 }
 .ao-wline.is-note {
-  color: #ffd98a;
-  font-size: 11px;
+  color: var(--accent-hover);
+  font-size: 11.5px;
 }
 .ao-wline-time {
-  font-weight: 500;
+  margin-left: 8px;
+  font-weight: 400;
   color: var(--muted);
 }
+.ao-wfacts {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 10px;
+}
 .ao-wcode {
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--paper-3);
   font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
-  font-size: 11px;
-  padding: 3px 6px;
-  background: rgba(255, 197, 49, 0.12);
-  color: #ffe2a0;
+  font-size: 11.5px;
 }
 .ao-wclamp2,
 .ao-wclamp3 {
@@ -558,215 +586,208 @@ body {
 }
 .ao-wclose {
   position: absolute;
-  top: 5px;
-  right: 6px;
-  width: 18px;
-  height: 18px;
+  top: 7px;
+  right: 7px;
+  width: 22px;
+  height: 22px;
   padding: 0;
   border: 0;
+  border-radius: 6px;
   background: transparent;
   color: var(--muted);
-  font-size: 16px;
-  line-height: 18px;
+  font-size: 17px;
+  line-height: 20px;
+  text-align: center;
   cursor: pointer;
 }
 .ao-wclose:hover {
-  color: #fff;
+  background: var(--paper-3);
+  color: var(--text);
 }
 .ao-wbtns {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
-  margin-top: 8px;
+  gap: 6px;
+  margin-top: 10px;
 }
 .ao-wbtn {
-  padding: 3px 8px;
-  border: 0;
-  font: inherit;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: #efe6f5;
-  background: #3a3147;
-  box-shadow: inset 0 0 0 1px #5a4d6b;
+  padding: 3px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: #fffdf7;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
   cursor: pointer;
 }
 .ao-wbtn:hover:not(:disabled) {
-  background: #4a3f5a;
+  background: var(--paper-3);
+}
+.ao-wbtn:first-child {
+  border-color: #2c5733;
+  background: var(--accent);
+  color: #fff;
+}
+.ao-wbtn:first-child:hover {
+  background: var(--accent-hover);
 }
 .ao-wbtn:disabled {
-  opacity: 0.45;
+  border-color: var(--border);
+  background: transparent;
+  color: var(--muted);
   cursor: default;
 }
 
 /* away digest */
 .ao-waway-title {
   margin: 0 0 6px;
-  font-size: 13px;
-  font-weight: 700;
+  font-size: 13.5px;
+  font-weight: 650;
 }
 .ao-waway-row {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 4px 0;
-  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  gap: 4px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+}
+.ao-waway-row:last-child {
+  padding-bottom: 0;
 }
 .ao-waway-head {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   padding: 0;
   border: 0;
   background: transparent;
-  font: inherit;
-  font-weight: 650;
-  color: inherit;
-  text-align: left;
+  font-weight: 600;
   cursor: pointer;
 }
-.ao-waway-head i {
-  width: 16px;
-  height: 16px;
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-style: normal;
-  font-weight: 800;
-  font-size: 11px;
-  background: var(--edge);
-  color: #1a1420;
+.ao-waway-head .ao-wmark {
+  margin: 0 calc((16px - var(--mark-w, 16px)) / 2);
 }
-.ao-waway-row.lv-waiting .ao-waway-head i,
-.ao-waway-row.lv-maybeWaiting .ao-waway-head i {
-  background: var(--amber);
+.ao-waway-head .mk-delivered {
+  --mark-w: 12px;
 }
-.ao-waway-row.lv-error .ao-waway-head i {
-  background: var(--red);
-  color: #fff;
-}
-.ao-waway-row.lv-working .ao-waway-head i {
-  background: var(--lg-working);
-}
-.ao-waway-row.lv-maybeWaiting .ao-waway-head i {
-  background: var(--amber-pale);
+.ao-waway-head .mk-working {
+  --mark-w: 10px;
 }
 .ao-wchips {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  padding-left: 22px;
+  padding-left: 23px;
 }
 .ao-wnamechip {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 7px;
-  border: 0;
-  font: inherit;
-  font-size: 11px;
-  line-height: 18px;
-  color: var(--ink);
-  background: var(--bg);
-  box-shadow: inset 0 0 0 1px var(--edge);
+  max-width: 120px;
+  padding: 0 9px;
+  border: 1px solid var(--lv-edge);
+  border-radius: 999px;
+  background: var(--lv-bg);
+  color: var(--lv-text);
+  font-size: 11.5px;
+  line-height: 19px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
 }
 .ao-wmore-names {
-  font-size: 11px;
-  color: var(--muted);
   align-self: center;
+  font-size: 11.5px;
+  color: var(--muted);
 }
 
-/* pill list */
+/* a list of people: who needs the user (pill), or who is behind "+N" */
 .ao-wpill-list-title {
-  margin: 0 4px 4px;
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--muted);
+  margin: 0 4px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.ao-wpill-list-rows {
+  max-height: 288px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
 }
 .ao-wrow {
+  flex: none;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 42px;
+  padding: 3px 9px 3px 5px;
   display: flex;
   align-items: center;
   gap: 8px;
-  width: 100%;
-  margin-top: 4px;
-  padding: 3px 8px 3px 4px;
-  border: 0;
-  font: inherit;
-  text-align: left;
-  color: var(--ink);
-  background: var(--bg);
-  box-shadow: inset 0 0 0 2px var(--edge);
+  border: 1px solid var(--lv-edge);
+  border-radius: 8px;
+  background: var(--lv-bg);
+  color: var(--lv-text);
   cursor: pointer;
+}
+.ao-wrow:hover {
+  box-shadow: inset 0 0 0 1px var(--ink);
 }
 .ao-wrow-fig {
   flex: none;
-  width: 30px;
+  width: 32px;
   display: flex;
   justify-content: center;
 }
 .ao-wrow-text {
   min-width: 0;
+  flex: 1;
   display: flex;
   flex-direction: column;
 }
 .ao-wrow-text b {
   display: flex;
+  align-items: baseline;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 18px;
 }
 .ao-wrow-text b em {
+  flex: none;
   font-style: normal;
-  font-weight: 500;
-  font-size: 11px;
-  color: var(--sub);
+  font-weight: 400;
+  font-size: 11.5px;
+  color: var(--lv-sub);
 }
 .ao-wrow-text span {
-  font-size: 11px;
-  color: var(--sub);
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--lv-sub);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-
-/* ------------------------------------------------------------------ browser-mock wallpapers (legibility checks) */
-html.ao-wall-light body {
-  background: linear-gradient(135deg, #f4f1ea 0%, #dfe8f2 45%, #c9d6e6 100%);
-}
-html.ao-wall-dark body {
-  background: linear-gradient(160deg, #1c2333 0%, #0e131c 70%, #0a0d12 100%);
-}
-html.ao-wall-photo body {
-  background:
-    radial-gradient(circle at 78% 82%, #f2b45a 0, transparent 28%),
-    radial-gradient(circle at 92% 60%, #3d7a5a 0, transparent 30%),
-    radial-gradient(circle at 60% 95%, #e8e4d8 0, transparent 22%),
-    linear-gradient(180deg, #7fa7c9 0%, #c7d7e2 55%, #6b8a5a 100%);
+.ao-wrow-text b span {
+  font-size: inherit;
+  color: inherit;
 }
 
 /* (WP9) "开启精准模式后，这里会是确定的。" + link */
-.ao-wprecise {
-  font-size: 11px;
-}
 .ao-wlink {
   padding: 0;
   border: 0;
   background: none;
-  color: var(--amber);
-  font: inherit;
-  font-weight: 700;
+  color: var(--focus);
+  font-weight: 600;
   text-decoration: underline;
   cursor: pointer;
 }
 
-/* (WP10, OFFICE.md §2.6) delivered files in the hover / quick / away cards and the pill's kind */
-.ao-wpill-kind {
-  display: inline-grid;
-  place-items: center;
-  margin-right: 3px;
-  vertical-align: -2px;
-}
+/* (WP10, OFFICE.md §2.6) delivered files in the hover / quick / away cards */
 .ao-dfiles.is-compact {
-  margin-top: 4px;
+  margin-top: 6px;
 }
 .ao-dfiles.is-compact ul {
   display: flex;
@@ -779,11 +800,12 @@ html.ao-wall-photo body {
 .ao-dfiles.is-compact .ao-dfile {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   min-width: 0;
-  padding: 3px 4px;
-  background: rgba(110, 168, 255, 0.1);
-  box-shadow: inset 0 0 0 1px rgba(110, 168, 255, 0.28);
+  padding: 4px 5px 4px 7px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--paper-2);
 }
 .ao-dfiles.is-compact .ao-dfile-text {
   display: flex;
@@ -793,58 +815,75 @@ html.ao-wall-photo body {
 }
 .ao-dfiles.is-compact .ao-dfile-name {
   overflow: hidden;
-  font-size: 11.5px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .ao-dfiles.is-compact .ao-dfile-problem {
-  color: #ffb3b9;
-  font-size: 10.5px;
+  color: #a32f34;
+  font-size: 11.5px;
   white-space: normal;
 }
 .ao-dfiles.is-compact .ao-dfile-btns {
   display: flex;
-  gap: 3px;
+  gap: 4px;
   flex: none;
 }
 .ao-dfiles.is-compact .ao-dbtn {
-  padding: 2px 6px;
-  border: 0;
-  font: inherit;
-  font-size: 10.5px;
-  font-weight: 600;
-  color: #efe6f5;
+  padding: 1px 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: #fffdf7;
+  color: var(--text);
+  font-size: 11.5px;
+  line-height: 17px;
   white-space: nowrap;
-  background: #3a3147;
-  box-shadow: inset 0 0 0 1px #5a4d6b;
   cursor: pointer;
 }
-.ao-dfiles.is-compact .ao-dbtn.is-primary {
-  color: #0e1a2e;
-  background: var(--blue);
-  box-shadow: inset 0 -1px 0 #3f78d0;
+.ao-dfiles.is-compact .ao-dbtn:hover:not(:disabled) {
+  background: var(--paper-3);
+}
+.ao-dfiles.is-compact .ao-dbtn.is-primary:not(:disabled) {
+  border-color: #2c5733;
+  background: var(--accent);
+  color: #fff;
 }
 .ao-dfiles.is-compact .ao-dbtn:disabled {
-  opacity: 0.45;
+  border-color: var(--border);
+  background: transparent;
+  color: var(--muted);
   cursor: default;
 }
 .ao-dfiles.is-compact .ao-dfiles-more,
 .ao-dfiles.is-compact .ao-dfiles-hint {
-  margin: 2px 0 0;
+  margin: 4px 0 0;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 11.5px;
 }
 .ao-waway-files {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
+  padding-left: 23px;
 }
 .ao-waway-files .ao-dfiles.is-compact {
   margin-top: 0;
 }
 
-/* (v0.3.0) the park's island: smooth drawing; the body stays transparent */
-.ao-woffice[data-place='park'] .ao-widget-canvas {
-  image-rendering: auto;
+/* ------------------------------------------------------------------ browser-mock wallpapers (legibility checks) */
+html.ao-wall-light body {
+  background: #ffffff;
+}
+html.ao-wall-dark body {
+  background: linear-gradient(160deg, #1c2333 0%, #0e131c 70%, #0a0d12 100%);
+}
+html.ao-wall-photo body {
+  background:
+    repeating-linear-gradient(38deg, rgba(20, 30, 40, 0.5) 0 5px, transparent 5px 19px),
+    radial-gradient(circle at 78% 82%, #f2b45a 0, transparent 28%),
+    radial-gradient(circle at 92% 60%, #3d7a5a 0, transparent 30%),
+    radial-gradient(circle at 30% 75%, #b0413e 0, transparent 26%),
+    radial-gradient(circle at 60% 95%, #e8e4d8 0, transparent 22%),
+    linear-gradient(180deg, #7fa7c9 0%, #c7d7e2 55%, #6b8a5a 100%);
 }

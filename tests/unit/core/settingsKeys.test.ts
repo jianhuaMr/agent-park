@@ -50,7 +50,7 @@ const NON_DEFAULT: { [K in keyof Settings]-?: DeepPartial<Settings>[K] } = {
   notifications: { waiting: false },
   sound: true,
   reducedMotion: true,
-  widget: { rosterMax: 5 },
+  widget: { scale: 3 },
   hooks: { transport: 'http' },
   launchAtLogin: true,
   nicknames: { 'agent-x': 'Test name' },
@@ -59,7 +59,8 @@ const NON_DEFAULT: { [K in keyof Settings]-?: DeepPartial<Settings>[K] } = {
   autoUpdate: false,
   me: { name: 'Tester', presence: false },
   dnd: { schedule: { enabled: true, start: '22:00', end: '07:00' } },
-  place: 'office'
+  place: 'office',
+  sources: { codex: false }
 };
 
 const cleanups: (() => Promise<void> | void)[] = [];

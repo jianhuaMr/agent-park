@@ -1,10 +1,9 @@
 /**
- * (v0.2.0 UI lane: WP10 / WP12) Deliveries and staff in the real app, on the demo office (demo
+ * (v0.2.0 UI lane: WP10 / WP12) Deliveries and staff in the real app, with the demo people (demo
  * agents only, demo:// files that are never opened; synthetic paths under /work):
  *  - selecting a person does not open their delivery; 查看成果 does, and acknowledges it
- *  - renaming a person in the profile renames them in the office and in the list
+ *  - renaming a person in the profile renames them in the park and in the list
  *  - a wardrobe change is saved to the directory
- *  - moving a department on the 2×2 map swaps the two areas
  */
 import { expect, test, type Page } from '@playwright/test';
 import type { StaffDirectory } from '../../src/shared/staff';
@@ -16,8 +15,6 @@ test.afterEach(async () => {
   await app?.close();
   app = undefined;
 });
-
-const FINANCE = '/work/finance-reports';
 
 async function staffOf(page: Page): Promise<StaffDirectory> {
   return page.evaluate(() => (globalThis as unknown as OfficeWindow).office.getStaff());
@@ -58,7 +55,7 @@ test('selecting a person keeps the delivery unseen; 查看成果 opens the card 
   expect(errors).toEqual([]);
 });
 
-test('renaming a person in the profile renames them in the office and the list', async () => {
+test('renaming a person in the profile renames them in the park and the list', async () => {
   const page = await startDemo();
   const dir = await staffOf(page);
   const person = dir.staff.find((s) => s.kind === 'staff' && s.presentAgentId)!;
@@ -90,18 +87,4 @@ test('a wardrobe change is saved to the directory', async () => {
   await expect
     .poll(async () => (await staffOf(page)).staff.find((s) => s.id === person.id)?.appearance, { timeout: 5_000 })
     .toMatchObject({ hairStyle: expect.any(String), shirt: 0 });
-});
-
-test('moving a department on the map swaps the two areas', async () => {
-  const page = await startDemo();
-  const dir = await staffOf(page);
-  const fin = dir.departments.find((d) => d.cwd === FINANCE)!;
-  const target = fin.area === 3 ? 0 : 3;
-  const holder = dir.departments.find((d) => d.area === target);
-
-  await page.getByTestId('open-team').click();
-  await page.locator(`[data-testid="team-dept"][data-department-id="${fin.id}"] [data-testid="team-dept-open"]`).click();
-  await page.getByTestId(`dept-cell-${target}`).click();
-  await expect.poll(async () => (await staffOf(page)).departments.find((d) => d.id === fin.id)?.area, { timeout: 5_000 }).toBe(target);
-  if (holder) expect((await staffOf(page)).departments.find((d) => d.id === holder.id)?.area).toBe(fin.area);
 });

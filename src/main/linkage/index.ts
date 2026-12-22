@@ -21,6 +21,7 @@ import type { ClaudeEnvInfo, HookTransport, HooksStatus } from '@shared/types';
 import type { LinkageDeps, LinkageHandle } from '../contracts';
 import { combineDisposers, errorMessage, handle } from '../ipc';
 import { shellConfigDirOverride } from '../core/configDirs';
+import { toggleShortcutTaken } from '../shell/shortcuts';
 import { setResumeClaudePath } from '../shell/terminal';
 import { claudeEnvFor, otherHookConfigDirs, primaryConfigDir } from './claudeEnv';
 import { ClaudeLocator, type ClaudeCliInfo } from './claudeLocator';
@@ -78,7 +79,8 @@ function envSignature(e: ClaudeEnvInfo): string {
     // the hour of the last event: the top-bar signal light counts events of the last 24 h, so the
     // renderer hears about new events at least hourly (not on every event)
     h.lastEventAt === undefined ? null : Math.floor(h.lastEventAt / HOUR_MS),
-    e.configDirs.map((d) => [d.path, d.exists, d.readable])
+    e.configDirs.map((d) => [d.path, d.exists, d.readable]),
+    (e.sources ?? []).map((s) => [s.provider, s.enabled, s.exists])
   ]);
 }
 
@@ -281,7 +283,9 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
       configDirs: dirStats.map((d, i) => ({ path: d.path, exists: d.exists, readable: readable[i] === true, sessionCount: d.sessionCount })),
       hooks,
       platform: process.platform,
-      appVersion: app.getVersion()
+      appVersion: app.getVersion(),
+      ...(toggleShortcutTaken() ? { globalShortcutTaken: true } : {}),
+      ...(core.sources ? { sources: core.sources() } : {})
     };
   }
 
@@ -316,7 +320,7 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
         await startServer(next.hooks.port);
       }).then(() => notifyEnvChanged());
     }
-    if (JSON.stringify(next.extraConfigDirs) !== JSON.stringify(prev.extraConfigDirs)) {
+    if (JSON.stringify([next.extraConfigDirs, next.sources]) !== JSON.stringify([prev.extraConfigDirs, prev.sources])) {
       setTimeout(() => void notifyEnvChanged(), 500).unref();
     }
   });
@@ -388,7 +392,8 @@ export async function startLinkage(deps: LinkageDeps): Promise<LinkageHandle> {
           ...(server.port !== undefined ? { serverPort: server.port } : {})
         },
         counts: hookCounters.snapshot(now),
-        startup: startupIssues()
+        startup: startupIssues(),
+        ...(core.sources ? { sources: core.sources() } : {})
       });
     }),
     // (v0.3.0) read-only: the sessions 0.2.1 started from the office (Settings lists them)

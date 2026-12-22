@@ -5,6 +5,7 @@
  * short machine token (see src/shared/selfCheck.ts). No Electron imports.
  */
 import { selfCheckLights, type SelfCheck, type SelfCheckApp, type StartupIssue } from '@shared/selfCheck';
+import type { SourceStatus } from '@shared/types';
 import type { HookCountsSnapshot } from './hookCounters';
 import type { ScanResult } from './transcriptScan';
 
@@ -25,6 +26,8 @@ export interface SelfCheckInputs {
   counts: HookCountsSnapshot;
   /** (v0.3.0) parts that failed at startup (diagnostics/startupIssues.ts) */
   startup?: readonly StartupIssue[];
+  /** the tools the park can show (core.sources()) */
+  sources?: readonly SourceStatus[];
 }
 
 const OS_NAMES: Record<string, string> = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' };
@@ -80,5 +83,7 @@ export function buildSelfCheck(i: SelfCheckInputs): SelfCheck {
     }
   };
   const startup = (i.startup ?? []).map((s) => ({ step: s.step, error: /^[A-Za-z][\w-]{0,31}$/.test(s.error) ? s.error : 'error' }));
-  return { ...facts, lights: selfCheckLights(facts, i.now), ...(startup.length ? { startup } : {}) };
+  // field by field: a count and two flags per tool, never a path
+  const sources = i.sources?.map((s) => ({ provider: s.provider, enabled: s.enabled, exists: s.exists, sessionCount: s.sessionCount }));
+  return { ...facts, lights: selfCheckLights(facts, i.now), ...(startup.length ? { startup } : {}), ...(sources ? { sources } : {}) };
 }
