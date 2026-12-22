@@ -191,37 +191,35 @@ float strokes(vec3 n, float a, float w, float seed){
   }
   return d;
 }
-// one direction of a tent six points of the map wide: three looks between two points each, and how much each counts
-void tent(float x, out float base, out vec3 at, out vec3 much){
-  base = floor(x);
-  float f = x - base;
-  much = vec3(3.0 - 2.0 * f, 5.0, 1.0 + 2.0 * f);
-  at = vec3(-2.0, 0.0, 2.0) + vec3(2.0 - f, 2.0 + f, f) / much;
+// 0 = in the sun: four soft looks at the map, together as wide as three by three of its points
+float four(vec3 p, float apart){
+  vec4 t = (p.xyxy + apart * uSun.w * vec4(-1.0, -1.0, 1.0, 1.0)) * uPen.w;
+  return 0.25 * (textureLod(uSunMap, vec3(t.xy, p.z), 0.0) + textureLod(uSunMap, vec3(t.zy, p.z), 0.0)
+    + textureLod(uSunMap, vec3(t.xw, p.z), 0.0) + textureLod(uSunMap, vec3(t.zw, p.z), 0.0));
 }
-// 0 = in the sun: four soft looks at the map, together as wide as three by three of its points.
-// So close that its points would show as steps along an edge, nine looks, twice as wide
+// how much points of the map so far away count in one direction: as in the four looks … and as in a tent six points wide
+vec3 much(vec3 d){
+  return mix(0.5 * (max(1.0 - abs(d - 0.75), 0.0) + max(1.0 - abs(d + 0.75), 0.0)), (3.0 - abs(d)) / 9.0, uIsle.w);
+}
+// So close that single points would show as steps along an edge: nine looks between two points each, twice as
+// wide. Only near an edge: where four looks further apart all say the same, that is the answer
+float wide(vec3 p){
+  float all = four(p, 1.5 / uPen.w);
+  if (all == 0.0 || all == 1.0) return all;
+  vec2 q = p.xy * uPen.w / uSun.w - 0.5, b = floor(q), f = q - b;
+  const vec3 at = vec3(-2.0, 0.0, 2.0);
+  vec3 xa = much(f.x - at), xb = much(f.x - at - 1.0), ya = much(f.y - at), yb = much(f.y - at - 1.0);
+  vec3 mx = xa + xb, my = ya + yb;
+  vec3 x = (b.x + 0.5 + at + xb / mx) * uSun.w, y = (b.y + 0.5 + at + yb / my) * uSun.w;
+  return my.x * dot(mx, vec3(textureLod(uSunMap, vec3(x.x, y.x, p.z), 0.0), textureLod(uSunMap, vec3(x.y, y.x, p.z), 0.0), textureLod(uSunMap, vec3(x.z, y.x, p.z), 0.0)))
+    + my.y * dot(mx, vec3(textureLod(uSunMap, vec3(x.x, y.y, p.z), 0.0), textureLod(uSunMap, vec3(x.y, y.y, p.z), 0.0), textureLod(uSunMap, vec3(x.z, y.y, p.z), 0.0)))
+    + my.z * dot(mx, vec3(textureLod(uSunMap, vec3(x.x, y.z, p.z), 0.0), textureLod(uSunMap, vec3(x.y, y.z, p.z), 0.0), textureLod(uSunMap, vec3(x.z, y.z, p.z), 0.0)));
+}
 float shade(vec3 w, vec3 n){
   vec3 p = (uSunM * vec4(w + n * 0.07 + uSun.xyz * 0.03, 1.0)).xyz * 0.5 + 0.5;
   p.z -= 0.0012;
   if (p.x < 0.0 || p.y < 0.0 || p.x > 1.0 || p.y > 1.0) return 0.0;
-  float lit = 0.0;
-  if (uIsle.w < 1.0) {
-    vec4 t = (p.xyxy + 0.75 * uSun.w * vec4(-1.0, -1.0, 1.0, 1.0)) * uPen.w;
-    lit = 0.25 * (textureLod(uSunMap, vec3(t.xy, p.z), 0.0) + textureLod(uSunMap, vec3(t.zy, p.z), 0.0)
-      + textureLod(uSunMap, vec3(t.xw, p.z), 0.0) + textureLod(uSunMap, vec3(t.zw, p.z), 0.0));
-  }
-  if (uIsle.w > 0.0) {
-    vec2 b; vec3 ax, ay, mx, my;
-    tent(p.x * uPen.w / uSun.w - 0.5, b.x, ax, mx);
-    tent(p.y * uPen.w / uSun.w - 0.5, b.y, ay, my);
-    ax = (ax + b.x + 0.5) * uSun.w;
-    ay = (ay + b.y + 0.5) * uSun.w;
-    vec3 a = vec3(0.0);
-    for (int i = 0; i < 3; i++) a[i] = my[i] * (mx.x * textureLod(uSunMap, vec3(ax.x, ay[i], p.z), 0.0)
-      + mx.y * textureLod(uSunMap, vec3(ax.y, ay[i], p.z), 0.0) + mx.z * textureLod(uSunMap, vec3(ax.z, ay[i], p.z), 0.0));
-    lit = mix(lit, (a.x + a.y + a.z) / 81.0, uIsle.w);
-  }
-  return 1.0 - lit;
+  return 1.0 - (uIsle.w > 0.0 ? wide(p) : four(p, 0.75));
 }
 #ifdef LEVEL
 // what lies level in the park, most of the picture: the lawn, water, ways, blankets. Without a single

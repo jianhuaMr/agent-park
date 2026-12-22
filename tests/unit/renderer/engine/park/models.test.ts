@@ -3,9 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { appearanceFor } from '../../../../../src/renderer/src/engine/core/appearance';
 import { B, newPose, P, personMesh, poseAt, setBones, type PoseName, type SeatKind } from '../../../../../src/renderer/src/engine/park/art/person';
 import { FOLDER_H, propMesh, PROP_TINTS } from '../../../../../src/renderer/src/engine/park/art/props';
-import { crownMeshes, sceneryMesh } from '../../../../../src/renderer/src/engine/park/art/scenery';
+import { crownMeshes, sceneryMesh, shutMesh } from '../../../../../src/renderer/src/engine/park/art/scenery';
 import { MAX_BONES, REACH } from '../../../../../src/renderer/src/engine/park/render/bones';
-import { SUN } from '../../../../../src/renderer/src/engine/park/render/math';
+import { rgb, SUN } from '../../../../../src/renderer/src/engine/park/render/math';
 import { LINE, VERT, type MeshData } from '../../../../../src/renderer/src/engine/park/render/mesher';
 import type { PropKind } from '../../../../../src/renderer/src/engine/park/sim/stage';
 import { BASKET, BLANKETS, LIDS, PARK_MAP, WIDGET_MAP } from '../../../../../src/renderer/src/engine/park/world/map';
@@ -85,6 +85,58 @@ describe('the still park', () => {
       for (const [px, py] of deep) expect(py).toBeGreaterThan(low.get(Math.round(px / cell))!);
     });
   }
+
+  it('a tuft of grass is three blades from every side, and in the opening view the ones it always was', () => {
+    const { lines } = sceneryMesh(PARK_MAP);
+    const greens = ['#7f9c62', '#8caa6c'].map((c) => rgb(c));
+    const blades: number[][] = [];
+    for (let i = 0; i < lines.length; i += LINE) {
+      if (greens.some((g) => g.every((v, k) => Math.abs(v - lines[i + 6 + k]!) < 1e-6))) blades.push([...lines.subarray(i, i + 6)]);
+    }
+    expect(blades.length % 3).toBe(0);
+    expect(blades.length / 3).toBeGreaterThan(60);
+    const q = Math.SQRT1_2;
+    const [c, si] = [Math.cos((34 * Math.PI) / 180), Math.sin((34 * Math.PI) / 180)];
+    let narrow = 9;
+    for (let i = 0; i < blades.length; i += 3) {
+      const tuft = blades.slice(i, i + 3);
+      const mid = tuft[1]!;
+      const [x, z] = [mid[0]!, mid[2]!];
+      // as high as the one in the middle looks from the front
+      const up = (tip: readonly [number, number, number]): number => tip[1] * c - (tip[0] * q + tip[2] * q) * si;
+      const h = up([mid[3]! - x, mid[4]!, mid[5]! - z]) / c;
+      expect(h).toBeGreaterThan(0.0899);
+      expect(h).toBeLessThan(0.1601);
+      for (const [k, d] of [-0.05, 0, 0.055].entries()) {
+        const tip = [tuft[k]![3]! - x, tuft[k]![4]!, tuft[k]![5]! - z] as const;
+        expect(tip[1]).toBeGreaterThan(0.02);
+        // seen from the front: how far to the right, and how far up
+        expect(tip[0] * q - tip[2] * q).toBeCloseTo((d * 1.4) / q, 5);
+        expect(up(tip)).toBeCloseTo(h * (d ? 0.8 : 1) * c, 5);
+      }
+      for (let yaw = 0; yaw < 360; yaw += 5) {
+        const a = Math.PI / 4 + (yaw * Math.PI) / 180;
+        const at = tuft.map((b) => b[3]! * Math.sin(a) - b[5]! * Math.cos(a));
+        narrow = Math.min(narrow, Math.max(...at) - Math.min(...at));
+      }
+    }
+    // a flat fan: 0 from the side
+    expect(narrow).toBeGreaterThan(0.05);
+  });
+
+  it('what keeps the sun out between the beams of the gate stays between them', () => {
+    expect(shutMesh(WIDGET_MAP)).toBeUndefined();
+    const d = shutMesh(PARK_MAP)!;
+    expect(d.lines.length).toBe(0);
+    const { lo, hi } = box(d);
+    // the lower beam ends at 1.895 m, the upper one begins at 2.07 m and ends at 2.17 m
+    expect(lo[1]).toBeGreaterThan(1.86);
+    expect(lo[1]).toBeLessThan(1.895);
+    expect(hi[1]).toBeGreaterThan(2.07);
+    expect(hi[1]).toBeLessThan(2.17);
+    // no thicker than the beams, so it throws no shadow that they do not throw
+    expect(Math.min(hi[0]! - lo[0]!, hi[2]! - lo[2]!)).toBeLessThan(0.08);
+  });
 
   it('a closed lid sits on its basket', () => {
     const lid = box(propMesh('lid', 0));
