@@ -14,10 +14,14 @@ const SLOWEST = 0.15;
 const TURN = 14;
 
 /** how far in front of the hip a foot is put down in the walking pose, and the length of a leg with it */
-const REACH = poseAt(newPose(), 'walk', 'stand', 0, Math.PI / 2, 0)[P.flz]!;
-const LEG = 0.578;
-/** near the ends of a step the phase would have to race; there the feet may slide by a few millimetres */
+export const REACH = poseAt(newPose(), 'walk', 'stand', 0, Math.PI / 2, 0)[P.flz]!;
+export const LEG = 0.578;
+/** near the ends of a step the phase would have to race; there it goes on this fast, and the step is a little longer for it */
 const ENDS = 0.3;
+const RACE = Math.acos(ENDS);
+const FLAT = Math.sin(RACE);
+/** half a step, in REACH: so far in front of the body a foot comes down, and so far behind it is lifted */
+export const SPAN = FLAT + ENDS * (Math.PI / 2 - RACE);
 
 /** the next speed of somebody who walks at `top` at most and has `far` metres to go; `stop`: right here, whatever is left */
 export function pace(v: number, top: number, far: number, dt: number, stop = false): number {
@@ -29,12 +33,27 @@ export function pace(v: number, top: number, far: number, dt: number, stop = fal
 /** who hurries takes longer steps, not only quicker ones */
 export const stride = (top: number): number => clamp(top / 1.6, 1, 1.2);
 
-/** the phase of the walking pose after `way` metres (in the person's own size): a foot that is down moves back as fast as the body moves on */
-export function tread(ph: number, way: number, long: number): number {
-  const n = Math.max(1, Math.ceil(way / 0.02));
-  for (let i = 0; i < n; i++) ph += way / n / (REACH * long * Math.max(ENDS, Math.abs(Math.cos(ph))));
-  return ph;
+/** how far the body is in a step (in REACH, -SPAN … SPAN) of which the phase is `phi`, -PI/2 … PI/2: evenly, but for the ends */
+function wayAt(phi: number): number {
+  const q = Math.abs(phi);
+  return Math.sign(phi) * (q <= RACE ? Math.sin(q) : FLAT + ENDS * (q - RACE));
 }
+/** … and the other way round */
+function phaseAt(way: number): number {
+  const q = Math.min(SPAN, Math.abs(way));
+  return Math.sign(way) * (q <= FLAT ? Math.asin(q) : RACE + (q - FLAT) / ENDS);
+}
+/** the phase of the walking pose after `way` metres (in the person's own size): the foot that is down is left behind as fast as the body moves on */
+export function tread(ph: number, way: number, long: number): number {
+  let n = Math.floor(ph / Math.PI + 0.5);
+  let x = wayAt(ph - n * Math.PI) + way / (REACH * long);
+  for (; x > SPAN; x -= 2 * SPAN) n++;
+  return n * Math.PI + phaseAt(x);
+}
+/** how far the body still goes in a step (in REACH) of which the phase is `phi`, -PI/2 … PI/2 */
+export const reachLeft = (phi: number): number => SPAN - wayAt(phi);
+/** the phase of a step in which the foot that is down is `front` in front of the body: 1 = as far as ever, -1 = as far behind */
+export const phaseWith = (front: number): number => -phaseAt(clamp(front, -1, 1) * SPAN);
 /** the walking pose with longer steps: the hips come down as far as the legs need */
 export function lengthen(p: Pose, long: number): void {
   if (long === 1) return;
