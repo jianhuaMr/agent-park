@@ -95,7 +95,7 @@ const clock = (): number => clockBase + (performance.now() - t0);
 // ------------------------------------------------------------------ fake agents
 
 const PROJECTS = [
-  { cwd: '/home/dev/agent-office', name: 'agent-office' },
+  { cwd: '/home/dev/agent-park', name: 'agent-park' },
   { cwd: '/home/dev/pixel-art', name: 'pixel-art' },
   { cwd: '/home/dev/数据看板', name: '数据看板' },
   { cwd: '/home/dev/api-gateway', name: 'api-gateway' },

@@ -4,7 +4,8 @@
  */
 import type { UpdateStatus } from '@shared/types';
 
-export const RELEASES_PAGE_URL = 'https://github.com/jianhuaMr/agent-office/releases/latest';
+/** Agent Park has no release channel yet: no build checks for or installs an update (it must never take one of Agent Office's). */
+export const HAS_RELEASES = false;
 /** periodic check interval (when settings.autoUpdate is on) */
 export const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 

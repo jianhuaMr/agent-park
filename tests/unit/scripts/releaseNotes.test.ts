@@ -57,11 +57,10 @@ describe('release-notes.mjs', () => {
     expect(extractSection('## v1.0.0\r\n\r\n- crlf\r\n', '1.0.0')).toBe('- crlf\n');
   });
 
-  it('the repository CHANGELOG has a section for package.json version and every published one', () => {
+  it('the repository CHANGELOG has a section for package.json version', () => {
     const changelog = readFileSync(join(ROOT, 'CHANGELOG.md'), 'utf8');
     const version = (JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { version: string }).version;
     expect(hasSection(changelog, version)).toBe(true);
-    for (const v of ['0.1.0', '0.1.4']) expect(hasSection(changelog, v)).toBe(true);
     expect(listVersions(changelog)[0]).toBe(version);
   });
 

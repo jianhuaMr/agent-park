@@ -49,7 +49,7 @@ async function installHooks(page: Page, a: LaunchedApp): Promise<string> {
     hooks: Record<string, Array<{ hooks: Array<{ url?: string }> }>>;
   };
   const url = installed.hooks.SessionStart?.[0]?.hooks[0]?.url ?? '';
-  expect(url).toMatch(/\/hooks\//);
+  expect(url).toMatch(/\/park-hooks\//);
   return url;
 }
 
@@ -150,7 +150,7 @@ test('a finished turn does not notify by default (it does when switched on); 【
 
 test('a certain wait notifies once; do-not-disturb holds the next one and ends with one summary', async () => {
   test.setTimeout(90_000);
-  app = await launchApp({ settings: { hooks: { enabled: false, port: 47821, token: '', transport: 'http' } } });
+  app = await launchApp({ settings: { hooks: { enabled: false, port: 47831, token: '', transport: 'http' } } });
   const page = await app.mainWindow();
   const pageErrors = collectPageErrors(page);
   await waitForUi(page);

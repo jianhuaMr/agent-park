@@ -99,11 +99,11 @@ describe('the top bar and the self-check card agree', () => {
   const cases: MachineState[] = [];
   for (const installed of [true, false])
     for (const running of [true, false])
-      for (const serverPort of [47821, 47822])
+      for (const serverPort of [47831, 47822])
         for (const lastEventAt of [undefined, NOW - HOUR, NOW - 2 * SIGNAL_RECENT_MS])
           for (const dirs of ['ok', 'missing', 'unreadable'] as const)
             for (const otherError of [false, true])
-              cases.push({ installed, running, hookPort: 47821, serverPort, ...(lastEventAt !== undefined ? { lastEventAt } : {}), dirs, otherError });
+              cases.push({ installed, running, hookPort: 47831, serverPort, ...(lastEventAt !== undefined ? { lastEventAt } : {}), dirs, otherError });
 
   it('gives the same level from the env info and from the self-check, for every state', () => {
     const seen = new Set<SignalLevel>();
@@ -117,13 +117,13 @@ describe('the top bar and the self-check card agree', () => {
   });
 
   it('a config dir that exists but cannot be read is "not connected" in both (without live hook events)', () => {
-    const { env, sc } = both({ installed: false, running: false, hookPort: 47821, serverPort: 47821, dirs: 'unreadable' });
+    const { env, sc } = both({ installed: false, running: false, hookPort: 47831, serverPort: 47831, dirs: 'unreadable' });
     expect(signalLevel(signalFactsFromEnv(env), NOW)).toBe('none');
     expect(signalLevel(signalFactsFromSelfCheck(sc), NOW)).toBe('none');
   });
 
   it('a port mismatch counts in both even when the hooks status carries another error', () => {
-    const { env, sc } = both({ installed: true, running: true, hookPort: 47821, serverPort: 47822, lastEventAt: NOW - HOUR, dirs: 'ok', otherError: true });
+    const { env, sc } = both({ installed: true, running: true, hookPort: 47831, serverPort: 47822, lastEventAt: NOW - HOUR, dirs: 'ok', otherError: true });
     expect(signalFactsFromEnv(env).portMismatch).toBe(true);
     expect(signalLevel(signalFactsFromEnv(env), NOW)).toBe('estimating');
     expect(signalLevel(signalFactsFromSelfCheck(sc), NOW)).toBe('estimating');
@@ -156,7 +156,7 @@ describe('the top bar and the self-check card agree', () => {
         lines.add(w.line);
       }
       expect(lines.size).toBe(3);
-      const { sc } = both({ installed: true, running: true, hookPort: 47821, serverPort: 47821, lastEventAt: NOW - HOUR, dirs: 'ok' });
+      const { sc } = both({ installed: true, running: true, hookPort: 47831, serverPort: 47831, lastEventAt: NOW - HOUR, dirs: 'ok' });
       expect(selfCheckText(sc, t, locale, NOW)).toContain(signalText('precise', t).line);
     }
   });

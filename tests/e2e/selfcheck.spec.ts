@@ -16,7 +16,7 @@ test.afterEach(async () => {
   app = undefined;
 });
 
-const HTTP_HOOKS = { enabled: false, port: 47821, token: '', transport: 'http' as const };
+const HTTP_HOOKS = { enabled: false, port: 47831, token: '', transport: 'http' as const };
 const SESSION = '5e1fc4ec-0000-4000-8000-00000000c0de';
 const PROMPT = 'Placeholder prompt for the self-check';
 
@@ -70,13 +70,13 @@ test('self-check: grey in a fresh profile, counts and lights follow transcripts 
     hooks: Record<string, Array<{ hooks: Array<{ url?: string }> }>>;
   };
   const url = installed.hooks.SessionStart?.[0]?.hooks[0]?.url ?? '';
-  expect(url).toMatch(/\/hooks\//);
+  expect(url).toMatch(/\/park-hooks\//);
   const base = { session_id: SESSION, transcript_path: join(dir, `${SESSION}.jsonl`), cwd };
   expect((await postJson(url, { ...base, hook_event_name: 'UserPromptSubmit', permission_mode: 'default', prompt: PROMPT, source: 'sdk' })).status).toBe(200);
   expect(
     (await postJson(url, { ...base, hook_event_name: 'Notification', message: 'Claude needs your permission to use Bash', notification_type: 'permission_prompt' })).status
   ).toBe(200);
-  expect((await postJson(url.replace(/\/hooks\/.*$/, '/hooks/not-the-token'), { ...base, hook_event_name: 'Stop' })).status).toBe(404);
+  expect((await postJson(url.replace(/\/park-hooks\/.*$/, '/park-hooks/not-the-token'), { ...base, hook_event_name: 'Stop' })).status).toBe(404);
 
   // "重新检查": everything green, the counts are what was sent
   await expect
@@ -111,7 +111,7 @@ test('self-check: grey in a fresh profile, counts and lights follow transcripts 
 
   // the copied text: same counts, none of the paths, ids or the prompt
   await page.getByTestId('selfcheck-copy').click();
-  await expect.poll(async () => app!.electronApp.evaluate(({ clipboard }) => clipboard.readText())).toContain('Agent Office 自检结果');
+  await expect.poll(async () => app!.electronApp.evaluate(({ clipboard }) => clipboard.readText())).toContain('Agent Park 自检结果');
   const text = await app.electronApp.evaluate(({ clipboard }) => clipboard.readText());
   for (const want of ['分得清入口 = 正常', '收得到“等你”信号 = 正常', 'UserPromptSubmit 1', 'Notification 1', 'bad-token 1', 'claude-desktop', 'sdk 1']) {
     expect(text, want).toContain(want);

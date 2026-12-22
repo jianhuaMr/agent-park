@@ -5,7 +5,7 @@ import { cleanMeName, defaultDndSettings, defaultMeSettings, hhmmMinutes, type D
 import { sanitizeAppearance } from './staff';
 import type { BoardDisplayRef, Settings } from './types';
 
-export const DEFAULT_HOOK_PORT = 47821;
+export const DEFAULT_HOOK_PORT = 47831;
 
 export function defaultSettings(): Settings {
   return {
@@ -31,7 +31,7 @@ export function defaultSettings(): Settings {
     board: { enabled: false },
     me: defaultMeSettings(),
     dnd: defaultDndSettings(),
-    place: 'office'
+    place: 'park'
   };
 }
 
@@ -165,6 +165,6 @@ export function sanitizeSettings(input: unknown, base: Settings = defaultSetting
     board: { enabled: bool(b.enabled, d.board?.enabled ?? false), ...(boardDisplay ? { display: boardDisplay } : {}) },
     me: sanitizeMeSettings(i.me, d.me ?? defaultMeSettings()),
     dnd: sanitizeDndSettings(i.dnd, d.dnd ?? defaultDndSettings()),
-    place: i.place === 'office' || i.place === 'park' ? i.place : (d.place ?? 'office')
+    place: i.place === 'office' || i.place === 'park' ? i.place : (d.place ?? 'park')
   };
 }

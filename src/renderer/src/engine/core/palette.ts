@@ -1,5 +1,5 @@
 /**
- * The Agent Office palette (original, ~32 core colours): warm woods, cream & plum walls,
+ * The Agent Park palette (original, ~32 core colours): warm woods, cream & plum walls,
  * teal / orange accents, soft greens. Every sprite, prop and recolour slot draws from it
  * (plus the skin ramps in appearance.ts).
  */

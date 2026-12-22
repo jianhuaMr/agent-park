@@ -180,7 +180,7 @@ export interface OfficeActions {
 
 export type OfficeStore = OfficeState & OfficeActions;
 
-const UI_STORAGE_KEY = 'agent-office.ui.v1';
+const UI_STORAGE_KEY = 'agent-park.ui.v1';
 
 interface PersistedUi {
   panelCollapsed?: boolean;

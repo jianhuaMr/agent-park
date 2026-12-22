@@ -60,7 +60,7 @@ export class TrayController {
   constructor(private readonly deps: TrayDeps) {
     try {
       this.tray = new Tray(trayIconImage());
-      this.tray.setToolTip('Agent Office');
+      this.tray.setToolTip('Agent Park');
       if (process.platform !== 'darwin') this.tray.on('click', () => deps.onClick());
       this.build();
     } catch (err) {

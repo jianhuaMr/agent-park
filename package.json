@@ -1,15 +1,14 @@
 {
-  "name": "agent-office",
-  "productName": "Agent Office",
-  "version": "0.2.2",
-  "description": "A living pixel-art office for your local Claude Code agents",
-  "homepage": "https://github.com/jianhuaMr/agent-office",
+  "name": "agent-park",
+  "productName": "Agent Park",
+  "version": "0.1.0",
+  "description": "A park on your desktop where your local Claude Code agents work together",
   "private": true,
   "type": "module",
   "main": "out/main/index.js",
-  "desktopName": "agent-office.desktop",
+  "desktopName": "agent-park.desktop",
   "license": "MIT",
-  "author": "Agent Office",
+  "author": "Agent Park",
   "engines": {
     "node": ">=22.12.0"
   },

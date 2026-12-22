@@ -249,12 +249,12 @@ describe('ClaudeLocator (posix)', () => {
       homeDir: HOME,
       fs,
       run: posixRun(),
-      electronExecPath: '/opt/AgentOffice/agent-office'
+      electronExecPath: '/opt/AgentOffice/agent-park'
     });
     expect(await withElectron.resolveLaunch(script)).toEqual({
       kind: 'node',
       script,
-      runtime: '/opt/AgentOffice/agent-office',
+      runtime: '/opt/AgentOffice/agent-park',
       runtimeIsElectron: true
     });
     const without = new ClaudeLocator({ platform: 'linux', env: { PATH: '/nothing' }, homeDir: HOME, fs, run: posixRun() });

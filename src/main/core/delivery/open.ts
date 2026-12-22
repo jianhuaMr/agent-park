@@ -70,7 +70,7 @@ function refuseIfDenied(err: unknown): void {
   const code = (err as { code?: unknown } | null)?.code;
   if (code === 'EPERM' || code === 'EACCES') {
     throw new Error(
-      'NO_PERMISSION: Agent Office is not allowed to read this folder (macOS: System Settings → Privacy & Security → Files and Folders)'
+      'NO_PERMISSION: Agent Park is not allowed to read this folder (macOS: System Settings → Privacy & Security → Files and Folders)'
     );
   }
 }

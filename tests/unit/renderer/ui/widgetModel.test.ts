@@ -81,7 +81,7 @@ describe('pill', () => {
       makeFakeAgent({ id: 'd2', status: 'done', delivery: { at: NOW, durationSec: 60, edits: 1, commands: 1 } }, NOW)
     ]);
     expect(pillText(countAttention(calm), 'zh-CN')).toEqual({ hot: false, text: '5 人工作中 · 2 份交付' });
-    expect(pillText(countAttention([]), 'zh-CN').text).toBe('办公室没人');
+    expect(pillText(countAttention([]), 'zh-CN').text).toBe('公园没人');
     expect(pillText(countAttention(buildRoster([makeFakeAgent({ id: 'i', status: 'idle' }, NOW)])), 'zh-CN').text).toBe('1 人空闲');
   });
 

@@ -7,9 +7,9 @@
  *
  *   <app>  the executable, or a macOS `.app` bundle (its Contents/MacOS/<CFBundleExecutable>
  *          is started), e.g.
- *            release/mac-arm64/Agent Office.app
- *            release/linux-unpacked/agent-office
- *            release/win-unpacked/Agent Office.exe
+ *            release/mac-arm64/Agent Park.app
+ *            release/linux-unpacked/agent-park
+ *            release/win-unpacked/Agent Park.exe
  *          To try the script without packaging: `node_modules/.bin/electron -- .` after a build.
  *
  * Isolation (the same mechanism as tests/e2e/helpers.ts `launchApp`): the app runs in E2E mode
@@ -18,7 +18,7 @@
  * ~/.claude and starts no external program. The temp directory is removed at the end.
  *
  * Assertions, in order (the first failure ends the run with exit code 1):
- *  1. the main process logs its boot line (`[agent-office] booted`, printed in E2E mode);
+ *  1. the main process logs its boot line (`[agent-park] booted`, printed in E2E mode);
  *  2. the main window exists and its React UI is mounted: the app is started with
  *     `--remote-debugging-port=0`, the script finds the DevTools port (stderr line or the
  *     DevToolsActivePort file in userData), looks for a page target whose URL is index.html,
@@ -37,7 +37,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const BOOT_LINE = /\[agent-office\] booted/;
+const BOOT_LINE = /\[agent-park\] booted/;
 const DEVTOOLS_LINE = /DevTools listening on ws:\/\/[^:]+:(\d+)\//;
 
 /* ----------------------------------- arguments ----------------------------------- */
@@ -159,7 +159,7 @@ function cdpEvaluate(wsUrl, expression) {
  */
 export async function smoke({ app, seconds, extra }) {
   const exe = resolveExecutable(app);
-  const root = mkdtempSync(join(tmpdir(), 'agent-office-smoke-'));
+  const root = mkdtempSync(join(tmpdir(), 'agent-park-smoke-'));
   const userData = join(root, 'userData');
   const claudeDir = join(root, 'claude');
   mkdirSync(userData, { recursive: true });

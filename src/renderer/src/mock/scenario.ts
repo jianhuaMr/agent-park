@@ -572,7 +572,7 @@ export function buildEnv(opts: { cliFound: boolean; hooksInstalled: boolean; pla
       partial: false,
       settingsPath: `${HOME}/.claude/settings.json`,
       serverRunning: opts.hooksInstalled,
-      port: opts.hooksInstalled ? 47821 : undefined,
+      port: opts.hooksInstalled ? 47831 : undefined,
       lastEventAt: opts.hooksInstalled ? Date.now() - 40_000 : undefined
     },
     platform: opts.platform,
@@ -614,8 +614,8 @@ const HOOK_EVENTS = [
 ] as const;
 const TOOL_EVENTS = new Set<string>(['PreToolUse', 'PostToolUse', 'PostToolUseFailure']);
 
-export function buildHooksPreview(token: string, port = 47821): HooksPreview {
-  const url = `http://127.0.0.1:${port}/hooks/${token}`;
+export function buildHooksPreview(token: string, port = 47831): HooksPreview {
+  const url = `http://127.0.0.1:${port}/park-hooks/${token}`;
   const before: unknown = structuredClone(USER_SETTINGS);
   const after = structuredClone(USER_SETTINGS) as Omit<typeof USER_SETTINGS, 'hooks'> & { hooks: Record<string, unknown[]> };
   for (const ev of HOOK_EVENTS) {

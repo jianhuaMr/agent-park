@@ -2,7 +2,7 @@
  * Local HTTP endpoint for Claude Code hooks (`type: "http"` hooks, or the curl of our async
  * `type: "command"` hooks).
  *
- *   POST http://127.0.0.1:<port>/hooks/<token>   (JSON hook input, <= 1 MB)  → 200 {}
+ *   POST http://127.0.0.1:<port>/park-hooks/<token>   (JSON hook input, <= 1 MB)  → 200 {}
  *
  * - binds 127.0.0.1 only; if the preferred port is busy, tries the next ports
  * - any other path (or a wrong token, compared in constant time) → 404
@@ -24,7 +24,7 @@ import { mapHookInput } from './mapping';
 
 export const HOOK_HOST = '127.0.0.1';
 export const MAX_HOOK_BODY_BYTES = 1024 * 1024;
-const PATH_RE = /^\/hooks\/([A-Za-z0-9_-]{1,128})$/;
+const PATH_RE = /^\/park-hooks\/([A-Za-z0-9_-]{1,128})$/;
 
 export interface HookServerDeps {
   sink: EventSink;
@@ -148,7 +148,7 @@ export class HookServer {
       server.on('error', (err) => this.log(`server error: ${err.message}`));
       this.server = server;
       this.boundPort = (server.address() as AddressInfo).port;
-      this.log(`listening on http://${HOOK_HOST}:${this.boundPort}/hooks/<token>`);
+      this.log(`listening on http://${HOOK_HOST}:${this.boundPort}/park-hooks/<token>`);
       return this.boundPort;
     }
     const detail = lastError instanceof Error ? lastError.message : String(lastError);

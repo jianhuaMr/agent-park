@@ -26,7 +26,7 @@ describe('shortenPath', () => {
     expect(shortenPath(`/home/${USER}/`, POSIX)).toBe('~');
     expect(shortenPath(`/home/${USER}/code/zqxparentzq/app`, POSIX)).toBe('~/…/app');
     expect(shortenPath(`/Users/${USER}/Library/Application Support/x.json`, MAC)).toBe('~/…/x.json');
-    expect(shortenPath(`C:\\Users\\${USER}\\AppData\\Roaming\\Agent Office\\settings.json`, WIN)).toBe('~/…/settings.json');
+    expect(shortenPath(`C:\\Users\\${USER}\\AppData\\Roaming\\Agent Park\\settings.json`, WIN)).toBe('~/…/settings.json');
     expect(shortenPath('~/.claude/projects/p', POSIX)).toBe('~/…/p');
   });
 

@@ -10,7 +10,7 @@ import type { MessageKey } from '../../i18n';
 import { officeActions, SETTINGS_TABS, useOffice, type SettingsTab } from '../../store/store';
 import { useDebouncedCallback, useDraft, useNow, useT } from '../hooks';
 import { localizeError } from '../lib/errors';
-import { CLAUDE_DOCS_URL, HOMEPAGE_URL, isMac, modKey, otherHooksPaths, prettyPath } from '../lib/platform';
+import { CLAUDE_DOCS_URL, isMac, modKey, otherHooksPaths, prettyPath } from '../lib/platform';
 import { Badge, Segmented, SettingRow, SwitchRow } from './common';
 import { Coverage } from './Coverage';
 import { SelfCheck } from './SelfCheck';
@@ -225,17 +225,6 @@ function OfficeTab(): React.JSX.Element {
   const set = (p: DeepPartial<Settings>): void => void patchSettings(p, locale);
   return (
     <Group>
-      <SettingRow label={t('settings.place')}>
-        <Segmented<Place>
-          label={t('settings.place')}
-          value={s.place ?? 'office'}
-          onChange={(v) => set({ place: v })}
-          options={[
-            { value: 'office', label: t('settings.place.office') },
-            { value: 'park', label: t('settings.place.park') }
-          ]}
-        />
-      </SettingRow>
       <SettingRow label={t('settings.activeWindow')} description={t('settings.activeWindow.desc')} htmlFor="set-active">
         <NumberField id="set-active" value={s.activeWindowMinutes} min={1} max={1440} unit={t('settings.unit.minutes')} onCommit={(v) => set({ activeWindowMinutes: v })} />
       </SettingRow>
@@ -632,96 +621,6 @@ function WidgetTab(): React.JSX.Element {
 
 /* ------------------------------------------------------------------ about */
 
-const RELEASES_URL = 'https://github.com/jianhuaMr/agent-office/releases/latest';
-
-function updateLine(u: UpdateStatus, t: ReturnType<typeof useT>): string | null {
-  const version = u.version ?? '?';
-  switch (u.state) {
-    case 'checking':
-      return t('update.checking');
-    case 'none':
-      return t('update.none');
-    case 'available':
-    case 'downloading':
-      return t('update.downloading', { version, percent: u.percent ?? 0 });
-    case 'ready':
-      return t('update.ready', { version });
-    case 'error':
-      return t('update.error', { error: u.error ?? '' });
-    case 'idle':
-      return null;
-  }
-}
-
-function UpdateGroup(): React.JSX.Element {
-  const t = useT();
-  const s = useOffice((st) => st.settings);
-  const locale = useOffice((st) => st.locale);
-  const appVersion = useOffice((st) => st.appVersion);
-  const [u, setU] = useState<UpdateStatus | null>(null);
-  useEffect(() => {
-    let live = true;
-    const off = window.office.onUpdateStatus((next) => setU(next));
-    window.office.getUpdateStatus().then(
-      (next) => live && setU(next),
-      () => undefined
-    );
-    return () => {
-      live = false;
-      off();
-    };
-  }, []);
-  const check = (): void => {
-    window.office.checkForUpdates().then(setU, (err: unknown) => officeActions().pushToast({ level: 'error', text: localizeError(err, locale) }));
-  };
-  const line = u ? updateLine(u, t) : null;
-  return (
-    <Group title={t('update.title')}>
-      <SettingRow label={t('update.current')}>
-        <span className="ao-update-status" data-testid="update-status">
-          <span className="ao-dim">v{u?.currentVersion || appVersion || '—'}</span>
-          {line ? (
-            <StatusLine ok={u?.state === 'none' || u?.state === 'ready' ? true : u?.state === 'error' ? false : null}>{line}</StatusLine>
-          ) : null}
-        </span>
-      </SettingRow>
-      <div className="ao-about-links">
-        {u && !u.supported ? (
-          <>
-            <span className="ao-dim-small">{t('update.unsupported')}</span>
-            <button type="button" className="ao-btn sm" onClick={() => void window.office.openExternal(RELEASES_URL)}>
-              <Icon name="external" size={14} />
-              {t('update.openReleases')}
-            </button>
-          </>
-        ) : u?.state === 'ready' ? (
-          <button type="button" className="ao-btn sm primary" onClick={() => void window.office.installUpdate()}>
-            <Icon name="refresh" size={14} />
-            {t('update.install')}
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="ao-btn sm"
-            disabled={!u || u.state === 'checking' || u.state === 'available' || u.state === 'downloading'}
-            onClick={check}
-          >
-            <Icon name="refresh" size={14} />
-            {t('update.check')}
-          </button>
-        )}
-      </div>
-      <SwitchRow
-        label={t('update.auto')}
-        description={t('update.auto.desc')}
-        checked={s.autoUpdate}
-        disabled={u ? !u.supported : false}
-        onChange={(v) => void patchSettings({ autoUpdate: v }, locale)}
-      />
-    </Group>
-  );
-}
-
 function AboutTab(): React.JSX.Element {
   const t = useT();
   const version = useOffice((st) => st.appVersion);
@@ -733,14 +632,14 @@ function AboutTab(): React.JSX.Element {
     [['0'], 'shortcut.reset'],
     [['[', ']'], 'shortcut.prevNext'],
     [['Esc'], 'shortcut.escape'],
-    [[mod, alt, 'Shift', 'O'], 'shortcut.toggleWindow']
+    [[mod, alt, 'Shift', 'P'], 'shortcut.toggleWindow']
   ];
   return (
     <>
       <div className="ao-about-hero">
         <LogoMark size={64} />
         <div>
-          <h3>Agent Office</h3>
+          <h3>Agent Park</h3>
           <p>{t('about.tagline')}</p>
           <p className="ao-dim-small">{t('about.version', { version: version || '—' })}</p>
         </div>
@@ -758,15 +657,10 @@ function AboutTab(): React.JSX.Element {
       <Group title={t('sc.title')}>
         <SelfCheck />
       </Group>
-      <UpdateGroup />
       <div className="ao-about-links">
         <button type="button" className="ao-btn sm" onClick={() => void window.office.openExternal(CLAUDE_DOCS_URL)}>
           <Icon name="external" size={14} />
           {t('about.docs')}
-        </button>
-        <button type="button" className="ao-btn sm" onClick={() => void window.office.openExternal(HOMEPAGE_URL)}>
-          <Icon name="external" size={14} />
-          {t('about.homepage')}
         </button>
       </div>
       <Group title={t('about.shortcuts')}>

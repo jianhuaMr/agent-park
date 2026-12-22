@@ -16,7 +16,7 @@ const alias = { '@shared': r('./src/shared') };
  */
 function devCsp(): Plugin {
   return {
-    name: 'agent-office:dev-csp',
+    name: 'agent-park:dev-csp',
     apply: 'serve',
     transformIndexHtml(html) {
       return html.replace(

@@ -31,7 +31,7 @@ const DEV = !app.isPackaged && !!process.env.ELECTRON_RENDERER_URL;
 
 if (E2E) installE2EHooks();
 
-const log = (...args: unknown[]): void => console.log('[agent-office]', ...args);
+const log = (...args: unknown[]): void => console.log('[agent-park]', ...args);
 
 /* ----------------------------- pre-ready configuration ----------------------------- */
 
@@ -40,7 +40,7 @@ if (process.env.AGENT_OFFICE_USER_DATA) {
 }
 
 /*
- * (v0.3.0) The local log (<userData>/logs/agent-office.log, diagnostics/log.ts): this app's own
+ * (v0.3.0) The local log (<userData>/logs/agent-park.log, diagnostics/log.ts): this app's own
  * console lines and the events below, redacted (no conversation text, prompts, file contents,
  * user or computer names; paths shortened). Opened before anything else can fail.
  */
@@ -64,11 +64,11 @@ mirrorConsole();
  */
 process.on('uncaughtException', (err) => {
   logEvent('error', 'main.uncaught', err);
-  process.stderr.write(`[agent-office] uncaught exception: ${errorMessage(err)}\n`);
+  process.stderr.write(`[agent-park] uncaught exception: ${errorMessage(err)}\n`);
 });
 process.on('unhandledRejection', (reason) => {
   logEvent('error', 'main.unhandled-rejection', reason);
-  process.stderr.write(`[agent-office] unhandled rejection: ${errorMessage(reason)}\n`);
+  process.stderr.write(`[agent-park] unhandled rejection: ${errorMessage(reason)}\n`);
 });
 logEvent(
   'info',
@@ -108,7 +108,7 @@ app.on('session-created', (ses) => {
   ses.setPermissionCheckHandler(() => false);
 });
 
-if (process.platform === 'win32') app.setAppUserModelId('com.agentoffice.app');
+if (process.platform === 'win32') app.setAppUserModelId('com.agentpark.app');
 
 /* ------------------------------------- boot ------------------------------------- */
 
@@ -165,7 +165,7 @@ async function disposeAll(): Promise<void> {
     try {
       await fn();
     } catch (err) {
-      console.error(`[agent-office] dispose ${name} failed: ${errorMessage(err)}`);
+      console.error(`[agent-park] dispose ${name} failed: ${errorMessage(err)}`);
     }
   }
 }
@@ -187,7 +187,7 @@ function flushSync(): void {
     try {
       fn();
     } catch (err) {
-      console.error(`[agent-office] ${name} flush failed: ${errorMessage(err)}`);
+      console.error(`[agent-park] ${name} flush failed: ${errorMessage(err)}`);
     }
   }
 }
@@ -215,16 +215,16 @@ function onBeforeQuit(event: Electron.Event): void {
 }
 
 function fatal(err: unknown): void {
-  console.error('[agent-office] fatal boot error:', err);
+  console.error('[agent-park] fatal boot error:', err);
   logEvent('error', 'startup.fatal', err);
   if (!E2E) {
     const zh = safe(() => app.getLocale().toLowerCase().startsWith('zh')) === true;
     const where = logDir() ?? '';
     dialog.showErrorBox(
-      'Agent Office',
+      'Agent Park',
       zh
-        ? `办公室没能启动：${errorMessage(err)}\n\n日志在这个文件夹里，反馈问题时可以附上：\n${where}`
-        : `Agent Office could not start: ${errorMessage(err)}\n\nThe log is in this folder; attach it when you report the problem:\n${where}`
+        ? `公园没能启动：${errorMessage(err)}\n\n日志在这个文件夹里，反馈问题时可以附上：\n${where}`
+        : `Agent Park could not start: ${errorMessage(err)}\n\nThe log is in this folder; attach it when you report the problem:\n${where}`
     );
   }
   void disposeAll().finally(() => app.exit(1));

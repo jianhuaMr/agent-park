@@ -21,7 +21,7 @@ export interface FakeAgentInit extends Partial<AgentSnapshot> {
 export function makeFakeAgent(init: FakeAgentInit, now = 1_765_000_000_000): AgentSnapshot {
   const status: AgentStatus = init.status ?? 'idle';
   const activity: AgentActivity = init.activity ?? (status === 'working' ? 'thinking' : 'none');
-  const cwd = init.project?.cwd ?? '/home/dev/agent-office';
+  const cwd = init.project?.cwd ?? '/home/dev/agent-park';
   const name = cwd.split(/[\\/]/).filter(Boolean).pop() ?? cwd;
   return {
     sessionId: init.id,

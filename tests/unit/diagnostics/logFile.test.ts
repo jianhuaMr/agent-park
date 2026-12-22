@@ -35,7 +35,7 @@ describe('log lines', () => {
   });
 
   it('file names', () => {
-    expect([0, 1, 2].map(logFileName)).toEqual(['agent-office.log', 'agent-office.1.log', 'agent-office.2.log']);
+    expect([0, 1, 2].map(logFileName)).toEqual(['agent-park.log', 'agent-park.1.log', 'agent-park.2.log']);
   });
 });
 
@@ -45,7 +45,7 @@ describe('RotatingLogFile', () => {
     const f = new RotatingLogFile({ dir, now: () => 0 });
     f.write('info', 'app.start', 'v1');
     f.write('error', 'main.uncaught', 'TypeError');
-    expect(readFileSync(join(dir, 'agent-office.log'), 'utf8').split('\n').filter(Boolean)).toEqual([
+    expect(readFileSync(join(dir, 'agent-park.log'), 'utf8').split('\n').filter(Boolean)).toEqual([
       '1970-01-01T00:00:00.000Z info app.start v1',
       '1970-01-01T00:00:00.000Z error main.uncaught TypeError'
     ]);
@@ -56,20 +56,20 @@ describe('RotatingLogFile', () => {
     let t = 0;
     const f = new RotatingLogFile({ dir, maxBytes: 200, files: 3, linesPerMinute: 10_000, now: () => (t += 1) });
     for (let i = 0; i < 100; i++) f.write('info', 'e', `line ${i} ${'x'.repeat(20)}`);
-    expect(readdirSync(dir).sort()).toEqual(['agent-office.1.log', 'agent-office.2.log', 'agent-office.log']);
+    expect(readdirSync(dir).sort()).toEqual(['agent-park.1.log', 'agent-park.2.log', 'agent-park.log']);
     for (const n of readdirSync(dir)) expect(statSync(join(dir, n)).size).toBeLessThanOrEqual(200);
     // the newest line is in the current file, older ones in .1
-    expect(readFileSync(join(dir, 'agent-office.log'), 'utf8')).toContain('line 99 ');
-    expect(readFileSync(join(dir, 'agent-office.1.log'), 'utf8')).not.toContain('line 99 ');
+    expect(readFileSync(join(dir, 'agent-park.log'), 'utf8')).toContain('line 99 ');
+    expect(readFileSync(join(dir, 'agent-park.1.log'), 'utf8')).not.toContain('line 99 ');
   });
 
   it('continues an existing file (its size counts towards the cap)', () => {
     const dir = tmp();
-    writeFileSync(join(dir, 'agent-office.log'), 'x'.repeat(190) + '\n');
+    writeFileSync(join(dir, 'agent-park.log'), 'x'.repeat(190) + '\n');
     const f = new RotatingLogFile({ dir, maxBytes: 200, now: () => 0 });
     f.write('info', 'e', 'more than ten bytes');
-    expect(existsSync(join(dir, 'agent-office.1.log'))).toBe(true);
-    expect(readFileSync(join(dir, 'agent-office.log'), 'utf8')).toContain('more than ten bytes');
+    expect(existsSync(join(dir, 'agent-park.1.log'))).toBe(true);
+    expect(readFileSync(join(dir, 'agent-park.log'), 'utf8')).toContain('more than ten bytes');
   });
 
   it('limits the lines per minute and says how many were dropped', () => {
@@ -79,7 +79,7 @@ describe('RotatingLogFile', () => {
     for (let i = 0; i < 50; i++) f.write('warn', 'loop', `n${i}`);
     now += 60_000;
     f.write('info', 'after', '');
-    const lines = readFileSync(join(dir, 'agent-office.log'), 'utf8').split('\n').filter(Boolean);
+    const lines = readFileSync(join(dir, 'agent-park.log'), 'utf8').split('\n').filter(Boolean);
     expect(lines).toHaveLength(7);
     expect(lines[5]).toContain('warn log.suppressed 45 lines');
     expect(lines[6]).toContain('info after');
@@ -104,7 +104,7 @@ describe('log.ts', () => {
     logEvent('warn', 'staff.write', Object.assign(new Error("EACCES: open '/home/zqxuserzq/p/staff.json'"), { code: 'EACCES' }));
     logEvent('info', 'note', 'on zqxhostzq');
     logEvent('info', 'obj', { prompt: 'zqxpromptzq' });
-    const text = readFileSync(join(dir, 'agent-office.log'), 'utf8');
+    const text = readFileSync(join(dir, 'agent-park.log'), 'utf8');
     expect(text).toContain("warn staff.write Error EACCES: EACCES: open '~/…/staff.json'");
     expect(text).toContain('info note on <host>');
     expect(text).toContain('info obj [object]');

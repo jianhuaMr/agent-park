@@ -1,6 +1,6 @@
 /**
- * (v0.3.0) The local log file: `<userData>/logs/agent-office.log`, size-capped with rotation
- * (`agent-office.log` → `agent-office.1.log` → `agent-office.2.log`; LOG_MAX_BYTES each, LOG_FILES
+ * (v0.3.0) The local log file: `<userData>/logs/agent-park.log`, size-capped with rotation
+ * (`agent-park.log` → `agent-park.1.log` → `agent-park.2.log`; LOG_MAX_BYTES each, LOG_FILES
  * files in all), plus a per-minute line limit so a fault that repeats in a loop cannot rotate the
  * first report of it away within seconds.
  *
@@ -14,7 +14,7 @@
 import { appendFileSync, mkdirSync, renameSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 
-export const LOG_FILE_NAME = 'agent-office.log';
+export const LOG_FILE_NAME = 'agent-park.log';
 export const LOG_MAX_BYTES = 1024 * 1024;
 /** the current file and the rotated ones */
 export const LOG_FILES = 3;
@@ -23,7 +23,7 @@ export const LOG_LINES_PER_MINUTE = 300;
 
 export type LogLevel = 'info' | 'warn' | 'error';
 
-/** `agent-office.log`, `agent-office.1.log`, `agent-office.2.log` */
+/** `agent-park.log`, `agent-park.1.log`, `agent-park.2.log` */
 export function logFileName(index: number): string {
   return index === 0 ? LOG_FILE_NAME : LOG_FILE_NAME.replace(/\.log$/, `.${index}.log`);
 }

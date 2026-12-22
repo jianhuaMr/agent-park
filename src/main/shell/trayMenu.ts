@@ -102,7 +102,7 @@ function demoCount(entries: readonly RosterEntry[]): number {
   return entries.filter((e) => e.agent.origin === 'demo').length;
 }
 
-/** "Agent Office · 2 人等你 · 3 份交付" (+ working count when nobody needs the user; + a demo note). */
+/** "Agent Park · 2 人等你 · 3 份交付" (+ working count when nobody needs the user; + a demo note). */
 export function trayTooltip(agents: readonly AgentSnapshot[], locale: Locale): string {
   const roster = buildRoster(agents);
   const c = countAttention(roster);

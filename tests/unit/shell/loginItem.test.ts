@@ -6,7 +6,7 @@ const { loginItemArgs, loginItemPath } = await import('../../../src/main/shell/s
 
 describe('loginItemPath (launch at login)', () => {
   it('registers the portable exe the user started, not its temporary copy (Windows)', () => {
-    const exe = 'D:\\Tools\\agent-office-0.1.0-portable-x64.exe';
+    const exe = 'D:\\Tools\\agent-park-0.1.0-portable-x64.exe';
     expect(loginItemPath('win32', { PORTABLE_EXECUTABLE_FILE: exe })).toBe(exe);
   });
 
@@ -28,8 +28,8 @@ describe('loginItemArgs (launch at login)', () => {
 describe('shortcutLabel', () => {
   it('uses Apple’s modifier order on macOS', async () => {
     const { shortcutLabel } = await import('../../../src/main/shell/shortcuts');
-    expect(shortcutLabel('darwin')).toBe('⌥⇧⌘O');
-    expect(shortcutLabel('win32')).toBe('Ctrl+Alt+Shift+O');
-    expect(shortcutLabel('linux')).toBe('Ctrl+Alt+Shift+O');
+    expect(shortcutLabel('darwin')).toBe('⌥⇧⌘P');
+    expect(shortcutLabel('win32')).toBe('Ctrl+Alt+Shift+P');
+    expect(shortcutLabel('linux')).toBe('Ctrl+Alt+Shift+P');
   });
 });

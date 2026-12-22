@@ -125,7 +125,7 @@ describe('editJsonText', () => {
       const [v, inner] = gen(1);
       const text = `{${ws()}"user"${ws()}:${ws()}${inner}${ws()}}${ws()}`;
       const before = { user: v };
-      const withOurs = { user: v, hooks: { Stop: [{ hooks: [{ type: 'http', url: 'http://127.0.0.1:1/hooks/x' }] }] } };
+      const withOurs = { user: v, hooks: { Stop: [{ hooks: [{ type: 'http', url: 'http://127.0.0.1:1/park-hooks/x' }] }] } };
       const added = editJsonText(text, before, withOurs, LF, () => 'FALLBACK');
       expect(added).not.toBe('FALLBACK');
       expect(added.startsWith(text.slice(0, text.lastIndexOf('}')).trimEnd())).toBe(true);

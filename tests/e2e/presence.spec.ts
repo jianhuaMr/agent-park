@@ -83,7 +83,7 @@ test('bind → work → unbind: the colleague stays in the office and comes back
     hooks: Record<string, Array<{ hooks: Array<{ url?: string }> }>>;
   };
   const url = installed.hooks.SessionStart?.[0]?.hooks[0]?.url ?? '';
-  expect(url).toMatch(/\/hooks\//);
+  expect(url).toMatch(/\/park-hooks\//);
   const base = { session_id: SESSION, transcript_path: file, cwd };
   const endedAt = Date.now();
   expect((await postJson(url, { ...base, hook_event_name: 'SessionEnd', reason: 'prompt_input_exit' })).status).toBe(200);

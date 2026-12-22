@@ -55,7 +55,7 @@ export interface LaunchOptions {
 export type OfficeWindow = { office: OfficeAPI };
 
 export async function launchApp(opts: LaunchOptions = {}): Promise<LaunchedApp> {
-  const tmpDir = opts.tmpDir ?? mkdtempSync(join(tmpdir(), 'agent-office-e2e-'));
+  const tmpDir = opts.tmpDir ?? mkdtempSync(join(tmpdir(), 'agent-park-e2e-'));
   const userDataDir = join(tmpDir, 'userData');
   const claudeConfigDir = join(tmpDir, 'claude');
   mkdirSync(join(claudeConfigDir, 'projects'), { recursive: true });

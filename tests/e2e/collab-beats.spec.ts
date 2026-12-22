@@ -73,7 +73,7 @@ async function hookUrl(page: Page): Promise<string> {
     hooks: Record<string, Array<{ hooks: Array<{ url?: string }> }>>;
   };
   const url = installed.hooks.SessionStart?.[0]?.hooks[0]?.url ?? '';
-  expect(url).toMatch(/\/hooks\//);
+  expect(url).toMatch(/\/park-hooks\//);
   return url;
 }
 

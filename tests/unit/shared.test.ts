@@ -187,24 +187,24 @@ describe('settings store (WP0 in-memory stub)', () => {
 });
 
 describe('sanitizeSettings: place (v0.3.0)', () => {
-  it('is the office by default and for a file written before the key existed', () => {
-    expect(defaultSettings().place).toBe('office');
+  it('is the park by default and for a file written before the key existed', () => {
+    expect(defaultSettings().place).toBe('park');
     const { place: _absent, ...older } = defaultSettings();
     expect(sanitizeSettings({ ...older, sound: true })).toEqual({ ...defaultSettings(), sound: true });
   });
 
   it('takes a known place, keeps it over other patches and ignores anything else', () => {
-    const park = sanitizeSettings({ place: 'park' });
-    expect(park.place).toBe('park');
-    expect(sanitizeSettings({ sound: true }, park).place).toBe('park');
+    const office = sanitizeSettings({ place: 'office' });
+    expect(office.place).toBe('office');
+    expect(sanitizeSettings({ sound: true }, office).place).toBe('office');
     for (const bad of ['beach', '', null, 1, {}, ['park']]) {
-      expect(sanitizeSettings({ place: bad }, park).place).toBe('park');
-      expect(sanitizeSettings({ place: bad }).place).toBe('office');
+      expect(sanitizeSettings({ place: bad }, office).place).toBe('office');
+      expect(sanitizeSettings({ place: bad }).place).toBe('park');
     }
-    expect(sanitizeSettings({ place: 'office' }, park).place).toBe('office');
+    expect(sanitizeSettings({ place: 'park' }, office).place).toBe('park');
     // a base from before the key existed
     const { place: _absent, ...older } = defaultSettings();
-    expect(sanitizeSettings({}, older).place).toBe('office');
+    expect(sanitizeSettings({}, older).place).toBe('park');
   });
 });
 

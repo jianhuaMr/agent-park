@@ -184,7 +184,7 @@ describe.skipIf(!canRun)('silent when nothing listens (office closed or uninstal
   });
 
   it('the command is plain POSIX sh: single quotes, two redirections, || true; a 1 s connect timeout', () => {
-    const command = buildHookCommand(47821, TOKEN);
+    const command = buildHookCommand(47831, TOKEN);
     expect(command).toContain("--connect-timeout 1 -m 2 ");
     expect(command).not.toMatch(/\$\(|`|\[\[|&>|\bfunction\b|\$'|<\(|\bsource\b/);
     expect(command.endsWith("' >/dev/null 2>&1 || true")).toBe(true);

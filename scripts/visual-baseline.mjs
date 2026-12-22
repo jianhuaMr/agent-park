@@ -142,7 +142,7 @@ async function capture(page, engineKey, canvasSel, st) {
 async function runState(stateName) {
   const st = VISUAL_STATES[stateName];
   if (!st) throw new Error(`no state ${stateName}`);
-  const tmp = mkdtempSync(join(tmpdir(), 'agent-office-visual-'));
+  const tmp = mkdtempSync(join(tmpdir(), 'agent-park-visual-'));
   const userData = join(tmp, 'userData');
   const claude = join(tmp, 'claude');
   mkdirSync(join(claude, 'projects'), { recursive: true });

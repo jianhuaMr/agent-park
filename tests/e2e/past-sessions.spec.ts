@@ -28,7 +28,7 @@ const SESSIONS = {
 
 test('sessions an earlier version started are listed read-only in Settings', async () => {
   test.setTimeout(60_000);
-  const tmpDir = mkdtempSync(join(tmpdir(), 'agent-office-e2e-'));
+  const tmpDir = mkdtempSync(join(tmpdir(), 'agent-park-e2e-'));
   const userData = join(tmpDir, 'userData');
   mkdirSync(userData, { recursive: true });
   writeFileSync(join(userData, 'settings.json'), JSON.stringify(BASE_SETTINGS, null, 2));
@@ -47,7 +47,7 @@ test('sessions an earlier version started are listed read-only in Settings', asy
   await page.getByTestId('settings-tab-claude').click();
   const section = page.getByTestId('past-sessions');
   await expect(section).toBeVisible();
-  await expect(page.getByText('办公室现在只显示会话，不再启动或操作会话', { exact: false })).toBeVisible();
+  await expect(page.getByText('公园现在只显示会话，不再启动或操作会话', { exact: false })).toBeVisible();
   const rows = section.getByTestId('past-session');
   await expect(rows).toHaveCount(2);
   await expect(rows.first()).toContainText('demo-docs');

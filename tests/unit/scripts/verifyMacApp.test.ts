@@ -95,7 +95,7 @@ describe('verify-mac-app arguments and config', () => {
     expect(appIdFromConfig('a: 1\nappId: com.x.y\n')).toBe('com.x.y');
     expect(appIdFromConfig("appId: 'com.x.y'\n")).toBe('com.x.y');
     expect(appIdFromConfig('name: x\n')).toBeNull();
-    expect(appIdFromConfig(readFileSync(join(ROOT, 'electron-builder.yml'), 'utf8'))).toBe('com.agentoffice.app');
+    expect(appIdFromConfig(readFileSync(join(ROOT, 'electron-builder.yml'), 'utf8'))).toBe('com.agentpark.app');
   });
 });
 

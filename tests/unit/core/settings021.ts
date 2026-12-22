@@ -8,7 +8,7 @@
 /* eslint-disable */
 type Settings = Record<string, any>;
 
-export const DEFAULT_HOOK_PORT = 47821;
+export const DEFAULT_HOOK_PORT = 47831;
 
 export function defaultSettings(): Settings {
   return {

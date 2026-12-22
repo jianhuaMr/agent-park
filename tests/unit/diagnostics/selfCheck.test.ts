@@ -132,7 +132,7 @@ async function fullSelfCheck(): Promise<SelfCheck> {
     app: appFacts({ version: '0.3.0', platform: 'darwin', systemVersion: '15.4.1', arch: 'arm64', electron: '39.2.0', packaged: true }),
     cli: { found: true, version: '2.1.347' },
     scan,
-    hooks: { installed: true, partial: false, transport: 'command', ports: [47821], serverRunning: true, serverPort: 47821 },
+    hooks: { installed: true, partial: false, transport: 'command', ports: [47831], serverRunning: true, serverPort: 47831 },
     counts: counters.snapshot(NOW),
     // (v0.3.0) a part that failed at startup; a code that is not a short token is never passed on
     startup: [
@@ -304,7 +304,7 @@ describe('self-check facts', () => {
     const withSessions = { ...base, sessions: { last24h: [{ entrypoint: 'cli', main: 2, subagent: 0 }], last7d: [], truncated: false } };
     expect(selfCheckLights(withSessions)).toMatchObject({ sessions: 'green', entrypoints: 'green', live: 'grey' });
     // installed, sessions today, no event at all: the hooks do not reach the office
-    const installed = { ...withSessions, precise: { ...base.precise, installed: true, serverRunning: true, serverPort: 47821, hookPorts: [47821] } };
+    const installed = { ...withSessions, precise: { ...base.precise, installed: true, serverRunning: true, serverPort: 47831, hookPorts: [47831] } };
     expect(selfCheckLights(installed).live).toBe('amber');
     expect(selfCheckLights({ ...installed, precise: { ...installed.precise, lastEventAt: NOW - HOUR } }).live).toBe('green');
     expect(selfCheckLights({ ...installed, precise: { ...installed.precise, lastEventAt: NOW - HOUR, serverPort: 47822 } }).live).toBe('amber');
@@ -315,7 +315,7 @@ describe('self-check facts', () => {
     const uninstalled = { ...base, precise: { ...base.precise, lastEventAt: NOW - HOUR } };
     expect(selfCheckLights(uninstalled).live).toBe('grey');
     expect(selfCheckLights({ ...withSessions, precise: uninstalled.precise }).live).toBe('grey');
-    expect(selfCheckLights({ ...uninstalled, precise: { ...uninstalled.precise, serverRunning: true, serverPort: 47821 } }).live).toBe('grey');
+    expect(selfCheckLights({ ...uninstalled, precise: { ...uninstalled.precise, serverRunning: true, serverPort: 47831 } }).live).toBe('grey');
     const unSc: SelfCheck = { ...uninstalled, lights: selfCheckLights(uninstalled) };
     expect(lightLine('live', unSc, tz('zh-CN'), 'zh-CN', NOW)).toContain('精准模式没安装');
     expect(lightLine('live', unSc, tz('en'), 'en', NOW)).toMatch(/^Precise mode is not installed/);

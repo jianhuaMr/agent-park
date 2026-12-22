@@ -116,7 +116,7 @@ const elapsedS = () => (Date.now() - t0) / 1000;
 /** @param {number} s */
 const clock = (s) => `${String(Math.floor(s / 60)).padStart(3)}m${String(Math.floor(s % 60)).padStart(2, '0')}s`;
 
-const tmp = mkdtempSync(join(tmpdir(), 'agent-office-soak-'));
+const tmp = mkdtempSync(join(tmpdir(), 'agent-park-soak-'));
 const userData = join(tmp, 'userData');
 const configDir = join(tmp, 'claude');
 mkdirSync(join(configDir, 'projects'), { recursive: true });

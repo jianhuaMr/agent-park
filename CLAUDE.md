@@ -1,4 +1,13 @@
-# Agent Office — 仓库常设规则
+# Agent Park — 仓库常设规则
+
+## 和 Agent Office 的关系
+
+- 本项目从 Agent Office 的公园场景分出来，独立开发，方向由本项目自己定；以后是否合并再判断。两边共用分家前的 git 历史，所以随时可以比较和合并。
+- 对外标识必须和 Agent Office 不同，两个软件要能同时安装和运行：名称、appId、数据文件夹、事件端口（47831）、事件地址（`/park-hooks/`）、快捷键（字母 P）、图标。`tests/unit/apart.test.ts` 守着这几条。
+- 还没有自己的发布渠道：`HAS_RELEASES = false`、`publish: null`，也没有发布流程。绝不能指向 Agent Office 的发布页，否则会把自己更新成另一个软件。
+- 内部名字（`window.office`、`OfficeEngine`、`AGENT_OFFICE_*` 测试环境变量等）暂时保留，不影响使用者，改掉只会让以后合并变难。
+- `docs/` 里除 `PARK.md` 外都是分家前的文档，讲状态判断、挂件和展示屏的部分仍然适用，讲像素办公室画面和发布流程的部分不适用。
+
 
 先读 `docs/AGENTS.md`（实现者守则）和 `docs/RELEASING.md`（发版、CHANGELOG 与提交信息规则）。
 改动只通过 PR 进入 `main`，哪些 PR 必须人工审批、哪些检查全绿即可合并，见 `docs/APPROVALS.md`。

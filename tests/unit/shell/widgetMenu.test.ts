@@ -38,11 +38,11 @@ describe('widget context menu', () => {
   it('general menu: form ▸, mark all seen, open office, focus ▸, size ▸, on top, click-through, hide, quit', () => {
     expect(outlineWidgetMenu(buildWidgetMenuModel(base))).toEqual([
       '形态 >',
-      '  [ ] 迷你办公室',
+      '  [ ] 迷你公园',
       '  [x] 同事横排',
       '  [ ] 极简状态条',
       '(全部已阅)',
-      '打开办公室',
+      '打开公园',
       '---',
       '专注 >',
       '  30 分钟',

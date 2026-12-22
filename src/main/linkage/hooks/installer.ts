@@ -1,10 +1,10 @@
 /**
- * Installs / removes Agent Office's hooks in `<primary config dir>/settings.json`
+ * Installs / removes Agent Park's hooks in `<primary config dir>/settings.json`
  * (primary = `$CLAUDE_CONFIG_DIR` or `~/.claude`).
  *
  * For each event in `hookEventsFor(transport)` we add one matcher group holding one handler, shaped
  * by the transport (`HookTransport`, shared/types.ts):
- *   http    { "type": "http", "url": "http://127.0.0.1:<port>/hooks/<token>", "timeout": 2 }
+ *   http    { "type": "http", "url": "http://127.0.0.1:<port>/park-hooks/<token>", "timeout": 2 }
  *   command { "type": "command", "command": "<HOOK_COMMAND>", "async": true, "timeout": 5 }
  * (`matcher: "*"` only for the tool events, where it filters by tool name). `buildHookCommand`
  * is plain POSIX sh: curl reads the hook JSON from stdin, its output is discarded, it gives up
@@ -14,7 +14,7 @@
  *
  * Rules:
  * - our entries are recognized by the current token (any port): http entries by an http(s)
- *   URL on 127.0.0.1/localhost whose path is `/hooks/<token>`, command entries by the exact
+ *   URL on 127.0.0.1/localhost whose path is `/park-hooks/<token>`, command entries by the exact
  *   command shape; everything else is preserved, including key order
  * - installing with the other transport replaces our entries in the same (atomic) write
  * - token (`^[A-Za-z0-9_-]{16,64}$`) and port (1024-65535) are validated before anything is
@@ -23,7 +23,7 @@
  *   change or remove is touched; everything else stays byte for byte (spacing, blank lines,
  *   inline arrays, key order). New entries follow the file's own style (indentation of the
  *   first indented line, EOL; 2 spaces + newline for a new file). Written atomically (temp
- *   file + rename) after a backup `settings.json.agent-office.bak.<timestamp>` (v0.3.0: in
+ *   file + rename) after a backup `settings.json.agent-park.bak.<timestamp>` (v0.3.0: in
  *   `backupDir`, the app's own data folder, not next to the user's file; the newest
  *   MAX_BACKUPS are kept there); nothing is written when nothing changes (idempotent)
  * - (v0.3.0) a settings.json that is a symbolic link (dotfiles kept in a repository) stays a
@@ -91,7 +91,7 @@ export const COMMAND_HOOK_TIMEOUT_SECONDS = 5;
 /** Oldest Claude Code that gets precise mode (async command hooks run silently from 2.1.75). */
 export const MIN_HOOKS_CLI_VERSION = '2.1.75';
 export const TOKEN_RE = /^[A-Za-z0-9_-]{16,64}$/;
-const BACKUP_PREFIX = '.agent-office.bak.';
+const BACKUP_PREFIX = '.agent-park.bak.';
 const MAX_BACKUPS = 10;
 /** (v0.3.0) folder in the app's data folder (userData) that holds the backups */
 export const HOOKS_BACKUP_DIR = 'hooks-backups';
@@ -110,7 +110,7 @@ export class SettingsFileError extends Error {
 }
 
 export function buildHookUrl(port: number, token: string): string {
-  return `http://127.0.0.1:${port}/hooks/${token}`;
+  return `http://127.0.0.1:${port}/park-hooks/${token}`;
 }
 
 /** Where and how hook events are delivered. */
@@ -156,7 +156,7 @@ const COMMAND_FORMATS: ReadonlyArray<{ head: string; tail: string }> = [
 export function buildHookCommand(port: number, token: string, format = 0): string {
   validateHookTarget(port, token);
   const f = COMMAND_FORMATS[format] ?? COMMAND_FORMATS[0]!;
-  return `${f.head}${port}/hooks/${token}${f.tail}`;
+  return `${f.head}${port}/park-hooks/${token}${f.tail}`;
 }
 
 /** Port and shape (index into COMMAND_FORMATS) of a command of ours with this token, or null. */
@@ -164,7 +164,7 @@ export function ourCommandInfo(command: unknown, token: string): { port: number;
   if (typeof command !== 'string' || !token) return null;
   for (let format = 0; format < COMMAND_FORMATS.length; format++) {
     const f = COMMAND_FORMATS[format]!;
-    const tail = `/hooks/${token}${f.tail}`;
+    const tail = `/park-hooks/${token}${f.tail}`;
     if (!command.startsWith(f.head) || !command.endsWith(tail)) continue;
     const port = command.slice(f.head.length, command.length - tail.length);
     if (/^\d{1,5}$/.test(port)) return { port: Number(port), format };
@@ -248,7 +248,7 @@ export async function renameReplacing(from: string, to: string, platform: string
 
 /** Pattern added to an existing `allowedHttpHookUrls` list (any port). */
 export function allowedUrlPattern(token: string): string {
-  return `http://127.0.0.1:*/hooks/${token}`;
+  return `http://127.0.0.1:*/park-hooks/${token}`;
 }
 
 /** Is `url` one of ours (any port)? */
@@ -259,7 +259,7 @@ export function isOurHookUrl(url: unknown, token: string): boolean {
     return (
       (u.protocol === 'http:' || u.protocol === 'https:') &&
       (u.hostname === '127.0.0.1' || u.hostname === 'localhost') &&
-      u.pathname === `/hooks/${token}`
+      u.pathname === `/park-hooks/${token}`
     );
   } catch {
     return false;
@@ -460,7 +460,7 @@ export function applyRepair(settings: JsonObject, port: number, token: string): 
 /**
  * Is `h` a handler this app wrote, with any token — the current one or one from an earlier install
  * (settings reset, another build's userData)? Recognized by shape only: an http hook to
- * `http://127.0.0.1:<port>/hooks/<token>` (or localhost) exactly as we write it (`ourShapedUrlToken`),
+ * `http://127.0.0.1:<port>/park-hooks/<token>` (or localhost) exactly as we write it (`ourShapedUrlToken`),
  * or a command of exactly one of our COMMAND_FORMATS; the token must look like ours (TOKEN_RE).
  * Used by the complete removal, after a preview.
  */
@@ -470,7 +470,7 @@ export function isAnyOfOurHooks(h: unknown): boolean {
   if (h.type === 'command' && typeof h.command === 'string') {
     for (const f of COMMAND_FORMATS) {
       if (!h.command.startsWith(f.head) || !h.command.endsWith(f.tail)) continue;
-      const m = /^(\d{1,5})\/hooks\/([^/]+)$/.exec(h.command.slice(f.head.length, h.command.length - f.tail.length));
+      const m = /^(\d{1,5})\/park-hooks\/([^/]+)$/.exec(h.command.slice(f.head.length, h.command.length - f.tail.length));
       if (m && TOKEN_RE.test(m[2] as string)) return true;
     }
   }
@@ -480,13 +480,13 @@ export function isAnyOfOurHooks(h: unknown): boolean {
 /**
  * The token of a URL of exactly the shape we write, or null: `http:` (never https: we never
  * write it), host 127.0.0.1 or localhost, an explicit port in 1024-65535 (validateHookTarget),
- * path `/hooks/<token>` and nothing else (no user, query, fragment or trailing slash). The complete removal
+ * path `/park-hooks/<token>` and nothing else (no user, query, fragment or trailing slash). The complete removal
  * deletes what this matches with any token, so a look-alike of another local tool is kept.
  */
 export function ourShapedUrlToken(url: unknown): string | null {
   if (typeof url !== 'string') return null;
-  // the raw text, not a parsed URL: `/hooks/./x`, `%41`, a default port… are normalised by URL
-  const m = /^http:\/\/(?:127\.0\.0\.1|localhost):([1-9]\d{3,4})\/hooks\/([A-Za-z0-9_-]{16,64})$/.exec(url);
+  // the raw text, not a parsed URL: `/park-hooks/./x`, `%41`, a default port… are normalised by URL
+  const m = /^http:\/\/(?:127\.0\.0\.1|localhost):([1-9]\d{3,4})\/park-hooks\/([A-Za-z0-9_-]{16,64})$/.exec(url);
   if (!m) return null;
   const port = Number(m[1]);
   return port >= 1024 && port <= 65535 ? (m[2] as string) : null;
@@ -494,7 +494,7 @@ export function ourShapedUrlToken(url: unknown): string | null {
 
 function isAnyOfOurAllowEntries(entry: unknown): boolean {
   if (typeof entry !== 'string') return false;
-  const m = /^http:\/\/127\.0\.0\.1:\*\/hooks\/([^/]+)$/.exec(entry);
+  const m = /^http:\/\/127\.0\.0\.1:\*\/park-hooks\/([^/]+)$/.exec(entry);
   return m ? TOKEN_RE.test(m[1] as string) : ourShapedUrlToken(entry) !== null;
 }
 
@@ -957,7 +957,7 @@ export class HooksInstaller {
       backupPath = await copyUnique(target, join(backupDir, `${basename(settingsPath)}${BACKUP_PREFIX}${backupStamp(this.deps.now?.() ?? new Date())}`));
       await this.pruneBackups(backupDir, settingsPath).catch(() => undefined);
     }
-    const tmp = join(dir, `.${basename(target)}.agent-office-${process.pid}-${randomBytes(4).toString('hex')}.tmp`);
+    const tmp = join(dir, `.${basename(target)}.agent-park-${process.pid}-${randomBytes(4).toString('hex')}.tmp`);
     try {
       await fsp.writeFile(tmp, afterText, { encoding: 'utf8', mode: mode ?? 0o644 });
       await renameReplacing(tmp, target);

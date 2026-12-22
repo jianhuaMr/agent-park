@@ -167,7 +167,7 @@ export class WindowManager {
       minWidth: MAIN_MIN_SIZE.width,
       minHeight: MAIN_MIN_SIZE.height,
       show: false,
-      title: 'Agent Office',
+      title: 'Agent Park',
       backgroundColor: BG,
       autoHideMenuBar: true,
       ...(process.platform !== 'darwin' && existsSync(icon) ? { icon } : {}),
@@ -366,7 +366,7 @@ export class WindowManager {
       // (v0.3.0) macOS: the first click on the inactive widget reaches the page (else it only activates the app)
       acceptFirstMouse: true,
       alwaysOnTop: s.alwaysOnTop,
-      title: 'Agent Office Widget',
+      title: 'Agent Park Widget',
       ...(process.platform === 'darwin' ? { roundedCorners: false, hiddenInMissionControl: true } : {}),
       webPreferences: {
         preload: preloadPath(),

@@ -28,7 +28,7 @@ function send(port: number, opts: { method?: string; path?: string; body?: strin
         host: '127.0.0.1',
         port,
         method: opts.method ?? 'POST',
-        path: opts.path ?? `/hooks/${TOKEN}`,
+        path: opts.path ?? `/park-hooks/${TOKEN}`,
         headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body), ...opts.headers },
         agent: false
       },
@@ -132,11 +132,11 @@ describe('HookServer (real HTTP on an ephemeral port)', () => {
   it('404s wrong tokens and other paths, without revealing the method check', async () => {
     const port = await server.start(0);
     const body = JSON.stringify({ ...BASE, hook_event_name: 'Stop' });
-    expect((await send(port, { path: '/hooks/wrong-token', body })).status).toBe(404);
-    expect((await send(port, { path: `/hooks/${TOKEN}x`, body })).status).toBe(404);
+    expect((await send(port, { path: '/park-hooks/wrong-token', body })).status).toBe(404);
+    expect((await send(port, { path: `/park-hooks/${TOKEN}x`, body })).status).toBe(404);
     expect((await send(port, { path: '/', body })).status).toBe(404);
     expect((await send(port, { path: `/other/${TOKEN}`, body })).status).toBe(404);
-    expect((await send(port, { method: 'GET', path: '/hooks/nope' })).status).toBe(404);
+    expect((await send(port, { method: 'GET', path: '/park-hooks/nope' })).status).toBe(404);
     expect(events).toEqual([]);
   });
 
@@ -160,7 +160,7 @@ describe('HookServer (real HTTP on an ephemeral port)', () => {
     expect(events).toEqual([]);
     expect(logs.filter((l) => l.includes('oversized'))).toHaveLength(1);
     // a wrong token still gets 404 whatever the size
-    expect(await statusForDeclaredBody(port, '/hooks/wrong', Buffer.byteLength(big))).toBe(404);
+    expect(await statusForDeclaredBody(port, '/park-hooks/wrong', Buffer.byteLength(big))).toBe(404);
   });
 
   it('cuts the connection for bodies over the 8 MB hard limit', async () => {
@@ -208,7 +208,7 @@ describe('HookServer (real HTTP on an ephemeral port)', () => {
     const port = await server.start(0);
     const ok = JSON.stringify({ ...BASE, hook_event_name: 'Stop', stop_hook_active: false });
     expect((await send(port, { body: ok })).status).toBe(200);
-    expect((await send(port, { path: '/hooks/wrong-token', body: ok })).status).toBe(404);
+    expect((await send(port, { path: '/park-hooks/wrong-token', body: ok })).status).toBe(404);
     expect((await send(port, { path: '/elsewhere', body: ok })).status).toBe(404);
     expect((await send(port, { method: 'GET' })).status).toBe(405);
     expect((await send(port, { body: ok, headers: { origin: 'https://evil.example' } })).status).toBe(403);
@@ -236,7 +236,7 @@ describe('HookServer (real HTTP on an ephemeral port)', () => {
     });
     const port = await server.start(0);
     expect((await send(port, { body: JSON.stringify({ ...BASE, hook_event_name: 'Stop' }) })).status).toBe(200);
-    expect((await send(port, { path: '/hooks/nope', body: '{}' })).status).toBe(404);
+    expect((await send(port, { path: '/park-hooks/nope', body: '{}' })).status).toBe(404);
     await waitFor(() => events.length > 0);
   });
 

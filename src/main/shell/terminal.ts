@@ -81,7 +81,7 @@ export function buildResumeScript(cwd: string, sessionId: string, claudePath?: s
   const fishInner = shellSingleQuote(resumeInnerCommand('fish', sessionId, !!cli));
   return [
     '#!/bin/zsh',
-    '# Agent Office: continue a Claude Code session in its project folder (this file is deleted shortly).',
+    '# Agent Park: continue a Claude Code session in its project folder (this file is deleted shortly).',
     `cd -- ${shellSingleQuote(cwd)} || exit 1`,
     `export ${RESUME_DIR_VAR}="$PWD"`,
     ...(cli ? [`export ${RESUME_CLI_VAR}=${shellSingleQuote(cli)}`] : []),

@@ -269,7 +269,7 @@ export class BoardController {
       skipTaskbar: true,
       hasShadow: false,
       backgroundColor: BG,
-      title: 'Agent Office Board',
+      title: 'Agent Park Board',
       ...(process.platform === 'darwin' ? { roundedCorners: false, hiddenInMissionControl: true } : {}),
       webPreferences: {
         preload: preloadPath(),

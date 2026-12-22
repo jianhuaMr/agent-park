@@ -1,7 +1,7 @@
 # electron-builder config — `npm run package:linux|win|mac` (builds with electron-vite first).
-appId: com.agentoffice.app
-productName: Agent Office
-copyright: Copyright © 2026 Agent Office contributors
+appId: com.agentpark.app
+productName: Agent Park
+copyright: Copyright © 2026 Agent Park contributors
 directories:
   output: release
   buildResources: resources
@@ -54,7 +54,7 @@ mac:
   # hands a .command file to Terminal with `open -a Terminal`, no AppleScript). No LSUIElement:
   # the app has a Dock icon (waiting badge, reopen on click, Cmd-Tab).
   extendInfo:
-    NSDocumentsFolderUsageDescription: &folderUsage 'Agent Office 会查看你的 Claude Code 项目所在的文件夹，用来判断会话属于哪个项目、确认会话交付的文件确实存在；如果从办公室里开始任务，任务也在该文件夹中运行。'
+    NSDocumentsFolderUsageDescription: &folderUsage 'Agent Park 会查看你的 Claude Code 项目所在的文件夹，用来判断会话属于哪个项目、确认会话交付的文件确实存在；如果从办公室里开始任务，任务也在该文件夹中运行。'
     NSDesktopFolderUsageDescription: *folderUsage
     NSDownloadsFolderUsageDescription: *folderUsage
     NSRemovableVolumesUsageDescription: *folderUsage
@@ -86,10 +86,10 @@ portable:
 linux:
   icon: resources/icon.png
   category: Development
-  executableName: agent-office
+  executableName: agent-park
   syncDesktopName: true
-  synopsis: A living pixel-art office for your local Claude Code agents
-  maintainer: Agent Office contributors <agent-office@users.noreply.github.com>
+  synopsis: A park for your local Claude Code agents
+  maintainer: Agent Park contributors <agent-park@users.noreply.github.com>
   target:
     - target: AppImage
       arch: [x64]
@@ -98,12 +98,5 @@ linux:
   artifactName: ${name}-${version}-${arch}.${ext}
 appImage:
   artifactName: ${name}-${version}-${arch}.${ext}
-# GitHub Releases: makes electron-builder write latest.yml / latest-linux.yml / latest-mac.yml,
-# the blockmaps (NSIS differential downloads) and resources/app-update.yml read by the in-app
-# updater (src/main/shell/updater.ts). Packaging always runs with `--publish never`; the
-# release workflow uploads the files itself.
-publish:
-  provider: github
-  owner: jianhuaMr
-  repo: agent-office
-  releaseType: release
+# No release channel yet: without this line electron-builder would derive one from the git remote.
+publish: null

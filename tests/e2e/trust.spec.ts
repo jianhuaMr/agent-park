@@ -32,7 +32,7 @@ test.afterEach(async () => {
   app = undefined;
 });
 
-const HTTP_HOOKS = { enabled: false, port: 47821, token: '', transport: 'http' as const };
+const HTTP_HOOKS = { enabled: false, port: 47831, token: '', transport: 'http' as const };
 const SESSION = '7a0e5e55-0000-4000-8000-00000000e2e4';
 
 async function recordFeed(page: Page): Promise<void> {
@@ -75,7 +75,7 @@ test('session ends while a permission wait is pending: offline at once, late tra
     hooks: Record<string, Array<{ hooks: Array<{ url?: string }> }>>;
   };
   const url = installed.hooks.SessionStart?.[0]?.hooks[0]?.url ?? '';
-  expect(url).toMatch(/\/hooks\//);
+  expect(url).toMatch(/\/park-hooks\//);
   const base = { session_id: SESSION, transcript_path: file, cwd };
   expect((await postJson(url, { ...base, hook_event_name: 'PreToolUse', tool_name: 'Edit', tool_use_id: 'toolu_e2e', tool_input: edit })).status).toBe(200);
   expect(

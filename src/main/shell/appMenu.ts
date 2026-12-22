@@ -29,7 +29,7 @@ export function buildMacMenuTemplate(input: MacMenuInput): MenuItemConstructorOp
   }
   return [
     {
-      label: 'Agent Office',
+      label: 'Agent Park',
       submenu: [
         { role: 'about', label: l('appmenu.about') },
         sep,

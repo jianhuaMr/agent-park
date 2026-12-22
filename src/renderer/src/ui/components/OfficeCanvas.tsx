@@ -62,7 +62,7 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
   const collab = useOffice(collabRecord);
   // one feed per engine: a new engine takes everything recorded so far as history
   const beatFeed = useRef(new BeatFeed());
-  const asked = useOffice((s) => s.settings.place ?? 'office');
+  const asked = useOffice((s) => s.settings.place ?? 'park');
   const [place, giveUpPark] = useDrawnPlace(asked);
   /** the park was asked for but cannot be drawn here: the office is on the canvas */
   const [noPark, setNoPark] = useState(false);
@@ -206,13 +206,6 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
     setZoom(engine.getScale() * (dir > 0 ? ZOOM_BUTTON_FACTOR : 1 / ZOOM_BUTTON_FACTOR));
   };
 
-  const switchPlace = (): void => {
-    const next = shown === 'park' ? 'office' : 'park';
-    // already asked for and not possible here: say so again instead of doing nothing
-    if (next === asked) toastNoPark();
-    else void patchSettings({ place: next }, locale);
-  };
-
   // the follow chip sits where the strip would: one line at the top at a time
   const showEmpty = ready && present === 0 && !engineError && !followName;
 
@@ -233,10 +226,6 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
       ) : null}
 
       <div className="ao-office-corner">
-        <button type="button" className="ao-place-switch" onClick={switchPlace} data-testid="place-switch">
-          <Icon name={shown === 'park' ? 'door' : 'tree'} size={14} />
-          <span>{t(shown === 'park' ? 'place.toOffice' : 'place.toPark')}</span>
-        </button>
         <div className="ao-office-controls" role="toolbar" aria-label={t('office.label')}>
           <button type="button" className="ao-tool-btn" onClick={() => zoomBy(1)} title={t('office.zoomIn')} aria-label={t('office.zoomIn')}>
             <Icon name="plus" size={14} />

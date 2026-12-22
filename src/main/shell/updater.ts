@@ -15,6 +15,7 @@ import type { SettingsStore } from '../contracts';
 import {
   canStartCheck,
   detectUpdateSupport,
+  HAS_RELEASES,
   reduceUpdateStatus,
   redactSecrets,
   updateErrorMessage,
@@ -50,7 +51,9 @@ async function loadAutoUpdater(): Promise<AppUpdater> {
 
 export function startUpdater(deps: UpdaterDeps): UpdaterHandle {
   const { settings, log } = deps;
-  const support = detectUpdateSupport({ platform: process.platform, isPackaged: app.isPackaged, env: process.env });
+  const support = HAS_RELEASES
+    ? detectUpdateSupport({ platform: process.platform, isPackaged: app.isPackaged, env: process.env })
+    : { supported: false, reason: 'no release channel yet' };
   let status: UpdateStatus = { supported: support.supported, state: 'idle', currentVersion: app.getVersion() };
   let disposed = false;
   let updater: AppUpdater | null = null;

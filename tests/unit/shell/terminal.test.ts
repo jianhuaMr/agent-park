@@ -71,7 +71,7 @@ describe('resume command quoting', () => {
 
 describe('terminal launch candidates', () => {
   it('macOS opens a private .command script in Terminal (no AppleScript, no Automation prompt) and waits for `open`', () => {
-    const dir = '/Users/u/Library/Application Support/Agent Office/resume';
+    const dir = '/Users/u/Library/Application Support/Agent Park/resume';
     const [c, ...rest] = terminalLaunchCandidates('darwin', '/Users/u/my app', SID, {}, { scriptDir: dir, claudePath: '/Users/u/.local/bin/claude' });
     expect(rest).toHaveLength(0);
     const file = `${dir}/resume-${SID}.command`;
@@ -88,8 +88,8 @@ describe('terminal launch candidates', () => {
   });
 
   it('macOS scripts live under userData/resume (docs/AGENTS.md rule 7: writes stay in userData)', () => {
-    expect(resumeScriptDir('/Users/u/Library/Application Support/Agent Office')).toBe(
-      join('/Users/u/Library/Application Support/Agent Office', 'resume')
+    expect(resumeScriptDir('/Users/u/Library/Application Support/Agent Park')).toBe(
+      join('/Users/u/Library/Application Support/Agent Park', 'resume')
     );
   });
 

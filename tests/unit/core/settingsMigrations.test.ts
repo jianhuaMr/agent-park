@@ -47,7 +47,7 @@ const V021_FILE = {
   // 0.2.1 wrote every key, its notification defaults included
   notifications: { waiting: true, finished: true },
   locale: 'zh-CN',
-  hooks: { enabled: false, port: 47821, token: 'TOKEN_from_disk_0123456789', transport: 'auto' },
+  hooks: { enabled: false, port: 47831, token: 'TOKEN_from_disk_0123456789', transport: 'auto' },
   onboardingDone: true
 };
 

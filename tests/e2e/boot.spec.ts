@@ -36,7 +36,7 @@ function netLogHosts(file: string): string[] {
 }
 
 test('boots, exposes window.office, renders without errors, no network, quits cleanly', async () => {
-  netDir = mkdtempSync(join(tmpdir(), 'agent-office-netlog-'));
+  netDir = mkdtempSync(join(tmpdir(), 'agent-park-netlog-'));
   const netLog = join(netDir, 'netlog.json');
   app = await launchApp({ args: [`--log-net-log=${netLog}`] });
   const page = await app.mainWindow();
@@ -108,8 +108,8 @@ test('boots, exposes window.office, renders without errors, no network, quits cl
     return { current: g.Notification.permission, requested: await g.Notification.requestPermission() };
   });
   expect(perms).toEqual({ current: 'denied', requested: 'denied' });
-  await page.evaluate(() => (globalThis as unknown as OfficeWindow).office.copyText('agent-office clipboard check'));
-  expect(await app.electronApp.evaluate(({ clipboard }) => clipboard.readText())).toBe('agent-office clipboard check');
+  await page.evaluate(() => (globalThis as unknown as OfficeWindow).office.copyText('agent-park clipboard check'));
+  expect(await app.electronApp.evaluate(({ clipboard }) => clipboard.readText())).toBe('agent-park clipboard check');
 
   // UI rendered
   await waitForUi(page);

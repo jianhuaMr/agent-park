@@ -44,7 +44,7 @@ async function urlOf(a: LaunchedApp, id: number): Promise<string> {
 }
 
 function logFile(a: LaunchedApp): string {
-  return join(a.userDataDir, 'logs', 'agent-office.log');
+  return join(a.userDataDir, 'logs', 'agent-park.log');
 }
 
 async function openAbout(page: Page): Promise<void> {
@@ -57,12 +57,12 @@ test('the local log: written under userData/logs, redacted; the self-check opens
   app = await launchApp();
   const page = await app.mainWindow();
   await waitForUi(page);
-  await waitForLog(app, /\[agent-office\] booted/);
+  await waitForLog(app, /\[agent-park\] booted/);
   const path = logFile(app);
   await expect.poll(() => existsSync(path) && readFileSync(path, 'utf8')).toContain(' info app.start version ');
   const text = readFileSync(path, 'utf8');
   // the boot line names userData by its full path on the console; the file keeps the last segment
-  expect(text).toMatch(/info console\.agent-office booted .*userData …\/userData/);
+  expect(text).toMatch(/info console\.agent-park booted .*userData …\/userData/);
   expect(text).not.toContain(app.tmpDir);
   // a normal start: every part started
   expect(text).not.toMatch(/startup\.failed/);
@@ -230,7 +230,7 @@ test('a render error shows the panel with "重试"; the widget goes on; only the
 });
 
 test('a failing startup part does not stop the app; the self-check names it; uncaught main errors are logged, not fatal', async () => {
-  const base = mkdtempSync(join(tmpdir(), 'agent-office-e2e-'));
+  const base = mkdtempSync(join(tmpdir(), 'agent-park-e2e-'));
   // a folder where staff.json should be: it can never be read (EISDIR), also as root
   mkdirSync(join(base, 'userData', 'staff.json'), { recursive: true });
   writeFileSync(join(base, 'userData', 'settings.json'), JSON.stringify({ ...BASE_SETTINGS }, null, 2));

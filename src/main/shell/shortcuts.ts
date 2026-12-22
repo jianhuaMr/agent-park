@@ -1,5 +1,5 @@
 /**
- * Global shortcut (CmdOrCtrl+Alt+Shift+O toggles the main window; Ctrl+Shift+O is taken by
+ * Global shortcut (CmdOrCtrl+Alt+Shift+P toggles the main window; Ctrl+Shift+P is taken by
  * VS Code's Go to Symbol and Chrome's bookmark manager), launch at login (macOS /
  * Windows, packaged builds only) and the macOS dock badge (waiting count).
  */
@@ -7,11 +7,11 @@ import { app, globalShortcut } from 'electron';
 import type { Disposer } from '../contracts';
 import { LOGIN_ITEM_ARG } from './windowPolicy';
 
-export const TOGGLE_SHORTCUT = 'CommandOrControl+Alt+Shift+O';
+export const TOGGLE_SHORTCUT = 'CommandOrControl+Alt+Shift+P';
 
 export function shortcutLabel(platform: NodeJS.Platform = process.platform): string {
   // Apple's modifier order: ⌃⌥⇧⌘
-  return platform === 'darwin' ? '⌥⇧⌘O' : 'Ctrl+Alt+Shift+O';
+  return platform === 'darwin' ? '⌥⇧⌘P' : 'Ctrl+Alt+Shift+P';
 }
 
 export function registerToggleShortcut(toggle: () => void, log: (line: string) => void): Disposer {

@@ -63,7 +63,7 @@ export function BoardApp(): React.JSX.Element {
   const collab = useBoard(collabRecord);
   // one feed per engine: a new engine takes everything recorded so far as history
   const beatFeed = useRef(new BeatFeed());
-  const [place, giveUpPark] = useDrawnPlace(useBoard((s) => s.settings.place ?? 'office'));
+  const [place, giveUpPark] = useDrawnPlace(useBoard((s) => s.settings.place ?? 'park'));
   const [shown, setShown] = useState<Place>(place);
   const agents = useMemo(() => order.map((id) => agentsMap[id]).filter((a): a is AgentSnapshot => !!a), [agentsMap, order]);
   // invented people present: say so on the board itself, as the top bar and the widget do

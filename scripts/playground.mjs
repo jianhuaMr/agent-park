@@ -25,7 +25,7 @@ const rs = await startRendererServer({
   logLevel: 'info',
   open: values.open ? '/playground.html' : false
 });
-console.log(`\n  Agent Office renderer dev server (Ctrl+C to stop)`);
+console.log(`\n  Agent Park renderer dev server (Ctrl+C to stop)`);
 for (const page of ['playground.html', 'index.html', 'widget.html']) console.log(`  ➜ ${rs.url}/${page}`);
 console.log('');
 

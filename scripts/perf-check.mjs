@@ -34,7 +34,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** `globalThis` inside page.evaluate callbacks @returns {PerfWindow} */
 const win = () => /** @type {PerfWindow} */ (/** @type {unknown} */ (globalThis));
 
-const tmp = mkdtempSync(join(tmpdir(), 'agent-office-perf-'));
+const tmp = mkdtempSync(join(tmpdir(), 'agent-park-perf-'));
 const userData = join(tmp, 'userData');
 const configDir = join(tmp, 'claude');
 mkdirSync(join(configDir, 'projects'), { recursive: true });

@@ -13,7 +13,7 @@
  *   resources/tray/tray.png            16x16    coloured (Windows / Linux)
  *   resources/tray/tray@2x.png         32x32
  *
- * Motif: a small office building at night with one glowing window and a teal roof beacon.
+ * Motif: a round park tree on a lawn by day, with a bench below it.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -119,91 +119,63 @@ class Image {
 /* ----------------------------------- palette ----------------------------------- */
 
 const C = {
-  ink: '#1b1820',
-  sky0: '#211b33',
-  sky1: '#2a2241',
-  sky2: '#352a4f',
-  star: '#f2e9dc',
-  starDim: '#8f86a8',
-  moon: '#f6eedd',
-  ground: '#3b2e2a',
-  groundTop: '#5a4236',
-  facade: '#c8744a',
-  facadeShade: '#a35d3b',
-  facadeLight: '#df8d5c',
-  cornice: '#ecb07a',
-  glass: '#2b3550',
-  glassHi: '#3f4d73',
-  glow: '#ffd23f',
-  glowCore: '#fff4b8',
-  glowHalo: '#f0a35f',
-  teal: '#4ad6c4',
-  tealDark: '#2a8f84',
+  ink: '#2f2a26',
+  sky: '#bfe3ea',
+  skyLow: '#dcf0ec',
+  cloud: '#fdf9ef',
+  grass: '#8fbf6a',
+  grassLight: '#b3d584',
+  soil: '#b98563',
+  leaf: '#5f9e58',
+  leafLight: '#8ac46e',
+  leafDark: '#3f7a48',
+  blossom: '#f2a7b5',
+  trunk: '#8a5a3c',
+  bench: '#c98d5a',
   black: '#000000'
 };
 
 /* ---------------------------------- app icon ---------------------------------- */
 
+/** filled disc @param {Image} img @param {number} cx @param {number} cy @param {number} r @param {string | null} color */
+function disc(img, cx, cy, r, color) {
+  for (let y = 0; y < img.height; y++) for (let x = 0; x < img.width; x++) if (Math.hypot(x + 0.5 - cx, y + 0.5 - cy) <= r) img.set(x, y, color);
+}
+
 function drawAppIcon() {
   const img = new Image(32, 32);
-  // rounded-square night sky, 1px ink border, corner radius 3
+  // rounded square, 1px ink border, corner radius 3
   for (let y = 0; y < 32; y++) {
     for (let x = 0; x < 32; x++) {
       const dx = Math.max(0, 4 - x, x - 27);
       const dy = Math.max(0, 4 - y, y - 27);
       const d = Math.hypot(dx, dy);
       if (d > 3.6) continue;
-      img.set(x, y, d > 2.6 || x === 0 || y === 0 || x === 31 || y === 31 ? C.ink : y < 9 ? C.sky0 : y < 17 ? C.sky1 : C.sky2);
+      const edge = d > 2.6 || x === 0 || y === 0 || x === 31 || y === 31;
+      img.set(x, y, edge ? C.ink : y < 14 ? C.sky : y < 23 ? C.skyLow : y < 24 ? C.grassLight : y < 29 ? C.grass : C.soil);
     }
   }
-  // stars + moon
-  for (const [x, y, c] of /** @type {[number, number, string][]} */ ([
-    [5, 5, C.star],
-    [11, 3, C.starDim],
-    [4, 13, C.starDim],
-    [27, 12, C.star],
-    [15, 4, C.star],
-    [28, 18, C.starDim]
-  ]))
-    img.set(x, y, c);
-  img.rect(24, 3, 3, 4, C.moon);
-  img.rect(23, 4, 1, 2, C.moon);
-  img.rect(25, 4, 2, 2, C.sky0); // crescent cut-out
-  // ground
-  img.rect(2, 27, 28, 3, C.ground);
-  img.rect(2, 27, 28, 1, C.groundTop);
-  img.rect(3, 30, 26, 1, C.ground);
-  // roof beacon (antenna)
-  img.rect(19, 4, 1, 4, C.ink);
-  img.set(19, 3, C.teal);
-  img.set(18, 3, C.tealDark);
-  img.set(20, 3, C.tealDark);
-  // building body with ink outline
-  img.rect(7, 8, 18, 20, C.ink);
-  img.rect(8, 9, 16, 18, C.facade);
-  img.rect(22, 11, 2, 16, C.facadeShade);
-  img.rect(8, 9, 16, 2, C.cornice);
-  img.rect(8, 11, 16, 1, C.facadeShade);
-  // windows: 3 columns x 3 rows
-  const cols = [10, 14, 18];
-  const rows = [13, 17, 21];
-  for (const wy of rows) {
-    for (const wx of cols) {
-      img.rect(wx, wy, 3, 3, C.glass);
-      img.set(wx, wy, C.glassHi);
-    }
-  }
-  // the glowing window (middle row, right) with warm halo on the facade
-  const gx = 18;
-  const gy = 17;
-  img.rect(gx - 1, gy - 1, 5, 5, C.glowHalo);
-  img.rect(gx, gy, 3, 3, C.glow);
-  img.set(gx + 1, gy + 1, C.glowCore);
-  img.set(gx, gy, C.glowCore);
-  // door
-  img.rect(14, 24, 4, 3, C.ink);
-  img.rect(15, 24, 2, 3, C.teal);
-  img.set(16, 25, C.tealDark);
+  // clouds
+  img.rect(3, 7, 5, 2, C.cloud);
+  img.rect(4, 6, 3, 1, C.cloud);
+  img.rect(25, 10, 4, 2, C.cloud);
+  // trunk, then the crown (ink outline first)
+  img.rect(14, 18, 5, 9, C.ink);
+  img.rect(15, 18, 3, 8, C.trunk);
+  /** @type {[number, number, number][]} */
+  const crown = [[11.5, 14, 5.5], [21, 14.5, 5.5], [16.5, 10, 6]];
+  for (const [x, y, r] of crown) disc(img, x, y, r + 1, C.ink);
+  for (const [x, y, r] of crown) disc(img, x, y, r, C.leafDark);
+  for (const [x, y, r] of crown) disc(img, x - 0.5, y - 1, r - 1, C.leaf);
+  disc(img, 14.5, 8, 2.6, C.leafLight);
+  disc(img, 9.5, 12.5, 1.6, C.leafLight);
+  for (const [x, y] of /** @type {[number, number][]} */ ([[19, 9], [12, 16], [23, 14], [17, 14]])) img.set(x, y, C.blossom);
+  // bench
+  img.rect(21, 22, 7, 1, C.ink);
+  img.rect(21, 23, 7, 2, C.bench);
+  img.rect(21, 25, 7, 1, C.ink);
+  img.rect(22, 26, 1, 2, C.ink);
+  img.rect(26, 26, 1, 2, C.ink);
   return img;
 }
 
@@ -212,33 +184,23 @@ function drawAppIcon() {
 /** @param {boolean} mono macOS template (black on transparent) */
 function drawTray(mono) {
   const img = new Image(16, 16);
-  const fill = mono ? C.black : C.facade;
-  const edge = mono ? C.black : C.ink;
-  // antenna + beacon
-  img.rect(10, 1, 1, 2, edge);
-  img.set(10, 0, mono ? C.black : C.teal);
-  // body
-  img.rect(3, 3, 10, 13, edge);
-  img.rect(4, 4, 8, 11, fill);
-  if (!mono) img.rect(4, 4, 8, 1, C.cornice);
-  // windows (holes in the template), one lit
-  const wins = [
-    [5, 6],
-    [9, 6],
-    [5, 9],
-    [9, 9]
-  ];
-  for (const [x, y] of wins) {
-    const lit = x === 9 && y === 6;
-    if (mono) img.rect(/** @type {number} */ (x), /** @type {number} */ (y), 2, 2, lit ? C.black : null);
-    else img.rect(/** @type {number} */ (x), /** @type {number} */ (y), 2, 2, lit ? C.glow : C.glass);
+  /** @type {[number, number, number][]} */
+  const crown = [[5, 7, 3.6], [11, 7, 3.6], [8, 4.5, 3.8]];
+  if (mono) {
+    for (const [x, y, r] of crown) disc(img, x, y, r + 0.6, C.black);
+    img.rect(7, 10, 2, 5, C.black);
+    img.rect(3, 15, 10, 1, C.black);
+    return img;
   }
-  // sparkle next to the lit window
-  img.set(14, 4, mono ? C.black : C.glow);
-  img.set(14, 6, mono ? C.black : C.glow);
-  img.set(15, 5, mono ? C.black : C.glow);
-  // door
-  img.rect(7, 12, 2, 4, mono ? null : C.teal);
+  img.rect(6, 9, 4, 6, C.ink);
+  img.rect(7, 9, 2, 6, C.trunk);
+  img.rect(2, 14, 12, 2, C.ink);
+  img.rect(3, 14, 10, 1, C.grassLight);
+  img.rect(7, 13, 2, 1, C.trunk);
+  for (const [x, y, r] of crown) disc(img, x, y, r + 0.6, C.ink);
+  for (const [x, y, r] of crown) disc(img, x, y, r - 0.4, C.leaf);
+  disc(img, 7, 4, 1.6, C.leafLight);
+  img.set(11, 6, C.blossom);
   return img;
 }
 

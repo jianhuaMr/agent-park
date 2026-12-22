@@ -350,7 +350,7 @@ export function installOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeAPI
       ...(preset ? { agents: preset, living: false } : {}),
       ...opts
     });
-    console.info('[agent-office] window.office not found — using browser mock');
+    console.info('[agent-park] window.office not found — using browser mock');
   }
   return w.office;
 }

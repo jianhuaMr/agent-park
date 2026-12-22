@@ -173,7 +173,7 @@ describe('localizeFeed', () => {
   });
 
   const cases: [FeedKind, Record<string, string | number>][] = [
-    ['arrived', { project: 'agent-office' }],
+    ['arrived', { project: 'agent-park' }],
     ['arrived', {}],
     ['left', {}],
     ['finished', { durationSec: 192, title: 'Fix bug' }],
@@ -208,7 +208,7 @@ describe('localizeFeed', () => {
   });
 
   it('uses the documented params', () => {
-    expect(localizeFeed(base('arrived', { project: 'agent-office' }), 'zh-CN')).toContain('agent-office');
+    expect(localizeFeed(base('arrived', { project: 'agent-park' }), 'zh-CN')).toContain('agent-park');
     expect(localizeFeed(base('finished', { durationSec: 192, title: 'Fix bug' }), 'zh-CN')).toContain('3 分 12 秒');
     expect(localizeFeed(base('finished', { durationSec: 192, title: 'Fix bug' }), 'zh-CN')).toContain('Fix bug');
     expect(localizeFeed(base('waiting', { reason: 'permission', tool: 'Bash' }), 'zh-CN')).toContain('Bash');

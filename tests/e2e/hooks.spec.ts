@@ -28,7 +28,7 @@ const USER_SETTINGS = {
   hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo done' }] }] }
 };
 
-const HTTP_HOOKS = { enabled: false, port: 47821, token: '', transport: 'http' as const };
+const HTTP_HOOKS = { enabled: false, port: 47831, token: '', transport: 'http' as const };
 
 /** Run a hook command the way Claude Code does: `/bin/sh -c <command>`, hook JSON on stdin. */
 function runHookCommand(command: string, body: unknown): Promise<{ code: number | null; stdout: string; stderr: string }> {
@@ -89,7 +89,7 @@ test('install hooks, hook events show a certain wait, uninstall restores setting
   expect(preview.settingsPath).toBe(settingsPath);
   expect(preview.creates).toBe(false);
   expect(preview.before).toBe(original);
-  expect(preview.after).toContain('/hooks/');
+  expect(preview.after).toContain('/park-hooks/');
   expect(readFileSync(settingsPath, 'utf8')).toBe(original);
 
   // install: our entries added, the user's kept, a backup written, the server listening
@@ -103,10 +103,10 @@ test('install hooks, hook events show a certain wait, uninstall restores setting
   expect(installed.model).toBe('sonnet');
   expect(installed.hooks.Stop?.[0]).toEqual(USER_SETTINGS.hooks.Stop[0]);
   const url = installed.hooks.SessionStart?.[0]?.hooks[0]?.url ?? '';
-  expect(url).toMatch(new RegExp(`^http://127\\.0\\.0\\.1:${status.port}/hooks/`));
+  expect(url).toMatch(new RegExp(`^http://127\\.0\\.0\\.1:${status.port}/park-hooks/`));
   // (v0.3.0) the backup goes into the app's data folder, nothing is added next to the user's file
-  expect(readdirSync(join(app.userDataDir, 'hooks-backups')).some((f) => f.startsWith('settings.json.agent-office.bak.'))).toBe(true);
-  expect(readdirSync(app.claudeConfigDir).some((f) => f.includes('.agent-office.'))).toBe(false);
+  expect(readdirSync(join(app.userDataDir, 'hooks-backups')).some((f) => f.startsWith('settings.json.agent-park.bak.'))).toBe(true);
+  expect(readdirSync(app.claudeConfigDir).some((f) => f.includes('.agent-park.'))).toBe(false);
 
   // a Claude Code session reporting through the hooks
   const sessionId = '33333333-3333-4333-8333-333333333333';
@@ -192,10 +192,10 @@ test('command transport: the installed command delivers events through /bin/sh; 
   expect(installed.hooks.Stop?.[0]).toEqual(USER_SETTINGS.hooks.Stop[0]);
   const handler = installed.hooks.PreToolUse?.[0]?.hooks[0];
   const env = await page.evaluate(() => (globalThis as unknown as OfficeWindow).office.getEnv());
-  const token = /\/hooks\/([A-Za-z0-9_-]+)'/.exec(handler?.command ?? '')?.[1] ?? '';
+  const token = /\/park-hooks\/([A-Za-z0-9_-]+)'/.exec(handler?.command ?? '')?.[1] ?? '';
   expect(handler).toEqual({
     type: 'command',
-    command: `curl -s --noproxy '*' --connect-timeout 1 -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:${env.hooks.port}/hooks/${token}' >/dev/null 2>&1 || true`,
+    command: `curl -s --noproxy '*' --connect-timeout 1 -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:${env.hooks.port}/park-hooks/${token}' >/dev/null 2>&1 || true`,
     async: true,
     timeout: 5
   });
@@ -259,7 +259,7 @@ test('port moved: "修复…" previews and points only our entries at the new po
   const takenPort = (blocker.address() as AddressInfo).port;
   try {
     const token = 'e2eRepairToken_0123456789';
-    const url = `http://127.0.0.1:${takenPort}/hooks/${token}`;
+    const url = `http://127.0.0.1:${takenPort}/park-hooks/${token}`;
     const groups = (tool: boolean): string =>
       `[ {${tool ? ' "matcher": "*",' : ''} "hooks": [ { "type": "http", "url": "${url}", "timeout": 2 } ] } ]`;
     const events = ['SessionStart', 'SessionEnd', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'Notification', 'Stop', 'SubagentStart', 'SubagentStop', 'PreCompact'];
@@ -303,12 +303,12 @@ test('"彻底移除…": entries an earlier token left behind are listed, previe
   app = await launchApp({ settings: { hooks: HTTP_HOOKS } });
   const settingsPath = join(app.claudeConfigDir, 'settings.json');
   const oldToken = 'an-earlier-token_0123456789';
-  const oldCommand = `curl -s --noproxy '*' -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:47821/hooks/${oldToken}' >/dev/null 2>&1 || true`;
+  const oldCommand = `curl -s --noproxy '*' -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:47831/park-hooks/${oldToken}' >/dev/null 2>&1 || true`;
   const userOnly = '{\n\t"model": "sonnet",\n\t"hooks": {\n\t\t"Stop": [ { "hooks": [ { "type": "command", "command": "echo done" } ] } ]\n\t}\n}';
   const withLeftovers =
     '{\n\t"model": "sonnet",\n\t"hooks": {\n\t\t"Stop": [ { "hooks": [ { "type": "command", "command": "echo done" } ] }, ' +
     `{ "hooks": [ { "type": "command", "command": ${JSON.stringify(oldCommand)}, "async": true, "timeout": 5 } ] } ],\n` +
-    `\t\t"SessionStart": [ { "hooks": [ { "type": "http", "url": "http://localhost:47821/hooks/${oldToken}", "timeout": 2 } ] } ]\n\t}\n}`;
+    `\t\t"SessionStart": [ { "hooks": [ { "type": "http", "url": "http://localhost:47831/park-hooks/${oldToken}", "timeout": 2 } ] } ]\n\t}\n}`;
   writeFileSync(settingsPath, withLeftovers);
 
   const page = await app.mainWindow();

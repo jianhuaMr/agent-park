@@ -40,7 +40,7 @@ async function invoke(ch: string, ...args: unknown[]): Promise<unknown> {
 /** One patch per top-level key, each different from the default. */
 const NON_DEFAULT: { [K in keyof Settings]-?: DeepPartial<Settings>[K] } = {
   locale: 'zh-CN',
-  extraConfigDirs: ['/nonexistent/agent-office-test-dir'],
+  extraConfigDirs: ['/nonexistent/agent-park-test-dir'],
   claudeExecutablePath: '/opt/test/claude',
   activeWindowMinutes: 45,
   historyHours: 48,
@@ -59,7 +59,7 @@ const NON_DEFAULT: { [K in keyof Settings]-?: DeepPartial<Settings>[K] } = {
   autoUpdate: false,
   me: { name: 'Tester', presence: false },
   dnd: { schedule: { enabled: true, start: '22:00', end: '07:00' } },
-  place: 'park'
+  place: 'office'
 };
 
 const cleanups: (() => Promise<void> | void)[] = [];

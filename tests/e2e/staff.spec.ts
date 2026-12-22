@@ -41,7 +41,7 @@ function seedSession(claudeConfigDir: string): void {
 test('a session stays the same person across a restart', async () => {
   test.setTimeout(90_000);
   // seeded before the first launch, so the session is replayed and bound by the migration
-  root = mkdtempSync(join(tmpdir(), 'agent-office-e2e-'));
+  root = mkdtempSync(join(tmpdir(), 'agent-park-e2e-'));
   mkdirSync(join(root, 'userData'), { recursive: true });
   writeFileSync(join(root, 'userData', 'settings.json'), JSON.stringify(BASE_SETTINGS, null, 2));
   seedSession(join(root, 'claude'));

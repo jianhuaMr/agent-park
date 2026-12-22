@@ -1,5 +1,5 @@
 /**
- * (WP9) "Which conversations can Agent Office see?" (docs/TRUST.md §2.5) — shown as a step of the
+ * (WP9) "Which conversations can Agent Park see?" (docs/TRUST.md §2.5) — shown as a step of the
  * first-run onboarding and under Settings → About. Only what we could verify is stated as fact.
  */
 import { useT } from '../hooks';
