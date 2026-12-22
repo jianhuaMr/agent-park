@@ -106,6 +106,8 @@ export interface Host {
   myself(): Actor | null;
   /** off to wherever the play, else the state, wants them */
   head(a: Actor): void;
+  /** … and there along this way; false: they cannot get onto it from where they are */
+  onto(a: Actor, way: readonly Pt[]): boolean;
   exit(a: Actor): void;
   /** how many wait outside the gate up to this one, itself included */
   queued(a: Actor): number;
@@ -578,11 +580,10 @@ export class Plays {
     this.again = b.stood && b.spot !== null;
     this.meAt = 'walk';
     me.goal = b.spot ?? this.h.map.me;
+    // not on another way yet: they just go on
+    const on = me.seek && me.way.length > 0;
     this.h.head(me);
-    if (b.play && b.way && this.h.paths.clear([me.x, me.z], b.way[0]!)) {
-      me.way = b.way;
-      me.seek = false;
-    }
+    if (b.play && b.way && (on || this.h.onto(me, b.way))) me.seek = false;
     this.h.replan();
     return true;
   }
@@ -705,11 +706,11 @@ export class Plays {
     }
     return this.lapLegs;
   }
-  /** from where they are to the pond and once around it; null: in the next step */
-  lapFrom(a: Actor, people: readonly { x: number; z: number }[]): Pt[] | null {
+  /** from there to the pond and once around it; null: in the next step */
+  lapFrom(at: Pt, people: readonly { x: number; z: number }[]): Pt[] | null {
     const legs = this.lapWay();
     if (!legs || this.h.paths.left <= 0) return null;
-    return [...this.h.paths.find([a.x, a.z], this.lapPoints[0]!, people), ...legs];
+    return [...this.h.paths.find(at, this.lapPoints[0]!, people), ...legs];
   }
   /** work for later, a little at a time while nothing else goes on */
   prepare(): void {

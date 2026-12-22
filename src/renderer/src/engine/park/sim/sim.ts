@@ -13,7 +13,7 @@ import { clamp, turn } from '../render/math';
 import { TO_VIEWER, type ParkMap, type Pt, type Spot } from '../world/map';
 import { PathFinder, WAYS_A_STEP } from '../world/path';
 import { Feet } from './feet';
-import { bend, face, halt, lengthen, pace } from './gait';
+import { bend, face, halted, lengthen, pace, until } from './gait';
 import { habitOf, placesFor, type Habit } from './life';
 import type { Flight } from './lift';
 import { Plays, type Host, type Play } from './plays';
@@ -48,6 +48,10 @@ const WAIST = 0.45;
 const SOFT = 8.6;
 const POSE = 17;
 const POSE_FAST = 23;
+/** a way turns off as sharply as it does within this far (m) */
+const TURNS = 0.3;
+/** nobody goes back this far to be on their way again (m) */
+const CLOSE = 0.6;
 
 /** the live moments that are played, by the record's own kind (src/shared/collab.ts) */
 const MOMENTS: Readonly<Partial<Record<CollabBeatKind, (p: Plays, id: AgentId) => boolean>>> = {
@@ -81,13 +85,13 @@ export interface Actor {
   z: number;
   yaw: number;
   way: Pt[];
-  /** the way has to be found yet (a few people at a time) */
+  /** the points of it where it goes sharply elsewhere, because they were sent there meanwhile, and how fast they are there at most */
+  bends: { at: Pt; v: number }[];
+  /** the way has to be found yet (a few people at a time): until then they go on along the one they are on */
   seek: boolean;
   /** how fast they walk (m/s) and turn (rad/s) right now */
   v: number;
   w: number;
-  /** … and which way they walk (rad), whatever they face */
-  course: number;
   /** they took a step in the simulation step before: the walking pose goes on from there */
   gait: boolean;
   feet: Feet;
@@ -322,7 +326,6 @@ export class ParkSim implements Stage, Host {
       b.id = id;
       b.home = homes.get(b) ?? null;
       if (b.leaving) {
-        b.way = [];
         b.to = null;
         b.leaving = false;
       }
@@ -338,7 +341,7 @@ export class ParkSim implements Stage, Host {
       const k = hash01(hashString(id), this.seed);
       a = {
         id, kind, snap, level: 'calm', who: snap, since: 0, began: NaN, helper: false, outside: g !== null, from: this.t, x: g ? g.outside[0] : 0, y: 0, z: g ? g.outside[1] : 0, yaw: g ? Math.PI : Math.PI / 4,
-        way: [], seek: false, v: 0, w: 0, course: 0, gait: false, feet: new Feet(), drift: newPose(), look: new Float32Array(3), spot: null, home: null, goal: null, to: null, air: null, leaving: false, phase: 0, k, pose: newPose(), settled: false, scale: 1,
+        way: [], bends: [], seek: false, v: 0, w: 0, gait: false, feet: new Feet(), drift: newPose(), look: new Float32Array(3), spot: null, home: null, goal: null, to: null, air: null, leaving: false, phase: 0, k, pose: newPose(), settled: false, scale: 1,
         free: false, habit: habitOf(snap.staffId ?? id), play: null, waved: -Infinity, waveTill: 0, strollAt: 0, rounds: 0
       };
       this.actors.set(id, a);
@@ -609,7 +612,6 @@ export class ParkSim implements Stage, Host {
         a.home = null;
         a.to = null;
         a.free = false;
-        a.way = [];
         this.lawnUsed.delete(a.id);
         // held in the air: they come down first
         this.plays.leaves(a);
@@ -678,13 +680,61 @@ export class ParkSim implements Stage, Host {
     a.to = to;
     a.spot = null;
     a.settled = false;
-    a.way = [];
     if (!this.seeded || this.map.kind === 'widget' || (a.kind === 'me' && !this.meSeen) || (a.kind === 'resident' && a.outside && this.colleagues === 'now')) this.place(a);
-    else a.seek = true;
+    else this.exit(a);
   }
+  /** they need another way: out of the park, or to where they are sent */
   exit(a: Actor): void {
-    a.way = [];
+    // whoever walks does not stop dead for it
+    if (!a.v) a.way = [];
     a.seek = true;
+  }
+
+  /**
+   * What somebody who walks still goes along the way they are on, up to where they can have stopped:
+   * from there the new one begins. It is always open ground, and the feet know of the turn beforehand
+   */
+  private onward(a: Actor): Pt[] {
+    const out: Pt[] = [];
+    const top = this.plays.speed(a);
+    let far = halted(a.v, top);
+    let [px, pz] = [a.x, a.z];
+    for (const p of a.way) {
+      if (far <= 0) break;
+      const d = Math.hypot(p[0] - px, p[1] - pz);
+      out.push(d <= far ? p : [px + ((p[0] - px) * far) / d, pz + ((p[1] - pz) * far) / d]);
+      far -= d;
+      // slower there already
+      for (const b of a.bends) if (b.at === p) far = Math.min(far, halted(b.v, top));
+      [px, pz] = p;
+    }
+    return out;
+  }
+  /** first `on` (onward), then this way: the sharper it turns off there, the slower they are by then */
+  private join(a: Actor, on: readonly Pt[], way: readonly Pt[]): void {
+    a.way = [...on, ...way];
+    a.bends = a.bends.filter((b) => on.includes(b.at));
+    if (!on.length) return;
+    const at = on[on.length - 1]!;
+    const [bx, bz] = on[on.length - 2] ?? [a.x, a.z];
+    const top = this.plays.speed(a);
+    let v = top;
+    for (const [x, z] of way) {
+      const d = Math.hypot(x - at[0], z - at[1]);
+      if (d > 1e-3) v = Math.min(v, bend(top, turn(Math.atan2(at[0] - bx, at[1] - bz), Math.atan2(x - at[0], z - at[1]))));
+      if (d > TURNS) break;
+    }
+    if (v < top) a.bends.push({ at, v });
+  }
+  onto(a: Actor, way: readonly Pt[]): boolean {
+    const on = this.onward(a);
+    const at = on[on.length - 1] ?? [a.x, a.z];
+    if (!this.paths.clear(at, way[0]!)) return false;
+    // not back to its beginning, when that is close by and the next point can be reached as well
+    let i = 0;
+    while (i + 1 < way.length && Math.hypot(way[i]![0] - at[0], way[i]![1] - at[1]) < CLOSE && this.paths.clear(at, way[i + 1]!)) i++;
+    this.join(a, on, way.slice(i));
+    return true;
   }
 
   /** the ways of this step: me first, then who is walking already, then the others; no more than a few */
@@ -693,14 +743,15 @@ export class ParkSim implements Stage, Host {
       for (const a of this.actors.values()) {
         if (!a.seek || a.outside || (a.kind === 'me' || a.v > 0) !== first) continue;
         if (this.paths.left <= 0) return;
-        const at: Pt = [a.x, a.z];
+        const on = this.onward(a);
+        const at: Pt = on[on.length - 1] ?? [a.x, a.z];
         const people = this.sitting(a);
-        if (a.leaving) a.way = [...this.paths.find(at, this.map.gate!.inside, people), this.map.gate!.outside];
-        else if (a.play?.kind === 'lap') {
-          const way = this.plays.lapFrom(a, people);
-          if (!way) continue;
-          a.way = way;
-        } else if (a.to) a.way = this.paths.find(at, [a.to.x, a.to.z], people);
+        let way: Pt[] | null = [];
+        if (a.leaving) way = [...this.paths.find(at, this.map.gate!.inside, people), this.map.gate!.outside];
+        else if (a.play?.kind === 'lap') way = this.plays.lapFrom(at, people);
+        else if (a.to) way = this.paths.find(at, [a.to.x, a.to.z], people);
+        if (!way) continue;
+        this.join(a, on, way);
         a.seek = false;
       }
     }
@@ -815,45 +866,30 @@ export class ParkSim implements Stage, Host {
       let facing = a.yaw;
       if (stepped) {
         // who has to stop on the way takes a step to do it
-        let far = 0;
-        let [px, pz] = [a.x, a.z];
-        for (const [x, z] of a.way) {
-          far += Math.hypot(x - px, z - pz);
-          [px, pz] = [x, z];
-        }
         const top = this.plays.speed(a);
-        let want = a.yaw;
-        // a way that goes sharply elsewhere: the body cannot do that at once, it first gets slower on the way it was on
-        const [nx, nz] = [a.way[0]![0] - a.x, a.way[0]![1] - a.z];
-        const most = Math.hypot(nx, nz) > 1e-3 ? bend(top, turn(a.course, (want = Math.atan2(nx, nz)))) : top;
-        const swings = a.v > most;
-        a.v = swings ? Math.max(most, halt(a.v, top, dt)) : pace(a.v, top, far, dt, frozen);
-        let left = a.v * dt;
-        if (swings) {
-          const next = a.way[0]!;
-          const on: Pt = [a.x + Math.sin(a.course) * left, a.z + Math.cos(a.course) * left];
-          if (this.paths.isOpen(...on) && (this.paths.clear(on, next) || !this.paths.clear([a.x, a.z], next))) {
-            [a.x, a.z] = on;
-            left = 0;
-          } else left = (a.v = most) * dt; // no room for it
-          // slow enough: from the next step on they go there
-          if (a.v === most) a.course = NaN;
+        let far = 0;
+        let most = top;
+        let [px, pz] = [a.x, a.z];
+        for (const p of a.way) {
+          far += Math.hypot(p[0] - px, p[1] - pz);
+          [px, pz] = p;
+          for (const b of a.bends) if (b.at === p) most = Math.min(most, until(b.v, top, far, dt));
         }
+        let want = a.yaw;
+        a.v = pace(a.v, top, far, dt, most, frozen);
+        let left = a.v * dt;
         const went = Math.min(a.v * dt, 0.3);
         while (left > 0 && a.way.length) {
           const [tx, tz] = a.way[0]!;
           const dx = tx - a.x;
           const dz = tz - a.z;
           const d = Math.hypot(dx, dz);
-          if (d > 1e-3) a.course = want = Math.atan2(dx, dz);
+          if (d > 1e-3) want = Math.atan2(dx, dz);
           if (d <= left) {
             a.x = tx;
             a.z = tz;
             left -= d;
             a.way.shift();
-            // a corner of their own way: they saw it coming, and so did the feet
-            const next = a.way[0];
-            if (next) a.course = Math.atan2(next[0] - tx, next[1] - tz);
           } else {
             a.x += (dx / d) * left;
             a.z += (dz / d) * left;
@@ -867,15 +903,18 @@ export class ParkSim implements Stage, Host {
         seat = 'stand';
         if (!a.way.length) {
           a.v = 0;
-          if (a.leaving) {
-            this.gone(a);
-            continue;
+          // where they go now is not found yet
+          if (!a.seek) {
+            if (a.leaving) {
+              this.gone(a);
+              continue;
+            }
+            a.spot = a.to;
+            this.plays.arrived(a, now);
           }
-          a.spot = a.to;
-          this.plays.arrived(a, now);
         }
       } else {
-        if (!a.seek) a.v = 0;
+        a.v = 0;
         this.plays.progress(a, now);
         [name, seat] = this.poseNow(a);
         const gaze = this.plays.gaze(a);

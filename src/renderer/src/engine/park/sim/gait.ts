@@ -23,12 +23,20 @@ const FLAT = Math.sin(RACE);
 /** half a step, in REACH: so far in front of the body a foot comes down, and so far behind it is lifted */
 export const SPAN = FLAT + ENDS * (Math.PI / 2 - RACE);
 
-/** the next speed of somebody who stops as quickly as they can */
-export const halt = (v: number, top: number, dt: number): number => v - ((2 * top) / STOP_S) * dt;
-/** the next speed of somebody who walks at `top` at most and has `far` metres to go; `stop`: right here, whatever is left */
-export function pace(v: number, top: number, far: number, dt: number, stop = false): number {
+/** how quickly somebody gets slower who stops as quickly as they can (m/s²), and their next speed then */
+const brisk = (top: number): number => (2 * top) / STOP_S;
+const halt = (v: number, top: number, dt: number): number => v - brisk(top) * dt;
+/** so far somebody still goes who stops as quickly as they can (m) */
+export const halted = (v: number, top: number): number => (v * v) / (2 * brisk(top));
+/** the most somebody may walk at now who is to be no faster than `v` in `far` metres */
+export const until = (v: number, top: number, far: number, dt: number): number => {
+  const by = brisk(top);
+  return Math.sqrt((by * dt) ** 2 + v * v + 2 * by * far) - by * dt;
+};
+/** the next speed of somebody who walks at `top` at most and has `far` metres to go, no faster than `most`; `stop`: right here, whatever is left */
+export function pace(v: number, top: number, far: number, dt: number, most = top, stop = false): number {
   const brake = top / STOP_S;
-  const want = stop ? 0 : Math.min(top, Math.max(top * SLOWEST, Math.sqrt(2 * brake * far)));
+  const want = stop ? 0 : Math.min(top, most, Math.max(top * SLOWEST, Math.sqrt(2 * brake * far)));
   return v < want ? Math.min(want, v + (top / START_S) * dt) : Math.max(want, halt(v, top, dt));
 }
 
