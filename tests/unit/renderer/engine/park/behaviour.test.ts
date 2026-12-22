@@ -712,3 +712,21 @@ describe('standing next to a blanket', () => {
       }
   });
 });
+
+describe('a stroll', () => {
+  it('nobody new is given the place where somebody stands on theirs', () => {
+    let stood = 0;
+    for (let seed = 1; seed <= 3; seed++) {
+      const w = new World([], true, Array.from({ length: 8 }, (_, i) => `r${i}`), seed);
+      const plays = (w.sim as unknown as { plays: { feet(): { x: number; z: number }[] } }).plays;
+      w.run(600, () => {
+        for (const a of all(w)) {
+          if (a.spot?.id !== 'stroll') continue;
+          stood++;
+          expect(plays.feet().some((p) => dist(p, a) < 0.01)).toBe(true);
+        }
+      }, 1 / 10);
+    }
+    expect(stood).toBeGreaterThan(20);
+  });
+});

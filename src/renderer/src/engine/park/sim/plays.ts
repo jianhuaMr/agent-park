@@ -229,7 +229,7 @@ export class Plays {
   /** where people stand who are not at a place of the map: nobody is given a place on their feet */
   feet(): { x: number; z: number }[] {
     const out: { x: number; z: number }[] = this.mySpot ? [this.mySpot, ...this.ring] : [];
-    if (this.photo) for (const a of this.photo.who) if (a.play?.spot) out.push(a.play.spot);
+    for (const a of this.h.actors.values()) if (a.play?.spot && (a.play.kind === 'photo' || a.play.spot.id === 'stroll')) out.push(a.play.spot);
     return out;
   }
 
