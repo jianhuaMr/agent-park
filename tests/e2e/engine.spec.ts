@@ -19,6 +19,7 @@ import {
   personPoint,
   replay,
   sceneState,
+  setPageHidden,
   setWindowSize,
   shot,
   showRoster,
@@ -95,16 +96,6 @@ function allInPicture(page: Page): Promise<boolean> {
       return !!r && r.x >= 0 && r.y >= 0 && r.x + r.width <= c.clientWidth && r.y + r.height <= c.clientHeight;
     });
   });
-}
-
-/** Simulate the page being hidden / shown (a page Playwright is attached to always reports 'visible'). */
-function setPageHidden(page: Page, hidden: boolean): Promise<void> {
-  return page.evaluate((h) => {
-    const doc = (globalThis as unknown as { document: { dispatchEvent(e: unknown): boolean } }).document;
-    Object.defineProperty(doc, 'hidden', { configurable: true, get: () => h });
-    Object.defineProperty(doc, 'visibilityState', { configurable: true, get: () => (h ? 'hidden' : 'visible') });
-    doc.dispatchEvent(new (globalThis as unknown as { Event: new (t: string) => unknown }).Event('visibilitychange'));
-  }, hidden);
 }
 
 test('the park: fitted, selection both ways, hover, follow, zoom, reduced motion, asleep while hidden', async () => {

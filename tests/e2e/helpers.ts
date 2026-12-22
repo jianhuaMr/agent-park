@@ -330,27 +330,47 @@ export async function waitForUi(page: Page): Promise<void> {
 }
 
 /**
+ * The page is told what it hears when its window is hidden or shown. The window alone does not tell it:
+ * Playwright keeps every page it is attached to focused (`Emulation.setFocusEmulationEnabled`), and for
+ * Chromium such a page is on view, whatever its window does. Without Playwright the page hears it from
+ * the window.
+ */
+export function setPageHidden(page: Page, hidden: boolean): Promise<void> {
+  return page.evaluate((h) => {
+    const doc = (globalThis as unknown as { document: { dispatchEvent(e: unknown): boolean } }).document;
+    Object.defineProperty(doc, 'hidden', { configurable: true, get: () => h });
+    Object.defineProperty(doc, 'visibilityState', { configurable: true, get: () => (h ? 'hidden' : 'visible') });
+    doc.dispatchEvent(new (globalThis as unknown as { Event: new (t: string) => unknown }).Event('visibilitychange'));
+  }, hidden);
+}
+
+/** hides or shows the main window without giving it the keyboard; whether it is on the screen then */
+function putMainWindow(app: LaunchedApp, shown: boolean): Promise<boolean | undefined> {
+  return app.electronApp.evaluate(({ BrowserWindow }, show) => {
+    const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.webContents.getURL().includes('index.html'));
+    if (show) win?.showInactive();
+    else win?.hide();
+    return win?.isVisible();
+  }, shown);
+}
+
+/**
  * The main window put away, as with its close button (the app goes on in the tray); its page still
- * answers. For what the picture has no part in: a machine without a graphics card paints the park
- * with its processor, and then even the timers and file calls of the main process come seconds late.
+ * answers, and its park paints no more. For what the picture has no part in: a machine without a graphics
+ * card paints the park with its processor, and then even the timers and file calls of the main process
+ * come seconds late.
  */
 export async function hideMainWindow(app: LaunchedApp, page: Page): Promise<void> {
-  await app.electronApp.evaluate(({ BrowserWindow }) => {
-    BrowserWindow.getAllWindows()
-      .find((w) => !w.isDestroyed() && w.webContents.getURL().includes('index.html'))
-      ?.hide();
-  });
-  await expect.poll(() => page.evaluate(() => (globalThis as unknown as { document: { hidden: boolean } }).document.hidden)).toBe(true);
+  expect(await putMainWindow(app, false)).toBe(false);
+  await setPageHidden(page, true);
+  await expect.poll(async () => (await sceneState(page))?.paused, { message: 'the park of a hidden window stops' }).toBe(true);
 }
 
 /** The main window back after `hideMainWindow`; it does not take the keyboard away from anybody. */
 export async function showMainWindow(app: LaunchedApp, page: Page): Promise<void> {
-  await app.electronApp.evaluate(({ BrowserWindow }) => {
-    BrowserWindow.getAllWindows()
-      .find((w) => !w.isDestroyed() && w.webContents.getURL().includes('index.html'))
-      ?.showInactive();
-  });
-  await expect.poll(() => page.evaluate(() => (globalThis as unknown as { document: { hidden: boolean } }).document.hidden)).toBe(false);
+  expect(await putMainWindow(app, true)).toBe(true);
+  await setPageHidden(page, false);
+  await expect.poll(async () => (await sceneState(page))?.paused, { message: 'the park goes on' }).toBe(false);
 }
 
 /** Renderer console errors + uncaught page errors from now on. */
