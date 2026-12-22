@@ -29,7 +29,7 @@ import {
   type LaunchedApp,
   type OfficeWindow
 } from './helpers';
-import { backHome, notch, paints, waitForStillness } from './hand';
+import { atRest, backHome, notch, paints, waitForStillness } from './hand';
 
 let app: LaunchedApp | undefined;
 
@@ -170,8 +170,14 @@ test('the park: fitted, selection both ways, hover, follow, zoom, reduced motion
   await page.getByRole('button', { name: '缩小' }).click();
   await expect.poll(async () => near(await zoom(), z0 * 1.2)).toBe(true);
   await page.mouse.move(canvas.x + canvas.width / 2, canvas.y + canvas.height / 2);
+  // the wheel takes the picture as it finds it: turned while a button's way is not over, it ends that way
+  // where it is. A picture at rest becomes larger by exactly the notch
+  await atRest(page);
+  const from = (await zoom())!;
+  expect(near(from, z0 * 1.2)).toBe(true);
   const px = await notch(page, -100);
-  await expect.poll(async () => near(await zoom(), z0 * 1.2 * Math.exp(-px * 0.0012))).toBe(true);
+  await atRest(page);
+  expect((await zoom())! / from).toBeCloseTo(Math.exp(-px * 0.0012), 4);
   await page.getByRole('button', { name: '回到主视角' }).click();
   await expect.poll(async () => (await sceneState(page))?.auto).toBe(true);
   await backHome(page);
