@@ -121,8 +121,8 @@ describe('a person in the hand', () => {
     expect(dist(w.a('a'), POND)).toBeLessThan(0.05);
     w.now_('a', {});
     w.sim.drop();
-    w.run(0.5);
-    expect(w.a('a').y).toBe(0);
+    // from the middle of the water they glide to the shore
+    expect(w.until(() => w.a('a').y === 0 && !w.a('a').air, 3)).toBeLessThan(1.6);
     expect(paths.isOpen(w.a('a').x, w.a('a').z)).toBe(true);
     const at = { x: w.a('a').x, z: w.a('a').z };
     w.run(0.8);
@@ -321,14 +321,19 @@ describe('deliveries', () => {
     w.run(1);
     // the mark stays, the paper is not in their hands any more
     expect(paper(w, 'a')).toBe(false);
+    // looked at: what counts changes at once, the picture softly
     w.now_('b', idle);
-    expect(seen(w)).toBe(2);
     expect(w.sim.topFolder).toBe('a');
+    w.run(0.8);
+    expect(seen(w)).toBe(2);
     w.set([agent('c', delivered(NOW - 9))]);
+    expect(w.sim.topFolder).toBe('c');
+    w.run(0.8);
     expect(seen(w)).toBe(1);
     w.set([agent('c')]);
-    expect(seen(w)).toBe(0);
     expect(w.sim.topFolder).toBeNull();
+    w.run(0.8);
+    expect(seen(w)).toBe(0);
     expect(w.touches().some((t) => t.kind === 'folders')).toBe(false);
   });
   it('a live one is carried over, and only then lies there', () => {
@@ -356,13 +361,14 @@ describe('deliveries', () => {
       expect(w.sim.moving).toBe(false);
     }
   });
-  it('without its live moment it lies there after a second, also when I am away', () => {
+  it('without its live moment it is carried over as well, also when I am away', () => {
     const w = new World([agent('a')], false);
     w.now_('a', delivered());
     expect(seen(w)).toBe(0);
     expect(w.sim.moving).toBe(true);
-    w.run(1.5);
-    expect(seen(w)).toBe(1);
+    w.until(() => seen(w) === 1, 30);
+    expect(w.a('a').play?.kind).toBe('deliver');
+    expect(dist(w.a('a'), DROP)).toBeLessThan(0.01);
     expect(w.sim.play('delivery', 'a')).toBe(false);
   });
   it('two at once go one after the other', () => {
@@ -477,7 +483,10 @@ describe('the photo', () => {
     expect(w.sim.gathered).toBe(false);
     const s = w.until(() => w.sim.gathered, 20);
     expect(s).toBeLessThan(12);
-    const all = [...w.sim.actors.values()];
+    // the helpers go on with their work
+    expect(w.a('h').play).toBeNull();
+    const all = [...w.sim.actors.values()].filter((a) => !a.helper);
+    expect(all.length).toBe(7);
     for (const a of all) {
       expect(Math.abs(turn(a.yaw, yaw))).toBeLessThan(0.05);
       expect(Math.hypot(a.x + 3.7, a.z + 3.9)).toBeLessThan(4.5);
@@ -486,10 +495,11 @@ describe('the photo', () => {
     const side = (a: { x: number; z: number }): number => (a.x + 3.7) * Math.cos(yaw) - (a.z + 3.9) * Math.sin(yaw);
     expect(Math.abs(side(w.me))).toBeLessThan(0.2);
     expect(w.sim.moving).toBe(false);
-    // turned: they follow with their eyes
+    // turned: new places for it, me in the middle again
     w.sim.gather(true, yaw - 0.6);
     expect(w.sim.moving).toBe(true);
-    w.until(() => w.sim.gathered, 3);
+    w.until(() => w.sim.gathered, 5);
+    expect(Math.abs(turn(w.me.yaw, yaw - 0.6))).toBeLessThan(0.05);
     // a state that changes does not spoil the picture
     w.now_('a', waiting);
     w.run(1);

@@ -4,17 +4,18 @@
  * play away as soon as their state says something else.
  */
 import type { AgentId } from '../../../../../shared/types';
+import { needsMe } from '../../../../../shared/attention';
 import { hash01, hashString } from '../../core/rng';
-import { FOLDER_H } from '../art/props';
 import { P, type PoseName } from '../art/person';
 import { clamp, turn } from '../render/math';
 import { DROP, edge, GATE, LIDS, PILE, POND, TO_VIEWER, type ParkMap, type Pt, type Spot } from '../world/map';
 import { KEEP, type PathFinder } from '../world/path';
-import { FolderPile, MAX_DRAWN } from './deliveries';
+import { FolderPile } from './deliveries';
 import { Ducks, pondLap } from './ducks';
 import { FLAG_SCALE, FlagRows, POP_S } from './flags';
-import { habitPose, JOIN_MS, MAX_STROLLERS, pauseMs, QUIET_MS, strollPoints } from './life';
-import { PHOTO_MAX, photoSpots } from './photo';
+import { habitPose, JOIN_MS, MAX_STROLLERS, pauseMs, quietMs, strollPoints } from './life';
+import { Flight } from './lift';
+import { hiddenFaces, PHOTO_MAX, photoSpots, type Shape } from './photo';
 import { detour, planeAt, planeSeconds, type PlaneAt } from './plane';
 import { crownOf, Nature, onPond, Picnic, pop, PropList, Smoke, SMOKE_SLOW_MS } from './props';
 import type { Actor } from './sim';
@@ -27,9 +28,6 @@ export const SIT_MS = 60_000;
 export const WAVE_AGAIN_MS = 40_000;
 export const WAVE_NEAR = 1.3;
 const WAVE_S = 1.5;
-const LAND_S = 0.35;
-/** how high a lifted person hangs */
-export const LIFT_Y = 0.55;
 const DUST_S = 1.3;
 /** the hands go up this long before the plane is there; who walks has to stop first */
 const CATCH_S = 0.35;
@@ -39,11 +37,16 @@ const PUT_S = 1.1;
 /** … and the folder leaves the hands in the middle of it */
 const PUT_AT = 0.6;
 const EAT_MS = 14_000;
-const FOLDER_DROP_S = 0.25;
+/** more planes than this are not in the air at once: the others' work simply begins */
+export const MAX_PLANES = 3;
+/** I look at a point that was clicked for this long, unless I walk there or it was not meant (s) */
+const LOOK_S = 1;
+/** a walk can be taken back for this long: a second press comes within the time of a double click (s) */
+const BACK_S = 2;
 const PHOTO_POSES = ['photoA', 'photoC', 'photoB', 'photoD', 'photoB', 'photoA', 'photoD', 'photoC'] as const;
 
 export interface Play {
-  kind: 'land' | 'dust' | 'catch' | 'deliver' | 'picnic' | 'stroll' | 'photo' | 'lap';
+  kind: 'dust' | 'catch' | 'deliver' | 'picnic' | 'stroll' | 'photo' | 'lap';
   /** where it takes them; null: right where they are */
   spot: Spot | null;
   /** sim time the current part began */
@@ -51,9 +54,9 @@ export interface Play {
   part: number;
   /** end of the current part: epoch ms (picnic) or sim time (stroll) */
   until: number;
-  /** stroll: the points still to come; land: from, to */
+  /** stroll: the points still to come */
   pts: Pt[];
-  /** picnic: the blanket; land: the height */
+  /** picnic: the blanket */
   k: number;
   pose: PoseName | null;
 }
@@ -71,6 +74,19 @@ interface Plane {
   caught: boolean;
   /** changed its aim on the way: it is unfolded already */
   turned: boolean;
+}
+
+/** what I was up to before I was sent somewhere */
+interface Before {
+  /** when that was (sim time) */
+  at: number;
+  play: Play | null;
+  /** the rest of a round about the pond */
+  way: Pt[] | null;
+  spot: Spot | null;
+  ring: Spot[];
+  stood: boolean;
+  stoodAt: number;
 }
 
 /** what the plays need of the simulation */
@@ -91,7 +107,7 @@ export interface Host {
 }
 
 export class Plays {
-  held: { a: Actor; x: number; z: number } | null = null;
+  held: { a: Actor } | null = null;
   readonly pile = new FolderPile();
   readonly flags: FlagRows;
   readonly ducks: Ducks;
@@ -100,10 +116,14 @@ export class Plays {
   private readonly smoke = new Smoke();
   private readonly planes: Plane[] = [];
   private courier: Actor | null = null;
-  private photo: { who: Actor[] } | null = null;
-  private quietTill = 0;
+  private photo: { who: Actor[]; yaw: number } | null = null;
+  /** the last stroll: when it began, when it was over, how long it took (epoch ms, ms) */
   private lastStroll = -Infinity;
+  private strollEnd = -Infinity;
+  private strollTook = 0;
   private strolling = false;
+  /** only people who need the user move, no moment is played */
+  private calm = false;
   /** me: at my place, on my way, or standing where I was sent */
   meAt: 'seat' | 'walk' | 'stand' = 'seat';
   mySpot: Spot | null = null;
@@ -111,6 +131,11 @@ export class Plays {
   ring: Spot[] = [];
   private stoodAt = 0;
   private stands = 0;
+  /** I am on the way back to where I stood: the places around me are the ones from before */
+  private again = false;
+  private before: Before | null = null;
+  /** the point I look at, and until when (sim time) */
+  private look: { x: number; z: number; till: number } | null = null;
   /** the round about the pond: its points, and the way along them as far as it is worked out */
   private lap: Pt[] | null = null;
   private readonly lapLegs: Pt[] = [];
@@ -132,11 +157,7 @@ export class Plays {
   /** they do not take a step right now */
   frozen(a: Actor): boolean {
     const k = a.play?.kind;
-    return a.y > 0 || this.held?.a === a || k === 'land' || k === 'dust' || k === 'catch' || a.waveTill > this.h.t;
-  }
-  /** nobody holds them and nothing else brings them down */
-  falls(a: Actor): boolean {
-    return a.y > 0 && this.held?.a !== a && a.play?.kind !== 'land';
+    return a.air !== null || k === 'dust' || k === 'catch' || a.waveTill > this.h.t;
   }
   /** the state changed: does what they do still go with it? `used` = places the states need */
   fits(a: Actor, used: ReadonlySet<string>): boolean {
@@ -163,7 +184,7 @@ export class Plays {
     return a.free && a.level === 'calm' && !a.leaving && !a.outside;
   }
   end(a: Actor): void {
-    if (a.play?.kind === 'deliver') this.pile.put(a.id, this.h.t);
+    if (a.play?.kind === 'deliver') this.pile.put(a.id);
     if (this.courier === a) this.courier = null;
     a.play = null;
   }
@@ -198,7 +219,7 @@ export class Plays {
     if (this.photo) this.photo.who = this.photo.who.filter((o) => o !== a);
     if (this.held?.a === a) this.drop();
     if (a.kind === 'me') {
-      this.mySpot = null;
+      this.mySpot = this.before = this.look = null;
       this.ring = [];
       this.meAt = 'seat';
       this.ducks.release(this.h.t);
@@ -226,9 +247,8 @@ export class Plays {
   }
   /** the pose of what is played; null: the state's own */
   pose(a: Actor, now: number): PoseName | null {
-    if (this.held?.a === a) return 'lifted';
+    if (a.air) return this.held?.a === a ? 'lifted' : 'land';
     const p = a.play;
-    if (p?.kind === 'land' || this.falls(a)) return 'land';
     if (p?.kind === 'dust') return 'dust';
     if (p?.kind === 'catch') return p.part ? 'unfold' : 'catch';
     if (a.waveTill > this.h.t) return 'wave';
@@ -236,10 +256,12 @@ export class Plays {
     if (p?.kind === 'deliver') return p.part ? 'putDown' : 'carry';
     if (p?.kind === 'picnic') return 'eat';
     if (p) return 'stand';
+    // the task is still in the air: they wait for it, no laptop is open yet
+    if (a.level === 'working' && this.planes.some((q) => q.a === a)) return 'rest';
     if (this.sits(a, now)) return 'waitSit';
     if (a.level === 'waiting' && a.spot?.id.startsWith('ask')) return 'ask';
     if (a.free && a.spot && a.spot === a.goal) return habitPose(a.habit, a.spot.seat);
-    if (a.level === 'delivered' && this.pile.has(a.id)) return 'rest';
+    if (a.level === 'delivered' && this.pile.has(a.who.id)) return 'rest';
     return null;
   }
   /** waits next to me for so long that they sit down */
@@ -267,10 +289,13 @@ export class Plays {
     }
     if (a.kind === 'me') {
       if (this.mySpot && a.spot === this.mySpot) {
-        this.mySpot.yaw = a.yaw;
         this.meAt = 'stand';
-        this.stoodAt = now;
-        this.ring = this.around(a);
+        if (!this.again) {
+          this.mySpot.yaw = a.yaw;
+          this.stoodAt = now;
+          this.ring = this.around(a);
+        }
+        this.again = false;
         this.h.replan();
       } else if (this.meAt !== 'seat') {
         this.meAt = 'seat';
@@ -286,14 +311,6 @@ export class Plays {
     if (!p || this.held?.a === a) return;
     const s = this.h.t - p.at;
     switch (p.kind) {
-      case 'land': {
-        const u = clamp(s / LAND_S, 0, 1);
-        a.x = p.pts[0]![0] + (p.pts[1]![0] - p.pts[0]![0]) * u;
-        a.z = p.pts[0]![1] + (p.pts[1]![1] - p.pts[0]![1]) * u;
-        a.y = p.k * (1 - u * u);
-        if (u >= 1) a.play = play('dust', this.h.t);
-        break;
-      }
       case 'dust':
         if (s < DUST_S) break;
         a.play = null;
@@ -305,7 +322,7 @@ export class Plays {
         break;
       case 'deliver':
         if (!p.part) break;
-        if (s >= PUT_AT) this.pile.put(a.id, this.h.t);
+        if (s >= PUT_AT && !this.pile.has(a.id)) this.handOver(a);
         if (s < PUT_S) break;
         this.end(a);
         this.h.head(a);
@@ -325,15 +342,30 @@ export class Plays {
     }
   }
 
+  /** the folder leaves the hands, and from there it sinks onto the pile */
+  private handOver(a: Actor): void {
+    const p = a.pose;
+    const f = ((p[P.hlz]! + p[P.hrz]!) / 2 + 0.025) * a.scale;
+    this.pile.put(a.id, { x: a.x + Math.sin(a.yaw) * f, y: ((p[P.hly]! + p[P.hry]!) / 2 + 0.035) * a.scale, z: a.z + Math.cos(a.yaw) * f, yaw: a.yaw });
+    p[P.folder] = 0;
+  }
+  /** they still bend over the table, but the folder is out of their hands */
+  empty(a: Actor): boolean {
+    return a.play?.kind === 'deliver' && a.play.part === 1 && this.pile.has(a.id);
+  }
+
   // ------------------------------------------------------------------ time
 
   tick(dt: number, now: number, calm: boolean): void {
     const t = this.h.t;
+    this.calm = calm;
+    this.smoke.begin();
     if (this.park) {
-      this.pile.tick(now, t, this.courier?.id ?? null);
+      this.pile.tick(dt, now, this.courier?.id ?? null);
       this.sendCourier();
       for (let i = this.planes.length - 1; i >= 0; i--) this.flyOn(i);
-      if (this.held) this.dangle(dt);
+      for (const a of this.h.actors.values()) if (a.air) this.float(a, a.air, dt);
+      if (this.look && this.look.till <= t) this.look = null;
       this.meTick(now);
       this.free(now, calm);
       this.picnic.step(t, (k, id) => {
@@ -345,7 +377,7 @@ export class Plays {
       this.ducks.step(dt, t, calm, me && !me.leaving && !me.outside && me.play?.kind !== 'photo' && (me.play?.kind === 'lap' || me.way.length) ? me : null);
     }
     for (const a of this.h.actors.values()) {
-      if (!this.smokes(a) || a.way.length || !a.spot || this.held?.a === a || a.play) continue;
+      if (!this.smokes(a) || a.way.length || !a.spot || a.air || a.play) continue;
       const f = a.pose[P.laptopZ]! * a.scale;
       this.smoke.feed(a.id, a.x + Math.sin(a.yaw) * f, (a.pose[P.laptopY]! + 0.12) * a.scale, a.z + Math.cos(a.yaw) * f, a.yaw, t, now - a.who.statusSince >= SMOKE_SLOW_MS);
     }
@@ -354,25 +386,35 @@ export class Plays {
   /** their own last call failed (a lead shows the trouble of a helper only where the helper is not seen) */
   private readonly smokes = (a: Actor | undefined): boolean => a !== undefined && a.level === 'error' && !a.leaving && (!this.park || a.who === a.snap);
 
-  /** the pointer's or the records' moments are over: everybody and everything where it belongs */
+  /** the pointer's or the records' moments are over: everybody and everything where it belongs, at once */
   finish(): void {
     this.planes.length = 0;
+    this.look = null;
     this.nature.clear();
     this.ducks.reset();
+    this.picnic.still(this.h.t);
+    this.smoke.still(this.h.t);
+    this.flags.still();
     for (const a of this.h.actors.values()) {
       a.waveTill = 0;
-      if (this.held?.a !== a) a.y = 0;
-      if (a.play && a.play.kind !== 'photo' && a.play.kind !== 'picnic' && this.held?.a !== a) this.end(a);
+      if (a.air) {
+        a.air.land();
+        this.take(a, a.air);
+      }
+      // the hand still has them
+      if (this.held?.a === a) continue;
+      a.air = null;
+      if (a.play && a.play.kind !== 'photo' && a.play.kind !== 'picnic') this.end(a);
     }
     this.pile.putAll();
   }
 
+  /** something of this moves or will in a moment; people who walk are not counted here */
   get busy(): boolean {
     if (this.smoke.busyWithout((id) => this.smokes(this.h.actors.get(id)))) return true;
     if (!this.park) return false;
     const t = this.h.t;
-    if (this.held || this.planes.length || this.nature.busy || this.ducks.busy || this.picnic.busy(t) || this.pile.busy) return true;
-    for (const f of this.pile.list) if (f.put >= 0 && t - f.put < FOLDER_DROP_S) return true;
+    if (this.held || this.look || this.planes.length || this.nature.busy || this.ducks.busy || this.picnic.busy(t) || this.pile.busy || this.flags.missing) return true;
     for (const f of this.flags.sets.values()) if (f.pop >= 0 && t - f.pop < POP_S) return true;
     return false;
   }
@@ -383,20 +425,22 @@ export class Plays {
     const t = this.h.t;
     const walks = !calm && me !== null && me.way.length > 0 && me.play?.kind !== 'photo';
     let n = 0;
+    let alive = false;
     let next: Actor | null = null;
     for (const a of this.h.actors.values()) {
+      if (a.level === 'working' || needsMe(a.level)) alive = true;
       if (a.play?.kind === 'stroll') {
         if (calm) {
           a.play = null;
           this.h.head(a);
         } else n++;
       }
-      if (walks && this.idle(a) && now - a.waved >= WAVE_AGAIN_MS && this.held?.a !== a && (!a.play || a.play.kind === 'stroll') && Math.hypot(a.x - me.x, a.z - me.z) < WAVE_NEAR && !(a.free && !a.play && a.spot && habitPose(a.habit, a.spot.seat) === 'nap')) {
+      if (walks && this.idle(a) && now - a.waved >= WAVE_AGAIN_MS && !a.air && (!a.play || a.play.kind === 'stroll') && Math.hypot(a.x - me.x, a.z - me.z) < WAVE_NEAR && !(a.free && !a.play && a.spot && habitPose(a.habit, a.spot.seat) === 'nap')) {
         a.waved = now;
         a.waveTill = t + WAVE_S;
         a.settled = false;
       }
-      if (!a.free || a.play || a.spot === null || a.spot !== a.goal || this.held?.a === a) {
+      if (!a.free || a.play || a.spot === null || a.spot !== a.goal || a.air) {
         if (!a.play) a.strollAt = 0;
         continue;
       }
@@ -406,9 +450,10 @@ export class Plays {
     if (n) this.strolling = true;
     else if (this.strolling) {
       this.strolling = false;
-      this.quietTill = now + QUIET_MS;
+      this.strollEnd = now;
+      this.strollTook = now - this.lastStroll;
     }
-    if (!next || calm || this.photo || !(n ? n < MAX_STROLLERS && now - this.lastStroll < JOIN_MS : now >= this.quietTill)) return;
+    if (!next || calm || this.photo || !(n ? n < MAX_STROLLERS && now - this.lastStroll < JOIN_MS : now >= this.strollEnd + quietMs(this.strollTook, alive))) return;
     if (!n) this.lastStroll = now;
     next.rounds++;
     next.strollAt = 0;
@@ -434,18 +479,41 @@ export class Plays {
     for (const o of this.h.actors.values()) {
       if (o === but || o.leaving) continue;
       // also not on the places somebody comes back to
-      if (near(o.to ?? o) || near(o.home) || near(o.goal)) return false;
+      if (near(o.to ?? o) || near(o.home) || near(o.goal) || (o.air?.to && near({ x: o.air.to[0], z: o.air.to[1] }))) return false;
     }
     return true;
   }
 
   // ------------------------------------------------------------------ me
 
-  walkMe(x: number, z: number): boolean {
+  /** me, when I can be sent somewhere */
+  private ready(): Actor | null {
     const me = this.h.myself();
-    if (!me || me.leaving || me.outside || this.photo || !this.park) return false;
+    return me && !me.outside && !this.photo && this.park ? me : null;
+  }
+  lookMe(x: number, z: number): boolean {
+    // a new press: the walk before it was meant
+    this.before = null;
+    if (!this.ready()) return false;
+    this.look = { x, z, till: this.h.t + LOOK_S };
+    return true;
+  }
+  /** the way to the point I look at, as an angle from where I face; null: nothing particular */
+  gaze(a: Actor): number | null {
+    const q = this.look;
+    if (!q || a.kind !== 'me' || Math.hypot(q.x - a.x, q.z - a.z) < 0.25) return null;
+    return turn(a.yaw, Math.atan2(q.x - a.x, q.z - a.z));
+  }
+  walkMe(x: number, z: number): boolean {
+    const me = this.ready();
+    if (!me) return false;
+    this.before = null;
     const p = this.h.paths.nearestOpen(x, z, (px, pz) => this.clearOf(px, pz, me, 0.55));
     if (!p) return false;
+    const lap = me.play?.kind === 'lap';
+    this.before = { at: this.h.t, play: lap ? me.play : null, way: lap && !me.seek ? [[me.x, me.z], ...me.way] : null, spot: this.mySpot, ring: this.ring, stood: this.meAt === 'stand' || this.again, stoodAt: this.stoodAt };
+    this.look = null;
+    this.again = false;
     me.play = null;
     this.mySpot = { id: 'mine', x: p[0], z: p[1], yaw: me.yaw, seat: 'stand' };
     this.meAt = 'walk';
@@ -454,11 +522,33 @@ export class Plays {
     this.h.replan();
     return true;
   }
+  recallMe(): boolean {
+    const looked = this.look !== null;
+    this.look = null;
+    const me = this.ready();
+    const b = this.before;
+    this.before = null;
+    if (!me || !b || this.h.t - b.at > BACK_S) return looked;
+    me.play = b.play;
+    this.mySpot = b.spot;
+    this.ring = b.ring;
+    this.stoodAt = b.stoodAt;
+    this.again = b.stood && b.spot !== null;
+    this.meAt = 'walk';
+    me.goal = b.spot ?? this.h.map.me;
+    this.h.head(me);
+    if (b.play && b.way && this.h.paths.clear([me.x, me.z], b.way[0]!)) {
+      me.way = b.way;
+      me.seek = false;
+    }
+    this.h.replan();
+    return true;
+  }
   private meTick(now: number): void {
     if (this.meAt !== 'stand' || this.photo || now - this.stoodAt < STAND_MS) return;
     const me = this.h.myself();
     if (!me || me.play) return;
-    this.mySpot = null;
+    this.mySpot = this.before = null;
     this.meAt = 'walk';
     this.h.replan();
   }
@@ -496,31 +586,40 @@ export class Plays {
     a.spot = null;
     a.to = null;
     a.settled = false;
-    this.held = { a, x: a.x, z: a.z };
+    // caught again on the way down: height and speed stay what they are
+    if (a.air) a.air.hold();
+    else a.air = new Flight(a.x, a.y, a.z);
+    this.held = { a };
     return true;
   }
   carry(x: number, z: number): void {
-    if (!this.held) return;
+    const a = this.held?.a;
+    if (!a?.air || !Number.isFinite(x + z)) return;
     const e = edge(this.h.map, x, z);
     const s = e > 0.96 ? 0.96 / e : 1;
-    this.held.x = x * s;
-    this.held.z = z * s;
+    a.air.carry(x * s, z * s);
+    this.take(a, a.air);
   }
-  private dangle(dt: number): void {
-    const { a, x, z } = this.held!;
-    const f = Math.min(1, dt * 16);
-    a.x += (x - a.x) * f;
-    a.z += (z - a.z) * f;
-    a.y += (LIFT_Y - a.y) * Math.min(1, dt * 12);
+  private take(a: Actor, f: Flight): void {
+    a.x = f.x.at;
+    a.y = f.y.at;
+    a.z = f.z.at;
+  }
+  private float(a: Actor, f: Flight, dt: number): void {
+    const down = f.step(dt);
+    this.take(a, f);
+    if (!down) return;
+    a.air = null;
+    // whatever waits for them on the ground goes on; else they pat their clothes first
+    if (a.play) this.h.head(a);
+    else a.play = play('dust', this.h.t);
   }
   drop(): void {
-    const h = this.held;
-    if (!h) return;
+    const a = this.held?.a;
     this.held = null;
-    const a = h.a;
-    const to = this.h.paths.nearestOpen(h.x, h.z, (x, z) => this.clearOf(x, z, a, 0.4)) ?? [a.x, a.z];
-    // `k` = from how high
-    a.play = play('land', this.h.t, { pts: [[a.x, a.z], to], k: a.y });
+    if (!a?.air) return;
+    const [x, z] = a.air.letGo();
+    a.air.to = this.h.paths.nearestOpen(x, z, (px, pz) => this.clearOf(px, pz, a, 0.4)) ?? [a.x, a.z];
     a.settled = false;
   }
 
@@ -532,14 +631,14 @@ export class Plays {
         return this.nature.tree(index, t);
       case 'pond': {
         const [px, pz] = onPond(x, z, 0.86);
-        this.ripple(px, pz);
+        this.nature.wave(px, pz, t);
         this.ducks.call(px, pz, t);
         return true;
       }
       case 'duck': {
         const d = this.ducks.list[index];
         if (!d) return false;
-        if (d.mode === 'round' || d.mode === 'swim' || d.mode === 'stay' || d.mode === 'back') this.nature.ring(d.x, d.z, t, 0.7);
+        if (d.mode === 'round' || d.mode === 'swim' || d.mode === 'stay' || d.mode === 'back') this.nature.wave(d.x, d.z, t, 1, 0.7);
         if (this.ducks.tap(index, t)) this.startLap();
         return true;
       }
@@ -548,9 +647,6 @@ export class Plays {
       case 'folders':
         return this.pile.top !== null;
     }
-  }
-  private ripple(x: number, z: number): void {
-    for (let i = 0; i < 3; i++) this.nature.ring(x, z, this.h.t + i * 0.28, 1 - i * 0.22);
   }
   private get lapPoints(): Pt[] {
     return (this.lap ??= pondLap(this.h.map, this.h.paths, 2.85));
@@ -582,6 +678,8 @@ export class Plays {
     const me = this.h.myself();
     if (!me || me.leaving || me.outside || this.photo || me.play) return;
     const end = this.lapPoints[this.lapPoints.length - 1]!;
+    this.before = null;
+    this.again = false;
     me.play = play('lap', this.h.t, { spot: { id: 'lap', x: end[0], z: end[1], yaw: me.yaw, seat: 'stand' } });
     this.meAt = 'walk';
     this.h.head(me);
@@ -601,7 +699,7 @@ export class Plays {
     const near: { a: Actor; d: number }[] = [];
     if (!this.photo)
       for (const a of this.h.actors.values())
-        if (this.idle(a) && this.held?.a !== a && (!a.play || a.play.kind === 'stroll')) near.push({ a, d: Math.hypot(a.x - at.x, a.z - at.z) });
+        if (this.idle(a) && !a.air && (!a.play || a.play.kind === 'stroll')) near.push({ a, d: Math.hypot(a.x - at.x, a.z - at.z) });
     near.sort((p, q) => p.d - q.d);
     const guests = near.slice(0, Math.min(2, free.length));
     const bread = (s: Spot, guest: AgentId | null): { x: number; z: number; guest: AgentId | null } => ({ x: s.x + Math.sin(s.yaw) * 0.4, z: s.z + Math.cos(s.yaw) * 0.4, guest });
@@ -618,7 +716,7 @@ export class Plays {
 
   handover(id: AgentId): boolean {
     const a = this.h.actors.get(id);
-    if (!a || a.kind !== 'agent' || a.leaving || !this.park || this.photo || this.held?.a === a) return false;
+    if (!a || a.kind !== 'agent' || a.leaving || !this.park || this.photo || this.calm || this.held?.a === a || this.planes.length >= MAX_PLANES) return false;
     if (a.level === 'waiting' || a.level === 'maybeWaiting' || a.level === 'error' || this.planes.some((p) => p.a === a)) return false;
     // a newcomer with others before them is not here yet when it arrives
     if (a.outside && this.h.queued(a) > 1) return false;
@@ -635,7 +733,7 @@ export class Plays {
     const t = this.h.t;
     const left = p.at + p.dur - t;
     const a = p.a;
-    if (!p.caught && !a.outside && left <= CATCH_S + (a.way.length ? HALT_S : 0) && this.reads(a) && this.held?.a !== a && (!a.play || a.play.kind === 'stroll' || a.play.kind === 'picnic') && this.h.actors.get(a.id) === a) {
+    if (!p.caught && !a.outside && left <= CATCH_S + (a.way.length ? HALT_S : 0) && this.reads(a) && !a.air && (!a.play || a.play.kind === 'stroll' || a.play.kind === 'picnic') && this.h.actors.get(a.id) === a) {
       p.caught = true;
       a.play = play('catch', t);
       a.settled = false;
@@ -647,21 +745,27 @@ export class Plays {
       a.play.at = t;
     }
   }
-  delivery(id: AgentId, now: number): boolean {
+  /** the live moment of a delivery. The state alone sends them (sendCourier): this only tells whether it does */
+  delivery(id: AgentId): boolean {
     const a = this.h.actors.get(id);
     if (!a || a.leaving || !this.park || this.photo || this.held?.a === a) return false;
-    return this.pile.walk(id, now);
+    return this.pile.comes(id);
   }
   private sendCourier(): void {
+    // nobody leaves the group, and the picture is to become still
+    if (this.photo) this.pile.landAll();
     if (this.courier || this.photo) return;
-    const f = this.pile.next();
+    const can = (a: Actor | undefined): boolean => !!a && !a.leaving && a.level === 'delivered';
+    const f = this.pile.next((id) => {
+      const a = this.h.actors.get(id);
+      return !can(a) || (!a!.play && !a!.outside && !a!.air);
+    });
     if (!f) return;
     const a = this.h.actors.get(f.id);
-    if (!a || a.leaving || this.held?.a === a || a.level !== 'delivered') {
-      this.pile.put(f.id, this.h.t);
+    if (!a || !can(a)) {
+      this.pile.put(f.id);
       return;
     }
-    if (a.play || a.outside) return;
     this.courier = a;
     a.play = play('deliver', this.h.t, { spot: DROP });
     this.h.head(a);
@@ -680,43 +784,72 @@ export class Plays {
       }
       return;
     }
-    if (this.photo) {
-      for (const a of this.photo.who) {
-        if (!a.play?.spot || a.play.spot.yaw === yaw) continue;
-        a.play.spot.yaw = yaw;
-        a.settled = false;
-      }
+    if (this.photo?.yaw === yaw) {
+      this.lookTo(yaw);
       return;
     }
-    this.drop();
-    this.planes.length = 0;
-    const who = people.filter((a) => !a.leaving && !a.outside).slice(0, PHOTO_MAX);
-    // me in the middle; helpers are smaller, they stand in front
-    const rank = (a: Actor): number => (a.kind === 'me' ? 0 : a.helper ? 1 : 2);
-    who.sort((a, b) => rank(a) - rank(b));
+    if (!this.photo) this.assemble(people);
+    const photo = this.photo!;
+    photo.yaw = yaw;
+    const { who } = photo;
     // not into somebody who stays where they are, nor onto a place somebody comes back to meanwhile
     const others = [...this.h.actors.values()].filter((o) => !o.leaving && !who.includes(o));
     const near = (s: { x: number; z: number } | null, x: number, z: number): boolean => s !== null && Math.hypot(s.x - x, s.z - z) < 0.52;
     const spots = photoSpots(who.length, yaw, this.h.paths, (x, z) => !others.some((o) => near(o.to, x, z) || near(o.goal, x, z) || near(o.home, x, z)));
-    this.photo = { who };
-    this.mySpot = null;
+    // me in the middle, and everybody else where they have the shortest way
+    const left = [...who];
+    for (const spot of spots) {
+      let k = 0;
+      if (left[0]!.kind !== 'me') for (let i = 1; i < left.length; i++) if (Math.hypot(left[i]!.x - spot.x, left[i]!.z - spot.z) < Math.hypot(left[k]!.x - spot.x, left[k]!.z - spot.z)) k = i;
+      const a = left.splice(k, 1)[0]!;
+      a.play!.spot = spot;
+      a.play!.part = 0;
+      this.h.head(a);
+    }
+  }
+  /** who is in it: up to 16, and no helpers. Whatever they were doing ends */
+  private assemble(people: readonly Actor[]): void {
+    this.drop();
+    this.planes.length = 0;
+    const who = people.filter((a) => !a.leaving && !a.outside && !a.helper).slice(0, PHOTO_MAX);
+    who.sort((a, b) => Number(b.kind === 'me') - Number(a.kind === 'me'));
+    this.photo = { who, yaw: NaN };
+    this.mySpot = this.before = this.look = null;
+    this.again = false;
     this.ring = [];
     who.forEach((a, i) => {
       this.end(a);
       a.waveTill = 0;
-      a.play = play('photo', this.h.t, { spot: spots[i]!, pose: PHOTO_POSES[(i + this.h.seed) % PHOTO_POSES.length]! });
-      this.h.head(a);
+      a.play = play('photo', this.h.t, { pose: PHOTO_POSES[(i + this.h.seed) % PHOTO_POSES.length]! });
     });
-    // the folders of who comes to the photo do not wait until it is over
-    this.pile.landAll(this.h.t);
+    // a folder does not wait until it is over, also not that of somebody who is not in it
+    const by = this.courier;
+    if (by) {
+      this.end(by);
+      this.h.head(by);
+    }
+    this.pile.landAll();
     if (this.meAt !== 'seat') this.meAt = 'walk';
     this.ducks.release(this.h.t);
     this.h.replan();
   }
+  /** they look there from where they stand */
+  lookTo(yaw: number): void {
+    for (const a of this.photo?.who ?? []) {
+      if (!a.play?.spot || a.play.spot.yaw === yaw) continue;
+      a.play.spot.yaw = yaw;
+      a.settled = false;
+    }
+  }
+  hiddenFaces(yaw: number, pitch: number): number {
+    const shape = (a: Actor): Shape => ({ x: a.x, z: a.z, hip: a.pose[P.hipY]!, scale: a.scale });
+    const who = this.photo?.who ?? [];
+    return hiddenFaces(who.map(shape), [...this.h.actors.values()].filter((a) => !a.outside && !who.includes(a)).map(shape), yaw, pitch);
+  }
   /** the clock was set back by `ms`: what was to happen in a minute still happens in a minute */
   shift(ms: number): void {
-    this.quietTill -= ms;
     this.lastStroll -= ms;
+    this.strollEnd -= ms;
     this.stoodAt -= ms;
     this.pile.shift(ms);
     for (const a of this.h.actors.values()) {
@@ -756,16 +889,7 @@ export class Plays {
       const u = this.locate(p);
       l.put('plane', this.fly.x, this.fly.y, this.fly.z, this.fly.yaw, this.fly.pitch, this.fly.roll, p.turned ? 1 : Math.min(1, 0.5 + u * 5), !p.caught && u > 0.86 ? (u - 0.86) / 0.14 : 0, p.tint);
     }
-    let hidden = -MAX_DRAWN;
-    for (const f of this.pile.list) if (f.placed) hidden++;
-    let level = 0;
-    for (const f of this.pile.list) {
-      // the newest ones lie on top
-      if (!f.placed || hidden-- > 0) continue;
-      const u = f.put < 0 ? 1 : clamp((t - f.put) / FOLDER_DROP_S, 0, 1);
-      const h = hashString(f.id);
-      l.put('folder', PILE.x + (hash01(h, 1) - 0.5) * 0.03, PILE.y + level++ * FOLDER_H + 0.14 * (1 - u) * (1 - u), PILE.z + (hash01(h, 2) - 0.5) * 0.04, Math.PI + (hash01(h, 3) - 0.5) * 0.5, 0, 0, 1, 0, f.put < 0 ? h % 3 : 0);
-    }
+    this.pile.draw(l);
     for (const [id, s] of this.flags.sets) {
       if (s.stale || !s.row) continue;
       const tint = hashString(id) % 4;
@@ -799,7 +923,7 @@ export class Plays {
   }
 
   /** which way the head goes to look at me while waving, from the body's own direction */
-  look(a: Actor): number {
+  toMe(a: Actor): number {
     const me = this.h.myself();
     return me ? clamp(turn(a.yaw, Math.atan2(me.x - a.x, me.z - a.z)), -1.15, 1.15) : 0;
   }

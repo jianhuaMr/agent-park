@@ -12,8 +12,15 @@ export const HABITS: readonly Habit[] = ['ducks', 'nap', 'mug', 'stroll', 'book'
 /** sit or stand this long before the next stroll */
 export const PAUSE_MS: readonly [number, number] = [30_000, 90_000];
 export const MAX_STROLLERS = 2;
-/** after a stroll the whole park is still for this long, so that an idle park costs next to nothing */
-export const QUIET_MS = 35_000;
+/** between two strolls, while the picture is alive anyway because somebody works or waits */
+const QUIET_MS = 35_000;
+/** … and while nobody does: then the park stands still, and nothing is painted at all */
+const STILL_MS = 120_000;
+/** … for so many times as long as the last stroll took, however far they went */
+const STILL_SHARE = 3.2;
+
+/** how long nobody sets out after a stroll of `took` ms; `alive`: somebody works or waits */
+export const quietMs = (took: number, alive: boolean): number => (alive ? QUIET_MS : Math.max(STILL_MS, took * STILL_SHARE));
 /** a second one may join a stroll only this soon after it began */
 export const JOIN_MS = 6000;
 

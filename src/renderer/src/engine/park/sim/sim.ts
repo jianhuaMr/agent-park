@@ -9,12 +9,13 @@ import type { AgentId, AgentSnapshot } from '../../../../../shared/types';
 import { hash01, hashString } from '../../core/rng';
 import { newPose, P, poseAt, type Pose, type PoseName, type SeatKind } from '../art/person';
 import { residentId, staffIdOfResident } from '../../sim/presence';
-import { turn } from '../render/math';
+import { clamp, turn } from '../render/math';
 import { TO_VIEWER, type ParkMap, type Pt, type Spot } from '../world/map';
 import { PathFinder, WAYS_A_STEP } from '../world/path';
 import { face, lengthen, pace, stride, tread } from './gait';
 import { habitOf, placesFor, type Habit } from './life';
-import { LIFT_Y, Plays, type Host, type Play } from './plays';
+import type { Flight } from './lift';
+import { Plays, type Host, type Play } from './plays';
 import type { Prop, Stage, Touch, TouchKind } from './stage';
 
 /** idle for this long: off for a stroll (before that they stay where they worked) */
@@ -31,13 +32,16 @@ const GATE_S = 0.6;
 const UNKNOWN_S = 1;
 /** nobody is given a place this close to where somebody stands */
 const FEET = 0.5;
-/** m/s and more per second, for who comes down with nothing under them */
-const FALL = [0.6, 14] as const;
+/** no step for this long: nobody watches, and what happens meanwhile is not played afterwards */
+const AWAY_MS = 3000;
+/** how far a head turns, and the shoulders with it */
+const NECK = 1.15;
+const WAIST = 0.45;
 
 /** the live moments that are played, by the record's own kind (src/shared/collab.ts) */
-const MOMENTS: Readonly<Partial<Record<CollabBeatKind, (p: Plays, id: AgentId, now: number) => boolean>>> = {
+const MOMENTS: Readonly<Partial<Record<CollabBeatKind, (p: Plays, id: AgentId) => boolean>>> = {
   handover: (p, id) => p.handover(id),
-  delivery: (p, id, now) => p.delivery(id, now)
+  delivery: (p, id) => p.delivery(id)
 };
 /** since when something is so; a time to come (the clock was set back) counts as long ago */
 const since = (at: number, now: number): number => (at > now + 5000 ? Infinity : now - at);
@@ -55,7 +59,7 @@ export interface Actor {
   /** outside: not before this sim time */
   from: number;
   x: number;
-  /** above the ground: only while somebody holds them up, or on the way down */
+  /** above the ground: only while `air` */
   y: number;
   z: number;
   yaw: number;
@@ -75,6 +79,8 @@ export interface Actor {
   goal: Spot | null;
   /** where they are going or are: the place of what they play, else `goal` */
   to: Spot | null;
+  /** in the hand, or on the way down from it */
+  air: Flight | null;
   leaving: boolean;
   phase: number;
   k: number;
@@ -146,6 +152,8 @@ export class ParkSim implements Stage, Host {
   private feet: readonly { x: number; z: number }[] = [];
   private seeded = false;
   private openedAt: number | null = null;
+  /** when the last step was (epoch ms) */
+  private steppedAt: number | null = null;
   private meSeen = false;
   private readonly want = newPose();
   /** goals must be looked at again at this time (idle people leave) */
@@ -169,7 +177,7 @@ export class ParkSim implements Stage, Host {
     this.residents = residents;
     this.me = me;
     this.clock(now);
-    if (this.map.kind === 'park') this.plays.pile.sync(agents, now, this.seeded);
+    if (this.map.kind === 'park') this.plays.pile.sync(agents, now, this.watched(now) ? this.openedAt : null);
     this.plan(now);
     this.plays.flags.work(false);
     if (me) this.meSeen = true;
@@ -178,6 +186,10 @@ export class ParkSim implements Stage, Host {
     if (agents.length || now - this.openedAt > OPENING_MS) this.seeded = true;
   }
 
+  /** the park is open, and somebody looks at it */
+  private watched(now: number): boolean {
+    return this.seeded && now - (this.steppedAt ?? now) <= AWAY_MS;
+  }
   /** the clock of the computer was set back: whatever was to happen in a minute still happens in a minute */
   private clock(now: number): void {
     const back = this.now - now;
@@ -185,6 +197,7 @@ export class ParkSim implements Stage, Host {
       this.plays.shift(back);
       this.replanAt -= back;
       if (this.openedAt !== null) this.openedAt -= back;
+      if (this.steppedAt !== null) this.steppedAt -= back;
       for (const t of this.teamOf.values()) t.until -= back;
     }
     this.now = now;
@@ -235,7 +248,7 @@ export class ParkSim implements Stage, Host {
       const k = hash01(hashString(id), this.seed);
       a = {
         id, kind, snap, level: 'calm', who: snap, helper: false, outside: g !== null, from: this.t + (kind === 'agent' && snap.kind !== 'subagent' && !snap.staffId ? UNKNOWN_S : 0), x: g ? g.outside[0] : 0, y: 0, z: g ? g.outside[1] : 0, yaw: g ? Math.PI : Math.PI / 4,
-        way: [], seek: false, v: 0, w: 0, gait: null, tread: newPose(), spot: null, home: null, goal: null, to: null, leaving: false, phase: 0, k, pose: newPose(), settled: false, scale: 1,
+        way: [], seek: false, v: 0, w: 0, gait: null, tread: newPose(), spot: null, home: null, goal: null, to: null, air: null, leaving: false, phase: 0, k, pose: newPose(), settled: false, scale: 1,
         free: false, habit: habitOf(snap.staffId ?? id), play: null, waved: -Infinity, waveTill: 0, strollAt: 0, rounds: 0
       };
       this.actors.set(id, a);
@@ -488,7 +501,7 @@ export class ParkSim implements Stage, Host {
         this.lawnUsed.delete(a.id);
         // held in the air: they come down first
         this.plays.leaves(a);
-        if (!a.play) this.exit(a);
+        if (!a.play && !a.air) this.exit(a);
       }
     }
     for (const [a, goal] of goals) {
@@ -534,7 +547,7 @@ export class ParkSim implements Stage, Host {
   }
   head(a: Actor): void {
     const to = a.play?.spot ?? a.goal;
-    if (!to || a.leaving || this.plays.held?.a === a || a.play?.kind === 'land' || a.play?.kind === 'dust') return;
+    if (!to || a.leaving || a.air || a.play?.kind === 'dust') return;
     if (a.to === to) return;
     a.to = to;
     a.spot = null;
@@ -588,9 +601,14 @@ export class ParkSim implements Stage, Host {
     a.gait = null;
     a.spot = g;
     this.plays.arrived(a, this.now);
-    if (a.to !== g) return;
+    if (a.to === g) this.still(a, this.t);
+  }
+  /** no way from one pose to the next: they have it. `t` = where in it they are */
+  private still(a: Actor, t: number): void {
     const [name, seat] = this.poseNow(a);
-    poseAt(a.pose, name, seat, this.t, 0, a.k);
+    poseAt(a.pose, name, seat, t, 0, a.k);
+    if (a.spot) a.yaw = a.spot.yaw;
+    a.w = 0;
     a.settled = true;
   }
 
@@ -600,12 +618,16 @@ export class ParkSim implements Stage, Host {
     for (let round = 0; round < 3; round++) {
       let again = false;
       for (const a of this.actors.values()) {
-        if (this.plays.held?.a === a) continue;
+        if (this.plays.held?.a === a) {
+          this.still(a, this.t);
+          continue;
+        }
         if (a.leaving) {
           this.gone(a);
           continue;
         }
         this.head(a);
+        if (a.spot && !a.settled) this.still(a, needsMe(a.level) || a.play ? this.t : a.k * 10);
         if (!a.to || a.spot) continue;
         this.place(a);
         again = true;
@@ -618,7 +640,7 @@ export class ParkSim implements Stage, Host {
 
   /** what a standing or sitting person does now */
   private poseNow(a: Actor): [PoseName, SeatKind] {
-    const seat = this.plays.held?.a === a ? 'stand' : (a.spot?.seat ?? 'stand');
+    const seat = a.air ? 'stand' : (a.spot?.seat ?? 'stand');
     const own = this.plays.pose(a, this.now);
     return [own ?? poseFor(a, seat), own === 'waitSit' ? 'ground' : seat];
   }
@@ -626,7 +648,7 @@ export class ParkSim implements Stage, Host {
   /** whether somebody walks or changes pose right now */
   get moving(): boolean {
     if (this.plays.busy) return true;
-    for (const a of this.actors.values()) if (a.way.length || a.seek || a.outside || !a.settled || a.y > 0 || a.waveTill > this.t || (a.play && a.play.kind !== 'photo' && a.play.kind !== 'picnic')) return true;
+    for (const a of this.actors.values()) if (a.way.length || a.seek || a.outside || !a.settled || a.air || a.waveTill > this.t || (a.play && a.play.kind !== 'photo' && a.play.kind !== 'picnic')) return true;
     return false;
   }
   /** how much moves in place: rest costs no frames, and a request nobody answers for long only a few */
@@ -643,6 +665,7 @@ export class ParkSim implements Stage, Host {
   /** `calm`: only people who need the user keep moving (focus mode, reduced motion) */
   step(dt: number, now: number, calm: boolean): void {
     this.clock(now);
+    this.steppedAt = now;
     this.paths.left = WAYS_A_STEP;
     if (!this.seeded && this.openedAt !== null && now - this.openedAt > OPENING_MS) this.seeded = true;
     if (now >= this.replanAt) this.plan(now);
@@ -652,8 +675,6 @@ export class ParkSim implements Stage, Host {
     this.ways();
     for (const a of this.actors.values()) {
       if (a.outside) continue;
-      // nobody stays in the air, whatever ended what they were doing
-      if (this.plays.falls(a)) a.y = Math.max(0, a.y - Math.sqrt(FALL[0] ** 2 + 2 * FALL[1] * Math.max(0, LIFT_Y - a.y)) * dt);
       let seat: SeatKind;
       let name: PoseName;
       const frozen = this.plays.frozen(a);
@@ -705,13 +726,24 @@ export class ParkSim implements Stage, Host {
         if (!a.seek) a.v = 0;
         this.plays.progress(a, now);
         [name, seat] = this.poseNow(a);
-        if (name === 'wave' && seat === 'stand') face(a, a.yaw + this.plays.look(a), dt);
+        const gaze = this.plays.gaze(a);
+        if (gaze !== null && a.spot && seat === 'stand') face(a, a.yaw + gaze, dt);
+        else if (name === 'wave' && seat === 'stand') face(a, a.yaw + this.plays.toMe(a), dt);
         else if (a.spot && !frozen) face(a, a.spot.yaw, dt);
         else a.w = 0;
       }
       const still = calm && !needsMe(a.level) && !a.way.length && !frozen && !a.play;
       poseAt(this.want, name, seat, still ? a.k * 10 : this.t, a.phase, a.k);
-      if (name === 'wave') this.want[P.headY] = this.plays.look(a);
+      if (name === 'wave') this.want[P.headY] = this.plays.toMe(a);
+      a.air?.bend(this.want, a.yaw);
+      if (this.plays.empty(a)) this.want[P.folder] = 0;
+      const gaze = this.plays.gaze(a);
+      if (gaze !== null) {
+        const neck = clamp(gaze, -NECK, NECK);
+        this.want[P.headX] = -0.1;
+        this.want[P.headY] = neck;
+        this.want[P.torsoY]! += clamp(gaze - neck, -WAIST, WAIST);
+      }
       const walks = a.v > 0 && (name === 'walk' || name === 'bring' || name === 'carry');
       if (walks) {
         lengthen(this.want, stride(this.plays.speed(a)));
@@ -750,9 +782,16 @@ export class ParkSim implements Stage, Host {
     this.touched();
     return this.plays.touch(kind, index, x, z);
   }
+  lookMe(x: number, z: number): boolean {
+    this.touched();
+    return this.plays.lookMe(x, z);
+  }
   walkMe(x: number, z: number): boolean {
     this.touched();
     return this.plays.walkMe(x, z);
+  }
+  recallMe(): boolean {
+    return this.plays.recallMe();
   }
   lift(id: AgentId): boolean {
     this.touched();
@@ -765,16 +804,20 @@ export class ParkSim implements Stage, Host {
     this.plays.drop();
   }
   play(kind: CollabBeatKind, id: AgentId): boolean {
-    return MOMENTS[kind]?.(this.plays, id, this.now) ?? false;
+    return MOMENTS[kind]?.(this.plays, id) ?? false;
   }
   gather(on: boolean, yaw = TO_VIEWER): void {
     this.touched();
     // the people of the roster first, then who is here without a session
-    const me = this.myself();
     const main = this.roster.map((e) => this.actors.get(e.agent.id));
-    const kids = this.roster.flatMap((e) => e.children.map((c) => this.actors.get(c.id)));
     const rest = this.residents.map((r) => this.actors.get(r.id));
-    this.plays.gather(on, yaw, [me, ...main, ...kids, ...rest].filter((a): a is Actor => !!a));
+    this.plays.gather(on, yaw, [this.myself(), ...main, ...rest].filter((a): a is Actor => !!a));
+  }
+  lookTo(yaw: number): void {
+    this.plays.lookTo(yaw);
+  }
+  hiddenFaces(yaw: number, pitch: number): number {
+    return this.plays.hiddenFaces(yaw, pitch);
   }
   get gathered(): boolean {
     return this.plays.gathered;

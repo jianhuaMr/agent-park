@@ -92,6 +92,17 @@ export class FlagRows {
     return next !== undefined;
   }
 
+  /** somebody's row has no place yet */
+  get missing(): boolean {
+    for (const s of this.sets.values()) if (!s.row && s.seat) return true;
+    return false;
+  }
+  /** all rows stand, and no flag pops up any more */
+  still(): void {
+    while (this.missing) this.work(false);
+    for (const s of this.sets.values()) s.pop = -1;
+  }
+
   private rowOf(spot: Spot): Row {
     const had = this.rows.get(spot.id);
     if (had) return had;
