@@ -1,9 +1,13 @@
 /** What the widget does about the pointer: taking clicks, hover cards, and the size of its window. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { look } from '../../../../src/renderer/src/ui/widget/look';
 import { HoverCard, Taking, WindowSize, type Hover } from '../../../../src/renderer/src/ui/widget/pointer';
 
 beforeEach(() => void vi.useFakeTimers());
-afterEach(() => void vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 describe('taking the pointer', () => {
   it('keeps it while a hand holds the handle, though the pointer has left the window', () => {
@@ -22,9 +26,9 @@ describe('taking the pointer', () => {
 
 describe('the hover card', () => {
   const setup = () => {
-    const at = { yaw: 0 as number | undefined, busy: false, center: 50 as number | null };
+    const at = { yaw: 0 as number | undefined, busy: false, center: 50 as number | null, look: (): void => undefined };
     const seen: (Hover | null)[] = [];
-    const h = new HoverCard({ delay: 300, show: (x) => seen.push(x), busy: () => at.busy, yaw: () => at.yaw, center: () => at.center });
+    const h = new HoverCard({ delay: 300, show: (x) => seen.push(x), busy: () => at.busy, yaw: () => at.yaw, center: () => at.center, look: () => at.look() });
     return { at, seen, h };
   };
 
@@ -63,6 +67,34 @@ describe('the hover card', () => {
     expect(seen).toEqual([{ id: 'a', center: 50 }]);
   });
 
+  it('comes back after a turn for whoever is still under the pointer, once that moves', () => {
+    const { h, seen } = setup();
+    h.over('a', 10);
+    vi.advanceTimersByTime(300);
+    h.away();
+    vi.advanceTimersByTime(5000);
+    expect(seen).toEqual([{ id: 'a', center: 10 }, null]);
+    h.moved();
+    vi.advanceTimersByTime(299);
+    // further moves do not put it off
+    h.moved();
+    vi.advanceTimersByTime(1);
+    expect(seen).toEqual([{ id: 'a', center: 10 }, null, { id: 'a', center: 50 }]);
+  });
+
+  it('is not for somebody who has turned away from under the pointer meanwhile', () => {
+    const { h, seen, at } = setup();
+    h.over('a', 10);
+    h.away();
+    h.moved();
+    at.yaw = 0.4;
+    at.look = () => h.over('b', 20);
+    vi.advanceTimersByTime(600);
+    expect(seen).toEqual([null]);
+    vi.advanceTimersByTime(300);
+    expect(seen).toEqual([null, { id: 'b', center: 20 }]);
+  });
+
   it('none for somebody who is out of the picture by then', () => {
     const { h, seen, at } = setup();
     h.over('a', 10);
@@ -70,6 +102,57 @@ describe('the hover card', () => {
     at.center = null;
     vi.advanceTimersByTime(2000);
     expect(seen).toEqual([]);
+  });
+});
+
+describe('telling the drawing where the pointer is', () => {
+  /** an event as the page gets it from the browser */
+  const from = (type: string, target?: unknown): Event => {
+    const e = new Event(type);
+    if (target) Object.defineProperty(e, 'target', { value: target });
+    return e;
+  };
+  const setup = () => {
+    class Canvas extends EventTarget {}
+    const canvas = new Canvas();
+    const root = new EventTarget();
+    const under = { el: canvas as unknown };
+    const doc = Object.assign(new EventTarget(), { documentElement: root, elementFromPoint: () => under.el });
+    vi.stubGlobal('HTMLCanvasElement', Canvas);
+    vi.stubGlobal('PointerEvent', class extends Event {});
+    vi.stubGlobal('document', doc);
+    const heard: string[] = [];
+    for (const type of ['pointermove', 'pointerleave']) canvas.addEventListener(type, () => heard.push(type));
+    return { canvas, root, under, doc, heard };
+  };
+
+  it('says that it is there, and that it left when it goes elsewhere or out of the window', () => {
+    for (const out of [true, false]) {
+      const { canvas, root, doc, heard } = setup();
+      expect(look(5, 5)).toBe(canvas);
+      expect(heard).toEqual(['pointermove']);
+      if (out) root.dispatchEvent(from('pointerleave'));
+      else doc.dispatchEvent(from('pointermove', root));
+      expect(heard).toEqual(['pointermove', 'pointerleave']);
+      doc.dispatchEvent(from('pointermove', root));
+      expect(heard).toHaveLength(2);
+    }
+  });
+
+  it('leaves the rest to the browser once that has seen it there', () => {
+    const { canvas, root, doc, heard } = setup();
+    look(5, 5);
+    doc.dispatchEvent(from('pointermove', canvas));
+    doc.dispatchEvent(from('pointermove', root));
+    root.dispatchEvent(from('pointerleave'));
+    expect(heard).toEqual(['pointermove']);
+  });
+
+  it('says nothing about anything else on the page', () => {
+    const { under, heard } = setup();
+    under.el = null;
+    expect(look(-900, 5)).toBeNull();
+    expect(heard).toEqual([]);
   });
 });
 

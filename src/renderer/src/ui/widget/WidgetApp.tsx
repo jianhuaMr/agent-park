@@ -24,6 +24,7 @@ import { dndText, useMeState } from '../lib/me';
 import { readWidgetDevParams } from './devParams';
 import type { BodyHandlers } from './body';
 import { attachDrag } from './drag';
+import { look } from './look';
 import {
   anchorIsBottom,
   anchorIsRight,
@@ -239,6 +240,8 @@ export function WidgetApp(): React.JSX.Element {
 
   /* ------------------------------------------------------------ hover */
 
+  /** where the pointer is, CSS px of the page; null: not in the window */
+  const pointer = useRef<{ x: number; y: number } | null>(null);
   const [hoverCard] = useState(
     () =>
       new HoverTimer({
@@ -249,10 +252,28 @@ export function WidgetApp(): React.JSX.Element {
         center: (id) => {
           const r = engineRef.current?.agentScreenRect(id);
           return r ? r.x + r.width / 2 : null;
+        },
+        look: () => {
+          if (pointer.current) look(pointer.current.x, pointer.current.y);
         }
       })
   );
-  useEffect(() => () => hoverCard.stop(), [hoverCard]);
+  useEffect(() => {
+    const onMove = (e: MouseEvent): void => {
+      pointer.current = { x: e.clientX, y: e.clientY };
+      hoverCard.moved();
+    };
+    const onLeave = (): void => {
+      pointer.current = null;
+    };
+    document.addEventListener('mousemove', onMove);
+    document.documentElement.addEventListener('mouseleave', onLeave);
+    return () => {
+      document.removeEventListener('mousemove', onMove);
+      document.documentElement.removeEventListener('mouseleave', onLeave);
+      hoverCard.stop();
+    };
+  }, [hoverCard]);
 
   const centerOf = useCallback((el: Element): number => {
     const body = bodyRef.current?.getBoundingClientRect();
@@ -435,8 +456,8 @@ export function WidgetApp(): React.JSX.Element {
           hoverCard.away();
           setPinned((p) => (p?.kind === 'away' ? p : null));
         }
-        // let go outside, no move may ever tell where the pointer is
-        else taking.set('dom', !!document.elementFromPoint(x, y)?.closest('[data-hit]'));
+        // no move may ever tell where the pointer is: it may be outside, or rest on the island
+        else taking.set('dom', !!look(x, y)?.closest('[data-hit]'));
         taking.set('turn', on);
         size.hold(on);
       },
