@@ -50,3 +50,5 @@
   - 为什么：几个开窗口的测试还按旧文案、单屏和固定时机写，在双屏电脑上会误报失败。
 - `5b41152` [CI] Window tests on three runners, installer check on its own
   - 为什么：没有显卡的机器上开窗口的测试要跑十几分钟，安装包的检查还要排在它后面。分开同时跑，结果来得更快。
+- `b5270f8` [Test] The empty park's line sits a little below the top edge
+  - 为什么：新界面把这行字放在离顶边 12 像素的地方，测试还按贴边的旧样子量。
