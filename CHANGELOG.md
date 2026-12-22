@@ -48,3 +48,5 @@
   - Windows CI 会安装、启动、截图、覆盖安装再卸载安装包；内测发布只上传通过这些检查的那一个文件，已发布的版本不会被覆盖。
 - `72196c0` [Test] Window tests: current texts, computers with two screens, no early reads
   - 为什么：几个开窗口的测试还按旧文案、单屏和固定时机写，在双屏电脑上会误报失败。
+- `5b41152` [CI] Window tests on three runners, installer check on its own
+  - 为什么：没有显卡的机器上开窗口的测试要跑十几分钟，安装包的检查还要排在它后面。分开同时跑，结果来得更快。
