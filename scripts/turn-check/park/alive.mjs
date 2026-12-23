@@ -128,8 +128,10 @@ piece('alive.median alive.p95 alive.max alive.gap', async ({ open, say, log }) =
   }
 });
 
+/** ms into the drag of 3 s: when the ten are told to the page */
+const NEWS = 1500;
 piece('crowd.task crowd.gap', async ({ open, say }) => {
-  /** @type {{ task: number, what: string, gap: number, there: number }[]} */
+  /** @type {{ task: number, what: string, gap: number, there: number, turned: number }[]} */
   const tries = [];
   for (let i = 0; i < 3; i++) {
     const s = await open({ live: true, fresh: true });
@@ -146,7 +148,7 @@ piece('crowd.task crowd.gap', async ({ open, say }) => {
       rows = await s.stage.live({
         ms: 3700,
         hands: [{ down: 200, up: 3200, path: (ms) => ({ x: from.x + w * reach(ms / 2900), y: from.y }) }],
-        at: [{ ms: 1500, do: () => s.send() }, { ms: 3190, do: end }]
+        at: [{ ms: NEWS, do: () => s.send() }, { ms: 3190, do: end }]
       });
     }, 200);
     // … and they are really there in the end, with their flags
@@ -154,11 +156,16 @@ piece('crowd.task crowd.gap', async ({ open, say }) => {
     await s.skip(25_000);
     await s.until(`__park.actors().filter((a) => a.id.startsWith('n${i}') && !a.outside && a.spot && a.spot === a.goal).length === 10`, 10, 1000);
     const there = Math.min((await flagsUp(s)).length, 15) - 5;
-    tries.push({ task, what, gap: max(turning(rows).map((x) => x.gap)), there });
+    // … and the island turned when they came, and went on turning: s of it from then on
+    const moved = turning(rows);
+    const turned = moved.some((x) => x.t < NEWS) ? moved.filter((x) => x.t > NEWS).reduce((n, x) => n + x.gap, 0) / 1000 : 0;
+    tries.push({ task, what, gap: max(moved.map((x) => x.gap)), there, turned });
     await s.close();
   }
-  const seen = Math.min(...tries.map((x) => x.there));
-  const why = seen < 10 ? `; only ${Math.max(0, seen)} of ten with their flags in the picture` : '';
+  const there = Math.min(...tries.map((x) => x.there));
+  const turned = Math.min(...tries.map((x) => x.turned));
+  const seen = turned >= 1 ? there : 0;
+  const why = `${there < 10 ? `; only ${Math.max(0, there)} of ten with their flags in the picture` : ''}; the island turned for ${turned.toFixed(1)} s after they came`;
   say('crowd.task', tries.some((x) => Number.isNaN(x.task)) ? NaN : max(tries.map((x) => x.task)), seen, `three pages: ${tries.map((x) => `${x.task.toFixed(1)} ${x.what}`).join(' / ')}${why}`);
   say('crowd.gap', max(tries.map((x) => x.gap)), seen, `three pages: ${tries.map((x) => x.gap.toFixed(1)).join(' / ')}${why}`);
 });
