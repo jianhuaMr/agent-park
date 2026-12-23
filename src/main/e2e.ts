@@ -30,6 +30,14 @@ export function e2eHookPort(settingsPort: number, env: NodeJS.ProcessEnv = proce
   return Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : settingsPort;
 }
 
+/**
+ * The mark of a build that, in E2E mode, keeps away from an app installed on the same computer: its port,
+ * the system-wide shortcut, notifications, the login item, the home folder. scripts/lib/app-sandbox.mjs
+ * looks for it in the built file and starts nothing without it. A new guard gets a new number, here and
+ * there: the builds from before it are then turned away.
+ */
+export const E2E_RULE = 'agent-park-e2e-rule-1';
+
 export const E2E_LOG_KEY = '__agentOfficeLogs';
 const MAX_LINES = 2000;
 
@@ -38,6 +46,7 @@ export function installE2EHooks(): void {
   if (Array.isArray(g[E2E_LOG_KEY])) return;
   const lines: string[] = [];
   g[E2E_LOG_KEY] = lines;
+  g.__agentParkE2eRule = E2E_RULE; // (used, or the build would leave it out)
   for (const level of ['log', 'info', 'warn', 'error', 'debug'] as const) {
     const original = console[level].bind(console);
     console[level] = (...args: unknown[]) => {

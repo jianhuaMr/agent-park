@@ -3,13 +3,13 @@
  * 【今天】 lists what happened, a finished turn does not notify by default, a certain wait
  * notifies once, and do-not-disturb holds notifications and ends with one summary.
  * Synthetic transcripts and hook requests, temp dirs only. Notifications are read from the
- * E2E record (`__aoNotified`): tests cannot read the OS notification centre.
+ * E2E record (`__aoNotified`): a build under test shows none (src/main/shell/osNotification.ts).
  */
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import type { FeedItem } from '../../src/shared/types';
-import { agentsOf, collectPageErrors, HTTP_HOOKS, launchApp, openPanelIfDrawer, postJson, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
+import { HTTP_HOOKS, agentsOf, collectPageErrors, expect, launchApp, openPanelIfDrawer, postJson, test, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
 let app: LaunchedApp | undefined;
 

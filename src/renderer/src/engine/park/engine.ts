@@ -846,14 +846,14 @@ export class ParkEngine implements OfficeEngine {
     this.asked = this.news = false;
     if (!this.refining && this.tags.coarse) {
       this.refining = true;
-      later.add(this.refine());
+      later.add(this.refine(), true);
     }
     if (part && !this.warmed) {
       this.warmed = true;
       whenIdle(() => this.warm());
     }
   }
-  /** the words as they are on their way: painted before the first gesture, while nothing moves */
+  /** the words as they are on their way: painted before the first gesture, and new ones as they come */
   private *refine(): Chore {
     if (!this.destroyed) yield* this.tags.refining();
     this.refining = false;

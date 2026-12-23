@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Orbit, outlineOf } from '../../../../../src/renderer/src/engine/park/view/orbit';
 import { Tags, type TagsHost } from '../../../../../src/renderer/src/engine/park/view/tags';
-import { tipOf } from '../../../../../src/renderer/src/engine/park/render/labels';
+import { fineness, tipOf } from '../../../../../src/renderer/src/engine/park/render/labels';
 import { crownMeshes, sceneryMesh } from '../../../../../src/renderer/src/engine/park/art/scenery';
 import { PARK_MAP } from '../../../../../src/renderer/src/engine/park/world/map';
 import { buildCast } from '../../../../../src/renderer/src/mock/scenario';
@@ -29,23 +29,48 @@ const crowd = [agent('person w1', waiting), agent('person w2', waiting), agent('
 /** a table full of people who all have something to say */
 const full = [agent('a0', waiting), agent('a1', failed), agent('a2', { status: 'waiting', waiting: { reason: 'unknown', certain: false } }), agent('a3', { status: 'waiting', waiting: { reason: 'unknown', certain: false } }), ...[4, 5, 6, 7, 8].map((i) => agent(`a${i}`, delivered())), ...[0, 1, 2, 3, 4].map((i) => agent(`ac${i}`))];
 
-function scene(always = true, people = crowd): { tags: Tags; orbit: Orbit; look: (dt: number, plan?: boolean, now?: boolean) => Put[]; world: World; host: TagsHost } {
+function scene(always = true, people = crowd, d = 1): { tags: Tags; orbit: Orbit; look: (dt: number, plan?: boolean, now?: boolean) => Put[]; world: World; host: TagsHost } {
   const world = new World(people);
   world.sim.settle();
   const orbit = new Orbit(PARK_MAP.bounds, outline);
-  orbit.resize(1424, 861, 1);
+  orbit.resize(1424 * d, 861 * d, d);
   const { ctx, puts } = paper();
   const host: TagsHost = { sim: world.sim, orbit, widget: false, always, locale: 'en', hovered: null, selected: null, now: () => NOW, faceOf: () => null, hidden: () => false };
   const tags = new Tags(host, ctx);
   const look = (dt: number, plan = false, now = false): Put[] => {
     orbit.step(dt);
-    tags.step(dt, 1, plan, now, now);
+    tags.step(dt, d, plan, now, now);
     puts.length = 0;
     tags.draw();
     return [...puts];
   };
   look(0, true, true);
   return { tags, orbit, look, world, host };
+}
+
+type Box = { x: number; y: number; w: number; h: number };
+type Shown = { a: { id: string; kind: string; leaving: boolean }; name: string; level: string; say: boolean; brief: boolean; b: Box; p: Box; talk: { at: number }; form: { at: number } };
+/** the people the app shows by itself, on the canvas of a window of 1440 x 900, with words about as wide as they are there */
+function shown(yaw = 0): { orbit: Orbit; look: () => void; speak: Shown[]; list: Shown[] } {
+  const world = new World(buildCast({ now: NOW }));
+  world.sim.settle();
+  const orbit = new Orbit(PARK_MAP.bounds, outline);
+  orbit.resize(1060, 812, 1);
+  const own: Record<string, unknown> = { font: '', drawImage: () => undefined };
+  own['measureText'] = (s: string) => ({ width: [...s].reduce((w, c) => w + (c > '\u2e80' ? 1 : 0.55), 0) * Number(/([\d.]+)px/.exec(String(own['font']))![1]) });
+  const ctx = new Proxy(own, { get: (o, k: string) => (k in o ? o[k] : () => undefined), set: (o, k: string, v) => ((o[k] = v), true) }) as unknown as CanvasRenderingContext2D;
+  const tags = new Tags({ sim: world.sim, orbit, widget: false, always: false, locale: 'zh-CN', hovered: null, selected: null, now: () => NOW, faceOf: () => null, hidden: () => false }, ctx);
+  orbit.calm = true;
+  orbit.turnBy(yaw);
+  orbit.calm = false;
+  orbit.step(0);
+  tags.step(0, 1, true, true, true);
+  const look = (): void => {
+    orbit.step(1 / 60);
+    tags.step(1 / 60, 1, false, false);
+  };
+  const { speak, list } = tags as unknown as { speak: Shown[]; list: Shown[] };
+  return { orbit, look, speak, list };
 }
 
 describe('names and bubbles', () => {
@@ -133,21 +158,7 @@ describe('names and bubbles', () => {
     });
 
   it('leave every face free in the front view, and hang where they always did', () => {
-    const people = buildCast({ now: NOW });
-    const world = new World(people);
-    world.sim.settle();
-    // the canvas of a window of 1440 x 900, with words about as wide as they are there
-    const orbit = new Orbit(PARK_MAP.bounds, outline);
-    orbit.resize(1060, 812, 1);
-    const own: Record<string, unknown> = { font: '', drawImage: () => undefined };
-    own['measureText'] = (s: string) => ({ width: [...s].reduce((w, c) => w + (c > '\u2e80' ? 1 : 0.55), 0) * Number(/([\d.]+)px/.exec(String(own['font']))![1]) });
-    const ctx = new Proxy(own, { get: (o, k: string) => (k in o ? o[k] : () => undefined), set: (o, k: string, v) => ((o[k] = v), true) }) as unknown as CanvasRenderingContext2D;
-    const tags = new Tags({ sim: world.sim, orbit, widget: false, always: false, locale: 'zh-CN', hovered: null, selected: null, now: () => NOW, faceOf: () => null, hidden: () => false }, ctx);
-    orbit.step(0);
-    tags.step(0, 1, true, true, true);
-    type Box = { x: number; y: number; w: number; h: number };
-    type Said = { a: { id: string; kind: string; leaving: boolean }; name: string; say: boolean; brief: boolean; b: Box; p: Box };
-    const { speak, list } = tags as unknown as { speak: Said[]; list: Said[] };
+    const { speak, list } = shown();
     const says = speak.filter((t) => t.say);
     // the middle of each bubble as it was in v0.1.0, px from the top of the park
     const before: Record<string, number> = { 阿蓝: 336, 布丁: 370, 枫叶: 271, Kiko: 307, 栗子: 369, 小米: 300, 小午: 295, Pixel: 324 };
@@ -163,6 +174,58 @@ describe('names and bubbles', () => {
         expect(w > 0 && h > 0 ? (w * h) / (face.w * face.h) : 0, `${t.name} over ${o.a.id}`).toBeLessThan(0.1);
       }
     }
+  });
+
+  it('of whoever waits stay when the island is pulled from where it stood: the others make room', () => {
+    const seen = (t: Shown): number => t.talk.at * (1 - t.form.at);
+    // from the front, and from two sides where the tail ends near somebody else already at rest
+    for (const from of [0, 30, 60])
+      for (const v of [1.5, 3, 6, 7.7, 10, 14])
+        for (const dir of [-1, 1]) {
+          const { orbit, look, speak } = shown((from * Math.PI) / 180);
+          const says = speak.filter((t) => t.say && !t.brief);
+          const t = says.find((q) => q.level === 'waiting')!;
+          const at = `from ${from}, ${v} px to the ${dir < 0 ? 'left' : 'right'}`;
+          const stood = orbit.view.cam.yaw;
+          let up = t.p.y - t.b.y - t.b.h;
+          orbit.grab();
+          for (let i = 1; i <= 45 && Math.abs(orbit.view.cam.yaw - stood) < (22 * Math.PI) / 180; i++) {
+            orbit.drag(dir * v, 0, 1440);
+            look();
+            expect(seen(t), `${at}, ${i}`).toBeGreaterThan(0.95);
+            // from where it hung high it only comes down, softly
+            const now = t.p.y - t.b.y - t.b.h;
+            expect(now, `${at}, ${i}`).toBeLessThan(Math.max(75, up + 0.5));
+            expect(Math.abs(now - up), `${at}, ${i}`).toBeLessThan(7);
+            up = now;
+            // nothing readable lies over other words
+            const full = says.filter((q) => q.talk.at > 0.3 && q.form.at < 0.6);
+            for (const q of full) if (q !== t) expect(Math.min(q.b.x + q.b.w, t.b.x + t.b.w) - Math.max(q.b.x, t.b.x) > 8 && Math.min(q.b.y + q.b.h, t.b.y + t.b.h) - Math.max(q.b.y, t.b.y) > 8, `${at}, ${i}: ${q.name}`).toBe(false);
+            // and it does not fall silent all around
+            if (i <= 30) expect(says.filter((q) => seen(q) < 0.5).length, `${at}, ${i}`).toBeLessThanOrEqual(3);
+          }
+        }
+  });
+
+  it('set off and go out softly: from picture to picture each moves about as far as before', () => {
+    for (const from of [0, 90, 180, 270])
+      for (const v of [3, 5, 6.5, 7.7, 7.9])
+        for (const dir of [-1, 1]) {
+          const { orbit, look, speak } = shown((from * Math.PI) / 180);
+          const way = new Map<Shown, number[]>();
+          orbit.grab();
+          for (let i = 1; i <= 120; i++) {
+            orbit.drag(dir * v, 0, 1424);
+            look();
+            for (const t of speak) {
+              // where it hangs over its head, as long as it can be read
+              const w = t.say && t.talk.at * (1 - t.form.at) > 0.15 ? [...(way.get(t) ?? []), t.b.y - t.p.y].slice(-3) : [];
+              way.set(t, w);
+              const [a, b, c] = w;
+              if (c !== undefined) expect(Math.abs(c - 2 * b! + a!), `from ${from}, ${v} px to the ${dir < 0 ? 'left' : 'right'}, ${i}: ${t.name}`).toBeLessThan(2.5);
+            }
+          }
+        }
   });
 
   it('lie side by side wherever the island stands: no words over words, no sign lost under them', () => {
@@ -391,6 +454,73 @@ describe('names and bubbles', () => {
     const of = (a: unknown): Said => list.find((t) => t.a === a)!;
     expect([of(b).named, of(b).say]).toEqual([false, false]);
     expect(of(bo).named).toBe(true);
+  });
+
+  it('are written for the way once they are on it, and come to rest on whole pixels, on every display', () => {
+    for (const d of [1, 1.25, 1.5, 1.75, 2]) {
+      const { orbit, look, tags } = scene(true, crowd, d);
+      // so small are the pixels of the finest displays that there are no others for the way
+      const finer = fineness(d) > 1;
+      expect(finer).toBe(d < 1.9);
+      expect(tags.coarse).toBe(finer);
+      const work = tags.refining();
+      while (!work.next().done) continue;
+      expect(tags.coarse).toBe(false);
+      type Said = { calm: { at: number }; talk: { at: number }; at: { x: number; y: number }[]; say: boolean; brief: boolean; form: { at: number }; stamp: { sw: number }; fine: ({ sw: number } | null)[] };
+      const { drawn } = tags as unknown as { drawn: Said[] };
+      orbit.grab();
+      let [glide, soft] = [0, 0];
+      for (let i = 0; i < 90; i++) {
+        orbit.drag(-6 * d, 0, 1424 * d);
+        const puts = look(1 / 60, i % 30 === 0);
+        while (!work.next().done) continue;
+        if (i < 45) continue;
+        for (const t of (tags as unknown as { drawn: Said[] }).drawn) {
+          if (!t.say || t.talk.at < 1 || t.form.at > 0 || t.calm.at > 0.02) continue;
+          const mine = puts.filter((p) => Math.abs(p.x - t.at[1]!.x) < 9 * d && Math.abs(p.y - t.at[1]!.y) < 9 * d);
+          glide++;
+          // only the fine one, wherever it is just now
+          if (mine.length === 1 && Number(mine[0]!.key.split(',')[2]) === (finer ? t.fine[1]! : t.stamp).sw && mine[0]!.alpha === 1) soft++;
+        }
+      }
+      expect(drawn.length).toBeGreaterThan(5);
+      expect(glide, `${d}`).toBeGreaterThan(60);
+      // a new one may not be painted yet
+      expect(soft / glide, `${d}`).toBeGreaterThan(0.95);
+      orbit.release();
+      for (let i = 0; i < 300; i++) look(1 / 60, i % 30 === 0);
+      const rest = look(1 / 60);
+      expect(rest.length).toBeGreaterThan(5);
+      for (const p of rest) expect([p.x % 1, p.y % 1, p.alpha], `${d}`).toEqual([0, 0, 1]);
+    }
+  });
+
+  it('go out here and come again there where the way to the new place is right through other words', () => {
+    type Said = { a: { id: string }; say: boolean; talk: { at: number }; form: { at: number }; up: { at: number }; dx: { at: number }; high: number; leaps: boolean };
+    const { orbit, look, tags } = scene(true, full);
+    // how much is seen of its words: a sign has none
+    const seen = (t: Said): number => t.talk.at * (1 - t.form.at);
+    const list = (): Said[] => (tags as unknown as { speak: Said[] }).speak.filter((t) => t.say);
+    let leaps = 0;
+    for (let k = 0; k < 18; k++) {
+      orbit.grab();
+      const was = new Map<string, { up: number; dx: number; seen: number }>();
+      for (let i = 0; i < 170; i++) {
+        if (i < 40) orbit.drag(-9, 0, 1424);
+        if (i === 40) orbit.release();
+        look(1 / 60, i % 25 === 0);
+        for (const t of list()) {
+          const o = was.get(t.a.id);
+          // a step of its own that no glide makes: nobody sees it before, nor in that picture
+          if (o && Math.hypot(t.up.at - o.up, t.dx.at - o.dx) > 14) expect(Math.max(o.seen, seen(t)), `${k} ${i} ${t.a.id}`).toBeLessThan(0.35);
+          if (o && t.leaps) leaps++;
+          was.set(t.a.id, { up: t.up.at, dx: t.dx.at, seen: seen(t) });
+        }
+      }
+      // it is over, and nobody was forgotten
+      expect(list().filter((t) => t.leaps || t.talk.at < 1), `${k}`).toEqual([]);
+    }
+    expect(leaps).toBeGreaterThan(0);
   });
 
   it('are at once in their place when nothing is to move', () => {

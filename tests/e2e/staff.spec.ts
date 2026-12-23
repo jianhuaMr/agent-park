@@ -3,24 +3,20 @@
  * directory is served over IPC, and after quitting and relaunching with the same userData the
  * same session is still the same person (staff.json). Synthetic transcript and paths only.
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test } from '@playwright/test';
-import { BASE_SETTINGS, launchApp, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
+import { BASE_SETTINGS, expect, launchApp, tempRoot, test, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
 const SID = '0e2e5aff-0000-4000-8000-000000000001';
 const CWD = '/work/demo-ledger';
 
 let first: LaunchedApp | undefined;
 let app: LaunchedApp | undefined;
-let root: string | undefined;
 
 test.afterEach(async () => {
   await first?.close();
   await app?.close();
-  if (root) rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
-  first = app = root = undefined;
+  first = app = undefined;
 });
 
 function seedSession(claudeConfigDir: string): void {
@@ -41,7 +37,7 @@ function seedSession(claudeConfigDir: string): void {
 test('a session stays the same person across a restart', async () => {
   test.setTimeout(90_000);
   // seeded before the first launch, so the session is replayed and bound by the migration
-  root = mkdtempSync(join(tmpdir(), 'agent-park-e2e-'));
+  const root = tempRoot();
   mkdirSync(join(root, 'userData'), { recursive: true });
   writeFileSync(join(root, 'userData', 'settings.json'), JSON.stringify(BASE_SETTINGS, null, 2));
   seedSession(join(root, 'claude'));

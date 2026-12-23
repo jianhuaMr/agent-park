@@ -8,8 +8,8 @@
  */
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
-import { collectPageErrors, launchApp, personOf, SCREENSHOT_DIR, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
+import type { Page } from '@playwright/test';
+import { SCREENSHOT_DIR, collectPageErrors, expect, launchApp, personOf, test, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
 let app: LaunchedApp | undefined;
 

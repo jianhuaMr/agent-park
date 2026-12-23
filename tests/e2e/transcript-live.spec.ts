@@ -4,18 +4,19 @@
  * subagent appears under its parent and leaves the office after its last turn.
  */
 import { join } from 'node:path';
-import { expect, test } from '@playwright/test';
 import {
-  FIXTURES,
   agentLog,
   agentsOf,
   collectPageErrors,
+  expect,
+  FIXTURES,
   launchApp,
   recordAgents,
   replay,
   shot,
   showRoster,
   statusHistory,
+  test,
   waitForUi,
   type LaunchedApp
 } from './helpers';

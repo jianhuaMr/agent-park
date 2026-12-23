@@ -5,8 +5,8 @@
  * island moves: then it only gives way upwards, in good time before another one would touch it, and
  * goes back slowly. Where its tail would not reach its person any more, or would end at somebody else,
  * it is a short sign over the head. Whoever waits for the user goes first: the others give way, and
- * nothing is drawn over them. Names come and go softly, and none of them changes its mind twice within
- * a moment.
+ * nothing is drawn over them; hung up high they come down to their heads before their words go. Names
+ * come and go softly, and none of them changes its mind twice within a moment.
  */
 import { needsMe } from '../../../../../shared/attention';
 import type { AttentionLevel } from '../../../../../shared/attention';
@@ -54,11 +54,13 @@ const GAP = 5;
 const NEAR = 2;
 /** a bubble may be so far above its place over the head: further away, nobody knows whose it is … */
 const REACH = 46;
+/** … and so much further while the island moves: then it cannot step aside */
+const STRETCH = 10;
 /** … unless everything nearer hides somebody's face: where the picture stands it may go so far, with a clear way down */
 const FAR = 100;
 /** what it costs to go there; and more than this share of a face is hidden */
 const LEAP = 0.5;
-/** what hung over other words at rest does so until the island has turned so far (radians), or came so much closer (log) */
+/** what hung higher than REACH at rest may do so until the island has turned so far (radians), or came so much closer (log) */
 const HANGS = 0.4;
 const HIDES = 0.04;
 /** … and its tail may lean so far to the side */
@@ -109,6 +111,8 @@ interface Tag {
   high: number;
   /** on its way down there are other words: when the island begins to move it stays above them until they are apart */
   above: boolean;
+  /** where the island stood its tail already ended at somebody else: no reason to go as soon as it moves */
+  stray: boolean;
   /** its new place is on the other side of other words: it goes out here and comes again there */
   leaps: boolean;
   /** 0 … 1 = there; 0 = all words, 1 = the sign */
@@ -301,7 +305,7 @@ export class Tags {
     const s = (at: number, rate: number): Spring => new Spring(at, rate);
     const box = (): LabelBox => ({ x: 0, y: 0, w: 0, h: 0 });
     return {
-      a, seen: 0, p: box(), depth: 0, say: false, brief: false, shortAt: -9, tight: false, turn: NaN, name: '', text: '', level: 'calm', vx: 0, vy: 0, dx: s(0, GLIDE), up: s(0, RISE), high: 0, above: false, leaps: false, talk: s(0, SHOW), form: s(0, 2 * SHOW), b: box(), m: box(), s: box(), col: 0, row: 0, px: 0, py: 0, sunk: 0,
+      a, seen: 0, p: box(), depth: 0, say: false, brief: false, shortAt: -9, tight: false, turn: NaN, name: '', text: '', level: 'calm', vx: 0, vy: 0, dx: s(0, GLIDE), up: s(0, RISE), high: 0, above: false, stray: false, leaps: false, talk: s(0, SHOW), form: s(0, 2 * SHOW), b: box(), m: box(), s: box(), col: 0, row: 0, px: 0, py: 0, sunk: 0,
       stamp: null, mark: null, wiped: -1, fine: [null, null], fineWiped: -1, named: false, since: -9, call: s(0, SHOW), tag: null, tagWiped: -1, tagOf: '', away: false, awaySince: -9, edge: s(0, SHOW), ex: s(0, GLIDE), ey: s(0, GLIDE), calm: s(1, SHOW), at: [{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }]
     };
   }
@@ -570,7 +574,10 @@ export class Tags {
     for (const t of this.speak) t.tight = false;
     // whoever finds no place is a sign, and that one is to be seen as well: with it in mind all look again
     for (let n = 0; n < 3; n++) if (!this.place()) break;
-    for (const t of this.speak) t.above = true;
+    for (const t of this.speak) {
+      t.above = true;
+      t.stray = this.rank(t) === 0 && this.astray(t, this.over(t) - t.high);
+    }
     const { cam, scale } = this.host.orbit.view;
     this.stood.yaw = cam.yaw;
     this.stood.scale = scale;
@@ -843,12 +850,12 @@ export class Tags {
     }
     const { turns } = this;
     turns.length = 0;
-    // turned that far it is another picture: down to their heads, whatever is below
+    // turned that far it is another picture: what hung higher there comes down, or goes
     const { stood } = this;
     const other = Math.abs(orbit.view.cam.yaw - stood.yaw) > HANGS || Math.abs(Math.log(orbit.view.scale / stood.scale)) > HANGS;
     if (moves)
       for (const t of this.speak) {
-        if (other) t.above = false;
+        if (other) t.stray = false;
         this.line(t);
       }
     for (const t of moves ? turns : this.speak) {
@@ -871,22 +878,40 @@ export class Tags {
       if (holds) t.up.at += sunk - t.sunk;
       t.sunk = sunk;
       const from = moves ? 0 : t.high + sunk;
-      const reach = moves && !t.above ? REACH * d : Math.max(REACH * d, t.high);
+      const most = (moves ? REACH + STRETCH : REACH) * d;
+      const reach = moves && (other || !t.above) ? most : Math.max(most, t.high);
       let need = from + this.lift(t, b.x, y - from, sunk ? 0 : t.vy);
       // not down through the words below it
       if (moves && t.above)
         for (const u of turns) {
           if (u === t) break;
-          need = Math.max(need, Math.min(reach, this.hangs(t, u)));
+          need = Math.max(need, this.hangs(t, u));
         }
       let far = Math.max(need, from + this.ahead);
+      const first = this.rank(t) === 0;
+      // in a moment its tail would end at somebody else's head
+      const nears = moves && !widget && !t.stray && this.astray(t, y - t.up.at, AHEAD);
+      let tight = !moves && t.tight;
       if (waits) need = far = t.up.goal;
+      else if (moves && t.above) {
+        // no higher than where the island stood, and there a little less was between them
+        tight = far > reach + GAP * d;
+        need = Math.min(need, reach);
+        if (!tight) far = Math.min(far, reach);
+        // whoever waits is not the one to go: down to its own head, and from the next picture on the others make room
+        if (first && (tight || nears) && !turns.some((u) => this.rank(u) === 0 && this.hangs(t, u) > 0)) {
+          t.above = tight = false;
+          need = far = Math.min(t.up.at, reach);
+        }
+      }
       // all go straight to the places they were given: nobody runs from one that only passes
       else if (!moves && this.t - this.planned < SETTLES) need = far = from;
       // is it still theirs? above them, no higher than the tail reaches, and not beyond the edge
       const top = widget || far > NEAR * d ? 4 * d : this.highest(t);
       const lean = Math.abs(mid - clamp(mid, b.x + 12 * d, b.x + b.w - 12 * d));
-      const lost = lean > LEAN * d || (!widget && (moves ? far > reach || this.astray(t, y - Math.max(far, t.up.at)) : t.tight || need > reach + b.h)) || y - far < top;
+      const stray = moves && !widget && this.astray(t, y - Math.max(far, t.up.at));
+      if (moves && !stray) t.stray = false;
+      const lost = lean > LEAN * d || (!widget && (tight || (moves ? far > reach || (stray && !t.stray) : need > reach + b.h))) || y - far < top;
       if (t.shortAt !== Infinity && !waits) {
         if (lost) {
           t.brief = true;
@@ -906,7 +931,13 @@ export class Tags {
         // up in time; down slowly, but out of the way of what comes at it there
         let hurry = 0;
         if (moves && need < t.up.at) for (const q of blocks) hurry = Math.max(hurry, this.soon(t, b.x, y - t.up.at, q));
-        t.up.go(need, need > t.up.at ? RISE : moves ? SINK + (RISE - SINK) * hurry : GLIDE);
+        const down = t.up.at - need;
+        // … down quickly from where it is too high or about to stray, and never so slowly at last that it runs past its place
+        t.up.go(need, down < 0 ? RISE : moves ? Math.max(SINK + (RISE - SINK) * hurry, nears || t.up.at > reach ? GLIDE : 0, Math.min(RISE, -t.up.speed / Math.max(down, THERE))) : GLIDE);
+        on = t.up.step(dt, THERE) || on;
+      } else {
+        // what goes out on its way comes to a soft stop meanwhile
+        t.up.go(t.up.at + t.up.speed / SHOW, SHOW);
         on = t.up.step(dt, THERE) || on;
       }
       b.y = Math.max(4 * d, y - t.up.at);
@@ -933,8 +964,8 @@ export class Tags {
     }
     return on;
   }
-  /** with its top at `y` its tail would end at somebody else's head: it would read as their words */
-  private astray(t: Tag, y: number): boolean {
+  /** with its top at `y` its tail would end at somebody else's head: it would read as their words; or will, in `s` seconds */
+  private astray(t: Tag, y: number, s = 0): boolean {
     const { d, list } = this;
     const { p } = t;
     const tip = tipOf(y + t.b.h, p.y, d);
@@ -944,7 +975,8 @@ export class Tags {
     for (const o of list) {
       if (o === t || o.a.leaving) continue;
       const q = o.p;
-      if (mid > q.x - 2 * d && mid < q.x + q.w + 2 * d && tip > q.y - 14 * d && tip < q.y + q.h * 0.5) return true;
+      const [x, top] = [mid + (t.vx - o.vx) * s, tip + (t.vy - o.vy) * s];
+      if (x > q.x - 2 * d && x < q.x + q.w + 2 * d && top > q.y - 14 * d && top < q.y + q.h * 0.5) return true;
     }
     return false;
   }

@@ -322,6 +322,59 @@ body {
   pointer-events: none;
 }
 
+/* the handle under the island: pulled to the side it turns the island */
+.ao-wturn {
+  position: absolute;
+  z-index: 2;
+  box-sizing: border-box;
+  width: 46px;
+  height: 16px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid var(--ink);
+  border-radius: 999px;
+  background: var(--paper);
+  box-shadow: var(--shadow);
+  transform-origin: 0 100%;
+  cursor: grab;
+  touch-action: none;
+  opacity: 0;
+  visibility: hidden;
+  /* it goes softly, and only then it is gone */
+  transition:
+    opacity 150ms ease-out,
+    visibility 0s linear 150ms;
+}
+.ao-wturn.is-shown {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+.ao-wturn svg {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ao-wturn:hover {
+  background: var(--paper-2);
+}
+.ao-wturn[data-held] {
+  background: var(--paper-3);
+  box-shadow: none;
+  cursor: grabbing;
+}
+.is-reduced .ao-wturn {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ao-wturn {
+    transition: none;
+  }
+}
+
 /* the queue's signpost at the far end: who has no place on the ground */
 .ao-wsign {
   position: absolute;

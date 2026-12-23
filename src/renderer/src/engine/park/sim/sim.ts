@@ -12,7 +12,8 @@ import { residentId, staffIdOfResident } from '../../sim/presence';
 import { clamp, turn } from '../render/math';
 import { TO_VIEWER, type ParkMap, type Pt, type Spot } from '../world/map';
 import { PathFinder, WAYS_A_STEP } from '../world/path';
-import { face, lengthen, pace, stride, tread } from './gait';
+import { Feet } from './feet';
+import { bend, face, halted, lengthen, pace, until } from './gait';
 import { habitOf, placesFor, type Habit } from './life';
 import type { Flight } from './lift';
 import { Plays, type Host, type Play } from './plays';
@@ -43,8 +44,14 @@ const AWAY_MS = 3000;
 /** how far a head turns, and the shoulders with it */
 const NECK = 1.15;
 const WAIST = 0.45;
-/** how quickly somebody goes over into another pose, or looks at something (1/s) */
+/** how quickly somebody looks at something, and how quickly they go over into another pose, on the way and in the air faster (1/s) */
 const SOFT = 8.6;
+const POSE = 17;
+const POSE_FAST = 23;
+/** a way turns off as sharply as it does within this far (m) */
+const TURNS = 0.3;
+/** nobody goes back this far to be on their way again (m) */
+const CLOSE = 0.6;
 
 /** the live moments that are played, by the record's own kind (src/shared/collab.ts) */
 const MOMENTS: Readonly<Partial<Record<CollabBeatKind, (p: Plays, id: AgentId) => boolean>>> = {
@@ -78,13 +85,18 @@ export interface Actor {
   z: number;
   yaw: number;
   way: Pt[];
-  /** the way has to be found yet (a few people at a time) */
+  /** the points of it where it goes sharply elsewhere, because they were sent there meanwhile, and how fast they are there at most */
+  bends: { at: Pt; v: number }[];
+  /** the way has to be found yet (a few people at a time): until then they go on along the one they are on */
   seek: boolean;
   /** how fast they walk (m/s) and turn (rad/s) right now */
   v: number;
   w: number;
   /** they took a step in the simulation step before: the walking pose goes on from there */
   gait: boolean;
+  feet: Feet;
+  /** how fast each part of the pose changes, on top of what the pose itself does with time (per second) */
+  drift: Float32Array;
   /** how far they look at a point, on top of the pose: head up and down, head and shoulders to the side */
   look: Float32Array;
   /** the place they are at; null: on the way, or carried */
@@ -314,7 +326,6 @@ export class ParkSim implements Stage, Host {
       b.id = id;
       b.home = homes.get(b) ?? null;
       if (b.leaving) {
-        b.way = [];
         b.to = null;
         b.leaving = false;
       }
@@ -330,7 +341,7 @@ export class ParkSim implements Stage, Host {
       const k = hash01(hashString(id), this.seed);
       a = {
         id, kind, snap, level: 'calm', who: snap, since: 0, began: NaN, helper: false, outside: g !== null, from: this.t, x: g ? g.outside[0] : 0, y: 0, z: g ? g.outside[1] : 0, yaw: g ? Math.PI : Math.PI / 4,
-        way: [], seek: false, v: 0, w: 0, gait: false, look: new Float32Array(3), spot: null, home: null, goal: null, to: null, air: null, leaving: false, phase: 0, k, pose: newPose(), settled: false, scale: 1,
+        way: [], bends: [], seek: false, v: 0, w: 0, gait: false, feet: new Feet(), drift: newPose(), look: new Float32Array(3), spot: null, home: null, goal: null, to: null, air: null, leaving: false, phase: 0, k, pose: newPose(), settled: false, scale: 1,
         free: false, habit: habitOf(snap.staffId ?? id), play: null, waved: -Infinity, waveTill: 0, strollAt: 0, rounds: 0
       };
       this.actors.set(id, a);
@@ -601,7 +612,6 @@ export class ParkSim implements Stage, Host {
         a.home = null;
         a.to = null;
         a.free = false;
-        a.way = [];
         this.lawnUsed.delete(a.id);
         // held in the air: they come down first
         this.plays.leaves(a);
@@ -629,6 +639,8 @@ export class ParkSim implements Stage, Host {
     for (const a of this.actors.values()) if (a.outside && !this.kept(a) && !this.unknown(a) && (!next || rank(a) < rank(next))) next = a;
     if (!next) return;
     next.outside = false;
+    // on their feet from the first picture on
+    poseAt(next.pose, 'stand', 'stand', this.t, 0, next.k);
     this.gateAt = this.t + GATE_S;
   }
   /** they may be somebody who is inside, and it will be known in a moment: they do not come in before that */
@@ -668,13 +680,61 @@ export class ParkSim implements Stage, Host {
     a.to = to;
     a.spot = null;
     a.settled = false;
-    a.way = [];
     if (!this.seeded || this.map.kind === 'widget' || (a.kind === 'me' && !this.meSeen) || (a.kind === 'resident' && a.outside && this.colleagues === 'now')) this.place(a);
-    else a.seek = true;
+    else this.exit(a);
   }
+  /** they need another way: out of the park, or to where they are sent */
   exit(a: Actor): void {
-    a.way = [];
+    // whoever walks does not stop dead for it
+    if (!a.v) a.way = [];
     a.seek = true;
+  }
+
+  /**
+   * What somebody who walks still goes along the way they are on, up to where they can have stopped:
+   * from there the new one begins. It is always open ground, and the feet know of the turn beforehand
+   */
+  private onward(a: Actor): Pt[] {
+    const out: Pt[] = [];
+    const top = this.plays.speed(a);
+    let far = halted(a.v, top);
+    let [px, pz] = [a.x, a.z];
+    for (const p of a.way) {
+      if (far <= 0) break;
+      const d = Math.hypot(p[0] - px, p[1] - pz);
+      out.push(d <= far ? p : [px + ((p[0] - px) * far) / d, pz + ((p[1] - pz) * far) / d]);
+      far -= d;
+      // slower there already
+      for (const b of a.bends) if (b.at === p) far = Math.min(far, halted(b.v, top));
+      [px, pz] = p;
+    }
+    return out;
+  }
+  /** first `on` (onward), then this way: the sharper it turns off there, the slower they are by then */
+  private join(a: Actor, on: readonly Pt[], way: readonly Pt[]): void {
+    a.way = [...on, ...way];
+    a.bends = a.bends.filter((b) => on.includes(b.at));
+    if (!on.length) return;
+    const at = on[on.length - 1]!;
+    const [bx, bz] = on[on.length - 2] ?? [a.x, a.z];
+    const top = this.plays.speed(a);
+    let v = top;
+    for (const [x, z] of way) {
+      const d = Math.hypot(x - at[0], z - at[1]);
+      if (d > 1e-3) v = Math.min(v, bend(top, turn(Math.atan2(at[0] - bx, at[1] - bz), Math.atan2(x - at[0], z - at[1]))));
+      if (d > TURNS) break;
+    }
+    if (v < top) a.bends.push({ at, v });
+  }
+  onto(a: Actor, way: readonly Pt[]): boolean {
+    const on = this.onward(a);
+    const at = on[on.length - 1] ?? [a.x, a.z];
+    if (!this.paths.clear(at, way[0]!)) return false;
+    // not back to its beginning, when that is close by and the next point can be reached as well
+    let i = 0;
+    while (i + 1 < way.length && Math.hypot(way[i]![0] - at[0], way[i]![1] - at[1]) < CLOSE && this.paths.clear(at, way[i + 1]!)) i++;
+    this.join(a, on, way.slice(i));
+    return true;
   }
 
   /** the ways of this step: me first, then who is walking already, then the others; no more than a few */
@@ -683,14 +743,15 @@ export class ParkSim implements Stage, Host {
       for (const a of this.actors.values()) {
         if (!a.seek || a.outside || (a.kind === 'me' || a.v > 0) !== first) continue;
         if (this.paths.left <= 0) return;
-        const at: Pt = [a.x, a.z];
+        const on = this.onward(a);
+        const at: Pt = on[on.length - 1] ?? [a.x, a.z];
         const people = this.sitting(a);
-        if (a.leaving) a.way = [...this.paths.find(at, this.map.gate!.inside, people), this.map.gate!.outside];
-        else if (a.play?.kind === 'lap') {
-          const way = this.plays.lapFrom(a, people);
-          if (!way) continue;
-          a.way = way;
-        } else if (a.to) a.way = this.paths.find(at, [a.to.x, a.to.z], people);
+        let way: Pt[] | null = [];
+        if (a.leaving) way = [...this.paths.find(at, this.map.gate!.inside, people), this.map.gate!.outside];
+        else if (a.play?.kind === 'lap') way = this.plays.lapFrom(at, people);
+        else if (a.to) way = this.paths.find(at, [a.to.x, a.to.z], people);
+        if (!way) continue;
+        this.join(a, on, way);
         a.seek = false;
       }
     }
@@ -715,6 +776,7 @@ export class ParkSim implements Stage, Host {
     a.seek = a.outside = false;
     a.v = a.w = 0;
     a.gait = false;
+    a.feet.free();
     a.spot = g;
     this.plays.arrived(a, this.now);
     if (a.to === g) this.still(a, this.t);
@@ -724,6 +786,8 @@ export class ParkSim implements Stage, Host {
     const [name, seat] = this.poseNow(a);
     poseAt(a.pose, name, seat, t, 0, a.k);
     a.look.fill(0);
+    a.drift.fill(0);
+    a.feet.free();
     if (a.spot) a.yaw = a.spot.yaw;
     a.w = 0;
     a.settled = true;
@@ -798,22 +862,23 @@ export class ParkSim implements Stage, Host {
       let name: PoseName;
       const frozen = this.plays.frozen(a);
       const stepped = a.way.length > 0 && (!frozen || a.v > 0);
-      let phase = 0;
+      /** where the body will face */
+      let facing = a.yaw;
       if (stepped) {
         // who has to stop on the way takes a step to do it
-        let far = 0;
-        let [px, pz] = [a.x, a.z];
-        for (const [x, z] of a.way) {
-          far += Math.hypot(x - px, z - pz);
-          [px, pz] = [x, z];
-        }
         const top = this.plays.speed(a);
-        if (!a.v) a.phase = 0;
-        phase = a.phase;
-        a.v = pace(a.v, top, far, dt, frozen);
-        let left = a.v * dt;
-        a.phase = tread(a.phase, Math.min(left, 0.3) / a.scale, stride(top));
+        let far = 0;
+        let most = top;
+        let [px, pz] = [a.x, a.z];
+        for (const p of a.way) {
+          far += Math.hypot(p[0] - px, p[1] - pz);
+          [px, pz] = p;
+          for (const b of a.bends) if (b.at === p) most = Math.min(most, until(b.v, top, far, dt));
+        }
         let want = a.yaw;
+        a.v = pace(a.v, top, far, dt, most, frozen);
+        let left = a.v * dt;
+        const went = Math.min(a.v * dt, 0.3);
         while (left > 0 && a.way.length) {
           const [tx, tz] = a.way[0]!;
           const dx = tx - a.x;
@@ -831,27 +896,33 @@ export class ParkSim implements Stage, Host {
             left = 0;
           }
         }
+        const was = a.yaw;
         face(a, want, dt);
+        a.phase = a.feet.walk(a, a.phase, went, turn(was, a.yaw), want, top, a.v, dt);
         name = this.plays.walkPose(a);
         seat = 'stand';
         if (!a.way.length) {
           a.v = 0;
-          if (a.leaving) {
-            this.gone(a);
-            continue;
+          // where they go now is not found yet
+          if (!a.seek) {
+            if (a.leaving) {
+              this.gone(a);
+              continue;
+            }
+            a.spot = a.to;
+            this.plays.arrived(a, now);
           }
-          a.spot = a.to;
-          this.plays.arrived(a, now);
         }
       } else {
-        if (!a.seek) a.v = 0;
+        a.v = 0;
         this.plays.progress(a, now);
         [name, seat] = this.poseNow(a);
         const gaze = this.plays.gaze(a);
-        if (gaze !== null && a.spot && seat === 'stand') face(a, a.yaw + gaze, dt);
-        else if (name === 'wave' && seat === 'stand') face(a, a.yaw + this.plays.toMe(a), dt);
-        else if (a.spot && !frozen) face(a, a.spot.yaw, dt);
+        if (gaze !== null && a.spot && seat === 'stand') facing += gaze;
+        else if (name === 'wave' && seat === 'stand') facing += this.plays.toMe(a);
+        else if (a.spot && !frozen) facing = a.spot.yaw;
         else a.w = 0;
+        if (facing !== a.yaw) face(a, facing, dt);
       }
       const still = calm && !needsMe(a.level) && !a.way.length && !frozen && !a.play;
       poseAt(this.want, name, seat, still ? a.k * 10 : this.t, a.phase, a.k);
@@ -861,27 +932,43 @@ export class ParkSim implements Stage, Host {
       this.unlook(a);
       const walks = a.v > 0 && (name === 'walk' || name === 'bring' || name === 'carry');
       if (walks) {
-        const long = stride(this.plays.speed(a));
+        const { long } = a.feet;
         lengthen(this.want, long);
-        // the steps themselves are not softened: a foot that lags behind slides over the ground. That is only
-        // what the walking pose does with time; anything else that changes meanwhile is softened as ever
+        // the swing of the steps is not softened, or it would lag behind the feet. That is only what the
+        // walking pose does with time; anything else that changes meanwhile is softened as ever
         if (a.gait) {
-          poseAt(this.from, name, seat, this.t - dt, phase, a.k);
+          poseAt(this.from, name, seat, this.t - dt, a.phase - a.feet.did, a.k);
           lengthen(this.from, long);
           for (let i = 0; i < a.pose.length; i++) a.pose[i]! += this.want[i]! - this.from[i]!;
         }
       }
       a.gait = walks;
-      const f = 1 - Math.exp(-dt * (walks || name === 'lifted' || name === 'land' ? 16 : SOFT));
+      // a critically damped spring for every number: nothing leaps when the pose changes, neither at first nor when it changes again
+      const rate = walks || name === 'lifted' || name === 'land' ? POSE_FAST : POSE;
+      const e = Math.exp(-rate * dt);
+      if (a.air) a.feet.free();
+      else a.feet.unbend(a);
       let far = 0;
       for (let i = 0; i < a.pose.length; i++) {
-        const d = this.want[i]! - a.pose[i]!;
-        a.pose[i] = i === P.blink ? this.want[i]! : a.pose[i]! + d * f;
-        if (i !== P.blink) far = Math.max(far, Math.abs(d));
+        const d = a.pose[i]! - this.want[i]!;
+        if (i === P.blink) {
+          a.pose[i] = this.want[i]!;
+          continue;
+        }
+        // the feet are not where the pose has them, but where they stand
+        if (i >= P.flx && i <= P.frz && !a.air) continue;
+        const c = a.drift[i]! + rate * d;
+        a.pose[i] = this.want[i]! + (d + c * dt) * e;
+        a.drift[i] = (a.drift[i]! - rate * c * dt) * e;
+        far = Math.max(far, Math.abs(d));
+      }
+      if (!a.air) {
+        if (!stepped) a.feet.rest(a, this.want, facing, dt);
+        a.feet.put(a, stepped ? 0.05 : this.want[P.fly]!, 1 - Math.exp(-dt * SOFT), dt);
       }
       far = Math.max(far, this.gaze(a, dt));
       // who arrived in this very step still has to sit down
-      a.settled = !stepped && !a.way.length && !a.seek && far < 0.12 && (!a.spot || (Math.abs(turn(a.yaw, a.spot.yaw)) < 0.03 && Math.abs(a.w) < 0.3));
+      a.settled = !stepped && !a.way.length && !a.seek && !a.feet.busy && far < 0.12 && (!a.spot || (Math.abs(turn(a.yaw, a.spot.yaw)) < 0.03 && Math.abs(a.w) < 0.3));
     }
     // places for flags take a moment to find: one in a step, those for later while nothing else goes on
     if (this.map.kind === 'park' && !this.plays.flags.work(!this.moving) && !this.moving) this.plays.prepare();

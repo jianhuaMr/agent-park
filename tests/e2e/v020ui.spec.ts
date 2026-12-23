@@ -5,9 +5,9 @@
  *  - renaming a person in the profile renames them in the park and in the list
  *  - a wardrobe change is saved to the directory
  */
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import type { StaffDirectory } from '../../src/shared/staff';
-import { agentsOf, collectPageErrors, launchApp, showRoster, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
+import { agentsOf, collectPageErrors, expect, launchApp, showRoster, test, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
 let app: LaunchedApp | undefined;
 

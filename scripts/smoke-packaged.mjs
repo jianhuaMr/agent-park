@@ -22,11 +22,14 @@
  *   --user-data     use this data folder, as it is, and leave it there (the upgrade check: the
  *                   files one version wrote, opened by the next); not together with --demo
  *
- * Isolation (the same mechanism as tests/e2e/helpers.ts `launchApp`): the app runs in E2E mode
- * (AGENT_OFFICE_E2E=1) with a temp userData (AGENT_OFFICE_USER_DATA) and a temp
- * CLAUDE_CONFIG_DIR, so it reads and writes nothing outside one temp directory, watches no real
- * ~/.claude and starts no external program. The temp directory is removed at the end. With
- * `--user-data` the data folder is the one given.
+ * Isolation (lib/app-sandbox.mjs, the same rule as for tests/e2e): the app runs in E2E mode
+ * (AGENT_OFFICE_E2E=1) with a data folder, a CLAUDE_CONFIG_DIR and a home folder of its own and a
+ * free port, so it reads and writes nothing outside one temp directory, watches no real ~/.claude
+ * and starts no external program. The temp directory is removed at the end. Outside CI, on a computer
+ * somebody uses, it refuses before anything starts:
+ *   - an installed app, and a build from before the rule or a part of it (it would not keep to it);
+ *   - with `--user-data`, a folder outside the temp folder, or settings with a port next to the one an
+ *     installed app uses.
  *
  * Assertions, in order (the first failure ends the run with exit code 1):
  *  1. the main process logs its boot line (`[agent-park] booted`, printed in E2E mode);
@@ -44,11 +47,11 @@
  * the packaged app runs with the Chromium sandbox as users get it.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { get } from 'node:http';
-import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { checkSeeded, endProcess, makeRoot, needTemp, needTestable, openSandbox, removeRoot } from './lib/app-sandbox.mjs';
 
 const BOOT_LINE = /\[agent-park\] booted/;
 const DEVTOOLS_LINE = /DevTools listening on ws:\/\/[^:]+:(\d+)\//;
@@ -251,26 +254,23 @@ function captureScreen(file) {
  */
 export async function smoke({ app, seconds, demo, park, shot, desktopShot, userData: givenData, extra }) {
   const exe = resolveExecutable(app);
-  const root = mkdtempSync(join(tmpdir(), 'agent-park-smoke-'));
-  const userData = givenData ? resolve(givenData) : join(root, 'userData');
-  const claudeDir = join(root, 'claude');
+  // CI is a throw-away machine: there the app is installed, an older one as well, and its real data folder used
+  if (!process.env.CI) {
+    needTestable(exe, extra);
+    if (givenData) {
+      needTemp(resolve(givenData), '--user-data');
+      checkSeeded(resolve(givenData));
+    }
+  }
+  const root = makeRoot('smoke');
+  const own = await openSandbox(root);
+  const userData = givenData ? resolve(givenData) : own.userData;
+  const env = { ...own.env, AGENT_OFFICE_USER_DATA: userData };
   mkdirSync(userData, { recursive: true });
-  mkdirSync(join(claudeDir, 'projects'), { recursive: true });
   // left by an earlier run on the same folder: it names a port that is gone
   rmSync(join(userData, 'DevToolsActivePort'), { force: true });
 
   if (demo) writeFileSync(join(userData, 'settings.json'), JSON.stringify({ onboardingDone: true, demoMode: 'on', locale: 'zh-CN' }));
-
-  /** @type {Record<string, string>} */
-  const env = {};
-  for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
-  delete env.ELECTRON_RENDERER_URL;
-  delete env.ELECTRON_RUN_AS_NODE;
-  delete env.NODE_OPTIONS;
-  // folders of other tools on this computer are not part of the run
-  delete env.CODEX_HOME;
-  delete env.AGENT_PARK_AGY_HOME;
-  Object.assign(env, { AGENT_OFFICE_E2E: '1', AGENT_OFFICE_USER_DATA: userData, CLAUDE_CONFIG_DIR: claudeDir });
 
   const args = [...extra, '--remote-debugging-port=0', ...(process.platform === 'linux' ? ['--no-sandbox'] : [])];
   const log = (/** @type {string} */ m) => console.log(`[smoke] ${m}`);
@@ -412,18 +412,11 @@ export async function smoke({ app, seconds, demo, park, shot, desktopShot, userD
 
   // stop it
   if (running()) {
-    child.kill('SIGTERM');
-    const deadline = Date.now() + 10_000;
-    while (running() && Date.now() < deadline) await sleep(100);
-    if (running()) {
-      log('did not exit within 10 s of SIGTERM: SIGKILL');
-      child.kill('SIGKILL');
-      while (running()) await sleep(100);
-    }
+    if ((await endProcess(child, () => child.kill('SIGTERM'), 10_000)) !== 'closed') log('did not exit within 10 s of SIGTERM: ended by force');
     log(`stopped (${exited()})`);
   }
   // Windows: the helper processes let go of the files a moment after the main one
-  rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+  if (!removeRoot(root)) log(`left behind: ${root}`);
 
   if (failure) {
     console.error(`[smoke] FAILED: ${failure}`);
@@ -444,5 +437,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     console.error(`[smoke] ${err instanceof Error ? err.message : String(err)}`);
     process.exit(2);
   }
-  process.exit(await smoke(opts));
+  try {
+    process.exit(await smoke(opts));
+  } catch (err) {
+    // refused, before anything was started
+    console.error(`[smoke] ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(2);
+  }
 }

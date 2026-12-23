@@ -7,8 +7,7 @@
  */
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test } from '@playwright/test';
-import { agentsOf, atDaytime, collectPageErrors, HTTP_HOOKS, launchApp, personOf, postJson, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
+import { HTTP_HOOKS, agentsOf, atDaytime, collectPageErrors, expect, launchApp, personOf, postJson, test, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
 let app: LaunchedApp | undefined;
 

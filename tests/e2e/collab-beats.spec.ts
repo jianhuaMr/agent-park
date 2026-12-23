@@ -8,8 +8,8 @@
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
-import { collectPageErrors, HTTP_HOOKS, launchApp, personOf, postJson, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
+import type { Page } from '@playwright/test';
+import { HTTP_HOOKS, collectPageErrors, expect, launchApp, personOf, postJson, test, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
 let app: LaunchedApp | undefined;
 
