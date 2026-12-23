@@ -9,6 +9,7 @@ import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import { timed } from './motion.mjs';
+import { finished, recorded } from './trace.mjs';
 
 /** @typedef {{ x: number, y: number }} Pt */
 /**
@@ -25,7 +26,7 @@ import { timed } from './motion.mjs';
  * @property {number | null} scale @property {number | null} x @property {number | null} y
  * @property {any} [w] what `__probe.S.watch` said after this frame
  * Only on the browser's own clock:
- * @property {number} [ran] @property {number} [done] ms: when the callbacks of the page really began, and when they had ended
+ * @property {number} [ran] @property {number} [done] ms: when the callbacks of the page really began, and when the thread had finished the picture (trace.mjs `finished`)
  * @property {[string, number][] | null} [heard] what a hand did since the frame before: a key, 'wheel', 'dblclick', 'px', 'drag', 'along', and when
  * @property {number} [seen] ms: the beat with which its picture was there @property {number} [wait] ms since the picture before (motion.mjs `timed`)
  */
@@ -67,10 +68,13 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 /** @param {string} folder @returns {Promise<{ url: string, close: () => void }>} */
 export function serve(folder) {
   const dir = resolve(folder);
+  let asked = 0;
   const server = createServer((req, res) => {
     const path = decodeURIComponent(new URL(req.url ?? '/', 'http://x').pathname);
     const file = join(dir, path);
     if (path === '/favicon.ico') return void res.writeHead(204).end();
+    // the how manieth page asks (toy.js): no page can know of the others by itself
+    if (path === '/nth') return void res.end(String(++asked));
     if (!file.startsWith(dir) || !existsSync(file)) return void res.writeHead(404).end();
     res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store' }).end(readFileSync(file));
   });
@@ -126,6 +130,8 @@ export class Stage {
     /** @type {Pt} */
     this.at = { x: 0, y: 0 };
     this.clocked = false;
+    /** what the browser wrote down of the last `live` run @type {import('./trace.mjs').Event[]} */
+    this.log = [];
   }
 
   /**
@@ -316,11 +322,20 @@ export class Stage {
 
   /**
    * Plays a hand in real time and weighs every frame.
-   * @param {{ ms: number, hands?: Hand[], at?: { ms: number, do: () => Promise<unknown> }[] }} o
+   * @param {{ ms: number, hands?: Hand[], at?: { ms: number, do: () => Promise<unknown> }[], tasks?: boolean }} o `tasks`: `log` has every piece of work (trace.mjs `longestTask`)
    * @returns {Promise<Row[]>}
    */
   async live(o) {
     if (this.clocked) await this.thaw();
+    this.log = await recorded(this, () => this.hand(o), o.tasks);
+    /** @type {Row[]} */
+    const rows = finished(await this.eval('window.__probe.take()'), this.log);
+    const first = rows[0]?.t ?? 0;
+    const since = (/** @type {number | undefined} */ t) => (t === undefined ? undefined : t - first);
+    return timed(degrees(rows).map((r) => ({ ...r, t: r.t - first, ran: since(r.ran), done: since(r.done), heard: r.heard?.map(([what, t]) => /** @type {[string, number]} */ ([what, t - first])) ?? null }))).slice(1);
+  }
+  /** what the hand of `live` does, at its time @param {{ ms: number, hands?: Hand[], at?: { ms: number, do: () => Promise<unknown> }[] }} o */
+  async hand(o) {
     await this.eval('window.__probe.record(true)');
     const t0 = performance.now();
     const at = [...(o.at ?? [])].sort((a, b) => a.ms - b.ms);
@@ -356,11 +371,7 @@ export class Stage {
       await new Promise((r) => setImmediate(r));
     }
     await Promise.all(sent);
-    /** @type {Row[]} */
-    const rows = await this.eval('window.__probe.take()');
+    // before the browser hands over its record: that costs time, and no frame may be judged by it
     await this.eval('window.__probe.record(false)');
-    const first = rows[0]?.t ?? 0;
-    const since = (/** @type {number | undefined} */ t) => (t === undefined ? undefined : t - first);
-    return timed(degrees(rows).map((r) => ({ ...r, t: r.t - first, ran: since(r.ran), done: since(r.done), heard: r.heard?.map(([what, t]) => /** @type {[string, number]} */ ([what, t - first])) ?? null }))).slice(1);
   }
 }

@@ -134,10 +134,17 @@ function whole(ms, every) {
   return Math.round(10 * (Math.abs(ms - n * every) < 0.5 ? n * every : ms)) / 10;
 }
 /**
+ * ms the browser needs to take a finished picture over before the next beat: with the thread held to the
+ * quarter of a ms, one that was finished 15.5 ms after its beat still came with the next one, one after 15.7
+ * did not, on a screen of 60 (16.7)
+ */
+const HAND_OVER = 1.2;
+/**
  * When each picture of a live run was there. A frame carries the time of the beat it was meant for (`t`),
  * and keeps it when the thread was held and it ran late: read by that time alone, a page that stood still
  * for 42 ms looks whole. It was there with the last beat before it was finished: a frame that is a few ms
- * late within its own beat has lost nothing, one that is finished after the next beat has lost a picture.
+ * late within its own beat has lost nothing, one that is not ready for the next beat is a beat late. The
+ * browser may have a picture in reserve and hide that from the eye (selftest.mjs `held`); it need not.
  * `wait`: from the picture before to this one, by the time it carries or by when it was there, whichever
  * is longer; whole beats are told as such
  * @param {Row[]} rows @returns {Row[]}
@@ -147,7 +154,7 @@ export function timed(rows) {
   /** @type {{ t: number, seen: number } | null} */
   let was = null;
   return rows.map((r) => {
-    const seen = r.t + Math.max(0, Math.floor(((r.done ?? r.t) - r.t) / every)) * every;
+    const seen = r.t + Math.max(0, Math.floor(((r.done ?? r.t) - r.t + HAND_OVER) / every)) * every;
     const wait = was ? whole(Math.max(r.t - was.t, seen - was.seen), every) : 0;
     was = { t: r.t, seen };
     return { ...r, seen, wait };

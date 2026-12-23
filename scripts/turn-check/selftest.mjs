@@ -13,7 +13,8 @@
  *
  *   node scripts/turn-check/selftest.mjs held 42       the reading of time itself: twenty drags as they come and
  *                                                      twenty in which the thread is held for 42 ms, each time at
- *                                                      another moment. --dir=<folder>: the product instead of the toy
+ *                                                      another moment, against what the browser says was on the
+ *                                                      screen. --dir=<folder>: the product instead of the toy
  *
  * Ends with 1 when a spoilt island got through, or the good one did not. In the park a row that the
  * good version does not pass yet proves nothing with a spoilt one: it is told as such, and is wrong too.
@@ -23,6 +24,7 @@ import { browser, buildRenderer, HERE, OUT, ROOT, serve, sleep, Stage } from './
 import { caught as catches, judgePark, onPage } from './park/judge.mjs';
 import { LIMITS as PARK, ROWS as PARK_SCENES, SPOILT as WORSE } from './park/rows.mjs';
 import { longestWait, max, owed, tug } from './motion.mjs';
+import { presented } from './trace.mjs';
 import { judge, ROWS, table } from './run.mjs';
 
 /** @typedef {import('./limits.mjs').Id} Id */
@@ -47,6 +49,7 @@ const SPOILT = {
   upload: { what: 'makes a shader during the first drag', scene: 'weight', rows: ['first.uploads'] },
   stumble: { what: 'for a tenth of every second no picture is made, although the page is free', scene: 'weight guests costs large', rows: ['gap.max', 'later.gap', 'busy.gap', 'big.fps', 'guests.gap', 'move.gap', 'big.move'] },
   freeze: { what: 'the thread stands still for 42 ms now and then, between two pictures', scene: 'weight guests costs large', rows: ['gap.max', 'later.gap', 'busy.gap', 'big.fps', 'guests.gap', 'move.gap', 'big.move'] },
+  trail: { what: 'what a frame goes on with in a promise takes 25 ms now and then', scene: 'guests costs', rows: ['guests.gap', 'move.gap'] },
   once: { what: 'the thread stands still for 42 ms now and then on every third page only, the others are good', scene: 'weight', rows: ['gap.max', 'later.gap', 'big.fps', 'busy.gap'] },
   tardy: { what: 'Home, the wheel and a double click are answered after 300 ms', scene: 'costs large', rows: ['move.gap', 'big.move'] },
   // not later.gap: that hand takes hold of an island that still runs out, and its pictures go on
@@ -90,10 +93,22 @@ async function park(which) {
   }
   return through;
 }
+/** where in the life of a page its thread can be held: between two frames, in what a callback goes on with in a promise, or while the page is laid out; `SPIN` holds it @type {Record<string, string>} */
+const HOLDS = {
+  between: 'new Promise((done) => __probe.real.set(() => { SPIN; done(0); }, 0))',
+  promise: 'new Promise((done) => requestAnimationFrame(() => void Promise.resolve().then(() => { SPIN; done(0); })))',
+  layout: `new Promise((done) => {
+    const d = document.body.appendChild(Object.assign(document.createElement('div'), { style: 'position:fixed;left:0;top:0;width:1px;height:1px' }));
+    const o = new ResizeObserver(() => { if (d.offsetWidth < 2) return void requestAnimationFrame(() => (d.style.width = '2px')); SPIN; o.disconnect(); d.remove(); done(0); });
+    o.observe(d);
+  })`
+};
 /**
- * A hold-up of the thread from outside of every picture, in the middle of a drag: is it always seen, and is a
- * drag without one never taken for one? From about two beats of the screen on (34 ms at 60) it always costs a
- * picture; a shorter one does only when the next picture is not finished within its own beat any more.
+ * A hold-up of the thread in the middle of a drag, each time at another moment and in another place: is it always
+ * seen, and is a drag without one never taken for one? Two answers that know nothing of each other: what the rows
+ * read from the thread, and when the pictures were on the screen, as the browser says it. The rows may be the
+ * stricter ones: a page can have a picture in reserve, and nobody can count on that. Never the other way round.
+ * Twenty pages, on each of them first a drag as it comes, then one with a hold-up.
  * @param {number} ms @returns {Promise<number>} how many were read wrongly
  */
 async function held(ms) {
@@ -101,34 +116,38 @@ async function held(ms) {
   const b = await browser();
   let wrong = 0;
   try {
-    const s = await Stage.open(b, built ? `${site.url}/index.html?e2e=1&freeze=1` : `${site.url}/toy.html?bad=`, { people: built ? 15 : 0 });
-    const wide = (await s.box()).w * 0.5;
-    /** @type {{ wait: number, told: number, lost: boolean }[][]} */
-    const all = [[], []];
-    for (let k = 0; k < 40; k++) {
-      const hold = k % 2 === 1;
-      const p = await s.empty(0.06, 0.88);
-      const rows = await s.live({
-        ms: 1300,
-        hands: [{ down: 50, up: 1200, path: (t) => ({ x: p.x + tug(t) + wide * (0.5 - Math.cos(t / 764) / 2), y: p.y }) }],
-        // a timer of the browser's own, which no row weighs as page code
-        at: hold ? [{ ms: 600 + (k >> 1) * 5.3, do: () => s.eval(`new Promise((done) => __probe.real.set(() => { const t = __probe.realNow(); while (__probe.realNow() - t < ${ms}); done(0); }, 0))`) }] : []
-      });
-      const mine = rows.filter((r) => r.t > 100 && r.t < 1150);
-      // a picture is lost when a frame was finished after the next beat, or left out
-      const lost = mine.some((r) => /** @type {number} */ (r.done) - r.t > 16.8 || r.gap > 20);
-      const wait = longestWait(rows, [{ after: owed(rows, 'px'), sure: 1150 }]);
-      all[hold ? 1 : 0]?.push({ wait, told: max(mine.map((r) => r.gap)), lost });
-      // more than the hold-up explains: say what it was, the machine may have been busy with something else
-      if (!(wait <= (hold ? ms + 25 : 20))) console.log(`     drag ${k}${hold ? ', held' : ''}: ${wait} ms; frames ${rows.length}, longest between them ${max(rows.map((r) => r.gap)).toFixed(1)} ms, latest after its beat ${max(rows.map((r) => (r.done ?? r.t) - r.t)).toFixed(1)} ms, longest of the page's own ${max(rows.map((r) => r.cpu)).toFixed(1)} ms, first px owed at ${owed(rows, 'px').toFixed(0)} ms, turned ${((rows[rows.length - 1]?.yaw ?? 0) - (rows[0]?.yaw ?? 0)).toFixed(1)} degrees`);
-      await sleep(700);
+    /** @type {{ how: string, wait: number, screen: number }[]} */
+    const all = [];
+    for (let k = 0; k < 20; k++) {
+      const s = await Stage.open(b, built ? `${site.url}/index.html?e2e=1&freeze=1` : `${site.url}/toy.html?bad=`, { people: built ? 15 : 0 });
+      const wide = (await s.box()).w * 0.5;
+      const kind = /** @type {string} */ (Object.keys(HOLDS)[k % 3]);
+      for (const how of ['', kind]) {
+        const p = await s.empty(0.06, 0.88);
+        const js = HOLDS[how]?.replace('SPIN', `const t = __probe.realNow(); while (__probe.realNow() - t < ${ms})`);
+        const rows = await s.live({ ms: 1000, hands: [{ down: 50, up: 900, path: (t) => ({ x: p.x + tug(t) + wide * (0.5 - Math.cos(t / 764) / 2), y: p.y }) }], at: js ? [{ ms: 400 + k * 5.3, do: () => s.eval(js) }] : [] });
+        // from 100 ms after the press on: pictures come all the time
+        const zero = /** @type {number} */ (s.log[0]?.at ?? NaN);
+        const on = presented(s.log).filter((t) => t > zero + 200 && t < zero + 850);
+        const x = { how, wait: longestWait(rows, [{ after: owed(rows, 'px'), sure: 850 }]), screen: on.length > 20 ? max(on.slice(1).map((t, i) => t - /** @type {number} */ (on[i]))) : NaN };
+        all.push(x);
+        if (flags.has('--log')) console.log(`     ${how || 'as it comes'}: the rows ${x.wait} ms, the screen ${x.screen.toFixed(1)} ms; finished after its beat by at most ${max(rows.map((r) => (r.done ?? r.t) - r.t)).toFixed(1)} ms`);
+        await sleep(400);
+      }
+      await s.close();
     }
-    const [good = [], bad = []] = all;
-    const read = (/** @type {typeof good} */ v) => [...new Set(v.map((x) => x.wait))].sort((p, q) => p - q).map((w) => `${v.filter((x) => x.wait === w).length} x ${w}`).join(', ');
-    const taken = good.filter((x) => !(x.wait <= 20)).length;
-    const caught = bad.filter((x) => x.wait > 20).length;
-    wrong = taken + bad.filter((x) => (ms >= 34 || x.lost) && !(x.wait > 20)).length;
-    console.log(`${wrong ? 'WRONG' : ' ok '} held ${ms} ms on ${built ? 'the product' : 'the toy island'}: ${caught} of ${bad.length} caught (${read(bad)} ms), ${bad.filter((x) => x.lost).length} lost a picture; by the time told with the frames ${bad.filter((x) => x.told > 20).length} of ${bad.length}; ${taken} of ${good.length} drags without it taken for one (${read(good)} ms)`);
+    const over = (/** @type {number} */ v) => !(v <= 20);
+    const good = all.filter((x) => !x.how);
+    const bad = all.filter((x) => x.how);
+    const read = (/** @type {typeof all} */ v, /** @type {'wait' | 'screen'} */ k) => [...new Set(v.map((x) => Math.round(x[k])))].sort((p, q) => p - q).map((w) => `${v.filter((x) => Math.round(x[k]) === w).length} x ${w}`).join(', ');
+    const missed = bad.filter((x) => over(x.screen) && !over(x.wait));
+    wrong = good.filter((x) => over(x.wait)).length + missed.length + (ms >= 34 ? bad.filter((x) => !over(x.wait)).length : 0);
+    console.log(`${wrong ? 'WRONG' : ' ok '} held ${ms} ms on ${built ? 'the product' : 'the toy island'}`);
+    for (const how of Object.keys(HOLDS)) {
+      const v = bad.filter((x) => x.how === how);
+      console.log(`     ${how}: ${v.filter((x) => over(x.wait)).length} of ${v.length} caught (${read(v, 'wait')} ms); the screen stood longer than a beat in ${v.filter((x) => over(x.screen)).length} (${read(v, 'screen')} ms), ${v.filter((x) => missed.includes(x)).length} of them not caught`);
+    }
+    console.log(`     as they come: ${good.filter((x) => over(x.wait)).length} of ${good.length} taken for one (${read(good, 'wait')} ms; the screen ${read(good, 'screen')} ms)`);
   } finally {
     await b.close();
     site.close();

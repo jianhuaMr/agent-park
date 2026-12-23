@@ -13,6 +13,7 @@
  *   flicker shadows and strokes tremble                         upload  sends a model in the gesture
  *   stumble for a tenth of every second no picture, although the page has nothing to do
  *   freeze  the thread stands still for 42 ms now and then, moving or not, between two pictures and not in one
+ *   trail   what a frame goes on with in a promise takes 25 ms now and then
  *   once    the freeze again, but only on every third page that is opened
  *   tardy   Home, the wheel and a double click are answered after 300 ms
  *   grab    what the hand does in the first 95 ms after the press is lost
@@ -240,6 +241,9 @@
     }
     step(dt);
     paint();
+    if (is('trail') && moving() && n % 40 === 39) void Promise.resolve().then(() => {
+      for (const t = realNow() + 25; realNow() < t; );
+    });
     asked = false;
     if (moving() || walking || is('awake')) raf = requestAnimationFrame(tick);
     else last = 0;

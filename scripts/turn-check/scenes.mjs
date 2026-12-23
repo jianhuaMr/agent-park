@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { HERE, WINDOW } from './lib.mjs';
 import { breaks, costs as moves, homes, still as rests, sweeps } from './stages.mjs';
 import { large, more } from './more.mjs';
-import { traced } from './trace.mjs';
+import { longestTask } from './trace.mjs';
 import { atTime, between, jumps, kick, longestWait, max, owed, painted, part, reach, rise, settled, shown, speeds, top, tug, wayBack } from './motion.mjs';
 
 /** @typedef {import('./lib.mjs').Stage} Stage */
@@ -931,16 +931,13 @@ async function guests(run) {
       const made = Array.from({ length: 5 }, (_, k) => ({ ...some[k % some.length], id: 'guest-' + k, sessionId: 'guest-' + k, staffId: undefined, displayName: 'Guest ' + k, avatarSeed: (104729 * (k + 3 + ${i} * 7)) >>> 0, status: 'working', statusSince: Date.now() }));
       window.__guests = (n) => o.setAgents([...all, ...made.slice(Math.max(0, n - 3), n)]);
     })()`);
-    /** @type {Row[]} */
-    let rows = [];
-    const { task, what, waited } = await traced(s, async (begin, end) => {
-      await begin();
-      rows = await s.live({
-        ms: 3700,
-        hands: [{ down: 200, up: 3200, path: (ms) => ({ x: from.x + tug(ms) + box.w * 0.7 * reach(ms / 2900), y: from.y }) }],
-        at: [...Array.from({ length: 7 }, (_, n) => ({ ms: 500 + n * 380, do: () => s.eval(`window.__guests?.(${n + 1})`) })), { ms: 3190, do: end }]
-      });
-    }, 200);
+    const rows = await s.live({
+      ms: 3700,
+      tasks: true,
+      hands: [{ down: 200, up: 3200, path: (ms) => ({ x: from.x + tug(ms) + box.w * 0.7 * reach(ms / 2900), y: from.y }) }],
+      at: Array.from({ length: 7 }, (_, n) => ({ ms: 500 + n * 380, do: () => s.eval(`window.__guests?.(${n + 1})`) }))
+    });
+    const { task, what, waited } = longestTask(s.log, 200, 3190);
     const turned = rows.filter((x, k) => k && x.yaw !== /** @type {Row} */ (rows[k - 1]).yaw);
     // they came during no turn at all: nothing was measured
     tries.push(turned.length ? { task, what, gap: longestWait(rows, [{ after: owed(rows, 'px'), sure: 2850 }]) } : { task: NaN, what: 'the island did not turn', gap: NaN });
