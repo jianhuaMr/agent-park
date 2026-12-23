@@ -20,7 +20,7 @@ export const UNIT = 20;
 export const PITCH_MIN = (14 * Math.PI) / 180;
 export const PITCH_MAX = (68 * Math.PI) / 180;
 /** closest view, CSS px per metre */
-const CLOSEST = 260;
+export const CLOSEST = 260;
 /** furthest view, share of the size at which all of it fits */
 const FURTHEST = 0.8;
 /** within this much of it (logarithm) the size is bound to the furthest */
@@ -386,6 +386,10 @@ export class Orbit {
   get pose(): ViewPose {
     return { yaw: this.around.at, pitch: this.tilt.at, scale: this.zoom, x: this.x, y: this.y, z: this.z };
   }
+  /** … and where it will be when all of that has come to rest */
+  get goal(): ViewPose {
+    return { ...this.pose, yaw: this.around.end, pitch: this.tilt.end };
+  }
   /** at once */
   set pose(p: ViewPose) {
     this.around.set(p.yaw);
@@ -425,6 +429,15 @@ export class Orbit {
     // the last bit of a spring takes long and cannot be seen: less than a px of the page
     const px = this.view.scale / this.view.dpr;
     return left(this.size) > SEEN || this.offs.some((s) => left(s) * px > 1);
+  }
+
+  /** from now on it looks down at least this much (radians). It does not move because of that: only the next way ends there */
+  lowest(pitch: number): void {
+    this.tilt.min = pitch;
+  }
+  /** the same direction as `yaw`, by the shorter way around from where it is going to be */
+  nearest(yaw: number): number {
+    return yaw + Math.round((this.around.end - yaw) / TAU) * TAU;
   }
 
   // ------------------------------------------------------------------ the hand on it

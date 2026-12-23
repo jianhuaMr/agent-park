@@ -132,7 +132,8 @@ export class Heavy {
   constructor(
     private readonly w: Weight,
     at: number,
-    private readonly min = -Infinity,
+    /** may change: whoever is beyond it then stays there until something moves them */
+    public min = -Infinity,
     private readonly max = Infinity
   ) {
     this.at = this.goal = at;

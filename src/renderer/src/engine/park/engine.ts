@@ -7,7 +7,8 @@
  * move it aside, wheel = closer, click = choose a person / set off what is there (a tree, the pond, a
  * duck, a basket) / open the newest folder on my table / on the lawn: I walk there (view/click.ts),
  * double click = close to a person / on the lawn or beside the island back to the front. How that
- * feels: view/feel.ts.
+ * feels: view/feel.ts. While all of them stand for the photo (`gather`) the camera goes on as ever, and
+ * a click only finds who waits for the user.
  *
  * Frames: while something moves that the eye follows (the camera, a glide), every picture of the
  * display, with one paint in each; people who walk, about 60 a second; people who only work, 12;
@@ -35,6 +36,7 @@ import { Gpu, type Drawable, type GpuMesh, type Shown, type ViewState } from './
 import { clamp, trs, type M4 } from './render/math';
 import type { MeshData } from './render/mesher';
 import type { Packed } from './render/pack';
+import { PHOTO_PITCH_MIN } from './sim/photo';
 import { ParkSim, type Actor, type Resident } from './sim/sim';
 import type { Prop, PropKind, Touch } from './sim/stage';
 import { GroundClick } from './view/click';
@@ -42,11 +44,12 @@ import { KEY_AHEAD, KEY_TURN, Spring, WHEEL } from './view/feel';
 import { Pace } from './view/pace';
 import { reach } from './view/reach';
 import { Less } from './view/less';
-import { Orbit, outlineOf, UNIT, type ViewPose } from './view/orbit';
+import { Orbit, outlineOf, PITCH_MIN, UNIT, type ViewPose } from './view/orbit';
+import { photoPose } from './view/photo';
 import { Shape } from './view/shape';
 import { FACE, Tags, type Hit } from './view/tags';
 import { Veils } from './view/veil';
-import { edge, PARK_MAP, POND, TREE, WIDGET_MAP } from './world/map';
+import { edge, PARK_MAP, POND, TO_VIEWER, TREE, WIDGET_MAP } from './world/map';
 
 type Handler = (...args: never[]) => void;
 const PAPER = '#fbf8f1';
@@ -197,7 +200,7 @@ export class ParkEngine implements OfficeEngine {
   private followId: AgentId | null = null;
   selected: AgentId | null = null;
   hovered: AgentId | null = null;
-  /** a thing that can be touched is under the pointer */
+  /** something that answers a click is under the pointer, and it is not somebody */
   private overThing = false;
   /** where the pointer is, CSS px of the page; null: not on the canvas */
   private pointer: { clientX: number; clientY: number } | null = null;
@@ -295,6 +298,7 @@ export class ParkEngine implements OfficeEngine {
     this.gpu.onFailed = () => {
       this.sent.cancel();
       this.putDown();
+      this.gather(false);
       opts.onFailed?.();
     };
     if (opts.pointerInput !== false) this.bindInput();
@@ -456,11 +460,12 @@ export class ParkEngine implements OfficeEngine {
   getScale(): number {
     return this.orbit.scale;
   }
-  /** the main view: the front, all of the island, nobody followed */
+  /** the main view: the front, all of the island, nobody followed; for the photo the front of all of them */
   resetView(): void {
     this.sent.cancel();
     this.letGo(true);
-    this.orbit.goHome();
+    if (this.former) this.orbit.fly(this.photoView(this.orbit.nearest(0)));
+    else this.orbit.goHome();
     this.flow();
   }
   setOptions(o: Partial<Pick<EngineOptions, 'reducedMotion' | 'sound' | 'maxFps' | 'scale' | 'focusMode'>>): void {
@@ -528,6 +533,42 @@ export class ParkEngine implements OfficeEngine {
     else this.orbit.pose = { ...this.orbit.pose, ...p };
     this.flow();
   }
+  /** where the camera goes back to when the group photo is over; null: there is none */
+  private former: ViewPose | null = null;
+  /** the group photo: all of them come to the big tree and the camera before them, or everything goes back to where it was */
+  gather(on: boolean): void {
+    if (this.destroyed || this.widget || on === (this.former !== null)) return;
+    const { orbit, sim } = this;
+    // where all of them go, and what the page shows with it, take a part of this picture: the flight begins in one of its own
+    if (on) {
+      this.sent.cancel();
+      this.putDown();
+      this.letGo(true);
+      this.choose(null);
+      const { yaw } = (this.former = orbit.goal);
+      orbit.lowest(PHOTO_PITCH_MIN);
+      // they look to where the camera is going to stand, should it still turn
+      sim.gather(true, yaw + TO_VIEWER);
+      this.opens = 2;
+      const { yaw: _, ...there } = this.photoView(yaw);
+      this.fly(there);
+    } else {
+      const back = this.former!;
+      this.former = null;
+      sim.gather(false);
+      orbit.lowest(PITCH_MIN);
+      this.opens = 2;
+      this.fly({ ...back, yaw: orbit.nearest(back.yaw) });
+    }
+    this.cursor();
+    this.wake();
+  }
+  /** everybody who stands for the photo, from this side */
+  private photoView(yaw: number): ViewPose {
+    const at = [...this.sim.actors.values()].flatMap((a) => (a.play?.kind === 'photo' && a.play.spot ? [a.play.spot] : []));
+    const { dpr } = this.view;
+    return { yaw, ...photoPose(at, yaw + TO_VIEWER, this.w / dpr, this.h / dpr) };
+  }
   /** the park as it stands there now, without names and bubbles: a new canvas of w × h px */
   photo(w: number, h: number): HTMLCanvasElement | null {
     if (this.gpu.lost) return null;
@@ -563,7 +604,7 @@ export class ParkEngine implements OfficeEngine {
   private wish: Partial<ViewPose> | null = null;
   /** there, on springs. Not before the page stands: to lay out its panel takes longer than a picture, and the second one of the flight would be late */
   private fly(p: Partial<ViewPose>): void {
-    if (this.opens && !this.reduced) this.wish = p;
+    if (this.opens && !this.reduced) this.wish = { ...this.wish, ...p };
     else this.orbit.fly(p);
     this.flow();
   }
@@ -574,10 +615,12 @@ export class ParkEngine implements OfficeEngine {
   }
   focus(id: AgentId): void {
     const a = this.inside(id);
-    if (!a || this.widget) return;
+    if (!a || this.widget || this.former) return;
     this.fly({ x: a.x, y: LOOK_AT, z: a.z });
   }
   follow(id: AgentId | null): void {
+    // the camera stands before all of them, and goes along with nobody
+    if (this.former) return;
     if (!id || this.widget) {
       this.letGo();
       return;
@@ -1066,7 +1109,7 @@ export class ParkEngine implements OfficeEngine {
   }
   /** somebody whose body is pressed, and where; null: this press lifts nobody */
   private grip(e: PointerEvent): Grip | null {
-    if (this.widget || e.button !== 0 || e.shiftKey) return null;
+    if (this.widget || this.former || e.button !== 0 || e.shiftKey) return null;
     const [sx, sy] = this.at(e.clientX, e.clientY);
     const h = this.tags.at(sx, sy);
     const a = h && !h.bubble && !h.away ? this.inside(h.id) : undefined;
@@ -1190,12 +1233,17 @@ export class ParkEngine implements OfficeEngine {
   }
   /**
    * The ground this press may send me to. None while somebody is chosen (it only lets go of them) or the
-   * island moves (it only stops it), and none for the hand that moves it aside.
+   * island moves (it only stops it), none while I stand for the photo, and none for the hand that moves it
+   * aside.
    */
   private wayTo(e: PointerEvent): { x: number; z: number } | null {
-    if (this.widget || this.down || e.button !== 0 || e.shiftKey || this.selected || this.orbit.rolling) return null;
+    if (this.widget || this.former || this.down || e.button !== 0 || e.shiftKey || this.selected || this.orbit.rolling) return null;
     const on = this.pick(e.clientX, e.clientY);
     return on?.kind === 'ground' ? on : null;
+  }
+  /** during the photo only this answers a click: the words, or the head at the edge, of somebody who waits for the user */
+  private asks(h: Hit | null): h is Hit {
+    return h !== null && (h.bubble || h.away) && this.sim.actors.get(h.id)?.level === 'waiting';
   }
   private setOver(over: boolean): void {
     if (over === this.over) return;
@@ -1260,7 +1308,7 @@ export class ParkEngine implements OfficeEngine {
       this.setOver(h !== null || this.onIsland(p));
     } else {
       const on = this.find(p.clientX, p.clientY, rests);
-      this.overThing = on?.kind === 'touch';
+      this.overThing = this.former ? this.asks(this.tags.at(...this.at(p.clientX, p.clientY), rests)) : on?.kind === 'touch';
       this.setHover(on?.kind === 'person' ? on.id : null, again);
       this.cursor();
     }
@@ -1276,7 +1324,7 @@ export class ParkEngine implements OfficeEngine {
     if (this.widget) this.setOver(false);
   }
   private cursor(): void {
-    const as = this.down?.drag && !this.widget ? 'grabbing' : this.hovered || this.overThing ? 'pointer' : '';
+    const as = this.down?.drag && !this.widget ? 'grabbing' : (this.hovered && !this.former) || this.overThing ? 'pointer' : '';
     if (this.canvas.style.cursor !== as) this.canvas.style.cursor = as;
   }
   private agentId(id: AgentId): AgentId | null {
@@ -1336,6 +1384,11 @@ export class ParkEngine implements OfficeEngine {
       const on = this.meant(e);
       this.met = [this.met[0], on?.kind ?? 'beside'];
       this.sent.letGo(on?.kind === 'ground' && e.target === el ? on : null);
+      if (this.former) {
+        // the page ends the photo with it
+        if (this.asks(h)) this.emit('select', h.id);
+        return;
+      }
       if (h?.away) {
         this.goTo(h.id);
         return;
@@ -1360,7 +1413,7 @@ export class ParkEngine implements OfficeEngine {
       const h = this.hit(e);
       if (h?.away) return;
       const id = h && this.agentId(h.id);
-      if (id) {
+      if (id && !this.former) {
         this.approach(id);
         this.emit('activate', id);
       } else if (this.widget ? !h && this.onIsland(e) : bare(first) && bare(second)) this.resetView();
