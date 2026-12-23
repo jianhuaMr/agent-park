@@ -11,9 +11,9 @@
  *
  * Displays other than the one Xvfb has are simulated with the controller's E2E hook.
  */
-import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import type { ElectronApplication, Page } from '@playwright/test';
 import type { BoardStatus, Settings } from '../../src/shared/types';
-import { agentsOf, collectPageErrors, launchApp, sceneState, waitForLog, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
+import { agentsOf, collectPageErrors, expect, launchApp, sceneState, test, waitForLog, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
 let app: LaunchedApp | undefined;
 

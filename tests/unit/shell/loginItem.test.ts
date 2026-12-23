@@ -5,9 +5,10 @@ const app = vi.hoisted(() => ({
   getLoginItemSettings: vi.fn(() => ({ openAtLogin: true })),
   setLoginItemSettings: vi.fn()
 }));
-vi.mock('electron', () => ({ app, globalShortcut: {} }));
+const globalShortcut = vi.hoisted(() => ({ register: vi.fn(() => true), unregister: vi.fn() }));
+vi.mock('electron', () => ({ app, globalShortcut }));
 
-const { applyLaunchAtLogin, loginItemArgs, loginItemPath } = await import('../../../src/main/shell/shortcuts');
+const { applyLaunchAtLogin, loginItemArgs, loginItemPath, registerToggleShortcut, toggleShortcutTaken, TOGGLE_SHORTCUT } = await import('../../../src/main/shell/shortcuts');
 
 describe('loginItemPath (launch at login)', () => {
   it('registers the portable exe the user started, not its temporary copy (Windows)', () => {
@@ -59,6 +60,37 @@ describe('applyLaunchAtLogin', () => {
     expect(app.setLoginItemSettings).not.toHaveBeenCalled();
     applyLaunchAtLogin(false, () => {});
     expect(app.setLoginItemSettings).toHaveBeenCalledWith(expect.objectContaining({ openAtLogin: false, args: ['--hidden'] }));
+  });
+});
+
+describe('registerToggleShortcut', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    globalShortcut.register.mockClear();
+    globalShortcut.unregister.mockClear();
+  });
+
+  it('a build under test takes no shortcut away from the installed app and does not say that it is taken', () => {
+    vi.stubEnv('AGENT_OFFICE_E2E', '1');
+    const log = vi.fn();
+    registerToggleShortcut(() => {}, log)();
+    expect(globalShortcut.register).not.toHaveBeenCalled();
+    expect(globalShortcut.unregister).not.toHaveBeenCalled();
+    expect(toggleShortcutTaken()).toBe(false);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it('the app takes it and gives it back', () => {
+    vi.stubEnv('AGENT_OFFICE_E2E', undefined);
+    globalShortcut.register.mockReturnValue(true);
+    const off = registerToggleShortcut(() => {}, () => {});
+    expect(globalShortcut.register).toHaveBeenCalledWith(TOGGLE_SHORTCUT, expect.any(Function));
+    expect(toggleShortcutTaken()).toBe(false);
+    off();
+    expect(globalShortcut.unregister).toHaveBeenCalledWith(TOGGLE_SHORTCUT);
+    globalShortcut.register.mockReturnValue(false);
+    registerToggleShortcut(() => {}, () => {});
+    expect(toggleShortcutTaken()).toBe(true);
   });
 });
 

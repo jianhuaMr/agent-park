@@ -10,7 +10,7 @@
 import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { app, BrowserWindow, Notification, clipboard, dialog, powerMonitor, session, shell as electronShell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, powerMonitor, session, shell as electronShell } from 'electron';
 import { buildRoster, countAttention } from '@shared/attention';
 import { awayDigestIds } from '@shared/collab';
 import { SHOW_MAIN_SETTINGS_TABS, type IpcEvents, type ResumeResult, type ShowMainSettingsTab } from '@shared/ipc';
@@ -21,7 +21,8 @@ import { resourcePath } from '../paths';
 import { t } from './i18n';
 import { openPathAction } from './openPath';
 import { savePhoto } from './savePhoto';
-import { FeedNotifier, notificationFailureLine } from './notifications';
+import { FeedNotifier } from './notifications';
+import { osNotifications } from './osNotification';
 import { meState, onMeState, setMeOverride, type MeState } from './meSource';
 import { applyLaunchAtLogin, registerToggleShortcut, setDockBadge, shortcutLabel, toggleShortcutTaken } from './shortcuts';
 import { buildResumeCommand, clearResumeScripts, isSafeSessionId, launchInTerminal, resumeScriptDir, SCRIPT_DISPOSE_GRACE_MS, terminalLaunchCandidates } from './terminal';
@@ -91,10 +92,9 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
 
   /* ------------------------------ notifications ------------------------------ */
 
-  const liveNotifications = new Set<Notification>();
-  const appIcon = resourcePath('icon.png');
+  const system = osNotifications(resourcePath('icon.png'), log);
 
-  /** (E2E) every notification asked for, in order (tests cannot read the OS notification centre) */
+  /** (E2E) every notification asked for, in order; the system never gets to see one (./osNotification.ts) */
   const e2eNotified: Array<{ title: string; body: string }> = [];
   if (E2E) {
     const g = globalThis as unknown as Record<string, unknown>;
@@ -105,32 +105,7 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
   function notify(opts: { title: string; body: string; agentId?: AgentId; silent?: boolean }): void {
     if (disposed) return;
     if (E2E) e2eNotified.push({ title: opts.title, body: opts.body });
-    if (!Notification.isSupported()) return;
-    try {
-      const n = new Notification({
-        title: opts.title,
-        body: opts.body,
-        silent: opts.silent ?? false,
-        ...(process.platform !== 'darwin' && existsSync(appIcon) ? { icon: appIcon } : {})
-      });
-      liveNotifications.add(n); // keep a reference so click handlers survive GC
-      const drop = (): void => {
-        liveNotifications.delete(n);
-      };
-      n.on('click', () => {
-        drop();
-        showMain(opts.agentId);
-      });
-      n.on('close', drop);
-      n.on('failed', (_e, error) => {
-        log(notificationFailureLine(error));
-        drop();
-      });
-      setTimeout(drop, 120_000).unref();
-      n.show();
-    } catch (err) {
-      log(`notification failed: ${err instanceof Error ? err.message : String(err)}`);
-    }
+    system.show({ ...opts, onClick: () => showMain(opts.agentId) });
   }
 
   /* --------------------------------- windows --------------------------------- */
@@ -728,8 +703,7 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       notifier.dispose();
       tray?.dispose();
       tray = null;
-      for (const n of liveNotifications) n.close();
-      liveNotifications.clear();
+      system.closeAll();
       board.dispose();
       windows.dispose();
       // not a script Terminal may not have run yet (a quit right after "continue in terminal");

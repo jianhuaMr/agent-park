@@ -70,6 +70,11 @@ export function useWidgetEngine(p: BodyProps, key: unknown, make: (common: Commo
       }),
       engine.on('contextMenu', (id) => h().context(id))
     ];
+    // only a scene that turns has a yaw
+    const onWheel = (e: WheelEvent): void => {
+      if (engine.getYaw && e.deltaY !== 0) h().wheel();
+    };
+    canvas.addEventListener('wheel', onWheel, { passive: true });
     const ro = new ResizeObserver(() => engine.resize());
     ro.observe(canvas);
     const offDpr = watchDevicePixelRatio(() => engine.resize());
@@ -80,6 +85,7 @@ export function useWidgetEngine(p: BodyProps, key: unknown, make: (common: Commo
     return () => {
       for (const off of offs) off();
       drag.detach();
+      canvas.removeEventListener('wheel', onWheel);
       ro.disconnect();
       offDpr();
       offE2E();

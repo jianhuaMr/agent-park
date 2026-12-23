@@ -41,12 +41,12 @@
  */
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { _electron as electron } from '@playwright/test';
+import { endProcess, killTree, makeRoot, needBuild, openSandbox, removeRoot } from './lib/app-sandbox.mjs';
 import { growth, privateKB, slope } from './lib/soak-stats.mjs';
 
 /** @typedef {import('@playwright/test').Page} Page */
@@ -116,11 +116,10 @@ const elapsedS = () => (Date.now() - t0) / 1000;
 /** @param {number} s */
 const clock = (s) => `${String(Math.floor(s / 60)).padStart(3)}m${String(Math.floor(s % 60)).padStart(2, '0')}s`;
 
-const tmp = mkdtempSync(join(tmpdir(), 'agent-park-soak-'));
-const userData = join(tmp, 'userData');
-const configDir = join(tmp, 'claude');
-mkdirSync(join(configDir, 'projects'), { recursive: true });
-mkdirSync(userData, { recursive: true });
+needBuild(ROOT);
+// folders, home and port of its own (lib/app-sandbox.mjs)
+const tmp = makeRoot('soak');
+const { userData, claude: configDir, env } = await openSandbox(tmp);
 writeFileSync(
   join(userData, 'settings.json'),
   JSON.stringify({
@@ -140,22 +139,6 @@ writeFileSync(
     }
   })
 );
-
-/** @type {Record<string, string>} */
-const env = {};
-for (const [k, val] of Object.entries(process.env)) if (val !== undefined) env[k] = val;
-// never pick up a dev server or node-mode leftovers (same as tests/e2e/helpers.ts)
-delete env.ELECTRON_RENDERER_URL;
-delete env.ELECTRON_RUN_AS_NODE;
-delete env.NODE_OPTIONS;
-// folders of other tools on this computer are not part of the run
-delete env.CODEX_HOME;
-delete env.AGENT_PARK_AGY_HOME;
-Object.assign(env, {
-  AGENT_OFFICE_E2E: '1',
-  AGENT_OFFICE_USER_DATA: userData,
-  CLAUDE_CONFIG_DIR: configDir
-});
 
 /** @type {Set<import('node:child_process').ChildProcess>} */
 const replays = new Set();
@@ -315,9 +298,9 @@ try {
   await activity;
 } finally {
   stopping = true;
-  for (const r of replays) r.kill();
-  await app.close().catch(() => undefined);
-  rmSync(tmp, { recursive: true, force: true });
+  for (const r of replays) killTree(r);
+  await endProcess(app.process(), () => app.close());
+  if (!removeRoot(tmp)) console.error(`left behind: ${tmp}`);
 }
 
 /* ---------------------------------------------------------------------------------- */

@@ -10,8 +10,8 @@ const QUICKEST = 1 / 520;
 const SLOWEST = 1 / 24;
 /** so many quick ones in a row are the display; a single one is only a stumble */
 const ROW = 4;
-/** late: this much longer than the display takes, on average over a dozen pictures */
-const LATE = 1.26;
+/** late: this much longer than the display takes, on average over a dozen pictures. One late picture in eight is too many */
+const LATE = 1.16;
 const ON_TIME = 1.05;
 const MEAN = 0.08;
 /** fewer and more pixels again, per picture */

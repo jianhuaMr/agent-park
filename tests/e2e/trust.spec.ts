@@ -8,12 +8,13 @@
  */
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import type { FeedItem } from '../../src/shared/types';
 import {
   agentLog,
   agentsOf,
   collectPageErrors,
+  expect,
   HTTP_HOOKS,
   launchApp,
   postJson,
@@ -21,6 +22,7 @@ import {
   SCREENSHOT_DIR,
   showRoster,
   statusHistory,
+  test,
   waitForUi,
   type LaunchedApp,
   type OfficeWindow
