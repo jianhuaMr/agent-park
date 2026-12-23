@@ -844,3 +844,60 @@ describe('nobody chosen', () => {
     expect(p.e.selected).toBe('x');
   });
 });
+
+describe('the pile on my table', () => {
+  /** `n` deliveries nobody has looked at, the last one the newest; those in `seen` have been */
+  const news = (n: number, seen: number[] = []): AgentSnapshot[] => Array.from({ length: n }, (_, i) => at(`d${i}`, seen.includes(i) ? { status: 'done', activity: 'none' } : (delivered(now() - 60_000 + i * 1000) as Partial<AgentSnapshot>)));
+
+  it('opens the newest delivery; the folder lies there until it has been looked at, and then the next one is on top', async () => {
+    const p = await quiet();
+    p.e.setAgents(news(3));
+    await p.run(2);
+    p.look(0);
+    const touch = vi.spyOn(p.e.sim, 'touch');
+    p.click(p.thing('folders'));
+    expect(p.said).toEqual([['openDelivery', 'd2']]);
+    // the engine takes nothing away by itself, and asked again it is the same one
+    await p.run(1);
+    expect(p.props('folder').length).toBe(3);
+    p.click(p.thing('folders'));
+    expect(p.said.length).toBe(2);
+    for (const [seen, next] of [[[2], 'd1'], [[2, 1], 'd0']] as const) {
+      p.e.setAgents(news(3, [...seen]));
+      await p.run(1);
+      p.said.length = 0;
+      expect(p.props('folder').length).toBe(3 - seen.length);
+      p.click(p.thing('folders'));
+      expect(p.said).toEqual([['openDelivery', next]]);
+    }
+    p.e.setAgents(news(3, [2, 1, 0]));
+    await p.run(1);
+    p.said.length = 0;
+    expect(() => p.thing('folders')).toThrow();
+    // nothing lies there: the bare table is nothing
+    p.click(p.to(PILE.x, PILE.y, PILE.z));
+    expect(p.said).toEqual([]);
+    expect(touch).not.toHaveBeenCalled();
+  });
+
+  it('is a thing like the others: whoever is chosen stays so, a double click leaves the camera, a drag turns the island', async () => {
+    const p = new Park();
+    p.e.setAgents([at('x'), ...news(2)]);
+    await p.run(12);
+    p.look(10);
+    p.e.select('x');
+    const pile = p.thing('folders');
+    p.click(pile);
+    p.click(pile);
+    p.double();
+    await p.run(3);
+    expect(p.said).toEqual(Array(2).fill(['openDelivery', 'd1']));
+    expect(p.e.selected).toBe('x');
+    expect(p.e.getYaw()).toBeCloseTo(10 * DEG, 6);
+    p.said.length = 0;
+    await p.pull(pile);
+    await p.run(3);
+    expect(Math.abs(p.e.getYaw() - 10 * DEG)).toBeGreaterThan(3 * DEG);
+    expect(p.said).toEqual([]);
+  });
+});

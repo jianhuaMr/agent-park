@@ -4,9 +4,9 @@
  * input and frames.
  *
  * The pointer: drag = pull the island around, right drag or Shift + drag = move it aside, wheel =
- * closer, click = choose a person / set off what is there (a tree, the pond, a duck, a basket), double
- * click = close to a person / on the lawn or beside the island back to the front. How that feels:
- * view/feel.ts.
+ * closer, click = choose a person / set off what is there (a tree, the pond, a duck, a basket) / open
+ * the newest folder on my table, double click = close to a person / on the lawn or beside the island
+ * back to the front. How that feels: view/feel.ts.
  *
  * Frames: while something moves that the eye follows (the camera, a glide), every picture of the
  * display, with one paint in each; people who walk, about 60 a second; people who only work, 12;
@@ -1050,8 +1050,14 @@ export class ParkEngine implements OfficeEngine {
     const duck = this.touchList.find((t) => t.kind === 'duck' && t.index === was.index);
     return duck ? { kind: 'touch', touch: duck, x: duck.x, z: duck.z } : on;
   }
-  /** a click on a thing: it answers, or nothing happens. The page hears nothing of it, and whoever is chosen stays chosen */
+  /** a click on a thing: it answers, or nothing happens. The page hears only of the pile, and whoever is chosen stays chosen */
   private touch({ touch, x, z }: Extract<Picked, { kind: 'touch' }>): void {
+    if (touch.kind === 'folders') {
+      // the page opens it, and it has been looked at: the next state takes the folder away
+      const id = this.sim.topFolder;
+      if (id) this.emit('openDelivery', id);
+      return;
+    }
     if (touch.kind === 'duck') this.tapped = { ...touch, at: performance.now() };
     if (this.sim.touch(touch.kind, touch.index, x, z)) this.wake();
   }
