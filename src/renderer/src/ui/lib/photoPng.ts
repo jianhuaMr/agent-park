@@ -13,8 +13,8 @@ export const START_MS = 3000;
 /** it has the picture and does not answer: no photo */
 export const PACK_MS = 15_000;
 
-/** what the worker is told: which card, then the parts of its picture, then `'done'` */
-export type ToWorker = CardPlan | PhotoStripe | 'done';
+/** what the worker is told: which card, then the parts of its picture, then null: that was all of it. No other word: what is said here is on the card */
+export type ToWorker = CardPlan | PhotoStripe | null;
 export interface CardPlan {
   /** the picture, px */
   w: number;
@@ -90,7 +90,7 @@ export function startCard(plan: CardPlan): CardMaker {
     async make() {
       if (!(await ready)) return here(plan, parts.splice(0));
       const png = answer<Blob>(w!, PACK_MS);
-      w!.postMessage('done');
+      w!.postMessage(null);
       return png;
     },
     stop() {

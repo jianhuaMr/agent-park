@@ -47,7 +47,7 @@ class FakeWorker {
   }
   postMessage(what: unknown, moved?: unknown[]): void {
     this.got.push({ what, moved });
-    if (what === 'done') soon(() => (does.done ?? ((w) => w.say(fromWorker)))(this), 0);
+    if (what === null) soon(() => (does.done ?? ((w) => w.say(fromWorker)))(this), 0);
   }
   terminate(): void {
     this.ended++;
@@ -125,8 +125,12 @@ describe('the PNG', () => {
       { what: plan, moved: undefined },
       { what: a, moved: [a.pixels.buffer] },
       { what: b, moved: [b.pixels.buffer] },
-      { what: 'done', moved: undefined }
+      { what: null, moved: undefined }
     ]);
+    // no word goes there that is not on the card
+    const words: unknown[] = [];
+    JSON.stringify(workers[0]!.got.map((g) => g.what), (_, v: unknown) => (typeof v === 'string' && words.push(v), ArrayBuffer.isView(v) ? 0 : v));
+    expect(words).toEqual(['d', 'b ', '7', ' a']);
     expect(sheets).toEqual([]);
     card.stop();
     expect(workers[0]!.ended).toBe(1);
@@ -223,7 +227,7 @@ describe('one shot', () => {
     await expect(shoot({ develop: asked }, text)).resolves.toBe(fromWorker);
     expect(asked.mock.calls.map((c) => c.slice(0, 2))).toEqual([[PHOTO_W, PHOTO_H]]);
     expect([PHOTO_W, PHOTO_H]).toEqual([2160, 1440]);
-    expect(workers[0]!.got.map((g) => (g.what as PhotoStripe).y ?? g.what)).toEqual([{ w: 2160, h: 1440, text }, 0, 720, 'done']);
+    expect(workers[0]!.got.map((g) => (g.what as PhotoStripe | null)?.y ?? g.what)).toEqual([{ w: 2160, h: 1440, text }, 0, 720, null]);
     await shoot({ develop }, text);
     expect(workers.map((w) => w.ended)).toEqual([1, 1]);
   });
@@ -238,7 +242,7 @@ describe('one shot', () => {
     await expect(shoot({ develop }, text)).resolves.toBeNull();
     expect(workers.map((w) => w.ended)).toEqual([1, 1, 1]);
     // nobody asks for the PNG of a picture there is not
-    expect(workers[0]!.got.map((g) => g.what)).not.toContain('done');
+    expect(workers[0]!.got.map((g) => g.what)).not.toContain(null);
   });
 });
 
@@ -258,7 +262,7 @@ describe('the worker itself', () => {
     expect(w.said).toEqual([true]);
     for (const m of [plan, part(0), part(10)]) await w.give(m);
     expect(w.said).toEqual([true]);
-    await w.give('done');
+    await w.give(null);
     expect(w.said).toEqual([true, fromWorker]);
     expect(sheets).toHaveLength(1);
     expect(sheets[0]!.packed).toEqual([[{ type: 'image/png' }, 34, 25]]);
@@ -269,7 +273,7 @@ describe('the worker itself', () => {
   it('an empty picture, half of one, a canvas that fails or a PNG that fails: null, never an empty photo', async () => {
     const never = async (parts: PhotoStripe[], Offscreen: unknown = Sheet): Promise<void> => {
       const w = await load(Offscreen);
-      for (const m of [plan, ...parts, 'done']) await w.give(m);
+      for (const m of [plan, ...parts, null]) await w.give(m);
       expect(w.said).toEqual([true, null]);
     };
     await never([part(0, 0), part(10, 0)]);

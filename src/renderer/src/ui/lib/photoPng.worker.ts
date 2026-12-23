@@ -13,7 +13,7 @@ async function png(): Promise<Blob | null> {
 }
 
 self.onmessage = async ({ data }: MessageEvent<ToWorker>): Promise<void> => {
-  if (data === 'done') return self.postMessage(await png());
+  if (!data) return self.postMessage(await png());
   try {
     if ('text' in data) card = new Card(new OffscreenCanvas(1, 1), data.w, data.h, data.text);
     else card?.put(data);
