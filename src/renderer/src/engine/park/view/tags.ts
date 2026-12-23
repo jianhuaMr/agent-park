@@ -1154,7 +1154,8 @@ export class Tags {
     }
     for (let i = this.list.length - 1; i >= 0; i--) {
       const t = this.list[i]!;
-      if (t.a.kind !== 'me' && !t.a.leaving && inside(t.p)) return { id: t.a.id, bubble: false, delivered: false, away: false };
+      // whose face is behind the trunk is not seen: the click is for the trunk
+      if (t.a.kind !== 'me' && !t.a.leaving && inside(t.p) && !this.host.hidden(t.a)) return { id: t.a.id, bubble: false, delivered: false, away: false };
     }
     return null;
   }

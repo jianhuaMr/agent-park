@@ -38,9 +38,10 @@ import { KEY_AHEAD, KEY_TURN, Spring, WHEEL } from './view/feel';
 import { Pace } from './view/pace';
 import { Less } from './view/less';
 import { Orbit, outlineOf, UNIT, type ViewPose } from './view/orbit';
+import { Shape } from './view/shape';
 import { FACE, Tags, type Hit } from './view/tags';
 import { Veils } from './view/veil';
-import { edge, PARK_MAP, TREE, WIDGET_MAP } from './world/map';
+import { edge, PARK_MAP, POND, TREE, WIDGET_MAP } from './world/map';
 
 type Handler = (...args: never[]) => void;
 const PAPER = '#fbf8f1';
@@ -79,7 +80,8 @@ const AWAY_MS = 3000;
 /** what is under the pointer */
 export type Picked =
   | { kind: 'person'; id: AgentId; bubble: boolean; delivered: boolean }
-  | { kind: 'touch'; touch: Touch }
+  /** … and the point of it that was touched, on the ground: of the pond the one under the pointer, else its own middle */
+  | { kind: 'touch'; touch: Touch; x: number; z: number }
   | { kind: 'ground'; x: number; z: number };
 interface Grab {
   id: number;
@@ -120,6 +122,8 @@ export class ParkEngine implements OfficeEngine {
   private readonly props: Prop[] = [];
   private readonly propDraw: (Drawable & { model: M4 })[] = [];
   private readonly touchList: Touch[] = [];
+  /** the trees as the hand finds them, by their number in `Touch` */
+  private readonly trees: Shape[];
   /** painted heads for the edge of the picture, by address */
   private readonly faces = new Map<string, HTMLImageElement>();
   /** models by look; the ones nobody wears any more are dropped (helpers come and go all day) */
@@ -214,6 +218,7 @@ export class ParkEngine implements OfficeEngine {
     const crowns = crownMeshes(map);
     // what hangs in a crown goes thin with it, but only its leaves hide somebody
     this.crowns = crowns.map((c) => joined(c.mesh, c.hang));
+    this.trees = this.widget ? [] : this.crowns.map((c) => new Shape(c));
     this.veils = new Veils(crowns.map((c) => c.mesh));
     this.orbit = new Orbit(map.bounds, outlineOf([this.world.verts, ...this.crowns.map((c) => c.verts)]), this.widget);
     this.orbit.calm = this.reduced;
@@ -952,15 +957,34 @@ export class ParkEngine implements OfficeEngine {
     if (h) return { kind: 'person', id: h.id, bubble: h.bubble, delivered: h.delivered };
     const [sx, sy] = this.at(clientX, clientY);
     this.touchList.length = 0;
-    // BEHAVIOUR: `this.sim.touches(this.touchList)`
-    let best: Touch | null = null;
-    for (const t of this.touchList) {
-      const [x, y] = this.orbit.toScreen(t.x, t.y, t.z);
-      if (Math.hypot(x - sx, y - sy) > t.r * this.view.scale) continue;
-      if (!best || this.orbit.near(t.x, t.z, t.y) > this.orbit.near(best.x, best.z, best.y)) best = t;
-    }
-    if (best) return { kind: 'touch', touch: best };
+    this.sim.touches(this.touchList);
+    const { cam } = this.view;
     const [x, z] = this.orbit.ground(sx, sy);
+    let best: Touch | null = null;
+    let nearest = -Infinity;
+    let water: Touch | null = null;
+    for (const t of this.touchList) {
+      if (t.kind === 'pond') {
+        water = t;
+        continue;
+      }
+      let near: number;
+      if (t.kind === 'tree') {
+        const y = this.trees[t.index]!.meets(cam, x, z);
+        if (y === null) continue;
+        near = this.orbit.near(x + (cam.f[0] / cam.f[1]) * y, z + (cam.f[2] / cam.f[1]) * y, y);
+      } else {
+        const [px, py] = this.orbit.toScreen(t.x, t.y, t.z);
+        if (Math.hypot(px - sx, py - sy) > t.r * this.view.scale) continue;
+        near = this.orbit.near(t.x, t.z, t.y);
+      }
+      if (near <= nearest) continue;
+      nearest = near;
+      best = t;
+    }
+    if (best) return { kind: 'touch', touch: best, x: best.x, z: best.z };
+    // the water lies under everything else, and ends where the bank begins
+    if (water && Math.hypot((x - POND.x) / POND.rx, (z - POND.z) / POND.rz) <= 1) return { kind: 'touch', touch: water, x, z };
     return edge(this.sim.map, x, z) <= 1 ? { kind: 'ground', x, z } : null;
   }
   private setOver(over: boolean): void {
