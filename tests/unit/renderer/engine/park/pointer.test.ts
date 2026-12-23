@@ -463,10 +463,12 @@ describe('the pointer', () => {
   it('holds the island still for a while: nobody is told until it lets go, then once', async () => {
     const p = await quiet('x');
     const to = p.on1('x');
-    p.move(to);
-    p.press();
+    const from = [to[0] - 6, to[1]] as const;
+    p.move(from);
+    expect(p.e.hovered).toBe('x');
+    // moved aside: without Shift this one would be lifted
+    p.press(false, { shiftKey: true });
     p.told.length = 0;
-    p.move([to[0] + 8, to[1]], 1);
     p.move(to, 1);
     await p.run(1.5);
     expect(p.told).toEqual([null]);
@@ -1951,6 +1953,26 @@ describe('a drag that begins on somebody', () => {
     p.letGo();
     await p.run(1);
     expect([a.y, a.air]).toEqual([0, null]);
+  });
+
+  it('is no news to the page while it lasts: they stay the one pointed at until they have gone from under the hand', async () => {
+    for (const reducedMotion of [false, true]) {
+      const p = await seated([at('x')], { reducedMotion });
+      const homes: boolean[] = [];
+      p.e.on('view', (h) => homes.push(h));
+      p.move(p.on1('x'));
+      expect(p.told).toEqual(['x']);
+      p.told.length = 0;
+      await carry(p, 'x', (s) => [Math.min(120, s * 400), 0], 0.8, () => expect(p.e.hovered).toBe('x'));
+      expect([p.told, p.said, homes]).toEqual([[], [], []]);
+      p.letGo();
+      expect(p.told).toEqual([]);
+      // the pointer rests where it let go: it is told when nobody is there any more, and only once
+      await p.run(8);
+      expect(p.told.filter((id) => id !== 'x')).toEqual([null]);
+      expect(p.told.at(-1)).toBeNull();
+      expect([p.e.hovered, p.cursor]).toEqual([null, '']);
+    }
   });
 
   describe('while the camera goes along with them', () => {

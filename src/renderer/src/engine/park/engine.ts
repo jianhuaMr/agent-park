@@ -1229,8 +1229,12 @@ export class ParkEngine implements OfficeEngine {
       this.look('stands');
     } else if (at && this.gliding && this.tags.soonAt(...at)) return;
     else if (this.look('settled') && --this.answers === 0) this.unsure = false;
-    // somebody who walks is under it for a moment only
-    else if (!this.gliding && !this.asked && !(this.hovered && this.inside(this.hovered)?.v)) this.unsure = false;
+    else if (!this.gliding && !this.asked && !this.goesOn()) this.unsure = false;
+  }
+  /** whoever is pointed at is there for a moment only: they walk, or will, as after they were put down */
+  private goesOn(): boolean {
+    const a = this.hovered && this.inside(this.hovered);
+    return !!a && (a.v > 0 || !a.spot);
   }
   private doubt(): void {
     this.unsure = true;
@@ -1405,12 +1409,13 @@ export class ParkEngine implements OfficeEngine {
           // the few px that made it a drag are not caught up on
           [g.x, g.y] = [e.clientX, e.clientY];
         }
-        // nobody is under a hand that pulls; who is there afterwards is looked for once the island stands
+        // who and what is under it afterwards is looked for once the hand is off and the island stands
         this.slid = true;
         this.overThing = false;
-        this.setHover(null);
         this.canvas.setPointerCapture?.(e.pointerId);
         this.lift(g);
+        // nobody is under a hand that pulls; whoever is in it stays the one pointed at, and the page has nothing to hear
+        if (!g.lifts) this.setHover(null);
       }
       this.cursor();
     }
