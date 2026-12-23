@@ -759,11 +759,25 @@ async function quiet(run) {
  */
 async function weight(run) {
   const { say, log } = run;
-  /** @param {Pt} from @param {number} w there and back, with a pause, let go twice @returns {import('./lib.mjs').Hand[]} */
-  const drag = (from, w) => [
-    { down: 300, up: 1900, path: (ms) => ({ x: from.x + w * reach(ms / 1500), y: from.y - 60 * reach(ms / 1500) }) },
-    { down: 2500, up: 4200, path: (ms) => ({ x: from.x + w * (1 - reach(ms / 1500)), y: from.y - 60 + 90 * reach(ms / 1500) }) }
-  ];
+  /**
+   * There and back, with a pause, let go twice. The second time the hand comes down on the island: somebody
+   * may stand there by then, and who is pressed is picked up. In the pause a free place nearby is looked for
+   * @param {Stage} s @param {Pt} from @param {number} w @param {number} [ms] when it begins
+   * @returns {{ hands: import('./lib.mjs').Hand[], at: { ms: number, do: () => Promise<unknown> }[] }}
+   */
+  const drag = (s, from, w, ms = 0) => {
+    let back = { x: from.x + w, y: from.y - 60 };
+    return {
+      hands: [
+        { down: ms + 300, up: ms + 1900, path: (t) => ({ x: from.x + w * reach(t / 1500), y: from.y - 60 * reach(t / 1500) }) },
+        { down: ms + 2500, up: ms + 4200, path: (t) => ({ x: back.x - w * reach(t / 1500), y: back.y + 90 * reach(t / 1500) }) }
+      ],
+      at: [{ ms: ms + 2250, do: async () => {
+        const b = await s.box();
+        back = await s.empty((back.x - b.x) / b.w, (back.y - b.y) / b.h);
+      } }]
+    };
+  };
   /** while the hand of `drag` moves, `ms` after the scene began, and until right before it is down again: then the island rests */
   const goings = (ms = 0) => [{ from: ms + 400, sure: ms + 1670, end: ms + 2450 }, { from: ms + 2600, sure: ms + 3870 }];
   /** @param {Row[]} r frames in which it turned */
@@ -789,7 +803,8 @@ async function weight(run) {
           do: () => s.eval(`(() => { const o = window.office; if (!o?.setAgents) return; const l = o.simulation.list(); const st = ['working', 'idle', 'waiting', 'done', 'error']; const next = l.map((a, k) => ((k + ${i}) % 4 ? a : { ...a, status: st[(k + ${i}) % 5], statusSince: Date.now(), lastActivityAt: Date.now(), activity: 'thinking', waiting: (k + ${i}) % 5 === 2 ? { reason: 'permission', certain: true, message: 'x' } : undefined })); const last = l.find((a) => a.kind === 'main'); if (${i} % 2 && last) next.push({ ...last, id: last.id + '-new${i}', sessionId: last.sessionId + '-new${i}', displayName: 'N${i}', avatarSeed: ${i} * 104729, staffId: undefined }); o.setAgents(next); })()`)
         }))
       : [];
-    const rows = await s.live({ ms: 5600, hands: drag(from, box.w * 0.62), at });
+    const twice = drag(s, from, box.w * 0.62);
+    const rows = await s.live({ ms: 5600, hands: twice.hands, at: [...at, ...twice.at] });
     const after = await noise(s);
     const clean = before.late + after.late === 0;
     if (!clean) log(`  the machine itself lost ${before.late + after.late} of 180 frames with nothing to do (longest ${Math.max(before.longest, after.longest).toFixed(0)} ms)`);
@@ -820,7 +835,8 @@ async function weight(run) {
       const a = await attempt({});
       const p = await a.s.empty(0.06, 0.88);
       const wide = (await a.s.box()).w * 0.62;
-      const all = await a.s.live({ ms: WARM + 5600, hands: [{ down: 0, up: WARM, path: (ms) => ({ x: p.x + (wide * (1 - Math.cos(ms / 480))) / 2, y: p.y }) }, ...drag(p, wide).map((h) => ({ ...h, down: (h.down ?? 0) + WARM, up: (h.up ?? 0) + WARM }))] });
+      const twice = drag(a.s, p, wide, WARM);
+      const all = await a.s.live({ ms: WARM + 5600, at: twice.at, hands: [{ down: 0, up: WARM, path: (ms) => ({ x: p.x + (wide * (1 - Math.cos(ms / 480))) / 2, y: p.y }) }, ...twice.hands] });
       const quiet = await noise(a.s);
       await a.s.eval(LOAD);
       const busyCard = turning(await a.s.live({ ms: 5000, hands: [{ down: 0, up: 4900, path: (ms) => ({ x: p.x + (wide * (1 - Math.cos(ms / 480))) / 2, y: p.y }) }] })).filter((x) => x.t > 2500);
