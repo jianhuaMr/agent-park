@@ -20,7 +20,7 @@ const PEOPLE = 16;
 const LINES = 12;
 
 /** drawn once, away from the page, and only its elements kept: no clocks, no handlers, no names to be found by */
-function still(what: ReactElement): HTMLElement | null {
+export function still(what: ReactElement): HTMLElement | null {
   const host = document.createElement('div');
   const root = createRoot(host, { onUncaughtError: () => undefined });
   flushSync(() => root.render(what));

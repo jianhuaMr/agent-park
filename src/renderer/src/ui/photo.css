@@ -63,6 +63,15 @@
   }
 }
 
+/* its window, painted once before anybody opens it (components/photoAhead.tsx). On top of everything: what is covered is not painted */
+.ao-painted-ahead {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  opacity: 0.001;
+  pointer-events: none;
+}
+
 /* the whole card at once, whatever the window: the picture gives way, never the buttons */
 .ao-photo-frame {
   display: grid;

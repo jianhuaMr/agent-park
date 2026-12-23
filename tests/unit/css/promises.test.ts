@@ -40,3 +40,15 @@ describe('the box for what is laid out ahead', () => {
     expect(block('.ao-ahead * {', app)).toContain('animation: none');
   });
 });
+
+describe('the box for what is painted ahead', () => {
+  it('is on top of everything, for no eye and no pointer, but not nothing: what is not seen at all is not painted', () => {
+    const box = block('.ao-painted-ahead {', read('photo.css'));
+    for (const d of ['position: fixed', 'inset: 0', 'pointer-events: none']) expect(box).toContain(d);
+    const opacity = Number(/opacity: ([\d.]+)/.exec(box)![1]);
+    expect(opacity).toBeGreaterThan(0);
+    // less than half a step of a colour
+    expect(opacity * 255).toBeLessThan(0.5);
+    expect(Number(/z-index: (\d+)/.exec(box)![1])).toBeGreaterThanOrEqual(Math.max(...[...read('app.css').matchAll(/z-index: (\d+)/g)].map((m) => Number(m[1]))));
+  });
+});
