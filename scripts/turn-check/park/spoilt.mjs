@@ -71,6 +71,7 @@ export const SPOILT = {
   grabby: { what: 'a drag from a bubble, a head at the edge or me lifts somebody' },
   jumpy: { what: 'lifted on the press' },
   chase: { what: 'the camera follows the person in the hand and says so' },
+  aside: { what: 'whoever the camera goes along with hangs 0.9 m beside the hand' },
   slam: { what: 'the camera stops from one picture to the next when the followed person is lifted' },
   dropout: { what: 'the camera has forgotten the person once they are put down' },
   noisy: { what: 'a store update for every move of the hand' },
@@ -197,6 +198,7 @@ export const SPOILT = {
   sunset: { what: 'one folder painted amber' },
   pileup: { what: 'ways, rows, faces and labels of all ten newcomers in the frame in which they come' },
   restless: { what: 'the simulation always says that it moves', on: (sim) => { Object.defineProperty(sim, 'moving', { get: () => true }); } },
+  ticking: { what: 'one picture in every second, although nothing moves', on: (sim) => { const own = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(sim), 'moving').get; Object.defineProperty(sim, 'moving', { get: () => sim.ticks === true || own.call(sim) }); }, after: (sim, _dt, now, _calm, m) => { const s = Math.floor(now / 1000); sim.ticks = s !== m.s; m.s = s; } },
   dotted: { what: 'a middle dot in the title of the photo, and a line that explains what to do' }
 };
 
