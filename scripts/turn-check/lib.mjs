@@ -26,7 +26,7 @@ import { timed } from './motion.mjs';
  * @property {any} [w] what `__probe.S.watch` said after this frame
  * Only on the browser's own clock:
  * @property {number} [ran] @property {number} [done] ms: when the callbacks of the page really began, and when they had ended
- * @property {[string, number][] | null} [heard] what a hand did since the frame before: a key, 'wheel', 'dblclick', 'px', 'drag', and when
+ * @property {[string, number][] | null} [heard] what a hand did since the frame before: a key, 'wheel', 'dblclick', 'px', 'drag', 'along', and when
  * @property {number} [seen] ms: the beat with which its picture was there @property {number} [wait] ms since the picture before (motion.mjs `timed`)
  */
 /**

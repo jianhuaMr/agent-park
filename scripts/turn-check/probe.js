@@ -111,22 +111,24 @@
   // told before anything of the page can keep it to itself
   window.addEventListener('dblclick', () => S.doubles++, { capture: true, passive: true });
   // … and what sets something going, with the time at which the hand did it, however late the page hears of it:
-  // a key, the wheel, a double click; the first px of a pull, and the px with which it is no click any more
+  // a key, the wheel, a double click; the first px of a pull, the px with which it is no click any more, and the
+  // first report after that: a push aside does not catch up on the px that made it one
   let press = null;
   const hear = (what, e) => S.recording && !clocked && S.heard.push([what, stamp.get.call(e)]);
   const from = (type, fn) => window.addEventListener(type, fn, { capture: true, passive: true });
   from('keydown', (e) => hear(e.key, e));
   from('wheel', (e) => hear('wheel', e));
   from('dblclick', (e) => hear('dblclick', e));
-  from('pointerdown', (e) => (press = { x: e.clientX, y: e.clientY, px: false, drag: false }));
+  from('pointerdown', (e) => (press = { x: e.clientX, y: e.clientY, px: false, drag: null, along: false }));
   from('pointermove', (e) => {
     if (!press || !e.buttons || clocked) return;
+    if (press.drag && !press.along && Math.hypot(e.clientX - press.drag.x, e.clientY - press.drag.y) >= 1) hear('along', e), (press.along = true);
     // several reports of the mouse come as one event with the time of the last
     const all = e.getCoalescedEvents();
     for (const q of all.length ? all : [e]) {
       const far = Math.hypot(q.clientX - press.x, q.clientY - press.y);
       if (far >= 1 && !press.px) hear('px', q), (press.px = true);
-      if (far > 4 && !press.drag) hear('drag', q), (press.drag = true);
+      if (far > 4 && !press.drag) hear('drag', q), (press.drag = { x: e.clientX, y: e.clientY });
     }
   });
 

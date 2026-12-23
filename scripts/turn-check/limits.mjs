@@ -40,10 +40,10 @@ export const TURNING = {
   'later.gap': { says: '没有超过 20 ms 的帧', what: 'the same drags, each from the first px of the hand on: longest time between two pictures', unit: 'ms', max: 20 },
   'move.p95': { says: '转动、平移、缩放、镜头飞行…；从不掉帧；95% ≤ 10 ms', what: 'closer, aside, turned close by, home, to a person: the worst of them', unit: 'ms', max: 10 },
   'move.max': { says: '转动、平移、缩放、镜头飞行…；从不掉帧', what: 'the same, longest frame', unit: 'ms', max: 20 },
-  'move.gap': { says: '转动、平移、缩放、镜头飞行…；从不掉帧', what: 'the same, each from what sets it going on (wheel, key, double click, the hand): longest time between two pictures', unit: 'ms', max: 20 },
+  'move.gap': { says: '转动、平移、缩放、镜头飞行…；从不掉帧', what: 'the same, each from the moment the page hears of what sets it going (wheel, key, double click, the hand): longest time between two pictures', unit: 'ms', max: 20 },
   'first.uploads': { says: '着色器、模型、缓冲都提前备好，不在手势里编译或上传', what: 'shaders, models and buffers made during the first drag', unit: '', max: 0 },
   'big.fps': { says: '2560x1400 同样不低于 60 帧', what: 'pictures in the worst second of a drag, from its first px on (59.4: no screen of 60 keeps the second exactly; one picture lost is 59)', unit: '/s', min: 59.4 },
-  'big.move': { says: '2560x1400 同样不低于 60 帧', what: 'the same of the other gestures, each from what sets it going on: closer, aside, turned close by, home, to a person', unit: '/s', min: 59.4 },
+  'big.move': { says: '2560x1400 同样不低于 60 帧', what: 'the same of the other gestures, each from the moment the page hears of what sets it going: closer, aside, turned close by, home, to a person', unit: '/s', min: 59.4 },
   // ---- 2. weight
   'start.normal': { says: '从静止到全速约 0.25–0.35 秒', what: 'steady pull: until 90% of its full speed', unit: 's', ...about(0.25, 0.35) },
   'start.hard': { says: '从静止到全速约 0.25–0.35 秒', what: 'hard pull: until 90% of the top speed', unit: 's', ...about(0.25, 0.35) },

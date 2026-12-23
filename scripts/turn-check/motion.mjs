@@ -157,19 +157,23 @@ export function timed(rows) {
 const there = (r) => r.seen ?? r.t;
 /**
  * The beat before the first picture that an input owes. What a hand does is heard before the next frame,
- * and that frame is to show it (V011 D2: it begins to move in the very first one). An input that lay
- * there for whole beats because nobody listened is owed for as much longer
- * @param {Row[]} rows @param {string} what a key, 'wheel', 'dblclick', 'px' (the first px of a pull), 'drag' (more than the 4 px of a click)
+ * and that frame is to show it (V011 D2: it begins to move in the very first one). Where the thread was
+ * held in between, the input lay there too, and the time counts from before the hold-up. The way of an
+ * input to a page whose thread is free is the browser's: a step of the wheel takes it two or three beats
+ * @param {Row[]} rows
+ * @param {string} what a key, 'wheel', 'dblclick', 'px' (the first px of a pull), 'drag' (more than the 4 px of a click), 'along' (the report after that one: a push aside does not catch up on those px)
  * @param {number} [since] ms: the first one from then on
  * @returns {number} NaN: there was no such input
  */
 export function owed(rows, what, since = 0) {
-  const every = beat(rows);
   for (const [i, r] of rows.entries()) {
     const h = r.heard?.find(([w, t]) => w === what && t >= since);
     if (!h) continue;
-    const before = i ? there(/** @type {Row} */ (rows[i - 1])) : r.t - every;
-    return before - Math.max(0, Math.floor((before - h[1]) / every)) * every;
+    if (!i) return r.t - beat(rows);
+    let k = i - 1;
+    // frames that were there a beat or more late, and after the input
+    for (let f = /** @type {Row} */ (rows[k]); k && there(f) - f.t > 1 && there(f) > h[1]; f = /** @type {Row} */ (rows[k])) k--;
+    return there(/** @type {Row} */ (rows[k]));
   }
   return NaN;
 }

@@ -390,7 +390,7 @@ export async function costs(run) {
       await s.eval('__probe.engine().setOptions({ scale: __probe.engine().getScale() * 2.2 })');
       await s.live({ ms: 900 });
       const p = await s.empty(0.5, 0.5);
-      note('aside', await s.live({ ms: 2200, hands: [{ down: 200, up: 2000, button: 'right', path: (ms) => ({ x: p.x + 220 * Math.sin(ms / 280), y: p.y + 120 * Math.sin(ms / 400) }) }] }), 'drag', 1950);
+      note('aside', await s.live({ ms: 2200, hands: [{ down: 200, up: 2000, button: 'right', path: (ms) => ({ x: p.x + 220 * Math.sin(ms / 280), y: p.y + 120 * Math.sin(ms / 400) }) }] }), 'along', 1950);
       const q = await s.empty(0.1, 0.9);
       note('turned close by', await s.live({ ms: 2400, hands: [{ down: 200, up: 1700, path: (ms) => ({ x: q.x + tug(ms) + box.w * 0.6 * reach(ms / 1400), y: q.y }) }] }), 'px', 1470);
       await s.focus();

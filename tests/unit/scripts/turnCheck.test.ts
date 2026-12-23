@@ -14,8 +14,8 @@ interface Page {
   /** ms after the beat at which the callbacks of frame `n` begin, and how long they take */
   start?: (n: number) => number;
   work?: number;
-  /** inputs, and what the frame that hears them does with them */
-  heard?: [string, number][];
+  /** inputs, when, and how long each of them is on its way to a page whose thread is free */
+  heard?: [string, number, number?][];
   /** does the island stand further on with this frame? */
   turns?: (t: number) => boolean;
 }
@@ -33,9 +33,9 @@ function frames({ ms = 1500, held = [], start = () => 0.5, work = 0.6, heard = [
     const ran = free(Math.max(over + 0.3, t + start(n)));
     const done = free(ran + work);
     if (turns(t)) yaw += 1;
-    const news = heard.slice(told).filter(([, at]) => at < ran);
+    const news = heard.slice(told).filter(([, at, way = 0]) => at + way < ran);
     told += news.length;
-    rows.push({ t: tenth(t), gap: rows.length ? tenth(t) - rows[rows.length - 1]!.t : 0, ran, done, heard: news.length ? news : null, painted: turns(t), yaw, pitch: 34, scale: 1, x: 0, y: 0, cpu: work, gpu: 1, presents: 1, draws: 1, commits: 0, asked: 1, heavy: null, said: null });
+    rows.push({ t: tenth(t), gap: rows.length ? tenth(t) - rows[rows.length - 1]!.t : 0, ran, done, heard: news.length ? news.map(([what, at]) => [what, at]) : null, painted: turns(t), yaw, pitch: 34, scale: 1, x: 0, y: 0, cpu: work, gpu: 1, presents: 1, draws: 1, commits: 0, asked: 1, heavy: null, said: null });
     over = done;
     k = Math.max(k + 1, Math.floor(done / BEAT));
   }
@@ -102,6 +102,15 @@ describe('from when a gesture counts', () => {
     // pressed right after the thread had stopped listening, for eight beats
     const r = frames({ held: [[202, 133]], heard: [['Home', 203]], turns: (t) => t > 199 });
     expect(gap(r)).toBeGreaterThan(130);
+  });
+  it('counts a hold-up between the input and the frame that hears it, also when a late frame came in between', () => {
+    const r = frames({ held: [[202, 42]], heard: [['Home', 210, 34.5]], turns: (t) => t > 230 });
+    expect(r.find((x) => x.heard)!.t).toBeCloseTo(233.3, 1);
+    expect(gap(r)).toBe(33.3);
+  });
+  it('leaves out the way of the browser itself: a step of the wheel comes beats later to a page that is free', () => {
+    const r = frames({ heard: [['wheel', 201, 40]], turns: (t) => t > 242 });
+    expect(gap(r, 'wheel')).toBe(16.7);
   });
   it('misses the first 95 ms of a pull that bring nothing', () => {
     const r = frames({ heard: [['px', 105]], turns: (t) => t > 195 });
