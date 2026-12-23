@@ -344,9 +344,13 @@ export class ParkEngine implements OfficeEngine {
     this.me = me;
     this.sync();
   }
-  /** the park shows states; who waits walks over to me because of the state, not of the moment */
-  beat(_: OfficeBeat): boolean {
-    return false;
+  /**
+   * A moment of the record, as long as it is live and goes with what is there now: a task flies over as a
+   * paper plane. Everything else the states say by themselves: who asks me something walks over because of
+   * the wait, and who has something for me brings it.
+   */
+  beat(b: OfficeBeat): boolean {
+    return this.shown(b.live && this.sim.play(b.kind, b.agentId));
   }
 
   private sync(): void {
