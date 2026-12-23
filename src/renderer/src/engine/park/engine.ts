@@ -5,8 +5,8 @@
  *
  * The pointer: drag = pull the island around, right drag or Shift + drag = move it aside, wheel =
  * closer, click = choose a person / set off what is there (a tree, the pond, a duck, a basket) / open
- * the newest folder on my table, double click = close to a person / on the lawn or beside the island
- * back to the front. How that feels: view/feel.ts.
+ * the newest folder on my table / on the lawn: I walk there (view/click.ts), double click = close to a
+ * person / on the lawn or beside the island back to the front. How that feels: view/feel.ts.
  *
  * Frames: while something moves that the eye follows (the camera, a glide), every picture of the
  * display, with one paint in each; people who walk, about 60 a second; people who only work, 12;
@@ -36,6 +36,7 @@ import type { MeshData } from './render/mesher';
 import type { Packed } from './render/pack';
 import { ParkSim, type Actor, type Resident } from './sim/sim';
 import type { Prop, PropKind, Touch } from './sim/stage';
+import { GroundClick } from './view/click';
 import { KEY_AHEAD, KEY_TURN, Spring, WHEEL } from './view/feel';
 import { Pace } from './view/pace';
 import { Less } from './view/less';
@@ -183,6 +184,10 @@ export class ParkEngine implements OfficeEngine {
   private pointer: { clientX: number; clientY: number } | null = null;
   /** the picture has moved under it since somebody was last looked for there */
   private slid = false;
+  /** … or it has only just come to rest: the words are still on their way to their places, or the pile has come or gone */
+  private unsure = false;
+  /** something lies on my table */
+  private pile = false;
   private over = false;
   /** at the main view, as told to the page */
   private home: boolean | null = null;
@@ -198,6 +203,12 @@ export class ParkEngine implements OfficeEngine {
   private met: readonly [Met, Met] = [null, null];
   /** the duck that was tapped last: the ball around it as it was then, and when, ms */
   private tapped: (Touch & { at: number }) | null = null;
+  /** I look at the ground that is pressed, and walk there when it was a click */
+  private readonly sent = new GroundClick({
+    look: (x, z) => this.shown(this.sim.lookMe(x, z)),
+    walk: (x, z) => this.shown(this.sim.walkMe(x, z)),
+    back: () => this.shown(this.sim.recallMe())
+  });
 
   private paused = false;
   private destroyed = false;
@@ -415,6 +426,7 @@ export class ParkEngine implements OfficeEngine {
   }
   /** the main view: the front, all of the island, nobody followed */
   resetView(): void {
+    this.sent.cancel();
     this.letGo(true);
     this.orbit.goHome();
     this.flow();
@@ -599,6 +611,7 @@ export class ParkEngine implements OfficeEngine {
 
   setPaused(paused: boolean): void {
     this.paused = paused;
+    if (paused) this.sent.cancel();
     this.wake();
   }
   /** pictures a second that whatever moves by itself never goes beyond on the widget and the second screen; the island itself may. The main window has no such number */
@@ -652,6 +665,8 @@ export class ParkEngine implements OfficeEngine {
     const begun = this.wishedAt ? Math.max((ts - this.wishedAt) / 1000, refresh / 2) : refresh;
     // what is on its way at a slower rate goes on by the time that passed, or it would come late
     const flow = Math.min(gap || refresh, this.flowing ? HITCH : this.slowly && !this.wishedAt ? LONGEST : Math.min(begun, HITCH));
+    // whoever sets out now did not begin with the last picture either: their first step is one picture long
+    const first = !this.flowing && !this.slowly && (this.rested || this.sim.moving);
     if (this.flowing) this.rate.next(gap, !this.drew ? 'nothing' : this.passing ? 'park' : 'people');
     this.wishedAt = 0;
     if (this.opens) this.opens--;
@@ -660,7 +675,7 @@ export class ParkEngine implements OfficeEngine {
       this.wish = null;
     }
     try {
-      this.advance(Math.min(gap || refresh, LONGEST), flow);
+      this.advance(first ? refresh : Math.min(gap || refresh, LONGEST), flow);
       // at rest nothing is drawn: this is only the look at the clock, once a second
       const now = this.now();
       const minute = Math.floor(now / 60_000);
@@ -684,9 +699,10 @@ export class ParkEngine implements OfficeEngine {
     this.flowing = this.held || this.wish !== null || this.lively();
     this.slowly = !this.flowing && this.stirs();
     later.moves(this, this.held || (!this.gpu.lost && (this.orbit.busy || this.softLeft > 0)));
-    this.schedule(this.flowing ? 0 : 1000 / (this.pace(this.now()) || 1));
-    // it stands again: the pointer has not moved, but what is under it may be somebody else
-    if (this.slid && !this.passing && !this.held) this.look(true);
+    const fps = this.pace(this.now());
+    this.rested = !this.flowing && fps === 0;
+    this.schedule(this.flowing ? 0 : 1000 / (fps || 1));
+    this.lookAgain();
   }
   /**
    * Less than `cap` allows has passed since the last picture, and the island does not move. The timer
@@ -703,6 +719,8 @@ export class ParkEngine implements OfficeEngine {
   private wishedAt = 0;
   /** after the last picture something was still on its way, at the rate of `cap` */
   private slowly = false;
+  /** … or nothing at all moved: the clock is looked at once a second */
+  private rested = false;
   /** the last tick painted something */
   private drew = false;
   /** something moves by itself: people, crowns, words */
@@ -1059,7 +1077,21 @@ export class ParkEngine implements OfficeEngine {
       return;
     }
     if (touch.kind === 'duck') this.tapped = { ...touch, at: performance.now() };
-    if (this.sim.touch(touch.kind, touch.index, x, z)) this.wake();
+    this.shown(this.sim.touch(touch.kind, touch.index, x, z));
+  }
+  /** `yes`: something came of it, and the next picture shows it */
+  private shown(yes: boolean): boolean {
+    if (yes) this.wake();
+    return yes;
+  }
+  /**
+   * The ground this press may send me to. None while somebody is chosen (it only lets go of them) or the
+   * island moves (it only stops it), and none for the hand that moves it aside.
+   */
+  private wayTo(e: PointerEvent): { x: number; z: number } | null {
+    if (this.widget || this.down || e.button !== 0 || e.shiftKey || this.selected || this.orbit.rolling) return null;
+    const on = this.pick(e.clientX, e.clientY);
+    return on?.kind === 'ground' ? on : null;
   }
   private setOver(over: boolean): void {
     if (over === this.over) return;
@@ -1075,22 +1107,40 @@ export class ParkEngine implements OfficeEngine {
     this.emit('hover', id && this.agentId(id));
     if (!same) this.wake();
   }
-  /** who and what is under the pointer; `again`: the picture has come to rest under it */
-  private look(again = false): void {
+  /**
+   * The pointer has not moved, but what is under it may be somebody else: asked once the island stands,
+   * and once more when the words hang where they belong. What they do because of that answer (who is
+   * pointed at says more, the others make room) is no reason to ask again: it could go on for ever.
+   */
+  private lookAgain(): void {
+    const pile = this.sim.topFolder !== null;
+    if (pile !== this.pile) this.unsure = true;
+    this.pile = pile;
+    if (this.passing || this.held || !(this.slid || this.unsure)) return;
+    const { slid } = this;
+    if (!slid && this.gliding) return;
+    this.unsure = slid && this.gliding;
+    this.look(slid ? 'stands' : 'settled');
+  }
+  /** who and what is under the pointer: it has moved; or the picture under it has come to rest, or the words have */
+  private look(why: 'moved' | 'stands' | 'settled' = 'moved'): void {
     const p = this.pointer;
     this.slid = false;
     if (!p) return;
+    const again = why === 'stands';
+    /** words that are still on their way: they may only pass here, and would turn round for whoever is pointed at */
+    const passes = (id: AgentId, bubble: boolean): boolean => again && this.gliding && bubble && id !== this.hovered;
     // a hand that let go beside the canvas, or a card that opened over it: no word of that comes before the next move
-    if (again && document.elementFromPoint(p.clientX, p.clientY) !== this.canvas) return this.leave();
+    if (why !== 'moved' && document.elementFromPoint(p.clientX, p.clientY) !== this.canvas) return this.leave();
     if (this.widget) {
       const h = this.hit(p);
-      this.setHover(h?.id ?? null, again);
+      this.setHover(h && !passes(h.id, h.bubble) ? h.id : null, again);
       this.setOver(h !== null || this.onIsland(p));
       return;
     }
     const on = this.pick(p.clientX, p.clientY);
     this.overThing = on?.kind === 'touch';
-    this.setHover(on?.kind === 'person' ? on.id : null, again);
+    this.setHover(on?.kind === 'person' && !passes(on.id, on.bubble) ? on.id : null, again);
     this.cursor();
   }
   private leave(): void {
@@ -1125,12 +1175,15 @@ export class ParkEngine implements OfficeEngine {
     this.listen<PointerEvent>(window, 'pointerdown', () => (this.met = [this.met[1], null]), { capture: true });
     this.listen<PointerEvent>(el, 'pointerdown', (e) => {
       this.noMenu = false;
+      this.sent.press(this.wayTo(e));
       if (this.down || (e.button !== 0 && (e.button !== 2 || this.widget))) return;
       const [x, y] = [e.clientX, e.clientY];
       this.down = { id: e.pointerId, x, y, x0: x, y0: y, pan: e.button === 2 || e.shiftKey, on: this.hit(e) !== null, button: e.button, drag: false };
       // the hand is on it: whatever it was doing, it comes to rest in it
       if (!this.widget) this.grab();
     });
+    // right after it, and only this one is told whether it is the second of two
+    this.listen<MouseEvent>(el, 'mousedown', (e) => this.sent.counted(e.detail));
     this.listen<PointerEvent>(window, 'pointercancel', (e) => {
       this.menu = null;
       this.letDown(e.timeStamp);
@@ -1153,6 +1206,7 @@ export class ParkEngine implements OfficeEngine {
       const h = this.hit(e);
       const on = this.meant(e);
       this.met = [this.met[0], on?.kind ?? 'beside'];
+      this.sent.letGo(on?.kind === 'ground' && e.target === el ? on : null);
       if (h?.away) {
         this.goTo(h.id);
         return;
@@ -1224,6 +1278,7 @@ export class ParkEngine implements OfficeEngine {
     if (!g.drag && Math.hypot(e.clientX - g.x0, e.clientY - g.y0) > DRAG) {
       // BEHAVIOUR: a left drag that began on a person (`g.on`) lifts them (pick at g.x0, g.y0) instead of turning
       g.drag = true;
+      this.sent.pulled();
       if (!this.widget) {
         if (g.pan) {
           this.letGo(true);
@@ -1280,6 +1335,7 @@ export class ParkEngine implements OfficeEngine {
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.sent.cancel();
     later.moves(this, false);
     if (this.raf) cancelAnimationFrame(this.raf);
     if (this.timer) clearTimeout(this.timer);

@@ -22,6 +22,8 @@ const CLOSEST = 260;
 const FURTHEST = 0.8;
 /** within this much of it (logarithm) the size is bound to the furthest */
 const SOFT_END = 0.02;
+/** a change of the size (logarithm) that an eye can tell: about a px at the rim */
+const SEEN = 0.002;
 /** this far from the front (radians) the view has stepped back enough for every side */
 const STEP_BACK = 0.5;
 const TAU = Math.PI * 2;
@@ -60,6 +62,8 @@ export function outlineOf(models: readonly Float32Array[], step = 0.12): Outline
 }
 
 const smooth = (t: number): number => t * t * (3 - 2 * t);
+/** how far a spring still goes that ends at 0 */
+const left = (s: Spring): number => Math.abs(s.at) + Math.abs(s.speed) / s.rate;
 const DEG = Math.PI / 180;
 
 /**
@@ -400,6 +404,18 @@ export class Orbit {
   /** something moves, or is about to */
   get busy(): boolean {
     return this.around.busy || this.tilt.busy || this.wheel || this.size.busy || this.offX.busy || this.offY.busy || this.offZ.busy || this.slipX.busy || this.slipY.busy;
+  }
+
+  /**
+   * It turns, or is on its way somewhere, as far as an eye can tell: whoever takes hold of it now stops
+   * it (`grab`). Not the wheel, and not the way after somebody who is followed: those go on in a hand.
+   */
+  get rolling(): boolean {
+    if (this.around.rolls || this.tilt.rolls) return true;
+    if (!this.going || this.aim) return false;
+    // the last bit of a spring takes long and cannot be seen: less than a px of the page
+    const px = this.view.scale / this.view.dpr;
+    return left(this.size) > SEEN || this.offs.some((s) => left(s) * px > 1);
   }
 
   // ------------------------------------------------------------------ the hand on it
