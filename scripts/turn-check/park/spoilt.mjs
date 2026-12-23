@@ -71,6 +71,7 @@ export const SPOILT = {
   grabby: { what: 'a drag from a bubble, a head at the edge or me lifts somebody' },
   jumpy: { what: 'lifted on the press' },
   chase: { what: 'the camera follows the person in the hand and says so' },
+  aside: { what: 'whoever the camera goes along with hangs 0.9 m beside the hand' },
   slam: { what: 'the camera stops from one picture to the next when the followed person is lifted' },
   dropout: { what: 'the camera has forgotten the person once they are put down' },
   noisy: { what: 'a store update for every move of the hand' },
