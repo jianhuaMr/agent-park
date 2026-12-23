@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { P } from '../../../../../src/renderer/src/engine/park/art/person';
 import { ME_ID, residentId } from '../../../../../src/renderer/src/engine/sim/presence';
-import { turn } from '../../../../../src/renderer/src/engine/park/render/math';
+import { crownMeshes, sceneryMesh } from '../../../../../src/renderer/src/engine/park/art/scenery';
+import { dot, ELEV, turn } from '../../../../../src/renderer/src/engine/park/render/math';
+import { Orbit, outlineOf } from '../../../../../src/renderer/src/engine/park/view/orbit';
 import { edge, DROP, GATE, LIDS, PARK_MAP, PILE, POND, WIDGET_MAP } from '../../../../../src/renderer/src/engine/park/world/map';
 import { FLAG_SCALE } from '../../../../../src/renderer/src/engine/park/sim/flags';
 import { PathFinder } from '../../../../../src/renderer/src/engine/park/world/path';
@@ -563,6 +565,34 @@ describe('touching things', () => {
       expect(w.props('leaf').length + w.props('bird').length).toBe(0);
     }
     expect(w.sim.touch('tree', 99, 0, 0)).toBe(false);
+  });
+  it('the birds of the big tree are seen: whole in the window for 2.5 s in the opening view, for 2 s from the other sides', () => {
+    const orbit = new Orbit(PARK_MAP.bounds, outlineOf([sceneryMesh(PARK_MAP).verts, ...crownMeshes(PARK_MAP).map((c) => c.mesh.verts)]));
+    // the canvas in windows of 1424 x 861, 1100 x 700, 1920 x 1080 beside the list, and of the first without the list
+    const sizes = [[1044, 773], [720, 612], [1540, 992], [1424, 773]] as const;
+    /** half a bird with open wings (m) */
+    const wing = 0.3;
+    for (let seed = 1; seed <= 40; seed++) {
+      const w = new World([], true, [], seed);
+      expect(w.sim.touch('tree', 0, 0, 0)).toBe(true);
+      // the second bird comes 0.28 s after the first
+      for (let s = 0.05; s < 2.78; s += 0.05) {
+        w.run(0.05, undefined, 0.05);
+        for (const b of w.props('bird')) {
+          // over the heads
+          expect(b.y).toBeGreaterThan(3);
+          for (const yaw of s < 2 ? [0, 90, 180, 270] : [0])
+            for (const [width, height] of yaw ? sizes.slice(0, 1) : sizes) {
+              orbit.resize(width, height, 1);
+              orbit.pose = { yaw: (yaw * Math.PI) / 180, pitch: ELEV, scale: 'auto', x: 0, y: null, z: 0 };
+              const { cam, x, y, scale } = orbit.view;
+              const at = `seed ${seed}, ${s.toFixed(2)} s, ${yaw} degrees, ${width} px`;
+              expect(Math.abs(dot([b.x, b.y, b.z], cam.r) - x) + wing, at).toBeLessThan(width / 2 / scale);
+              expect(Math.abs(dot([b.x, b.y, b.z], cam.u) - y) + wing, at).toBeLessThan(height / 2 / scale);
+            }
+        }
+      }
+    }
   });
   it('the pond: rings, and the ducks come and go back to their round', () => {
     const w = new World([]);
