@@ -1,13 +1,7 @@
 /** One picture: ask the engine, put it on the card, make the PNG; whatever goes wrong is null. */
 import type { OfficeEngine } from '../../engine/api';
 import { composeCard, PHOTO_H, PHOTO_W, type CardText } from './photoCard';
-
-/** drop the pixels at once: two canvases of this size are 30 MB */
-function drop(c: HTMLCanvasElement | null | undefined): void {
-  if (!c) return;
-  c.width = 0;
-  c.height = 0;
-}
+import { drop, startPng, type PngMaker } from './photoPng';
 
 export async function shoot(
   engine: Pick<OfficeEngine, 'photo'> | null,
@@ -18,17 +12,19 @@ export async function shoot(
 ): Promise<Blob | null> {
   let photo: HTMLCanvasElement | null | undefined;
   let card: HTMLCanvasElement | null = null;
+  let png: PngMaker | null = null;
   try {
     photo = engine?.photo?.(PHOTO_W, PHOTO_H);
     if (!photo || !photo.width || !photo.height) return null;
+    png = startPng();
     await breathe();
     card = compose(photo, text);
     drop(photo);
-    const c = card;
-    return c ? await new Promise<Blob | null>((done) => c.toBlob(done, 'image/png')) : null;
+    return card ? await png.make(card) : null;
   } catch {
     return null;
   } finally {
+    png?.stop();
     drop(photo);
     drop(card);
   }
