@@ -5,7 +5,8 @@
  *
  * The pointer: drag = pull the island around, right drag or Shift + drag = move it aside, wheel =
  * closer, click = choose a person / set off what is there (a tree, the pond, a duck, a basket), double
- * click = close to a person / back to the front. How that feels: view/feel.ts.
+ * click = close to a person / on the lawn or beside the island back to the front. How that feels:
+ * view/feel.ts.
  *
  * Frames: while something moves that the eye follows (the camera, a glide), every picture of the
  * display, with one paint in each; people who walk, about 60 a second; people who only work, 12;
@@ -86,6 +87,8 @@ export type Picked =
   /** … and the point of it that was touched, on the ground: of the pond the one under the pointer, else its own middle */
   | { kind: 'touch'; touch: Touch; x: number; z: number }
   | { kind: 'ground'; x: number; z: number };
+/** what a click met; null: the press was none */
+type Met = Picked['kind'] | 'beside' | null;
 interface Grab {
   id: number;
   /** where it was last, and where it went down */
@@ -108,6 +111,9 @@ interface Figure extends Drawable {
   /** the clothes it was made for (`dressed`) */
   look: number;
 }
+
+/** neither somebody nor something: the lawn, or beside the island */
+const bare = (on: Met): boolean => on === 'ground' || on === 'beside';
 
 export class ParkEngine implements OfficeEngine {
   private readonly canvas: HTMLCanvasElement;
@@ -184,6 +190,12 @@ export class ParkEngine implements OfficeEngine {
   /** a right click opens the menu, the end of a right drag does not */
   private menu: { x: number; y: number } | null = null;
   private noMenu = false;
+  /**
+   * What the last two presses met, once each was let go of as a click; null: it was none (it pulled, it
+   * was broken off, it was not for the park). A double click is both of them, and is judged by what each
+   * met then: the picture has moved on since.
+   */
+  private met: readonly [Met, Met] = [null, null];
   /** the duck that was tapped last: the ball around it as it was then, and when, ms */
   private tapped: (Touch & { at: number }) | null = null;
 
@@ -1103,6 +1115,8 @@ export class ParkEngine implements OfficeEngine {
       this.look();
     });
     this.listen<PointerEvent>(el, 'pointerleave', () => this.leave());
+    // wherever it goes down: a press on a card over the park is not the first half of a double click on the lawn
+    this.listen<PointerEvent>(window, 'pointerdown', () => (this.met = [this.met[1], null]), { capture: true });
     this.listen<PointerEvent>(el, 'pointerdown', (e) => {
       this.noMenu = false;
       if (this.down || (e.button !== 0 && (e.button !== 2 || this.widget))) return;
@@ -1131,11 +1145,12 @@ export class ParkEngine implements OfficeEngine {
       }
       if (g.drag) return;
       const h = this.hit(e);
+      const on = this.meant(e);
+      this.met = [this.met[0], on?.kind ?? 'beside'];
       if (h?.away) {
         this.goTo(h.id);
         return;
       }
-      const on = this.meant(e);
       if (on?.kind === 'touch') {
         this.touch(on);
         return;
@@ -1144,18 +1159,22 @@ export class ParkEngine implements OfficeEngine {
       if (staff !== null) this.emit('openStaff', staff);
       else if (h?.bubble && h.delivered) this.emit('openDelivery', h.id);
       else {
+        const had = this.selected;
         this.choose(h ? this.agentId(h.id) : null);
-        this.emit('select', this.selected);
+        // nobody was chosen and nobody is: that is no news. The widget is told all the same, its cards close with it
+        if (had || this.selected || this.widget) this.emit('select', this.selected);
       }
     });
     this.listen<MouseEvent>(el, 'dblclick', (e) => {
+      const [first, second] = this.met;
+      if (!this.widget && !(first && second)) return;
       const h = this.hit(e);
       if (h?.away) return;
       const id = h && this.agentId(h.id);
       if (id) {
         this.approach(id);
         this.emit('activate', id);
-      } else if (!h && (!this.widget || this.onIsland(e))) this.resetView();
+      } else if (this.widget ? !h && this.onIsland(e) : bare(first) && bare(second)) this.resetView();
     });
     this.listen<MouseEvent>(el, 'contextmenu', (e) => {
       e.preventDefault();

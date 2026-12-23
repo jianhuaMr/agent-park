@@ -11,6 +11,7 @@ import type { Actor } from '../../../../../src/renderer/src/engine/park/sim/sim'
 import type { Prop, PropKind, Touch, TouchKind } from '../../../../../src/renderer/src/engine/park/sim/stage';
 import { Shape } from '../../../../../src/renderer/src/engine/park/view/shape';
 import { FRONT, type Camera } from '../../../../../src/renderer/src/engine/park/render/math';
+import { ME_ID, residentId } from '../../../../../src/renderer/src/engine/sim/presence';
 import { LIDS, PARK_MAP, PILE, POND, TREE } from '../../../../../src/renderer/src/engine/park/world/map';
 import { fakeCanvas, installFakeDom, type FakeLoop } from '../fakeDom';
 import { agent, delivered } from './people';
@@ -90,8 +91,11 @@ class Park {
     [this.x, this.y] = [x, y];
     this.send(this.on, 'pointermove', { buttons });
   }
-  press(): void {
-    this.send(this.on, 'pointerdown', { buttons: 1 });
+  /** `card`: not on the park, but on something of the page that lies over it */
+  press(card = false): void {
+    // the window hears of it on its way down
+    this.send(this.page, 'pointerdown', { buttons: 1 });
+    if (!card) this.send(this.on, 'pointerdown', { buttons: 1 });
   }
   letGo(): void {
     this.send(this.page, 'pointerup');
@@ -101,11 +105,29 @@ class Park {
     this.press();
     this.letGo();
   }
+  /** pulls by 60 px in a tenth of a second and lets go there */
+  async pull([x, y]: readonly [number, number]): Promise<void> {
+    this.move([x, y]);
+    this.press();
+    for (let i = 1; i <= 6; i++) {
+      this.move([x + i * 10, y], 1);
+      await this.run(1 / 60);
+    }
+    this.letGo();
+  }
+  /** what the browser says after the second press in time, whatever the two did */
+  double(): void {
+    this.send(this.on, 'dblclick');
+  }
   wheel(deltaY: number): void {
     this.send(this.on, 'wheel', { deltaY });
   }
   out(): void {
     this.send(this.on, 'pointerleave');
+  }
+  /** the system takes the pointer away */
+  lost(): void {
+    this.send(this.page, 'pointercancel');
   }
   get cursor(): string {
     return this.canvas.style.cursor ?? '';
@@ -631,5 +653,194 @@ describe('a click', () => {
     for (let y = 20; y < 200; y += 30) for (let x = 20; x < 260; x += 30) p.click([x, y]);
     expect(touch).not.toHaveBeenCalled();
     expect(p.said.length).toBeGreaterThan(30);
+  });
+});
+
+describe('a double click', () => {
+  /** turned away, near enough for the hand to find everything */
+  async function away(...ids: string[]): Promise<Park> {
+    const p = new Park();
+    p.e.setAgents(ids.map((id) => at(id)));
+    await p.run(12);
+    p.look(40);
+    p.said.length = 0;
+    return p;
+  }
+  const LAWN = (p: Park): [number, number] => p.to(1.2, 0, 3.4);
+  const BESIDE: [number, number] = [6, 6];
+  /** what the camera does now: it goes home, or it stays */
+  async function goesHome(p: Park): Promise<boolean> {
+    const was = p.e.getYaw();
+    await p.run(4);
+    const yaw = p.e.getYaw();
+    if (Math.abs(yaw) < 1e-6) return true;
+    expect(yaw).toBeCloseTo(was, 6);
+    return false;
+  }
+
+  it('on the lawn or beside the island, or on one of each, goes back to the front', async () => {
+    const p = await away();
+    for (const [a, b] of [[LAWN, LAWN], [() => BESIDE, () => BESIDE], [LAWN, () => BESIDE], [() => BESIDE, LAWN]] as const) {
+      p.look(40);
+      expect(p.e.pick(...LAWN(p))?.kind).toBe('ground');
+      expect(p.e.pick(...BESIDE)).toBeNull();
+      p.click(a(p));
+      await p.run(0.15);
+      p.click(b(p));
+      p.double();
+      expect(await goesHome(p)).toBe(true);
+    }
+  });
+
+  it('with one of the two on something that can be touched, or both, or three of them, leaves the camera alone', async () => {
+    const p = await away();
+    for (const kind of ['tree', 'pond', 'basket', 'duck'] as const) {
+      for (const first of ['thing', 'lawn', 'both', 'three'] as const) {
+        p.look(40);
+        const [t, l] = [p.thing(kind), LAWN(p)];
+        const touch = vi.spyOn(p.e.sim, 'touch');
+        const clicks = first === 'three' ? [t, t, t] : first === 'both' ? [t, t] : first === 'thing' ? [t, l] : [l, t];
+        for (const [i, c] of clicks.entries()) {
+          p.click(c);
+          if (i === 1) p.double();
+          await p.run(0.15);
+        }
+        expect(await goesHome(p), `${kind}, ${first}`).toBe(false);
+        // each click was answered as well
+        expect(touch).toHaveBeenCalledTimes(clicks.filter((c) => c === t).length);
+        touch.mockRestore();
+        await p.run(8);
+      }
+    }
+    expect(p.said).toEqual([]);
+  });
+
+  it('on somebody goes close to them; somebody and then the lawn, where they stood, is neither', async () => {
+    const p = await away('x');
+    const [x, l] = [p.on1('x'), LAWN(p)];
+    p.click(x);
+    p.click(l);
+    p.double();
+    expect(await goesHome(p)).toBe(false);
+    expect(p.said.filter(([k]) => k === 'activate')).toEqual([]);
+    p.click(p.on1('x'));
+    p.click(p.on1('x'));
+    p.double();
+    expect(p.said.filter(([k]) => k === 'activate')).toEqual([['activate', 'x']]);
+    const { scale } = p.e.orbit;
+    await p.run(3);
+    expect(p.e.orbit.scale).toBeGreaterThan(scale * 1.3);
+  });
+
+  it('is two clicks: one that pulls the island is none, on the lawn and on somebody', async () => {
+    const p = await away('x');
+    const turned = async (): Promise<void> => {
+      p.double();
+      await p.run(4);
+      expect(Math.abs(p.e.getYaw() - 40 * DEG)).toBeGreaterThan(3 * DEG);
+      expect(Math.abs(p.e.getYaw())).toBeGreaterThan(3 * DEG);
+      p.look(40);
+    };
+    p.click(LAWN(p));
+    await p.pull(LAWN(p));
+    await turned();
+    await p.pull(LAWN(p));
+    await p.run(0.1);
+    p.click(LAWN(p));
+    // the click has only stopped it
+    await turned();
+    const x = p.on1('x');
+    p.click(x);
+    await p.pull(x);
+    await turned();
+    // to and fro, and let go where they are: they were pulled past, not clicked
+    p.click(p.on1('x'));
+    p.press();
+    const [ox, oy] = p.on1('x');
+    for (const by of [30, 60, 30, 0]) p.move([ox + by, oy], 1);
+    p.letGo();
+    expect(p.e.pick(ox, oy)).toMatchObject({ kind: 'person', id: 'x' });
+    p.double();
+    expect(p.said.filter(([k]) => k !== 'select')).toEqual([]);
+  });
+
+  it('is two clicks on the park: one on a card over it does not count, nor one that was broken off', async () => {
+    const p = await away();
+    p.click(LAWN(p));
+    await p.run(2);
+    p.look(40);
+    p.move(LAWN(p));
+    // a card is closed by the press, and the next one is on the lawn below
+    p.press(true);
+    p.letGo();
+    p.click(LAWN(p));
+    p.double();
+    expect(await goesHome(p)).toBe(false);
+    p.click(LAWN(p));
+    p.move(LAWN(p));
+    p.press();
+    p.lost();
+    p.double();
+    expect(await goesHome(p)).toBe(false);
+  });
+
+  it('on the small island is judged as ever: by where it is', async () => {
+    const p = new Park({ widget: true });
+    p.e.setAgents([]);
+    await p.run(1);
+    p.look(40);
+    p.click([2, 2]);
+    p.click([2, 2]);
+    p.double();
+    expect(await goesHome(p)).toBe(false);
+    const on = p.to(0.4, 0, 1.6);
+    p.click(on);
+    p.click(on);
+    p.double();
+    expect(await goesHome(p)).toBe(true);
+  });
+});
+
+describe('nobody chosen', () => {
+  it('and nobody clicked: the page of the large window hears nothing of it, the small one does', async () => {
+    const p = await quiet('x');
+    p.e.setMe({ name: 'me', present: true });
+    await p.run(1);
+    p.look(0);
+    const lawn = p.to(1.2, 0, 3.4);
+    for (const to of [lawn, [3, 3] as const, p.on1(ME_ID)]) p.click(to);
+    expect(p.said).toEqual([]);
+    // chosen by a click, and by the page: a click on the lawn ends it, once
+    for (const how of ['click', 'page']) {
+      if (how === 'click') p.click(p.on1('x'));
+      else p.e.select('x');
+      p.said.length = 0;
+      p.click(lawn);
+      p.click(lawn);
+      expect(p.said, how).toEqual([['select', null]]);
+      expect(p.e.selected).toBeNull();
+    }
+    const w = new Park({ widget: true });
+    w.e.setAgents([]);
+    await w.run(1);
+    for (let i = 0; i < 3; i++) w.click(w.to(0.4, 0, 1.6));
+    expect(w.said).toEqual(Array(3).fill(['select', null]));
+  });
+
+  it('a colleague without a session opens their card, and the one who was chosen stays so', async () => {
+    const p = new Park({ reducedMotion: true });
+    p.e.setAgents([at('x')]);
+    p.e.setStaff({ staff: [{ id: 'q', name: 'q', seed: 3, kind: 'staff', departmentId: 'd', presence: 'unbound' }], departments: [] } as never);
+    await p.run(4);
+    p.look(0);
+    const q = p.on1(residentId('q'));
+    expect(p.e.pick(...q)).toMatchObject({ kind: 'person', id: residentId('q') });
+    p.click(q);
+    expect(p.said).toEqual([['openStaff', 'q']]);
+    p.click(p.to(1.2, 0, 3.4));
+    expect(p.said).toEqual([['openStaff', 'q']]);
+    p.e.select('x');
+    p.click(p.on1(residentId('q')));
+    expect(p.e.selected).toBe('x');
   });
 });
