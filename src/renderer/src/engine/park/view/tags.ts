@@ -60,8 +60,11 @@ const STRETCH = 10;
 const FAR = 100;
 /** what it costs to go there; and more than this share of a face is hidden */
 const LEAP = 0.5;
-/** … and to go away from the pointer that rests on these words */
-const AWAY = 8;
+/**
+ * … and to go away from the pointer that rests on these words, or to come under it with others: more than
+ * all the rest together. Whoever is pointed at would be somebody else then, so all goes back, and so on
+ */
+const AWAY = 1000;
 /** what hung higher than REACH at rest may do so until the island has turned so far (radians), or came so much closer (log) */
 const HANGS = 0.4;
 const HIDES = 0.04;
@@ -284,8 +287,8 @@ export class Tags {
     const strayed = this.strayed();
     if (stands && (this.stale || (strayed && this.t - this.planned > DWELL && this.settled()))) {
       this.stale = false;
-      this.planned = this.t;
       this.plan();
+      this.planned = this.t;
       if (!at1 && !this.host.widget) this.leap();
     }
     let on = this.glide(dt, at1, !stands);
@@ -636,6 +639,8 @@ export class Tags {
     for (const t of this.speak) if (t.away) boxes.push(this.headOf(t));
     const mine = this.byId(ME_ID);
     if (mine && !widget) boxes.push(this.nameBox(mine));
+    const hung = widget ? null : this.hung();
+    if (hung) boxes.push(hung);
     for (const t of this.speak) {
       if (!t.say || (t.talk.goal !== 1 && !t.leaps)) continue;
       t.px = t.p.x;
@@ -652,11 +657,13 @@ export class Tags {
       const b = { x: clamp(mid - w / 2, 4 * d, Math.max(4 * d, orbit.w - w - 6 * d)), y: this.over(t), w, h };
       // the widget has no room beside: one above the other
       if (!widget) {
+        const stays = hung !== null && t === this.held?.t;
+        if (stays) [b.x, b.y] = [hung.x, hung.y];
         const edge = b.y < this.highest(t);
         b.y = Math.max(4 * d, b.y);
-        const free = !edge && this.freePlace(t, b);
+        const free = stays || (!edge && this.freePlace(t, b));
         if (free) {
-          boxes.push(b);
+          if (!stays) boxes.push(b);
           const y = b.y + h;
           tails.push({ x: clamp(mid, b.x + 12 * d, b.x + w - 12 * d) - 5 * d, y, w: 10 * d, h: Math.max(0, tipOf(y, t.p.y - d, d) - y) });
         } else {
@@ -672,6 +679,19 @@ export class Tags {
       if (t.form.at === 1) t.dx.set(t.dx.goal);
     }
     return more;
+  }
+  /**
+   * The words the pointer rests on stay where they were given a place, also when they say more now, and
+   * all others go round them: or pointing at somebody would change who is pointed at. Null: there are none,
+   * or the island has moved since, and they need a new one.
+   */
+  private hung(): LabelBox | null {
+    const { held, d } = this;
+    if (!held || held.t.brief || this.movedAt > this.planned) return null;
+    const { p, b, dx, up } = held.t;
+    const x = clamp(p.x + p.w / 2 + dx.goal, 4 * d, Math.max(4 * d, this.host.orbit.w - b.w - 6 * d));
+    const at = { x, y: Math.max(4 * d, this.over(held.t) - up.goal), w: b.w, h: b.h };
+    return within(at, held.x, held.y) ? at : null;
   }
   /** where the sign of somebody is, over the head */
   private signOf(t: Tag): LabelBox {
@@ -695,7 +715,7 @@ export class Tags {
     return t.p.y - t.b.h - 9 * this.d - wave;
   }
 
-  /** moves `b` to the nearest free place that hides nobody's face; false: all are taken */
+  /** moves `b` to the nearest free place that hides nobody's face; false: all are taken, or there are only some that change who is pointed at */
   private freePlace(t: Tag, b: LabelBox): boolean {
     const { d, boxes, tails } = this;
     const { w: width } = this.host.orbit;
@@ -705,11 +725,12 @@ export class Tags {
     // how much of a face the best place hides
     let face = 0;
     const [col0, row0] = [t.col, t.row];
-    const held = this.held?.t === t ? this.held : null;
+    const { held } = this;
+    const mine = held?.t === t;
     for (let row = 0; row <= 16; row++) {
       const y = by - row * 0.25 * (b.h + 5 * d);
       const far = by - y > REACH * d;
-      if (y < 4 * d || by - y > FAR * d || (far && best < (held ? AWAY : Infinity) && face < HIDES)) break;
+      if (y < 4 * d || by - y > FAR * d || (far && best < AWAY && face < HIDES)) break;
       for (let c = 0; c < COLS.length; c++) {
         const col = COLS[c]!;
         // the place it has is left only for a clear gain
@@ -730,7 +751,7 @@ export class Tags {
         b.x = x;
         b.y = y;
         if (far && !this.clear(t, y + b.h)) continue;
-        if (held && !within(b, held.x, held.y)) cost += AWAY;
+        if (held && within(b, held.x, held.y) !== mine) cost += AWAY;
         let hides = 0;
         for (const q of tails) if (meets(b, q, 0)) cost += 3;
         for (const o of this.speak) if (o.tight && o !== t && meets(b, o.s, 0)) cost += 10;
@@ -755,6 +776,11 @@ export class Tags {
         t.col = c;
         t.row = row;
       }
+    }
+    // it stays or becomes a sign: that changes nothing under the pointer
+    if (best >= AWAY && !(mine && !t.brief)) {
+      [b.x, b.y, t.col, t.row] = [bx, by, col0, row0];
+      return false;
     }
     b.x = px;
     b.y = py;

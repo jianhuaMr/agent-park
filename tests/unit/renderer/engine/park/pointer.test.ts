@@ -577,6 +577,43 @@ describe('the pointer', () => {
     expect(late).toBeLessThan(0.7);
   });
 
+  it('goes to the words of one of many people and rests there: they stay under it, and nobody comes and goes', async () => {
+    const states: Partial<AgentSnapshot>[] = [waiting, delivered(now() - 60_000), { ...failed, lastError: 'made up, a longer text of what went wrong here' }, {}];
+    const bad: string[] = [];
+    let [n, signs] = [0, 0];
+    // how many, how long their names are, and from where: in each of these somebody came and went for ever
+    for (const [many, long, yaws] of [[30, 2, [0, 45, 90, 135, 180, 225, 270, 315]], [30, 14, [180]], [20, 8, [70, 180, 250]], [24, 20, [250]]] as const) {
+      const p = new Park();
+      p.e.setAgents(Array.from({ length: many }, (_, i) => at(`a${i}`, { displayName: `Na${i}`.padEnd(long, 'x'), ...states[i % 4] })));
+      await p.run(60);
+      /** whoever waits and has only a sign */
+      const short = (): string[] => (p.e as unknown as { tags: { list: { a: Actor; say: boolean; brief: boolean }[] } }).tags.list.filter((t) => t.say && t.brief && t.a.level === 'waiting').map((t) => t.a.id);
+      for (const yaw of yaws) {
+        p.out();
+        p.e.setPose({ yaw: yaw * DEG });
+        await p.run(1.5);
+        for (const [id] of said(p)) {
+          p.out();
+          await p.run(1.5);
+          const box = said(p).find(([q]) => q === id)?.[1];
+          const q = box && ([Math.round(box.x + box.w / 2), Math.round(box.y + box.h / 2)] as const);
+          if (!q || under(p, q) !== id) continue;
+          const before = short();
+          p.told.length = 0;
+          p.move(q);
+          await p.run(2.5);
+          n++;
+          signs += short().filter((w) => !before.includes(w)).length;
+          if (p.told.join() !== id || under(p, q) !== id || !right(p, q)) bad.push(`${many} people from ${yaw}, ${id}: told ${p.told.map(String)}, there ${under(p, q)}`);
+        }
+      }
+    }
+    expect(n).toBeGreaterThan(150);
+    expect(bad).toEqual([]);
+    // the words of those who wait are pushed away by that as good as never
+    expect(signs / n).toBeLessThan(0.02);
+  });
+
   it('moves on by a px right after the island stood, when nothing has found its place yet: that is not the last word', async () => {
     for (const ms of [30, 90, 200]) {
       const p = await full();
