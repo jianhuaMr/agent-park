@@ -81,7 +81,9 @@ export const GIVE = {
   /** share of the size */
   size: { most: 0.13, soft: 0.5 },
   /** share of the window */
-  place: { most: 0.09, soft: 0.5 }
+  place: { most: 0.09, soft: 0.5 },
+  /** m of the picture: somebody in a hand that has left the island */
+  hand: { most: 0.6, soft: 1 }
 };
 /** the wheel has no end: this long after its last notch (s) the hand is taken to be off it */
 export const WHEEL_ENDS = 0.12;

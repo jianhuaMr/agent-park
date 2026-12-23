@@ -1,10 +1,10 @@
 /**
- * Somebody is lifted and put down (docs/tasks/V011.md B3, E5 to E7, E21). Written ahead: skipped with a
- * reason until the engine takes the drag (wired.ts).
+ * Somebody is lifted and put down, however the hand is lost (docs/tasks/V011.md B3, E5 to E7, E21). What
+ * is not wired yet is skipped with a reason (wired.ts).
  */
 import type { Page } from '@playwright/test';
-import { atRest, openPark, type Point } from './hand';
-import { collectPageErrors, expect, personOf, personPoint, sceneState, test, type LaunchedApp } from './helpers';
+import { atRest, CANVAS, openPark, type Point } from './hand';
+import { collectPageErrors, expect, personOf, personPoint, sceneState, setPageHidden, test, type LaunchedApp } from './helpers';
 import { notWired } from './wired';
 
 const WHO = 'demo-sleepy'; // rests: does not walk around
@@ -70,16 +70,44 @@ test('a drag that begins on a person lifts them: the island stands, nobody is se
   expect(pageErrors).toEqual([]);
 });
 
-test('nobody stays in the air when the window loses the focus', async () => {
-  test.setTimeout(150_000);
-  const { page, at } = await parkWithThem();
-  await pullUp(page, at);
-  await page.evaluate(() => {
-    const g = globalThis as unknown as { dispatchEvent(e: unknown): boolean; Event: new (t: string) => unknown };
-    g.dispatchEvent(new g.Event('blur'));
-  });
-  await expect.poll(async () => await body(page), { timeout: 5_000, message: 'without the focus' }).toMatchObject({ y: 0, air: false });
-  await page.mouse.up();
+test('nobody stays in the air when the hand is lost: without the focus, without the pointer, with the window out of sight', async () => {
+  test.setTimeout(240_000);
+  const { page, seat } = await parkWithThem();
+  const cursor = (): Promise<string> => page.locator(CANVAS.main).evaluate((el) => (el as unknown as { style: { cursor: string } }).style.cursor);
+  const ends: [string, () => Promise<void>, (() => Promise<void>)?][] = [
+    ['without the focus', () => page.evaluate(() => {
+      const g = globalThis as unknown as { dispatchEvent(e: unknown): boolean; Event: new (t: string) => unknown };
+      g.dispatchEvent(new g.Event('blur'));
+    })],
+    // the browser itself takes the pointer from the canvas and says so
+    ['without the pointer', async () => {
+      const had = await page.locator(CANVAS.main).evaluate((el) => {
+        const c = el as unknown as { hasPointerCapture(id: number): boolean; releasePointerCapture(id: number): void };
+        if (!c.hasPointerCapture(1)) return false;
+        c.releasePointerCapture(1);
+        return true;
+      });
+      expect(had, 'the canvas has the pointer while somebody is in the hand').toBe(true);
+    }],
+    ['out of sight', () => setPageHidden(page, true), () => setPageHidden(page, false)]
+  ];
+  for (const [why, end, back] of ends) {
+    let at: Point | null = null;
+    await expect.poll(async () => (at = await personPoint(page, WHO)), { timeout: 15_000 }).not.toBeNull();
+    const before = await atRest(page);
+    await pullUp(page, at!);
+    expect(await cursor()).toBe('grabbing');
+    await end();
+    await back?.();
+    // the button is still down: the rest of that press turns nothing and lifts nobody
+    await page.mouse.move(at!.x + 140, at!.y + 20);
+    await page.mouse.move(at!.x + 200, at!.y + 20);
+    await expect.poll(async () => await body(page), { timeout: 5_000, message: why }).toMatchObject({ y: 0, air: false });
+    expect(await cursor(), why).not.toBe('grabbing');
+    await page.mouse.up();
+    expect((await atRest(page)).yaw, why).toBeCloseTo(before.yaw, 4);
+    await expect.poll(async () => (await personOf(page, WHO))?.spot, { timeout: 30_000, message: 'back where they belong' }).toBe(seat);
+  }
 });
 
 test('nobody stays in the air when the group photo is called', async () => {

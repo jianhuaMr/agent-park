@@ -16,8 +16,10 @@ const UP = 13;
 const DOWN = 20;
 const ASIDE = 10;
 const LEGS = 9;
-/** nobody shoots sideways: far from open ground they glide about this fast at most (m/s) */
+/** nobody shoots sideways: far from open ground they glide about this fast at most (m/s) … */
 const GLIDE = 2.8;
+/** … but are never slower on their way than this (per second): who hung out in front of the island, seen from low down, has metres to go that are only a few px */
+const SLOWEST = 2.5;
 /** further than this from the place to land on they stay up */
 const NEAR = 0.2;
 /** the speed of the hand is what it did in about this time (s); faster than this nobody is thrown (m/s) */
@@ -88,7 +90,7 @@ export class Flight {
     const n = Math.ceil(dt / STEP);
     for (let i = 0; i < n; i++) {
       const far = Math.hypot(this.x.at - tx, this.z.at - tz);
-      const rate = Math.min(ASIDE, Math.max(2 * GLIDE, Math.hypot(this.x.v, this.z.v)) / Math.max(far, 0.01));
+      const rate = Math.min(ASIDE, Math.max(SLOWEST, Math.max(2 * GLIDE, Math.hypot(this.x.v, this.z.v)) / Math.max(far, 0.01)));
       pull(this.x, tx, rate, dt / n);
       pull(this.z, tz, rate, dt / n);
       pull(this.y, far > NEAR ? LIFT_Y : 0, far > NEAR ? UP : DOWN, dt / n);

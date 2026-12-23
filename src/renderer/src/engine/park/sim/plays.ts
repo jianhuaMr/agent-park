@@ -45,6 +45,8 @@ export const MAX_PLANES = 3;
 const LOOK_S = 1;
 /** a walk can be taken back for this long: a second press comes within the time of a double click (s) */
 const BACK_S = 2;
+/** as far out as somebody comes down, as `edge` counts */
+const RIM = 0.96;
 const PHOTO_POSES = ['photoA', 'photoC', 'photoB', 'photoD', 'photoB', 'photoA', 'photoD', 'photoC'] as const;
 
 export interface Play {
@@ -637,11 +639,11 @@ export class Plays {
     this.held = { a };
     return true;
   }
-  carry(x: number, z: number): void {
+  carry(x: number, z: number, out: boolean): void {
     const a = this.held?.a;
     if (!a?.air || !Number.isFinite(x + z)) return;
     const e = edge(this.h.map, x, z);
-    const s = e > 0.96 ? 0.96 / e : 1;
+    const s = !out && e > RIM ? RIM / e : 1;
     a.air.carry(x * s, z * s);
     this.take(a, a.air);
   }
@@ -664,7 +666,9 @@ export class Plays {
     this.held = null;
     if (!a?.air) return;
     const [x, z] = a.air.letGo();
-    a.air.to = this.h.paths.nearestOpen(x, z, (px, pz) => this.clearOf(px, pz, a, 0.4)) ?? [a.x, a.z];
+    // the way in through the gate begins outside: nobody comes down there
+    const onIsland = (px: number, pz: number): boolean => edge(this.h.map, px, pz) < RIM;
+    a.air.to = this.h.paths.nearestOpen(x, z, (px, pz) => onIsland(px, pz) && this.clearOf(px, pz, a, 0.4)) ?? this.h.paths.nearestOpen(x, z, onIsland) ?? [a.x, a.z];
     a.settled = false;
   }
 

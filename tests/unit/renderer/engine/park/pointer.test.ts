@@ -13,7 +13,7 @@ import { Shape } from '../../../../../src/renderer/src/engine/park/view/shape';
 import { P } from '../../../../../src/renderer/src/engine/park/art/person';
 import { FRONT, turn, type Camera } from '../../../../../src/renderer/src/engine/park/render/math';
 import { ME_ID, residentId } from '../../../../../src/renderer/src/engine/sim/presence';
-import { LIDS, PARK_MAP, PILE, POND, TREE } from '../../../../../src/renderer/src/engine/park/world/map';
+import { edge, LIDS, PARK_MAP, PILE, POND, TREE } from '../../../../../src/renderer/src/engine/park/world/map';
 import { fakeCanvas, installFakeDom, type FakeLoop } from '../fakeDom';
 import { agent, delivered, failed, waiting } from './people';
 
@@ -67,16 +67,24 @@ class Park {
   readonly said: [string, unknown][] = [];
   private readonly on: On = {};
   private readonly page: On = {};
+  private readonly doc: On = {};
   readonly small: boolean;
+  /** all moves of the pointer go to the canvas, wherever it is */
+  taken = false;
   private x = 0;
   private y = 0;
   /** the press before: the system counts how many follow each other quickly at one place */
   private before = { x: NaN, y: NaN, at: 0, n: 0 };
   constructor(o: { widget?: boolean; reducedMotion?: boolean } = {}) {
     this.small = !!o.widget;
-    this.canvas = Object.assign(fakeCanvas(new Map(), o.widget ? 260 : 1424, o.widget ? 200 : 861), hears(this.on), { focus: () => {} });
+    this.canvas = Object.assign(fakeCanvas(new Map(), o.widget ? 260 : 1424, o.widget ? 200 : 861), hears(this.on), {
+      focus: () => {},
+      setPointerCapture: () => (this.taken = true),
+      hasPointerCapture: () => this.taken,
+      releasePointerCapture: () => this.untaken()
+    });
     Object.assign(window, hears(this.page));
-    Object.assign(document, { elementFromPoint: () => over ?? this.canvas });
+    Object.assign(document, { elementFromPoint: () => over ?? this.canvas, hidden: false, ...hears(this.doc) });
     this.e = new ParkEngine({ canvas: this.canvas, scene: o.widget ? 'widget' : 'office', locale: 'en', reducedMotion: o.reducedMotion } as never);
     this.e.on('hover', (id) => this.told.push(id));
     for (const name of ['select', 'activate', 'follow', 'openDelivery', 'openStaff'] as const) this.e.on(name, (id: string | null) => this.said.push([name, id]));
@@ -109,6 +117,18 @@ class Park {
   }
   letGo(how: object = {}): void {
     this.send(this.page, 'pointerup', how);
+    this.untaken();
+  }
+  /** the moves go where the pointer is again, and the canvas is told */
+  untaken(): void {
+    if (!this.taken) return;
+    this.taken = false;
+    this.send(this.on, 'lostpointercapture');
+  }
+  /** the window is minimised, or shown again */
+  hide(hidden: boolean): void {
+    Object.assign(document, { hidden });
+    this.send(this.doc, 'visibilitychange');
   }
   click(p: readonly [number, number]): void {
     this.move(p);
@@ -138,6 +158,7 @@ class Park {
   /** the system takes the pointer away */
   lost(): void {
     this.send(this.page, 'pointercancel');
+    this.untaken();
   }
   get hand(): readonly [number, number] {
     return [this.x, this.y];
@@ -1774,31 +1795,162 @@ describe('a drag that begins on somebody', () => {
     expect(p.a('x').y).toBe(0);
   });
 
+  it('stays under the hand near the edge as well, also from low down, where they hang out in front of it; let go they come down on the grass', async () => {
+    const p = await seated([at('x')]);
+    const a = p.a('x');
+    let n = 0;
+    for (const [pitch, out] of [[14, 1.12], [18, 1.08], [24, 1.05], [34, 1.02], [68, 0.9]] as const) {
+      let most = 0;
+      for (let deg = 0; deg < 360; deg += 30) {
+        p.look(0, pitch);
+        const k = 0.95 / edge(PARK_MAP, Math.cos(deg * DEG), Math.sin(deg * DEG));
+        [a.x, a.z] = [Math.cos(deg * DEG) * k, Math.sin(deg * DEG) * k];
+        p.e.step(0);
+        const off = await carry(p, 'x', swing(12, deg % 60 ? 'x' : 'y'), 0.5, () => (most = Math.max(most, edge(PARK_MAP, a.x, a.z))));
+        expect(off, `${deg} at a tilt of ${pitch}`).toBeLessThan(0.1);
+        expect(a.y).toBeGreaterThan(0.4);
+        p.letGo();
+        let air = 0;
+        await p.run(2, () => (air += a.air ? 1 : 0));
+        expect(air / 60, `${deg} at a tilt of ${pitch}`).toBeLessThan(1.6);
+        expect(edge(PARK_MAP, a.x, a.z)).toBeLessThan(0.96);
+        expect(p.e.sim.paths.isOpen(a.x, a.z)).toBe(true);
+        n++;
+      }
+      // the lower the view, the further out: this says something only then
+      expect(most, `at a tilt of ${pitch}`).toBeGreaterThan(out);
+    }
+    expect(n).toBe(60);
+  });
+
+  it('goes with the pointer to the very edge, and with one that leaves the island ever less: never a jump, and the way back is short', async () => {
+    const p = await seated([at('x')]);
+    const a = p.a('x');
+    for (const pitch of [14, 34, 68])
+      for (const [dx, dy] of [[0, 1], [0, -1], [1, 0], [-1, 0]] as const) {
+        p.look(0, pitch);
+        [a.x, a.z] = [0, 4];
+        p.e.step(0);
+        const [from, at0] = [feet(p, 'x'), p.on1('x')];
+        let [over, last, before, seen] = [0, feet(p, 'x'), 0, 0];
+        await carry(p, 'x', (s) => [dx * s * 600, dy * s * 600], 1.6, () => {
+          const now = feet(p, 'x');
+          const off = far(now, [from[0] + p.hand[0] - at0[0], from[1] + p.hand[1] - at0[1]]);
+          if (edge(PARK_MAP, ...p.e.orbit.ground(...p.hand)) <= 1) {
+            over = Math.max(over, off);
+            seen++;
+          } else expect(off).toBeGreaterThan(before - 0.01);
+          before = off;
+          // the hand goes 10 px in every picture, and they go no faster
+          expect(far(now, last)).toBeLessThan(10.1);
+          last = now;
+        });
+        const where = `${dx}, ${dy} at a tilt of ${pitch}`;
+        expect(over, where).toBeLessThan(0.1);
+        expect(seen, where).toBeGreaterThan(5);
+        if (dy) expect(before, where).toBeGreaterThan(100);
+        p.letGo();
+        let air = 0;
+        await p.run(3, () => (air += a.air ? 1 : 0));
+        expect(air / 60, where).toBeLessThan(2.3);
+        expect(edge(PARK_MAP, a.x, a.z), where).toBeLessThan(0.96);
+      }
+  });
+
   it('ends with the hand, however that goes: nobody stays up there, and the park comes to rest', async () => {
-    const ends: [string, (p: Park) => void][] = [
+    const ends: [string, (p: Park) => void, ((p: Park) => void)?][] = [
       ['let go', (p) => p.letGo()],
       ['taken away by the system', (p) => p.lost()],
+      ['somebody else has the pointer now', (p) => p.untaken()],
       ['the button went up unseen', (p) => p.move([700, 400], 0)],
-      ['the window has lost the focus', (p) => p.blur()]
+      ['the window has lost the focus', (p) => p.blur()],
+      ['the park is stopped', (p) => p.e.setPaused(true), (p) => p.e.setPaused(false)],
+      ['the window is hidden', (p) => p.hide(true), (p) => p.hide(false)],
+      ['the picture is lost for good', (p) => (p.e as unknown as { gpu: { onFailed(): void } }).gpu.onFailed()],
+      ['their session is over', (p) => p.e.setAgents([at('y')])]
     ];
-    for (const [name, end] of ends) {
-      const p = await seated([at('x')]);
-      await carry(p, 'x', (s) => [Math.min(50, s * 200), 0], 0.8);
-      expect(p.a('x').y, name).toBeGreaterThan(0.4);
-      end(p);
-      await p.run(1);
-      expect([p.a('x').y, p.a('x').air], name).toEqual([0, null]);
-      expect(p.cursor, name).not.toBe('grabbing');
-      // a hand that is not down moves nobody
-      const [x, z] = [p.a('x').x, p.a('x').z];
-      p.move([300, 300], 0);
+    for (const reducedMotion of [false, true])
+      for (const [name, end, back] of ends) {
+        const p = await seated([at('x'), at('y')], { reducedMotion });
+        const x = p.a('x');
+        await carry(p, 'x', (s) => [Math.min(50, s * 200), 0], 0.8);
+        expect(x.y, name).toBeGreaterThan(0.4);
+        expect(p.taken, name).toBe(true);
+        end(p);
+        // a moment later, long before the window is seen to have been away
+        await p.run(0.5);
+        back?.(p);
+        // the button may still be down: the rest of that press moves nobody, and turns nothing
+        const [px, py] = p.hand;
+        for (let i = 1; i <= 6; i++) {
+          p.move([px + i * 12, py], 1);
+          await p.run(1 / 60);
+          if (reducedMotion) expect([x.y, x.air], name).toEqual([0, null]);
+        }
+        expect(p.cursor, name).not.toBe('grabbing');
+        expect(p.taken, name).toBe(false);
+        await p.run(1);
+        expect([x.y, x.air], name).toEqual([0, null]);
+        p.letGo();
+        let still = 0;
+        await p.run(25, () => (still = p.e.sim.moving ? 0 : still + 1));
+        expect(still, name).toBeGreaterThan(30);
+        expect(p.e.getYaw(), name).toBe(0);
+        expect(p.said, name).toEqual([]);
+        // … and the next press is as good as ever
+        await carry(p, 'y', () => [30, 0], 0.2);
+        expect(p.a('y').air, name).not.toBeNull();
+        p.letGo();
+      }
+  });
+
+  it('ends when the park is closed: the pointer is free again', async () => {
+    const p = await seated([at('x')]);
+    await carry(p, 'x', () => [30, 0], 0.5);
+    const drop = vi.spyOn(p.e.sim, 'drop');
+    p.e.destroy();
+    expect(drop).toHaveBeenCalledTimes(1);
+    expect([p.taken, p.cursor]).toEqual([false, '']);
+  });
+
+  it('does not begin any more when the window has lost the focus between the press and the pull', async () => {
+    const p = await seated([at('x')]);
+    const q = p.on1('x');
+    p.move(q);
+    p.press();
+    p.blur();
+    for (let i = 1; i <= 10; i++) {
+      p.move([q[0] + i * 5, q[1]], 1);
       await p.run(1 / 60);
-      expect(Math.hypot(p.a('x').x - x, p.a('x').z - z), name).toBeLessThan(0.1);
-      let still = 0;
-      await p.run(25, () => (still = p.e.sim.moving ? 0 : still + 1));
-      expect(still, name).toBeGreaterThan(30);
-      expect(p.e.getYaw(), name).toBe(0);
     }
+    expect([p.a('x').air, p.e.getYaw(), p.cursor]).toEqual([null, 0, '']);
+    p.letGo();
+    expect(p.said).toEqual([]);
+  });
+
+  it('goes on when a session begins for the one in the hand', async () => {
+    const p = new Park();
+    p.e.setStaff({ staff: [{ id: 'r', kind: 'staff', presence: 'unbound', name: 'r', seed: 3, departmentId: 'd' }], departments: [] } as never);
+    p.e.setAgents([]);
+    await p.run(12);
+    p.look(0);
+    await p.run(0.5);
+    const a = p.a(residentId('r'));
+    const off = await carry(p, residentId('r'), (s) => [Math.min(40, s * 200), 0], 0.4);
+    expect(off).toBeLessThan(0.1);
+    p.e.setAgents([at('new', { staffId: 'r' })]);
+    const [px, py] = p.hand;
+    const was = feet(p, 'new');
+    for (let i = 1; i <= 10; i++) {
+      p.move([px - i * 4, py], 1);
+      await p.run(1 / 60);
+    }
+    expect(p.a('new')).toBe(a);
+    expect(far(feet(p, 'new'), [was[0] - 40, was[1]])).toBeLessThan(0.1);
+    expect(p.cursor).toBe('grabbing');
+    p.letGo();
+    await p.run(1);
+    expect([a.y, a.air]).toEqual([0, null]);
   });
 
   describe('while the camera goes along with them', () => {

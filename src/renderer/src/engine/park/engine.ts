@@ -40,6 +40,7 @@ import type { Prop, PropKind, Touch } from './sim/stage';
 import { GroundClick } from './view/click';
 import { KEY_AHEAD, KEY_TURN, Spring, WHEEL } from './view/feel';
 import { Pace } from './view/pace';
+import { reach } from './view/reach';
 import { Less } from './view/less';
 import { Orbit, outlineOf, UNIT, type ViewPose } from './view/orbit';
 import { Shape } from './view/shape';
@@ -291,10 +292,17 @@ export class ParkEngine implements OfficeEngine {
       this.warmed = false;
       this.wake();
     };
-    this.gpu.onFailed = () => opts.onFailed?.();
+    this.gpu.onFailed = () => {
+      this.sent.cancel();
+      this.putDown();
+      opts.onFailed?.();
+    };
     if (opts.pointerInput !== false) this.bindInput();
     if (!this.widget) this.offs.push(onPeople(() => this.tags.anyAway && this.wake()));
-    this.listen(document, 'visibilitychange', () => this.wake());
+    this.listen(document, 'visibilitychange', () => {
+      if (document.hidden) this.putDown();
+      this.wake();
+    });
     this.resize();
     if (typeof this.scaleOpt === 'number') this.orbit.pose = { ...this.orbit.pose, scale: this.scaleOpt };
   }
@@ -631,7 +639,10 @@ export class ParkEngine implements OfficeEngine {
 
   setPaused(paused: boolean): void {
     this.paused = paused;
-    if (paused) this.sent.cancel();
+    if (paused) {
+      this.sent.cancel();
+      this.putDown();
+    }
     this.wake();
   }
   /** pictures a second that whatever moves by itself never goes beyond on the widget and the second screen; the island itself may. The main window has no such number */
@@ -791,6 +802,8 @@ export class ParkEngine implements OfficeEngine {
   private advance(dt: number, flow = dt): void {
     const now = this.now();
     if (Math.floor(localHour(now)) !== this.presenceHour) this.sync();
+    // the park lets go of somebody itself, as when their session ends: they are on their way down, and out of the hand
+    if (this.down?.lifts && this.down.on!.a.air?.to !== null) this.putDown();
     const hand = this.down?.lifts ? this.at(this.down.x, this.down.y) : null;
     // the hand is where it is on the picture that comes now: that one first, if the wheel turns or the island still comes to rest
     if (hand) {
@@ -1059,12 +1072,12 @@ export class ParkEngine implements OfficeEngine {
     const [x, z] = this.under(sx, sy, a.y + up);
     return { a, up, x: a.x - x, z: a.z - z };
   }
-  /** whoever is in the hand is under it, at the height they have now */
+  /** whoever is in the hand is under it, at the height they have now, also where they hang out over the edge */
   private carry(sx: number, sy: number): void {
     const on = this.down?.on;
     if (!on) return;
     const [x, z] = this.under(sx, sy, on.a.y + on.up);
-    this.sim.carry(x + on.x, z + on.z);
+    this.sim.carry(...reach(this.sim.map, this.view.cam, this.orbit.ground(sx, sy), [x + on.x, z + on.z]), true);
   }
   /** the drag began on somebody, and up they go; whoever cannot be lifted leaves it to the island */
   private lift(g: Grab): void {
@@ -1075,12 +1088,18 @@ export class ParkEngine implements OfficeEngine {
     this.orbit.forget();
     this.orbit.pause();
   }
-  /** whoever is in the hand comes down; false: nobody is. The island had no part in it: it does not roll on */
+  /**
+   * Whoever is in the hand comes down, whatever has ended it; false: nobody is. The island had no part
+   * in it: it does not roll on. Nor does it turn if the button is still down: the rest of that press is
+   * for nobody.
+   */
   private putDown(): boolean {
-    if (!this.down?.lifts) return false;
+    const g = this.down;
+    if (!g?.lifts) return false;
     this.down = null;
     this.held = false;
     this.sim.drop();
+    if (this.canvas.hasPointerCapture?.(g.id)) this.canvas.releasePointerCapture(g.id);
     this.cursor();
     this.wake();
     return true;
@@ -1286,8 +1305,12 @@ export class ParkEngine implements OfficeEngine {
       this.menu = null;
       this.letDown(e.timeStamp);
     });
+    this.listen<PointerEvent>(el, 'lostpointercapture', (e) => {
+      if (e.pointerId === this.down?.id) this.putDown();
+    });
     this.listen<Event>(window, 'blur', (e) => {
-      if (this.down?.drag) this.letDown(e.timeStamp);
+      // in the park also a press that has not moved yet: nobody is to be lifted by it later
+      if (this.down && (this.down.drag || !this.widget)) this.letDown(e.timeStamp);
       this.held = false;
     });
     this.listen<PointerEvent>(window, 'pointerup', (e) => {
@@ -1439,6 +1462,7 @@ export class ParkEngine implements OfficeEngine {
 
   destroy(): void {
     if (this.destroyed) return;
+    this.putDown();
     this.destroyed = true;
     this.sent.cancel();
     later.moves(this, false);

@@ -1,11 +1,11 @@
 /** The pointer, the plays and the photo: exact to the hand, soft for the eye, and still at the end. */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { newPose, P } from '../../../../../src/renderer/src/engine/park/art/person';
 import { turn } from '../../../../../src/renderer/src/engine/park/render/math';
 import { hiddenFaces, PHOTO_PITCH_MIN, type Shape } from '../../../../../src/renderer/src/engine/park/sim/photo';
 import { Flight } from '../../../../../src/renderer/src/engine/park/sim/lift';
 import { pull, spring } from '../../../../../src/renderer/src/engine/park/sim/spring';
-import { PARK_MAP, PILE, POND, TREE } from '../../../../../src/renderer/src/engine/park/world/map';
+import { edge, PARK_MAP, PILE, POND, TREE } from '../../../../../src/renderer/src/engine/park/world/map';
 import { agent, delivered, dist, failed, idle, known, NOW, steps, waiting, World } from './people';
 
 /** open ground where nobody has a place */
@@ -151,6 +151,41 @@ describe('in the hand', () => {
       expect(air).toBeLessThan(2);
       expect(w.sim.paths.isOpen(a.x, a.z)).toBe(true);
     }
+  });
+  it('from far out beyond the edge, where the hand held them, they are back on the grass soon and without a leap', () => {
+    // what a hand over the front edge wants from low down; a corner; outside the gate, where the way in begins
+    for (const [x, z] of [[11, 10], [12.5, 0], [-5.1, 8.6], [-13, -6]] as const) {
+      const w = lifted();
+      const a = w.a('a');
+      w.sim.carry(x, z, true);
+      expect([a.x, a.z]).toEqual([x, z]);
+      w.run(0.5, undefined, 1 / 60);
+      expect([a.x, a.z]).toEqual([x, z]);
+      w.sim.drop();
+      let [air, was, v] = [0, { x: a.x, z: a.z }, 0];
+      w.run(4, () => {
+        const now = dist(a, was) * 60;
+        // from a standstill, and never a jump of the speed
+        expect(Math.abs(now - v)).toBeLessThan(0.8);
+        [v, was] = [now, { x: a.x, z: a.z }];
+        air += 1 / 60;
+        return !a.air;
+      }, 1 / 60);
+      expect(air).toBeLessThan(2.2);
+      expect(a.y).toBe(0);
+      expect(edge(PARK_MAP, a.x, a.z)).toBeLessThan(0.96);
+      expect(w.sim.paths.isOpen(a.x, a.z)).toBe(true);
+    }
+  });
+  it('comes down on the island also when every place there is taken', () => {
+    const w = lifted();
+    w.sim.carry(12, 9, true);
+    w.run(0.2, undefined, 1 / 60);
+    vi.spyOn((w.sim as unknown as { plays: { clearOf(): boolean } }).plays, 'clearOf').mockReturnValue(false);
+    w.sim.drop();
+    w.run(3, undefined, 1 / 60);
+    expect(w.a('a').y).toBe(0);
+    expect(edge(PARK_MAP, w.a('a').x, w.a('a').z)).toBeLessThan(1);
   });
   it('is the same at 60 and at 144 steps a second', () => {
     const ways = [60, 144].map((hz) => {

@@ -111,13 +111,16 @@ export interface Stage {
   lift(id: AgentId): boolean;
   /**
    * Their place on the ground, exactly and at once: x and z of the Actor are these when this
-   * returns (kept on the island). Only the height (0.55 m) and the legs, which trail behind, are on
-   * springs. Call it before `step`: the speed of the hand is measured from step to step.
+   * returns. They are kept on the island, unless `out`: seen from low down a hand over the island
+   * holds somebody out in front of its edge (view/reach.ts says how far). Only the height (0.55 m) and
+   * the legs, which trail behind, are on springs. Call it before `step`: the speed of the hand is
+   * measured from step to step.
    */
-  carry(x: number, z: number): void;
+  carry(x: number, z: number, out?: boolean): void;
   /**
-   * Let go. They keep the speed of that moment and land on the nearest free ground; from the middle
-   * of the water they glide there first. No fixed time: about 0.4 s on open ground.
+   * Let go. They keep the speed of that moment and land on the nearest free ground of the island; from
+   * the middle of the water, or from beyond the edge, they glide there first. No fixed time: about
+   * 0.4 s on open ground.
    */
   drop(): void;
 
