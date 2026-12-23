@@ -17,17 +17,23 @@ import { edge, LIDS, PARK_MAP, PILE, POND, TREE } from '../../../../../src/rende
 import { fakeCanvas, installFakeDom, type FakeLoop } from '../fakeDom';
 import { agent, delivered, failed, waiting } from './people';
 
-const card = vi.hoisted(() => ({ pictures: 0 }));
+/** what the graphics card was asked for: how many pictures, and of the last one its size and its view */
+const card = vi.hoisted(() => ({ pictures: 0, lost: false, last: null as null | { w: number; h: number; v: { x: number; y: number; scale: number; dpr: number } } }));
 vi.mock('../../../../../src/renderer/src/engine/park/render/gpu', () => ({
   Gpu: class {
     canvas = { width: 1, height: 1 };
-    lost = false;
+    get lost(): boolean {
+      return card.lost;
+    }
     mesh = (): unknown => ({});
     free(): void {}
     setStill(): void {}
     destroy(): void {}
-    render(w: number, h: number, _: unknown, __: unknown, how: { unseen?: boolean }): { w: number; h: number } {
-      if (!how.unseen) card.pictures++;
+    render(w: number, h: number, v: { x: number; y: number; scale: number; dpr: number }, _: unknown, how: { unseen?: boolean }): { w: number; h: number } {
+      if (!how.unseen) {
+        card.pictures++;
+        card.last = { w, h, v: { ...v } };
+      }
       return { w, h };
     }
   }
@@ -46,6 +52,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date(2026, 5, 10, 11, 0, 0));
   Object.assign(window, { innerWidth: 1424 });
   card.pictures = 0;
+  card.lost = false;
   over = null;
 });
 afterEach(() => {
@@ -2579,6 +2586,112 @@ describe('the group photo', () => {
     p.e.destroy();
     p.e.gather(true);
     expect(group(p)).toEqual([]);
+  });
+
+  describe('the picture itself', () => {
+    const [W, H] = [2160, 1440];
+    /** the photo as the engine asked for it: where a point of the park is on it, px, and its size against the window */
+    function shot(p: Park): { on: (x: number, y: number, z: number) => [number, number]; size: number; line: number; c: HTMLCanvasElement } {
+      const c = p.e.photo(W, H)!;
+      expect([c.width, c.height]).toEqual([W, H]);
+      const { w, h, v } = card.last!;
+      expect([w, h]).toEqual([W, H]);
+      const { r, u } = p.e.orbit.view.cam;
+      const on = (x: number, y: number, z: number): [number, number] => [W / 2 + (x * r[0] + z * r[2] - v.x) * v.scale, H / 2 - (x * u[0] + y * u[1] + z * u[2] - v.y) * v.scale];
+      return { on, c, size: v.scale / p.e.orbit.view.scale, line: v.dpr / v.scale / (p.e.orbit.view.dpr / p.e.orbit.view.scale) };
+    }
+    async function sized(n: number, w: number, h: number): Promise<Park> {
+      const p = await park(n);
+      Object.assign(p.canvas, { clientWidth: w, clientHeight: h });
+      p.e.resize();
+      await posed(p);
+      return p;
+    }
+    /** nobody of the group is cut off, from the shoes to the hats and with the arms out */
+    function whole(p: Park, on: (x: number, y: number, z: number) => [number, number], which: string): void {
+      const { r } = p.e.orbit.view.cam;
+      expect(group(p).length).toBeGreaterThan(1);
+      for (const a of group(p))
+        for (const [side, up] of [[-0.55, 1.2], [0.55, 1.2], [0, 0], [0, 1.75]] as const) {
+          const [x, y] = on(a.x + r[0] * side, a.y + up, a.z + r[2] * side);
+          expect(Math.min(x, W - x, y, H - y), `${which}, ${a.id}`).toBeGreaterThan(10);
+        }
+    }
+
+    it('is the window cut to the shape of the card: in a wide one nobody becomes small, in a high one neither', async () => {
+      for (const [w, h] of [[1044, 773], [1424, 773], [2300, 780], [900, 900], [700, 520]] as const)
+        for (const n of [1, 15]) {
+          const p = await sized(n, w, h);
+          const { on, size, line } = shot(p);
+          const which = `${n} in ${w} x ${h}`;
+          whole(p, on, which);
+          const cut = Math.max(W / w, H / h);
+          expect(size, which).toBeLessThanOrEqual(cut * (1 + 1e-9));
+          // no smaller than that, unless the outermost of them would lose an arm (m)
+          const xs = group(p).map((a) => on(a.x, 1, a.z)[0]);
+          const beside = Math.max(Math.min(...xs), W - Math.max(...xs)) / size / p.e.orbit.view.scale;
+          if (size < cut * 0.999) expect(beside, which).toBeLessThan(0.65);
+          // the lines are as thick against the people as in the window
+          expect(line, which).toBeCloseTo(1, 9);
+          p.e.destroy();
+        }
+    });
+
+    it('has all of them on it, also when the window shows only some: from further away, and no closer than there', async () => {
+      const p = await sized(15, 1424, 773);
+      for (const pose of [{ scale: 11, x: -6, y: 0.7, z: -1 }, { scale: 13, x: TREE.x, y: 0.7, z: TREE.z }, { scale: 6, x: 5, y: 0.7, z: 5 }, { scale: 9, pitch: 60 * DEG, x: TREE.x, y: 0.7, z: TREE.z }]) {
+        p.e.setPose(pose);
+        await p.run(0.5);
+        const { on, size } = shot(p);
+        whole(p, on, JSON.stringify(pose));
+        expect(size).toBeLessThanOrEqual(H / 773 + 1e-9);
+      }
+    });
+
+    it('shows the whole island when the window does, from every side', async () => {
+      for (const [w, h] of [[2300, 780], [1424, 773], [900, 900]] as const) {
+        const p = await sized(6, w, h);
+        for (const [yaw, pitch] of [[0, 34], [0, 22], [100, 30], [230, 50]] as const) {
+          p.e.setPose({ yaw: yaw * DEG, pitch: pitch * DEG, scale: 'auto', x: 0, y: null, z: 0 });
+          await p.run(8);
+          const { on } = shot(p);
+          // the rim all around, and the top of the big tree
+          const at = [on(TREE.x, 5, TREE.z), ...Array.from({ length: 24 }, (_, i) => (i * Math.PI) / 12).map((a) => {
+            const k = 0.99 / edge(PARK_MAP, Math.cos(a), Math.sin(a));
+            return on(Math.cos(a) * k, 0, Math.sin(a) * k);
+          })];
+          const [xs, ys] = [at.map((q) => q[0]), at.map((q) => q[1])];
+          const which = `${w} x ${h}, ${yaw} ${pitch}`;
+          expect(Math.min(...xs, ...ys, W - Math.max(...xs), H - Math.max(...ys)), which).toBeGreaterThan(-1);
+          // … and fills it
+          expect(Math.max((Math.max(...xs) - Math.min(...xs)) / W, (Math.max(...ys) - Math.min(...ys)) / H), which).toBeGreaterThan(0.7);
+        }
+        p.e.destroy();
+      }
+    });
+
+    it('nothing is left of it: the very next picture is one of the window again, and none follows', async () => {
+      const p = await sized(6, 1424, 773);
+      await p.run(1);
+      shot(p);
+      const n = card.pictures;
+      await p.run(2 / 60);
+      expect([card.last!.w, card.last!.h, card.pictures]).toEqual([1424, 773, n + 1]);
+      await p.run(3);
+      expect(card.pictures).toBe(n + 1);
+    });
+
+    it('is none without the graphics card, and one again when that is back', async () => {
+      const p = await sized(6, 1424, 773);
+      card.lost = true;
+      const n = card.pictures;
+      expect(p.e.photo(W, H)).toBeNull();
+      expect(card.pictures).toBe(n);
+      card.lost = false;
+      (p.e as unknown as { gpu: { onRestored(): void } }).gpu.onRestored();
+      whole(p, shot(p).on, 'restored');
+      expect(p.e.sim.gathered).toBe(true);
+    });
   });
 
   describe('everybody stands', () => {

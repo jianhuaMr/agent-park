@@ -222,6 +222,11 @@ export class Orbit {
     const k = this.aside(yaw, pitch);
     return Math.exp(k === 0 ? this.front : lerp(this.front, this.full.value(pitch), k));
   }
+  /** … and in another picture of the same view, `w` × `h` px */
+  fitOn(w: number, h: number): number {
+    const f = this.frame(this.around.at, this.tilt.at);
+    return Math.min(w / (f.r - f.l), h / (f.t - f.b));
+  }
   /** px per metre, for a size as the user knows it */
   private scaleFor(zoom: number | 'auto', yaw: number, pitch: number): number {
     const fit = this.fit(yaw, pitch);

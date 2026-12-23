@@ -45,7 +45,7 @@ import { Pace } from './view/pace';
 import { reach } from './view/reach';
 import { Less } from './view/less';
 import { Orbit, outlineOf, PITCH_MIN, UNIT, type ViewPose } from './view/orbit';
-import { photoPose } from './view/photo';
+import { photoFrame, photoPose } from './view/photo';
 import { Shape } from './view/shape';
 import { FACE, Tags, type Hit } from './view/tags';
 import { Veils } from './view/veil';
@@ -592,26 +592,33 @@ export class ParkEngine implements OfficeEngine {
     this.together = together;
     this.emit('gathered', together);
   }
-  /** everybody who stands for the photo, from this side */
+  /** everybody who stands for the photo, or is on the way there */
+  private get group(): Actor[] {
+    return [...this.sim.actors.values()].filter((a) => a.play?.kind === 'photo');
+  }
+  /** … from this side */
   private photoView(yaw: number): ViewPose {
-    const at = [...this.sim.actors.values()].flatMap((a) => (a.play?.kind === 'photo' && a.play.spot ? [a.play.spot] : []));
+    const at = this.group.flatMap((a) => (a.play?.spot ? [a.play.spot] : []));
     const { dpr } = this.view;
     return { yaw, ...photoPose(at, yaw + TO_VIEWER, this.w / dpr, this.h / dpr) };
   }
-  /** the park as it stands there now, without names and bubbles: a new canvas of w × h px */
+  /** the park as it stands there now, without names and bubbles, all of the group on it: a new canvas of w × h px */
   photo(w: number, h: number): HTMLCanvasElement | null {
     if (this.gpu.lost) return null;
-    const k = Math.min(w / this.w, h / this.h);
+    // who waits outside the gate is nowhere yet
+    const there = this.group.filter((a) => !a.outside);
+    // while the whole island is in the window it is whole on the card as well; a little closer that is over
+    const most = this.orbit.fitOn(w, h) * Math.max(1, this.view.scale / this.orbit.fit()) ** 3;
+    const view = photoFrame(there, this.view, this.w, this.h, w, h, most);
     // the kept picture belongs to the window: this one is made in passing
-    this.gpu.render(w, h, { ...this.view, scale: this.view.scale * k, dpr: this.view.dpr * k }, this.things(), { moving: true, thin: this.veils.thin });
+    const part = this.gpu.render(w, h, view, this.things(), { moving: true, thin: this.veils.thin, paper: PAPER });
     const c = document.createElement('canvas');
     c.width = w;
     c.height = h;
     const ctx = c.getContext('2d');
-    if (!ctx || this.gpu.lost) return null;
-    ctx.fillStyle = PAPER;
-    ctx.fillRect(0, 0, w, h);
+    if (!part || !ctx || this.gpu.lost) return null;
     ctx.drawImage(this.gpu.canvas, 0, 0);
+    // at once a picture of the window's own size again, before a hand pulls
     this.wake();
     return c;
   }
