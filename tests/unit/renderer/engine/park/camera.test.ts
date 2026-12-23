@@ -192,6 +192,42 @@ describe('the orbit', () => {
     expect(o.busy).toBe(false);
   });
 
+  it('with less motion a pull turns it at once, and the few px of a click are taken back as ever', () => {
+    const o = orbit();
+    o.calm = true;
+    for (let i = 0; i < 4; i++) {
+      o.grab();
+      o.drag(3, 2, 1424);
+      expect(o.pose.yaw).toBeCloseTo((-3 * Math.PI) / 1424, 9);
+      expect(o.pose.pitch).toBeGreaterThan(ELEV);
+      o.forget();
+      expect(o.pose).toMatchObject({ yaw: 0, pitch: ELEV });
+      expect(o.home).toBe(true);
+      expect(o.busy).toBe(false);
+    }
+    o.grab();
+    o.drag(300, 0, 1424);
+    o.drag(56, 0, 1424);
+    const { yaw } = o.pose;
+    expect(yaw).toBeCloseTo(-Math.PI / 4, 9);
+    // let go it stays there, and does not roll on
+    o.release(0.01);
+    for (let i = 0; i < 30; i++) o.step(1 / 60);
+    expect(o.pose.yaw).toBe(yaw);
+    expect(o.busy).toBe(false);
+    // a click there does not take back the pull
+    o.grab();
+    o.drag(-3, 0, 1424);
+    o.forget();
+    expect(o.pose.yaw).toBe(yaw);
+    // up and down no further than it goes, and back from there with the first px
+    o.grab();
+    o.drag(0, 5000, 1424);
+    expect(o.pose.pitch).toBe(PITCH_MAX);
+    o.drag(0, -10, 1424);
+    expect(o.pose.pitch).toBeLessThan(PITCH_MAX);
+  });
+
   it('follows somebody, and may be turned meanwhile', () => {
     const o = orbit();
     o.fly({ x: 5, y: 0.8, z: 2, scale: 6 });

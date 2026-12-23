@@ -439,8 +439,8 @@ export class Orbit {
   drag(dx: number, dy: number, across: number): void {
     const k = (HALF_TURN * DEG) / Math.max(1, across);
     if (this.calm) {
-      this.around.set(this.around.at - dx * k);
-      this.tilt.set(this.tilt.at + dy * k * TILT_SHARE);
+      this.around.put(-dx * k);
+      this.tilt.put(dy * k * TILT_SHARE);
       this.look();
       return;
     }
@@ -449,8 +449,10 @@ export class Orbit {
   }
   /** let go, `after` s since the last step */
   release(after = 0): void {
-    this.around.release(after);
-    this.tilt.release(after);
+    for (const s of [this.around, this.tilt]) {
+      if (this.calm) s.set(s.at);
+      else s.release(after);
+    }
   }
   /** it was only a click: the few px of it are taken back */
   forget(): void {

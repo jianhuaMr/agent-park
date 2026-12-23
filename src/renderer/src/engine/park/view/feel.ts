@@ -193,6 +193,12 @@ export class Heavy {
   drag(by: number): void {
     if (this.doing === 'held') this.moved += by;
   }
+  /** … with less motion: it is there at once, and still in the hand, which may have only clicked */
+  put(by: number): void {
+    this.grab();
+    this.at = this.goal = this.hand = clamp(this.at + by, this.min, this.max);
+    this.speed = 0;
+  }
   /** the hand lets go, `after` s since the last step: a slow screen makes no other throw than a fast one */
   release(after = 0): void {
     if (this.doing !== 'held') return;
