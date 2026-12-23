@@ -4,7 +4,8 @@
  * input and frames.
  *
  * The pointer: drag = pull the island around, right drag or Shift + drag = move it aside, wheel =
- * closer, double click = close to a person / back to the front. How that feels: view/feel.ts.
+ * closer, click = choose a person / set off what is there (a tree, the pond, a duck, a basket), double
+ * click = close to a person / back to the front. How that feels: view/feel.ts.
  *
  * Frames: while something moves that the eye follows (the camera, a glide), every picture of the
  * display, with one paint in each; people who walk, about 60 a second; people who only work, 12;
@@ -68,6 +69,8 @@ const HITCH = 0.05;
 const STEP_RATE = 15;
 /** a thing that could not be shown at first comes through, per second */
 const COME = 11;
+/** ms: whoever taps again that soon where a duck was means the duck */
+const TAPS_MS = 900;
 /** the height the camera looks at when it comes close */
 const LOOK_AT = 0.8;
 /** what throws a shadow on the ground */
@@ -181,6 +184,8 @@ export class ParkEngine implements OfficeEngine {
   /** a right click opens the menu, the end of a right drag does not */
   private menu: { x: number; y: number } | null = null;
   private noMenu = false;
+  /** the duck that was tapped last: the ball around it as it was then, and when, ms */
+  private tapped: (Touch & { at: number }) | null = null;
 
   private paused = false;
   private destroyed = false;
@@ -1004,8 +1009,7 @@ export class ParkEngine implements OfficeEngine {
         if (y === null) continue;
         near = this.orbit.near(x + (cam.f[0] / cam.f[1]) * y, z + (cam.f[2] / cam.f[1]) * y, y);
       } else {
-        const [px, py] = this.orbit.toScreen(t.x, t.y, t.z);
-        if (Math.hypot(px - sx, py - sy) > t.r * this.view.scale) continue;
+        if (!this.inBall(t, sx, sy)) continue;
         near = this.orbit.near(t.x, t.z, t.y);
       }
       if (near <= nearest) continue;
@@ -1016,6 +1020,28 @@ export class ParkEngine implements OfficeEngine {
     // the water lies under everything else, and ends where the bank begins
     if (water && Math.hypot((x - POND.x) / POND.rx, (z - POND.z) / POND.rz) <= 1) return { kind: 'touch', touch: water, x, z };
     return edge(this.sim.map, x, z) <= 1 ? { kind: 'ground', x, z } : null;
+  }
+  /** a point of the picture is on the ball around a thing */
+  private inBall(t: Touch, sx: number, sy: number): boolean {
+    const [px, py] = this.orbit.toScreen(t.x, t.y, t.z);
+    return Math.hypot(px - sx, py - sy) <= t.r * this.view.scale;
+  }
+  /**
+   * What a click is for: what `pick()` finds. Only a duck swims on between two taps of a hand that stays
+   * where it is: the water or the bank where it was a moment ago is still the duck.
+   */
+  private meant(e: PointerEvent): Picked | null {
+    const on = this.pick(e.clientX, e.clientY);
+    const was = this.tapped;
+    if (!was || on?.kind === 'person' || (on?.kind === 'touch' && on.touch.kind !== 'pond')) return on;
+    if (performance.now() - was.at > TAPS_MS || !this.inBall(was, ...this.at(e.clientX, e.clientY))) return on;
+    const duck = this.touchList.find((t) => t.kind === 'duck' && t.index === was.index);
+    return duck ? { kind: 'touch', touch: duck, x: duck.x, z: duck.z } : on;
+  }
+  /** a click on a thing: it answers, or nothing happens. The page hears nothing of it, and whoever is chosen stays chosen */
+  private touch({ touch, x, z }: Extract<Picked, { kind: 'touch' }>): void {
+    if (touch.kind === 'duck') this.tapped = { ...touch, at: performance.now() };
+    if (this.sim.touch(touch.kind, touch.index, x, z)) this.wake();
   }
   private setOver(over: boolean): void {
     if (over === this.over) return;
@@ -1109,7 +1135,11 @@ export class ParkEngine implements OfficeEngine {
         this.goTo(h.id);
         return;
       }
-      // BEHAVIOUR: without a person here, `pick()` tells what was touched, or where on the ground
+      const on = this.meant(e);
+      if (on?.kind === 'touch') {
+        this.touch(on);
+        return;
+      }
       const staff = h ? staffIdOfResident(h.id) : null;
       if (staff !== null) this.emit('openStaff', staff);
       else if (h?.bubble && h.delivered) this.emit('openDelivery', h.id);
