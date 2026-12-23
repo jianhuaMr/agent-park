@@ -153,8 +153,13 @@
     }
     return null;
   };
-  /** a model of nothing in the place of this one */
-  const nothing = (m) => ({ ...m, near: { ...m.near, count: 0 }, afar: { ...m.afar, count: 0 }, inkCount: 0, markCount: 0 });
+  /**
+   * A model of nothing in the place of this one. The engine draws a surface in parts (what is round has an
+   * outline, what lies level is painted first): each of its numbers has to be 0. With the number of all its
+   * corners alone the round part of a crown stayed in the picture. Only the kinds of its corner numbers stay
+   */
+  const none = (s) => Object.fromEntries(Object.entries(s).map(([k, v]) => [k, /type/i.test(k) ? v : typeof v === 'number' ? 0 : Array.isArray(v) ? v.map(() => 0) : v]));
+  const nothing = (m) => ({ ...m, near: none(m.near), afar: none(m.afar), inkCount: 0, markCount: 0, heldLines: [0, 0] });
   /** the picture with a tree crown left out: number `i`, as the engine keeps them; null: it keeps none */
   const crown = (i, look) => {
     const g = e().gpu;
