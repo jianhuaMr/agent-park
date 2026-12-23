@@ -91,6 +91,27 @@ export function browser() {
   });
 }
 
+/**
+ * The machine by itself: how many of 90 frames of an empty page came late, read as those of a movement are,
+ * and the longest wait. That page has a process of its own, and nobody asks while a page of the product is
+ * open: read inside the product, or beside it, what holds the product up would pass for the machine
+ * @param {import('@playwright/test').Browser} b
+ * @returns {Promise<{ late: number, longest: number }>}
+ */
+export async function machine(b) {
+  const page = await b.newPage();
+  try {
+    // the page that was open before is still being cleared away, and this one has only just come
+    await sleep(700);
+    /** @type {[number, number][]} */
+    const n = await page.evaluate('new Promise((done) => { const all = []; const go = (t) => { all.push([t, performance.now()]); if (all.length < 91) requestAnimationFrame(go); else done(all); }; requestAnimationFrame(go); })');
+    const waits = timed(n.map(([t, done]) => /** @type {Row} */ ({ t, done }))).map((r) => r.wait ?? 0);
+    return { late: waits.filter((w) => w > 20).length, longest: Math.max(...waits) };
+  } finally {
+    await page.close();
+  }
+}
+
 const DEG = 180 / Math.PI;
 /** @param {Row[]} rows @returns {Row[]} */
 const degrees = (rows) => rows.map((r) => ({ ...r, yaw: r.yaw * DEG, pitch: r.pitch * DEG }));
@@ -293,17 +314,6 @@ export class Stage {
 
   // ---------------------------------------------------------------- the browser's own clock
 
-  /**
-   * The machine by itself, with nothing asked of the page: how many of 90 frames came late, read as those
-   * of a movement are, and the longest wait. What it loses without us is no frame of ours
-   * @returns {Promise<{ late: number, longest: number }>}
-   */
-  async alone() {
-    /** @type {[number, number][]} */
-    const n = await this.eval('new Promise((done) => { const all = []; const go = (t) => { all.push([t, __probe.realNow()]); if (all.length < 91) __probe.real.raf(go); else done(all); }; __probe.real.raf(go); })');
-    const waits = timed(n.map(([t, done]) => /** @type {Row} */ ({ t, done }))).map((r) => r.wait ?? 0);
-    return { late: waits.filter((w) => w > 20).length, longest: Math.max(...waits) };
-  }
   /**
    * Plays a hand in real time and weighs every frame.
    * @param {{ ms: number, hands?: Hand[], at?: { ms: number, do: () => Promise<unknown> }[] }} o

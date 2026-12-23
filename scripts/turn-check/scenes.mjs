@@ -17,6 +17,7 @@ import { atTime, between, jumps, kick, longestWait, max, owed, painted, part, re
 /**
  * @typedef {object} Run
  * @property {(o?: { w?: number, h?: number, live?: boolean, empty?: boolean, widget?: boolean }) => Promise<Stage>} open a fresh page
+ * @property {() => Promise<{ late: number, longest: number }>} machine what an empty page loses, no page of the product being open (lib.mjs `machine`)
  * @property {(id: Id, value: number, note?: string) => void} say
  * @property {string} pictures folder @property {(text: string) => void} log
  */
@@ -753,8 +754,10 @@ async function quiet(run) {
 }
 
 /**
- * Real time, the real graphics card. The machine itself is weighed before and after with an empty
- * loop: when it stumbles without us, the numbers say nothing and the drag is done again.
+ * Real time, the real graphics card. The machine itself is weighed before a page is opened and after it is
+ * closed, with an empty page. When it stumbled without us, a page that misses is not counted: another one is
+ * asked instead, and the row tells what the first one read. What a page does to itself, moving or at rest, is
+ * never the machine.
  * @param {Run} run
  */
 async function weight(run) {
@@ -782,13 +785,16 @@ async function weight(run) {
   const goings = (r, ms = 0) => [{ after: owed(r, 'px', ms + 250), sure: ms + 1670, end: ms + 2450 }, { after: owed(r, 'px', ms + 2450), sure: ms + 3870 }];
   /** @param {Row[]} r frames in which it turned */
   const turning = (r) => r.filter((x, i) => i && x.yaw !== /** @type {Row} */ (r[i - 1]).yaw);
+  let idle = await run.machine();
   /**
-   * @param {{ w?: number, h?: number, busy?: boolean }} o
-   * @returns {Promise<{ rows: Row[], clean: boolean, s: Stage }>}
+   * One page: opened, the drag, whatever else is asked of it, closed. `clean`: the machine lost nothing by itself
+   * @template T
+   * @param {{ w?: number, h?: number, busy?: boolean }} o @param {(s: Stage) => Promise<T>} [more]
+   * @returns {Promise<{ rows: Row[], more: T | undefined, clean: boolean }>}
    */
-  const attempt = async (o) => {
+  const attempt = async (o, more) => {
+    const before = idle;
     const s = await run.open({ ...o, live: true });
-    const before = await s.alone();
     const from = await s.empty(0.06, 0.88);
     const box = await s.box();
     const at = o.busy
@@ -799,18 +805,24 @@ async function weight(run) {
       : [];
     const twice = drag(s, from, box.w * 0.62);
     const rows = await s.live({ ms: 5600, hands: twice.hands, at: [...at, ...twice.at] });
-    const after = await s.alone();
-    const clean = before.late + after.late === 0;
-    if (!clean) log(`  the machine itself lost ${before.late + after.late} of 180 frames with nothing to do (longest ${Math.max(before.longest, after.longest).toFixed(0)} ms)`);
-    return { rows, clean, s };
+    const rest = await more?.(s);
+    await s.close();
+    idle = await run.machine();
+    const clean = before.late + idle.late === 0;
+    if (!clean) log(`  the machine itself lost ${before.late + idle.late} of 180 frames of an empty page (longest ${Math.max(before.longest, idle.longest).toFixed(0)} ms)`);
+    return { rows, more: rest, clean };
   };
+  const BUSY = ' [the machine was busy: measure again on a quiet one]';
+  const SPARED = 'not counted but measured again: the machine itself lost frames of an empty page right before or after';
   /** @param {{ w?: number, h?: number, busy?: boolean }} o @param {(r: Row[]) => boolean} good asked of all frames */
   const best = async (o, good) => {
-    for (let i = 1; ; i++) {
+    /** @type {string[]} */
+    const spared = [];
+    for (;;) {
       const a = await attempt(o);
       const ok = good(a.rows);
-      if (ok || a.clean || i === 4) return { ...a, note: a.clean || ok ? '' : ' [the machine was busy: measure again on a quiet one]' };
-      await a.s.close();
+      if (ok || a.clean || spared.length === 3) return { ...a, note: `${spared.length ? ` [${spared.join(', ')} ms ${SPARED}]` : ''}${a.clean || ok ? '' : BUSY}` };
+      spared.push(longestWait(a.rows, goings(a.rows)).toFixed(1));
     }
   };
   /** @param {Row[]} r */
@@ -822,50 +834,59 @@ async function weight(run) {
   // up to twice as much, and that is not the work (docs/tasks/V011.md, the last part of D)
   const WARM = 3000;
   {
-    /** @type {{ rows: Row[], later: Row[], clean: boolean }[]} */
-    const tries = [];
-    let who = '';
-    for (let i = 0; i < 3; i++) {
-      const a = await attempt({});
-      const p = await a.s.empty(0.06, 0.88);
-      const wide = (await a.s.box()).w * 0.62;
-      const twice = drag(a.s, p, wide, WARM);
-      const all = await a.s.live({ ms: WARM + 5600, at: twice.at, hands: [{ down: 0, up: WARM, path: (ms) => ({ x: p.x + (wide * (1 - Math.cos(ms / 480))) / 2, y: p.y }) }, ...twice.hands] });
-      const quiet = await a.s.alone();
-      await a.s.eval(LOAD);
-      const busyCard = turning(await a.s.live({ ms: 5000, hands: [{ down: 0, up: 4900, path: (ms) => ({ x: p.x + (wide * (1 - Math.cos(ms / 480))) / 2, y: p.y }) }] })).filter((x) => x.t > 2500);
-      await a.s.eval('void (__probe.S.after = null)');
-      log(`  with the card held at its working clock by other work: ${part(costs(busyCard), 0.5).toFixed(1)} ms in the middle`);
-      tries.push({ rows: a.rows, later: all.filter((x) => x.t > WARM + 250), clean: a.clean && quiet.late === 0 });
-      const people = await a.s.eval(`(() => { const e = __probe.engine(); return e.sim?.actors?.size ?? (window.office?.simulation?.list?.() ?? []).length; })()`);
-      who = `${people} people, ${await a.s.eval('__probe.S.timer')}`;
-      await a.s.close();
-    }
-    const of = tries.map((a) => {
+    /** @param {{ rows: Row[], later: Row[] }} a */
+    const read = (a) => {
       const r = turning(a.rows);
       const l = turning(a.later);
       const warm = costs(l);
       const card = r.map((x) => x.gpu ?? 0);
       const known = r.filter((x) => x.gpu === null).length < r.length * 0.1;
       const c = costs(r);
-      return { mid: l.filter((x) => x.gpu === null).length < l.length * 0.1 ? part(warm, 0.5) : NaN, cold: part(c, 0.5), warm95: part(warm, 0.95), warmMax: max(warm), warmGap: longestWait(a.later, goings(a.later, WARM)), most: known ? part(c, 0.95) : NaN, max: known ? max(c) : NaN, gap: longestWait(a.rows, goings(a.rows)), code: part(r.map((x) => x.cpu), 0.5), slow: max(r.map((x) => x.cpu)), card: part(card, 0.5), n: r.length, clean: a.clean };
-    });
+      return { mid: l.filter((x) => x.gpu === null).length < l.length * 0.1 ? part(warm, 0.5) : NaN, cold: part(c, 0.5), warm95: part(warm, 0.95), warmMax: max(warm), warmGap: longestWait(a.later, goings(a.later, WARM)), most: known ? part(c, 0.95) : NaN, max: known ? max(c) : NaN, gap: longestWait(a.rows, goings(a.rows)), code: part(r.map((x) => x.cpu), 0.5), slow: max(r.map((x) => x.cpu)), card: part(card, 0.5), n: r.length };
+    };
+    /** @type {{ rows: Row[], later: Row[] }[]} */
+    const tries = [];
+    /** `counts`: for the longest frame and the longest wait; the rest is asked of every page @type {(ReturnType<typeof read> & { counts: boolean })[]} */
+    const of = [];
+    let who = '';
+    let busy = '';
+    while (of.filter((x) => x.counts).length < 3) {
+      const a = await attempt({}, async (s) => {
+        const p = await s.empty(0.06, 0.88);
+        const wide = (await s.box()).w * 0.62;
+        const twice = drag(s, p, wide, WARM);
+        const all = await s.live({ ms: WARM + 5600, at: twice.at, hands: [{ down: 0, up: WARM, path: (ms) => ({ x: p.x + (wide * (1 - Math.cos(ms / 480))) / 2, y: p.y }) }, ...twice.hands] });
+        await s.eval(LOAD);
+        const busyCard = turning(await s.live({ ms: 5000, hands: [{ down: 0, up: 4900, path: (ms) => ({ x: p.x + (wide * (1 - Math.cos(ms / 480))) / 2, y: p.y }) }] })).filter((x) => x.t > 2500);
+        await s.eval('void (__probe.S.after = null)');
+        log(`  with the card held at its working clock by other work: ${part(costs(busyCard), 0.5).toFixed(1)} ms in the middle`);
+        const people = await s.eval(`(() => { const e = __probe.engine(); return e.sim?.actors?.size ?? (window.office?.simulation?.list?.() ?? []).length; })()`);
+        who = `${people} people, ${await s.eval('__probe.S.timer')}`;
+        return all.filter((x) => x.t > WARM + 250);
+      });
+      const page = { rows: a.rows, later: a.more ?? [] };
+      const x = read(page);
+      const ok = [x.max, x.gap, x.warmMax, x.warmGap].every((v) => v <= 20);
+      const counts = ok || a.clean || of.length - of.filter((y) => y.counts).length === 3;
+      if (counts && !ok && !a.clean) busy = BUSY;
+      tries.push(page);
+      of.push({ ...x, counts });
+    }
     for (const x of of) log(`  ${x.n} frames, ${who}: page code ${x.code.toFixed(1)} + card ${x.card.toFixed(1)} ms, 95% ${x.most.toFixed(1)}, longest ${x.max.toFixed(1)}`);
     /** @param {(x: typeof of[number]) => number} f */
     const each = (f) => of.map((x) => f(x).toFixed(1)).join(' / ');
+    /** the same where not every page counts @param {(x: typeof of[number]) => number} f */
+    const those = (f) => `three pages: ${of.map((x) => (x.counts ? f(x).toFixed(1) : `(${f(x).toFixed(1)})`)).join(' / ')}${of.length > 3 ? ` [(): ${SPARED}]` : ''}${busy}`;
     /** @param {number[]} v the worst one; nothing when one of them is not known */
     const worst = (v) => (v.some(Number.isNaN) ? NaN : max(v));
     say('cost.median', worst(of.map((x) => x.mid)), `three pages: ${each((x) => x.mid)}; cold: ${each((x) => x.cold)}`);
     say('cost.p95', worst(of.map((x) => x.most)), `three pages: ${each((x) => x.most)}`);
-    // a frame the machine lost without us is no frame of ours; when it always loses some, say so
-    const fair = of.filter((x) => x.clean);
-    const busy = fair.length ? '' : ' [the machine was busy: measure again on a quiet one]';
-    const judged = fair.length ? fair : of;
-    say('cost.max', judged.some((x) => Number.isNaN(x.max)) ? NaN : max(judged.map((x) => x.max)), `three pages: ${each((x) => x.max)}; in page code ${max(of.map((x) => x.slow)).toFixed(1)}${busy}`);
-    say('gap.max', max(judged.map((x) => x.gap)), `three pages: ${each((x) => x.gap)}${busy}`);
+    const judged = of.filter((x) => x.counts);
+    say('cost.max', worst(judged.map((x) => x.max)), `${those((x) => x.max)}; in page code ${max(of.map((x) => x.slow)).toFixed(1)}`);
+    say('gap.max', max(judged.map((x) => x.gap)), those((x) => x.gap));
     say('later.p95', worst(of.map((x) => x.warm95)), `three pages: ${each((x) => x.warm95)}`);
-    say('later.max', max(judged.map((x) => x.warmMax)), `three pages: ${each((x) => x.warmMax)}${busy}`);
-    say('later.gap', max(judged.map((x) => x.warmGap)), `three pages: ${each((x) => x.warmGap)}${busy}`);
+    say('later.max', max(judged.map((x) => x.warmMax)), those((x) => x.warmMax));
+    say('later.gap', max(judged.map((x) => x.warmGap)), those((x) => x.warmGap));
     say('top.max', max(tries.map((a) => top(a.rows.filter((x) => x.gap > 10)))), 'real time');
     const made = tries.flatMap((a) => a.rows.filter((x) => x.heavy));
     say('first.uploads', max(tries.map((a) => a.rows.reduce((n, x) => n + Object.values(x.heavy ?? {}).reduce((p, q) => p + q, 0), 0))), made.slice(0, 3).map((x) => `${x.t.toFixed(0)} ms ${JSON.stringify(x.heavy)}`).join(' '));
@@ -877,7 +898,6 @@ async function weight(run) {
     const a = await best({ w: 2560, h: 1400 }, (r) => fps(r) >= 59.4);
     const r = turning(a.rows);
     say('big.fps', fps(a.rows), `longest wait ${shown(a.rows, goings(a.rows)).longest.toFixed(1)} ms, card ${part(r.map((x) => x.gpu ?? 0), 0.5).toFixed(1)} ms, 95% ${part(r.map((x) => x.gpu ?? 0), 0.95).toFixed(1)}${a.note}`);
-    await a.s.close();
   }
   for (let i = 0; i < 3; i++) {
     const a = await best({ busy: true }, (r) => max(costs(turning(r))) <= 20 && longestWait(r, goings(r)) <= 20);
@@ -885,7 +905,6 @@ async function weight(run) {
     // without a single picture in which it turned nothing was measured
     say('busy.cost', r.length ? max(costs(r)) : NaN, `in page code ${max(r.map((x) => x.cpu)).toFixed(1)}${a.note}`);
     say('busy.gap', longestWait(a.rows, goings(a.rows)), a.note.trim());
-    await a.s.close();
   }
 }
 

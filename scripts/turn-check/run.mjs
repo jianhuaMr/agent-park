@@ -4,7 +4,7 @@ import { LIMITS, band, room, within } from './limits.mjs';
 import { judgePark } from './park/judge.mjs';
 import { ROWS as PARK } from './park/rows.mjs';
 import { SCENES } from './scenes.mjs';
-import { Stage } from './lib.mjs';
+import { machine, Stage } from './lib.mjs';
 
 /** @typedef {import('./limits.mjs').Id} Id */
 /** @typedef {{ id: string, value: number, note: string, ok: boolean }} Found */
@@ -68,6 +68,7 @@ export async function judge(b, o) {
         say,
         log,
         pictures: o.pictures,
+        machine: () => machine(b),
         open: async (x = {}) => {
           const s = await Stage.open(b, (x.widget ? o.widget : x.empty ? o.empty : null) ?? o.main, { w: x.w, h: x.h, people: x.widget || x.empty ? 0 : (o.people ?? 0) });
           pages.push(s);

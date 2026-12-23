@@ -47,6 +47,7 @@ const SPOILT = {
   upload: { what: 'makes a shader during the first drag', scene: 'weight', rows: ['first.uploads'] },
   stumble: { what: 'for a tenth of every second no picture is made, although the page is free', scene: 'weight guests costs large', rows: ['gap.max', 'later.gap', 'busy.gap', 'big.fps', 'guests.gap', 'move.gap', 'big.move'] },
   freeze: { what: 'the thread stands still for 42 ms now and then, between two pictures', scene: 'weight guests costs large', rows: ['gap.max', 'later.gap', 'busy.gap', 'big.fps', 'guests.gap', 'move.gap', 'big.move'] },
+  once: { what: 'the thread stands still for 42 ms now and then on every third page only, the others are good', scene: 'weight', rows: ['gap.max', 'later.gap', 'big.fps', 'busy.gap'] },
   tardy: { what: 'Home, the wheel and a double click are answered after 300 ms', scene: 'costs large', rows: ['move.gap', 'big.move'] },
   // not later.gap: that hand takes hold of an island that still runs out, and its pictures go on
   grab: { what: 'the first 95 ms of a pull are lost', scene: 'weight guests costs large', rows: ['gap.max', 'busy.gap', 'big.fps', 'guests.gap', 'move.gap', 'big.move'] }
