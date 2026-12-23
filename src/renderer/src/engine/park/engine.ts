@@ -168,6 +168,12 @@ export class ParkEngine implements OfficeEngine {
   private followId: AgentId | null = null;
   selected: AgentId | null = null;
   hovered: AgentId | null = null;
+  /** a thing that can be touched is under the pointer */
+  private overThing = false;
+  /** where the pointer is, CSS px of the page; null: not on the canvas */
+  private pointer: { clientX: number; clientY: number } | null = null;
+  /** the picture has moved under it since somebody was last looked for there */
+  private slid = false;
   private over = false;
   /** at the main view, as told to the page */
   private home: boolean | null = null;
@@ -651,6 +657,8 @@ export class ParkEngine implements OfficeEngine {
     this.slowly = !this.flowing && this.stirs();
     later.moves(this, this.held || (!this.gpu.lost && (this.orbit.busy || this.softLeft > 0)));
     this.schedule(this.flowing ? 0 : 1000 / (this.pace(this.now()) || 1));
+    // it stands again: the pointer has not moved, but what is under it may be somebody else
+    if (this.slid && !this.passing && !this.held) this.look(true);
   }
   /** a hand is on the island, still or not */
   private held = false;
@@ -738,8 +746,10 @@ export class ParkEngine implements OfficeEngine {
     const v = this.view;
     const s = this.seen;
     const now = performance.now();
+    const other = v.x !== s.x || v.y !== s.y || v.scale !== s.scale || v.cam !== s.cam;
+    if (other) this.slid = true;
     if (rest) this.movedAt = -1e9;
-    else if (v.x !== s.x || v.y !== s.y || v.scale !== s.scale || v.cam !== s.cam) this.movedAt = now;
+    else if (other) this.movedAt = now;
     s.x = v.x;
     s.y = v.y;
     s.scale = v.scale;
@@ -947,7 +957,7 @@ export class ParkEngine implements OfficeEngine {
     const [x, y] = this.at(e.clientX, e.clientY);
     return this.tags.at(x, y);
   }
-  private onIsland(e: MouseEvent): boolean {
+  private onIsland(e: { clientX: number; clientY: number }): boolean {
     const [x, z] = this.orbit.ground(...this.at(e.clientX, e.clientY));
     return edge(this.sim.map, x, z) <= 1.02;
   }
@@ -992,15 +1002,43 @@ export class ParkEngine implements OfficeEngine {
     this.over = over;
     this.emit('pointerOverContent', over);
   }
-  private setHover(id: AgentId | null): void {
-    if (id === this.hovered) return;
+  /** `again`: they are told also when it is who it was */
+  private setHover(id: AgentId | null, again = false): void {
+    const same = id === this.hovered;
+    if (same && !(again && id)) return;
     this.hovered = id;
     this.cursor();
     this.emit('hover', id && this.agentId(id));
-    this.wake();
+    if (!same) this.wake();
+  }
+  /** who and what is under the pointer; `again`: the picture has come to rest under it */
+  private look(again = false): void {
+    const p = this.pointer;
+    this.slid = false;
+    if (!p) return;
+    // a hand that let go beside the canvas, or a card that opened over it: no word of that comes before the next move
+    if (again && document.elementFromPoint(p.clientX, p.clientY) !== this.canvas) return this.leave();
+    if (this.widget) {
+      const h = this.hit(p);
+      this.setHover(h?.id ?? null, again);
+      this.setOver(h !== null || this.onIsland(p));
+      return;
+    }
+    const on = this.pick(p.clientX, p.clientY);
+    this.overThing = on?.kind === 'touch';
+    this.setHover(on?.kind === 'person' ? on.id : null, again);
+    this.cursor();
+  }
+  private leave(): void {
+    this.pointer = null;
+    this.overThing = false;
+    this.setHover(null);
+    this.cursor();
+    if (this.widget) this.setOver(false);
   }
   private cursor(): void {
-    this.canvas.style.cursor = this.down?.drag && !this.widget ? 'grabbing' : this.hovered ? 'pointer' : '';
+    const as = this.down?.drag && !this.widget ? 'grabbing' : this.hovered || this.overThing ? 'pointer' : '';
+    if (this.canvas.style.cursor !== as) this.canvas.style.cursor = as;
   }
   private agentId(id: AgentId): AgentId | null {
     return id === ME_ID || staffIdOfResident(id) !== null ? null : id;
@@ -1009,20 +1047,16 @@ export class ParkEngine implements OfficeEngine {
     const el = this.canvas;
     if (!this.widget && el.tabIndex < 0) el.tabIndex = 0;
     this.listen<PointerEvent>(el, 'pointermove', (e) => {
+      this.pointer = { clientX: e.clientX, clientY: e.clientY };
       const g = this.down;
       if (g && g.id === e.pointerId) {
         // the button went up where nobody told us
         if (e.buttons === 0) this.letDown(e.timeStamp);
         else if (this.dragged(g, e)) return;
       }
-      const h = this.hit(e);
-      this.setHover(h?.id ?? null);
-      if (this.widget) this.setOver(h !== null || this.onIsland(e));
+      this.look();
     });
-    this.listen<PointerEvent>(el, 'pointerleave', () => {
-      this.setHover(null);
-      if (this.widget) this.setOver(false);
-    });
+    this.listen<PointerEvent>(el, 'pointerleave', () => this.leave());
     this.listen<PointerEvent>(el, 'pointerdown', (e) => {
       this.noMenu = false;
       if (this.down || (e.button !== 0 && (e.button !== 2 || this.widget))) return;
@@ -1121,6 +1155,9 @@ export class ParkEngine implements OfficeEngine {
           // the few px that made it a drag are not caught up on
           [g.x, g.y] = [e.clientX, e.clientY];
         }
+        // nobody is under a hand that pulls; who is there afterwards is looked for once the island stands
+        this.slid = true;
+        this.overThing = false;
         this.setHover(null);
         this.canvas.setPointerCapture?.(e.pointerId);
       }
