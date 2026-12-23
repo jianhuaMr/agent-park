@@ -21,7 +21,7 @@ import { LIMITS as PARK, ROWS as PARK_SCENES, SPOILT as WORSE } from './park/row
 import { judge, ROWS, table } from './run.mjs';
 
 /** @typedef {import('./limits.mjs').Id} Id */
-/** what is wrong with it, the scene that shows it, the rows that must miss @type {Record<string, { what: string, scene: string, rows: Id[] }>} */
+/** what is wrong with it, the scene (or scenes) that show it, the rows that must miss @type {Record<string, { what: string, scene: string, rows: Id[] }>} */
 const SPOILT = {
   light: { what: 'a light camera that follows the hand 1:1', scene: 'pulls', rows: ['start.normal', 'yank.gain', 'top.max', 'first.amount', 'speed.jumps'] },
   fast: { what: 'a spin of 400 degrees a second', scene: 'pulls', rows: ['top.max'] },
@@ -39,7 +39,8 @@ const SPOILT = {
   timed: { what: 'flights of a fixed length', scene: 'flights', rows: ['fly.timed', 'top.max'] },
   wall: { what: 'hard ends', scene: 'direct', rows: ['pitch.over', 'zoom.over'] },
   awake: { what: 'paints when nothing moves', scene: 'quiet', rows: ['idle.paints'] },
-  upload: { what: 'makes a shader during the first drag', scene: 'weight', rows: ['first.uploads'] }
+  upload: { what: 'makes a shader during the first drag', scene: 'weight', rows: ['first.uploads'] },
+  stumble: { what: 'for a tenth of every second no picture is made, although the page is free', scene: 'weight guests costs large', rows: ['gap.max', 'later.gap', 'busy.gap', 'big.fps', 'guests.gap', 'move.gap', 'big.move'] }
 };
 const asked = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 /** --dir=<folder>: a renderer that is built already; --log: tell what the scenes do */
@@ -88,7 +89,7 @@ try {
   for (const name of names) {
     const s = SPOILT[name];
     if (!s && name !== 'good') throw new Error(`no island ${name}: good, ${Object.keys(SPOILT).join(', ')}`);
-    const scenes = s ? [s.scene] : Object.keys(ROWS).filter((x) => x !== 'widget' && !(x in PARK_SCENES));
+    const scenes = s ? s.scene.split(' ') : Object.keys(ROWS).filter((x) => x !== 'widget' && !(x in PARK_SCENES));
     const found = await judge(b, { main: `${site.url}/toy.html?bad=${s ? name : ''}`, scenes, pictures: join(OUT, `toy-${name}`) });
     const missed = found.filter((f) => !f.ok);
     if (!s) {

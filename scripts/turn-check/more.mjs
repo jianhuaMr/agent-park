@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { HERE, WINDOW } from './lib.mjs';
-import { atTime, jumps, max, reach, top } from './motion.mjs';
+import { atTime, jumps, max, reach, shifted, shown, top } from './motion.mjs';
 
 /** @typedef {import('./lib.mjs').Stage} Stage */
 /** @typedef {import('./lib.mjs').Row} Row */
@@ -239,15 +239,13 @@ export async function large(run) {
       let time = 0;
       /** @type {string[]} */
       const notes = [];
-      /** @param {string} name @param {Row[]} rows */
-      const note = (name, rows) => {
-        const keys = /** @type {const} */ (['yaw', 'pitch', 'x', 'y', 'scale']);
-        const r = rows.filter((x, k) => k && keys.some((q) => x[q] !== /** @type {Row} */ (rows[k - 1])[q])).slice(1);
-        const t = r.reduce((n, x) => n + x.gap, 0);
-        const made = r.filter((x) => x.painted).length;
-        frames += made;
-        time += t;
-        notes.push(`${name} ${((1000 * made) / t).toFixed(1)}/s, longest ${max(r.map((x) => x.gap)).toFixed(0)} ms`);
+      /** @param {string} name @param {Row[]} rows @param {import('./motion.mjs').Going} [going] while the hand moves */
+      const note = (name, rows, going = {}) => {
+        const r = rows.filter((x, k) => k && shifted(x, /** @type {Row} */ (rows[k - 1]))).slice(1);
+        const p = shown(rows, [going], shifted);
+        frames += p.made;
+        time += p.time;
+        notes.push(`${name} ${((1000 * p.made) / p.time).toFixed(1)}/s, longest ${p.longest.toFixed(0)} ms`);
         const late = r.filter((x) => x.gap > 20);
         if (late.length) log(`  late, ${name}: ${late.slice(0, 12).map((x) => `at ${x.t.toFixed(0)} after ${x.gap.toFixed(0)} ms (page ${x.cpu.toFixed(1)}, card ${(x.gpu ?? NaN).toFixed(1)})`).join('; ')}`);
       };
@@ -256,9 +254,9 @@ export async function large(run) {
       await s.eval('__probe.engine().setOptions({ scale: __probe.engine().getScale() * 2.2 })');
       await s.live({ ms: 900 });
       const p = await s.empty(0.5, 0.5);
-      note('aside', await s.live({ ms: 2200, hands: [{ down: 200, up: 2000, button: 'right', path: (ms) => ({ x: p.x + 220 * Math.sin(ms / 280), y: p.y + 120 * Math.sin(ms / 400) }) }] }));
+      note('aside', await s.live({ ms: 2200, hands: [{ down: 200, up: 2000, button: 'right', path: (ms) => ({ x: p.x + 220 * Math.sin(ms / 280), y: p.y + 120 * Math.sin(ms / 400) }) }] }), { from: 300, sure: 1950 });
       const q = await s.empty(0.1, 0.9);
-      note('turned close by', await s.live({ ms: 2400, hands: [{ down: 200, up: 1700, path: (ms) => ({ x: q.x + box.w * 0.6 * reach(ms / 1400), y: q.y }) }] }));
+      note('turned close by', await s.live({ ms: 2400, hands: [{ down: 200, up: 1700, path: (ms) => ({ x: q.x + box.w * 0.6 * reach(ms / 1400), y: q.y }) }] }), { from: 300, sure: 1470 });
       await s.focus();
       note('home', await s.live({ ms: 3000, at: [{ ms: 200, do: () => s.key('Home') }] }));
       const at = await place(s, who);

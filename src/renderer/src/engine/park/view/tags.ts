@@ -60,6 +60,8 @@ const STRETCH = 10;
 const FAR = 100;
 /** what it costs to go there; and more than this share of a face is hidden */
 const LEAP = 0.5;
+/** … and to go away from the pointer that rests on these words */
+const AWAY = 8;
 /** what hung higher than REACH at rest may do so until the island has turned so far (radians), or came so much closer (log) */
 const HANGS = 0.4;
 const HIDES = 0.04;
@@ -174,11 +176,15 @@ export interface TagsHost {
   hovered: AgentId | null;
   selected: AgentId | null;
   now(): number;
+  /** where the pointer is, device px; null: not over the picture */
+  hand(): readonly [number, number] | null;
   faceOf(a: Actor): CanvasImageSource | null;
   /** the whole face is behind something that does not become thin */
   hidden(a: Actor): boolean;
 }
 
+const walks = (a: Actor): boolean => a.v > 0;
+const within = (b: LabelBox, x: number, y: number): boolean => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
 const meets = (a: LabelBox, b: LabelBox, p: number): boolean => a.x < b.x + b.w + p && b.x < a.x + a.w + p && a.y < b.y + b.h + p && b.y < a.y + a.h + p;
 
 export class Tags {
@@ -206,6 +212,8 @@ export class Tags {
   private fresh = true;
   /** how the picture stood when the places were given out */
   private readonly stood = { yaw: 0, scale: 1 };
+  /** the pointer is on the words of whoever is pointed at, here: they say more now, but do not go away under it */
+  private held: { t: Tag; x: number; y: number } | null = null;
   /** the last picture's camera; when it last moved; the places have not been looked at since */
   private readonly seen = { x: 0, y: 0, scale: 0, cam: null as unknown };
   private movedAt = -9;
@@ -278,7 +286,7 @@ export class Tags {
       this.stale = false;
       this.planned = this.t;
       this.plan();
-      if (!at1) this.leap();
+      if (!at1 && !this.host.widget) this.leap();
     }
     let on = this.glide(dt, at1, !stands);
     if (look || !on) {
@@ -361,6 +369,7 @@ export class Tags {
     const { sim, widget, hovered, selected, orbit } = this.host;
     const { speak } = this;
     speak.length = 0;
+    this.hold();
     // a helper's own request is shown by the lead (one bubble per request)
     let n = 0;
     for (const e of sim.roster) {
@@ -405,9 +414,18 @@ export class Tags {
       else this.quiet(t, at1);
     }
   }
-  /** whoever waits comes before everybody, then the one the hand is on */
+  private hold(): void {
+    const { hovered } = this.host;
+    const t = hovered === null ? undefined : this.byId(hovered);
+    const at = t && t.say && t.talk.at > 0.5 ? this.host.hand() : null;
+    this.held = t && at && within(t.brief ? t.m : t.b, at[0], at[1]) ? { t, x: at[0], y: at[1] } : null;
+  }
+  /**
+   * Whoever waits comes before everybody, then the one the hand is on. In the widget, where the first one
+   * hangs lowest, not if it is on their words: these would go down, and others up to the hand.
+   */
   private rank(t: Tag): number {
-    return t.a.level === 'waiting' ? 0 : t.a.id === this.host.hovered ? 1 : 2;
+    return t.a.level === 'waiting' ? 0 : t.a.id === this.host.hovered && !(this.host.widget && this.held?.t === t) ? 1 : 2;
   }
   private before(a: Tag, b: Tag): boolean {
     return this.rank(a) - this.rank(b) < 0 || (this.rank(a) === this.rank(b) && a.turn < b.turn);
@@ -687,10 +705,11 @@ export class Tags {
     // how much of a face the best place hides
     let face = 0;
     const [col0, row0] = [t.col, t.row];
+    const held = this.held?.t === t ? this.held : null;
     for (let row = 0; row <= 16; row++) {
       const y = by - row * 0.25 * (b.h + 5 * d);
       const far = by - y > REACH * d;
-      if (y < 4 * d || by - y > FAR * d || (far && best < Infinity && face < HIDES)) break;
+      if (y < 4 * d || by - y > FAR * d || (far && best < (held ? AWAY : Infinity) && face < HIDES)) break;
       for (let c = 0; c < COLS.length; c++) {
         const col = COLS[c]!;
         // the place it has is left only for a clear gain
@@ -711,6 +730,7 @@ export class Tags {
         b.x = x;
         b.y = y;
         if (far && !this.clear(t, y + b.h)) continue;
+        if (held && !within(b, held.x, held.y)) cost += AWAY;
         let hides = 0;
         for (const q of tails) if (meets(b, q, 0)) cost += 3;
         for (const o of this.speak) if (o.tight && o !== t && meets(b, o.s, 0)) cost += 10;
@@ -904,8 +924,8 @@ export class Tags {
           need = far = Math.min(t.up.at, reach);
         }
       }
-      // all go straight to the places they were given: nobody runs from one that only passes
-      else if (!moves && this.t - this.planned < SETTLES) need = far = from;
+      // all go straight to the places they were given (the widget gives none): nobody runs from one that only passes
+      else if (!moves && !widget && this.t - this.planned < SETTLES) need = far = from;
       // is it still theirs? above them, no higher than the tail reaches, and not beyond the edge
       const top = widget || far > NEAR * d ? 4 * d : this.highest(t);
       const lean = Math.abs(mid - clamp(mid, b.x + 12 * d, b.x + b.w - 12 * d));
@@ -1143,21 +1163,43 @@ export class Tags {
 
   // ------------------------------------------------------------------ the pointer
 
-  /** who is there, words before people, the nearest first; device px */
-  at(x: number, y: number): Hit | null {
-    const inside = (b: LabelBox): boolean => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
+  /**
+   * Who is there, words before people, the nearest first; device px. `rests`: the pointer does, so words
+   * that only pass under it do not count, unless they are those of the one it is on already.
+   */
+  at(x: number, y: number, rests = false): Hit | null {
     const r = (this.heads[0]?.w ?? 0) / 2;
     for (const t of this.list) if (t.away && Math.hypot(x - t.ex.at - r, y - t.ey.at - r) <= r) return { id: t.a.id, bubble: false, delivered: false, away: true };
     for (let i = this.drawn.length - 1; i >= 0; i--) {
       const t = this.drawn[i]!;
-      if (t.say && t.talk.goal === 1 && inside(t.brief ? t.m : t.b)) return { id: t.a.id, bubble: true, delivered: t.level === 'delivered', away: false };
+      if (t.say && t.talk.goal === 1 && within(t.brief ? t.m : t.b, x, y) && !(rests && this.passes(t, x, y))) return { id: t.a.id, bubble: true, delivered: t.level === 'delivered', away: false };
     }
     for (let i = this.list.length - 1; i >= 0; i--) {
       const t = this.list[i]!;
       // whose face is behind the trunk is not seen: the click is for the trunk
-      if (t.a.kind !== 'me' && !t.a.leaving && inside(t.p) && !this.host.hidden(t.a)) return { id: t.a.id, bubble: false, delivered: false, away: false };
+      if (t.a.kind !== 'me' && !t.a.leaving && within(t.p, x, y) && !this.host.hidden(t.a)) return { id: t.a.id, bubble: false, delivered: false, away: false };
     }
     return null;
+  }
+  /** words that are over this point now will not stay there: on the way to their place, or with somebody who walks */
+  private passes(t: Tag, x: number, y: number): boolean {
+    if (t.a.id === this.host.hovered) return false;
+    return this.stale || walks(t.a) || ((t.dx.busy || t.up.busy) && !this.ends(t, x, y));
+  }
+  /** they will hang over this point when they are where they go to now */
+  private ends(t: Tag, x: number, y: number): boolean {
+    if (t.brief) return within(t.m, x, y);
+    const { b, p } = t;
+    const { d } = this;
+    const left = clamp(p.x + p.w / 2 + t.dx.goal, 4 * d, Math.max(4 * d, this.host.orbit.w - b.w - 6 * d));
+    const top = Math.max(4 * d, this.over(t) - t.up.goal);
+    return x >= left && x <= left + b.w && y >= top && y <= top + b.h;
+  }
+  /** the places are about to be given out, or some words are on their way to this point: who is there cannot be told yet */
+  soonAt(x: number, y: number): boolean {
+    if (this.stale) return true;
+    for (const t of this.speak) if (t.say && !walks(t.a) && (t.leaps || t.talk.goal === 1) && !(t.talk.goal === 1 && within(t.brief ? t.m : t.b, x, y)) && this.ends(t, x, y)) return true;
+    return false;
   }
   /** somebody has words over the head */
   get speaking(): boolean {

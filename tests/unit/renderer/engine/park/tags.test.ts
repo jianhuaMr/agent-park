@@ -35,7 +35,7 @@ function scene(always = true, people = crowd, d = 1): { tags: Tags; orbit: Orbit
   const orbit = new Orbit(PARK_MAP.bounds, outline);
   orbit.resize(1424 * d, 861 * d, d);
   const { ctx, puts } = paper();
-  const host: TagsHost = { sim: world.sim, orbit, widget: false, always, locale: 'en', hovered: null, selected: null, now: () => NOW, faceOf: () => null, hidden: () => false };
+  const host: TagsHost = { sim: world.sim, orbit, widget: false, always, locale: 'en', hovered: null, selected: null, now: () => NOW, hand: () => null, faceOf: () => null, hidden: () => false };
   const tags = new Tags(host, ctx);
   const look = (dt: number, plan = false, now = false): Put[] => {
     orbit.step(dt);
@@ -59,7 +59,7 @@ function shown(yaw = 0): { orbit: Orbit; look: () => void; speak: Shown[]; list:
   const own: Record<string, unknown> = { font: '', drawImage: () => undefined };
   own['measureText'] = (s: string) => ({ width: [...s].reduce((w, c) => w + (c > '\u2e80' ? 1 : 0.55), 0) * Number(/([\d.]+)px/.exec(String(own['font']))![1]) });
   const ctx = new Proxy(own, { get: (o, k: string) => (k in o ? o[k] : () => undefined), set: (o, k: string, v) => ((o[k] = v), true) }) as unknown as CanvasRenderingContext2D;
-  const tags = new Tags({ sim: world.sim, orbit, widget: false, always: false, locale: 'zh-CN', hovered: null, selected: null, now: () => NOW, faceOf: () => null, hidden: () => false }, ctx);
+  const tags = new Tags({ sim: world.sim, orbit, widget: false, always: false, locale: 'zh-CN', hovered: null, selected: null, now: () => NOW, hand: () => null, faceOf: () => null, hidden: () => false }, ctx);
   orbit.calm = true;
   orbit.turnBy(yaw);
   orbit.calm = false;

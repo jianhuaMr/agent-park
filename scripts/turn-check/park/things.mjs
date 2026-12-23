@@ -90,6 +90,7 @@ piece('thing.pick', async ({ open, say, map }) => {
   /** @type {Map<string, number>} */
   const wrong = new Map();
   await s.eval('__park.spy(true)');
+  const read = (/** @type {string} */ kind, /** @type {number} */ index) => s.eval(SHAPE(kind, index, { x: POND.x, z: POND.z, rx: POND.rx, rz: POND.rz }, 12));
   for (const yaw of [0, 90, 180, 270]) {
     await s.stage.front(yaw);
     for (const kind of ['tree', 'pond', 'basket', 'duck', 'folders']) {
@@ -97,31 +98,37 @@ piece('thing.pick', async ({ open, say, map }) => {
       const same = (await touches(s)).filter((t) => t.kind === kind);
       let shape = null;
       let name = '';
+      let index = 0;
       for (let i = 0; i < same.length && !(shape && shape.inside.length >= 12); i++) {
         const t = /** @type {typeof same[number]} */ (same[(i + (kind === 'tree' && !yaw ? 0 : yaw / 90)) % same.length]);
         name = kind + t.index;
-        shape = await s.eval(SHAPE(kind, t.index, { x: POND.x, z: POND.z, rx: POND.rx, rz: POND.rz }, 12));
+        index = t.index;
+        shape = await read(kind, index);
       }
       if (!shape || shape.inside.length < 12) {
         const over = await s.eval("(() => { const b = __park.box(), q = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2); return q === __probe.pageCanvas() ? '' : ', the page lies over the park'; })()");
         wrong.set(`${kind} not seen at ${yaw} (${same.length} there, ${shape?.n ?? 0} px${over})`, 0);
         continue;
       }
-      for (const [where, points] of [['in', shape.inside], ['out', shape.outside]]) for (const p of points) {
+      for (const where of /** @type {const} */ (['inside', 'outside'])) for (let i = 0; i < shape[where].length; i++) {
+        // 24 clicks take more than a second, and what swims has gone on by then: its shape is read before each
+        if (kind === 'duck' || kind === 'pond') shape = (await read(kind, index)) ?? shape;
+        const p = shape[where][i];
+        if (!p) break;
         await s.eval('void (__park.taps.length = 0)');
         await s.stage.play({ hz: 60, ms: 50, hands: Park.clicks(p, { at: 4, hold: 20 }) });
         /** @type {string[]} */
         const taps = await s.eval('__park.taps');
         const did = taps.includes(name);
         all++;
-        if (taps.length && where === 'in') set++;
+        if (taps.length && where === 'inside') set++;
         // whatever else it set off is taken back: the next click finds the park as it was
         if (await s.eval('!!__park.e().selected || !!__park.e().followId || !!document.querySelector("[role=dialog], [aria-modal=true]")')) {
           await shut(s);
           await s.eval('(() => { const e = __park.e(); e.follow(null); e.select(null); })()');
           await s.stage.front(yaw);
         }
-        if (did !== (where === 'in')) bad++, wrong.set(`${kind} ${where} at ${yaw}`, (wrong.get(`${kind} ${where} at ${yaw}`) ?? 0) + 1);
+        if (did !== (where === 'inside')) bad++, wrong.set(`${kind} ${where} at ${yaw}`, (wrong.get(`${kind} ${where} at ${yaw}`) ?? 0) + 1);
       }
     }
   }
@@ -244,7 +251,7 @@ piece('thing.drag', async ({ open, say }) => {
   await s.eval('__park.spy(true)');
   for (const kind of ['tree', 'pond', 'basket', 'duck', 'folders']) {
     await s.stage.front(kind === 'folders' ? 0 : 20);
-    const p = (await reachable(s)).get(kind);
+    let p = (await reachable(s)).get(kind);
     if (!p) {
       notes.push(`${kind}: out of reach`);
       continue;
@@ -254,7 +261,9 @@ piece('thing.drag', async ({ open, say }) => {
     const answers = (await s.eval('__park.taps')).some((/** @type {string} */ x) => x.startsWith(kind));
     await s.stage.rest(400);
     await s.eval('void (__park.taps.length = 0)');
-    const r = await s.stage.play({ hz: 60, ms: 700, hands: [{ down: 20, up: 560, path: (ms) => ({ x: p.x + 100 * reach(ms / 450), y: p.y }) }] });
+    // a duck has swum on since the click
+    const q = (p = (await reachable(s)).get(kind) ?? p);
+    const r = await s.stage.play({ hz: 60, ms: 700, hands: [{ down: 20, up: 560, path: (ms) => ({ x: q.x + 100 * reach(ms / 450), y: q.y }) }] });
     const [t, set] = [Math.abs(last(r).yaw - /** @type {Row} */ (r[0]).yaw), (await s.eval('__park.taps')).filter((/** @type {string} */ x) => x !== 'walk').length];
     if (answers) n++;
     if (t < 3 || set) bad++, notes.push(`${kind}: ${set ? 'set off' : `turned ${t.toFixed(1)} deg`}`);
@@ -289,8 +298,11 @@ piece('hand.cursor', async ({ open, say }) => {
   };
   for (const yaw of [0, 140]) {
     await s.stage.front(yaw);
-    const things = await reachable(s);
-    for (const [kind, p] of things) await look(kind, p, true);
+    // a second for each of them: a duck is looked for when it is its turn
+    for (const kind of (await reachable(s)).keys()) {
+      const p = (await reachable(s)).get(kind);
+      if (p) await look(kind, p, true);
+    }
     for (const id of ['a00', 'a02']) {
       const p = await s.eval(`__park.body('${id}')`);
       if (p) await look('somebody', p, true);
@@ -310,8 +322,8 @@ piece('pond.shore pond.last', async ({ open, say, map }) => {
   const notes = [];
   for (const yaw of [0, 60, 180, 300]) {
     await s.stage.front(yaw);
-    /** on the grass 0.25 m from the water, and on the water nearby: seen, with nothing in front @type {{ out: Pt, in: Pt }[]} */
-    const at = await s.eval(`(() => {
+    /** on the grass 0.25 m from the water, and on the water nearby: seen, with nothing in front now @returns {Promise<{ out: Pt, in: Pt }[]>} */
+    const free = () => s.eval(`(() => {
       const P = ${E}, c = __probe.pageCanvas(), k = __park.e().orbit.view.scale / __park.e().orbit.view.dpr, t = [], out = [];
       __park.sim().touches(t);
       const clear = (p) => document.elementFromPoint(p.x, p.y) === c && t.every((q) => { if (q.kind === 'pond') return true; const m = __park.to(q.x, q.y, q.z); return Math.hypot(m.x - p.x, m.y - p.y) > q.r * k + 6; });
@@ -319,11 +331,19 @@ piece('pond.shore pond.last', async ({ open, say, map }) => {
         const a = (i * Math.PI) / 12 + 0.05, [nx, nz] = [Math.sin(a) / P.rx, Math.cos(a) / P.rz], l = Math.hypot(nx, nz);
         const [x, z] = [P.x + Math.sin(a) * P.rx, P.z + Math.cos(a) * P.rz];
         const [o, w] = [__park.to(x + (nx / l) * 0.25, 0, z + (nz / l) * 0.25), __park.to(x - (nx / l) * 0.45, 0, z - (nz / l) * 0.45)];
-        if (clear(o) && clear(w) && __park.e().pick(o.x, o.y)) out.push({ out: o, in: w });
+        const [h, g] = [__park.e().pick(o.x, o.y), __park.e().pick(w.x, w.y)];
+        if (clear(o) && clear(w) && h && h.kind !== 'person' && g?.kind !== 'person') out.push({ out: o, in: w });
       }
       return out;
     })()`);
-    for (const [i, p] of at.filter((_, i) => i % Math.max(1, Math.floor(at.length / 3)) === 0).slice(0, 3).entries()) {
+    for (let i = 0; i < 3; i++) {
+      // looked for anew before every click: the ducks swim about, colleagues come to them, and I stand where I was sent
+      const one = async () => {
+        const at = await free();
+        return at[i * Math.max(1, Math.floor(at.length / 3))];
+      };
+      const p = await one();
+      if (!p) continue;
       await s.eval('void (__park.taps.length = 0)');
       const from = await s.me();
       await s.click(p.out);
@@ -333,9 +353,10 @@ piece('pond.shore pond.last', async ({ open, say, map }) => {
       n++;
       const walks = me.ways > 0 || Math.hypot(me.x - from.x, me.z - from.z) > 0.02;
       if (taps.some((/** @type {string} */ x) => x.startsWith('pond')) || !walks) bad++, notes.push(`yaw ${yaw}: ${walks ? 'a wave' : 'I stay'}`);
-      if (i % 2 === 0) {
+      const q = i % 2 === 0 ? await one() : null;
+      if (q) {
         await s.eval('void (__park.taps.length = 0)');
-        await s.click(p.in);
+        await s.click(q.in);
         await s.stage.rest(300);
         if ((await s.eval('__park.taps')).some((/** @type {string} */ x) => x.startsWith('pond'))) waves++;
       }
@@ -364,13 +385,13 @@ piece('pond.shore pond.last', async ({ open, say, map }) => {
   for (const yaw of [0, 40, 80, 120, 160, 200, 240, 280, 320]) for (const pitch of [34, 16]) {
     await s.eval(`__probe.engine().setPose({ yaw: ${(yaw * Math.PI) / 180}, pitch: ${(pitch * Math.PI) / 180}, scale: 'auto', x: 0, y: null, z: 0 }, 0)`);
     await s.stage.rest(300);
-    /** @type {[string, Pt][]} */
-    const over = await s.eval(`(() => {
-      const P = ${E}, c = __probe.pageCanvas(), t = [], out = [], k = c.width / __park.box().width, scale = __park.e().orbit.view.scale / __park.e().orbit.view.dpr;
+    /** where one of them is seen over the water at this moment: a duck swims on, a third of its size in a third of a second @returns {Promise<Pt | null>} */
+    const seenAt = (/** @type {string} */ name) => s.eval(`(() => {
+      const P = ${E}, c = __probe.pageCanvas(), t = [], k = c.width / __park.box().width, scale = __park.e().orbit.view.scale / __park.e().orbit.view.dpr;
       const wet = (p) => { const g = __park.ground(p.x, p.y); return Math.hypot((g[0] - P.x) / P.rx, (g[1] - P.z) / P.rz) < 0.85; };
       __park.sim().touches(t);
       for (const q of t) {
-        if (q.kind !== 'duck' && q.kind !== 'basket' && q.kind !== 'tree') continue;
+        if (q.kind + q.index !== ${JSON.stringify(name)}) continue;
         const m = __park.to(q.x, q.y, q.z), r = __park.around(m, q.r * scale);
         // does it reach over the water at all? then the pixels tell where
         let any = false;
@@ -386,11 +407,16 @@ piece('pond.shore pond.last', async ({ open, say, map }) => {
           const p = { x: r.x + (x + 0.5) / k, y: r.y + (y + 0.5) / k };
           if (wet(p) && document.elementFromPoint(p.x, p.y) === c) hit.push(p);
         }
-        if (hit.length >= 3) out.push([q.kind + q.index, hit[hit.length >> 1]]);
+        // somebody can be pressed a little beside where they are drawn
+        for (let i = 0, m = hit.length >> 1; hit.length >= 3 && i <= m; i++) for (const p of [hit[m - i], hit[m + i]]) if (p && __park.e().pick(p.x, p.y)?.kind !== 'person') return p;
       }
-      return out;
+      return null;
     })()`);
-    for (const [name, p] of over.filter(([k]) => !k.startsWith('duck') || (yaw % 80 === 0 && pitch === 34))) await press(name, p, yaw);
+    for (const { kind, index } of await touches(s)) {
+      if (kind !== 'basket' && kind !== 'tree' && !(kind === 'duck' && yaw % 80 === 0 && pitch === 34)) continue;
+      const p = await seenAt(kind + index);
+      if (p) await press(kind + index, p, yaw);
+    }
   }
   await s.eval('__park.spy(false)');
   say('pond.last', lost, met, `${[...kinds].join(', ')} over the water${why.length ? `; only a wave: ${why.slice(0, 4).join(', ')}` : ''}`);

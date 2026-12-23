@@ -71,8 +71,10 @@ const HITCH = 0.05;
 const STEP_RATE = 15;
 /** a thing that could not be shown at first comes through, per second */
 const COME = 11;
-/** ms: whoever taps again that soon where a duck was means the duck */
+/** ms: whoever taps again that soon where they tapped a duck means the duck */
 const TAPS_MS = 900;
+/** so often the answer to who is under a resting pointer may change because of the answer before */
+const ANSWERS = 3;
 /** the height the camera looks at when it comes close */
 const LOOK_AT = 0.8;
 /** what throws a shadow on the ground */
@@ -184,8 +186,10 @@ export class ParkEngine implements OfficeEngine {
   private pointer: { clientX: number; clientY: number } | null = null;
   /** the picture has moved under it since somebody was last looked for there */
   private slid = false;
-  /** … or it has only just come to rest: the words are still on their way to their places, or the pile has come or gone */
+  /** … or it stands, but what is there may change yet: words are on their way, also because of the last answer, or the pile has come or gone */
   private unsure = false;
+  /** … and so often it may be another one before that is the last word */
+  private answers = 0;
   /** something lies on my table */
   private pile = false;
   private over = false;
@@ -201,8 +205,8 @@ export class ParkEngine implements OfficeEngine {
    * met then: the picture has moved on since.
    */
   private met: readonly [Met, Met] = [null, null];
-  /** the duck that was tapped last: the ball around it as it was then, and when, ms */
-  private tapped: (Touch & { at: number }) | null = null;
+  /** the duck that was tapped last; where the hand was, device px, how far from there it is still that duck, and when, ms */
+  private tapped: { index: number; x: number; y: number; r: number; at: number } | null = null;
   /** I look at the ground that is pressed, and walk there when it was a click */
   private readonly sent = new GroundClick({
     look: (x, z) => this.shown(this.sim.lookMe(x, z)),
@@ -1018,9 +1022,13 @@ export class ParkEngine implements OfficeEngine {
   }
   /** what is under the pointer: a person or their bubble, a thing that can be touched, the ground; null beside the island */
   pick(clientX: number, clientY: number): Picked | null {
-    const h = this.hit({ clientX, clientY });
-    if (h) return { kind: 'person', id: h.id, bubble: h.bubble, delivered: h.delivered };
+    return this.find(clientX, clientY, false);
+  }
+  /** `rests`: … that does not move: words that only pass there do not count */
+  private find(clientX: number, clientY: number, rests: boolean): Picked | null {
     const [sx, sy] = this.at(clientX, clientY);
+    const h = this.tags.at(sx, sy, rests);
+    if (h) return { kind: 'person', id: h.id, bubble: h.bubble, delivered: h.delivered };
     this.touchList.length = 0;
     this.sim.touches(this.touchList);
     const { cam } = this.view;
@@ -1058,25 +1066,29 @@ export class ParkEngine implements OfficeEngine {
   }
   /**
    * What a click is for: what `pick()` finds. Only a duck swims on between two taps of a hand that stays
-   * where it is: the water or the bank where it was a moment ago is still the duck.
+   * where it is: what is there now, the water, the bank or the other duck, is still the first one.
    */
   private meant(e: PointerEvent): Picked | null {
     const on = this.pick(e.clientX, e.clientY);
     const was = this.tapped;
-    if (!was || on?.kind === 'person' || (on?.kind === 'touch' && on.touch.kind !== 'pond')) return on;
-    if (performance.now() - was.at > TAPS_MS || !this.inBall(was, ...this.at(e.clientX, e.clientY))) return on;
+    if (!was || on?.kind === 'person' || performance.now() - was.at > TAPS_MS) return on;
+    const [x, y] = this.at(e.clientX, e.clientY);
+    if (Math.hypot(x - was.x, y - was.y) > was.r) return on;
     const duck = this.touchList.find((t) => t.kind === 'duck' && t.index === was.index);
     return duck ? { kind: 'touch', touch: duck, x: duck.x, z: duck.z } : on;
   }
   /** a click on a thing: it answers, or nothing happens. The page hears only of the pile, and whoever is chosen stays chosen */
-  private touch({ touch, x, z }: Extract<Picked, { kind: 'touch' }>): void {
+  private touch({ touch, x, z }: Extract<Picked, { kind: 'touch' }>, e: PointerEvent): void {
     if (touch.kind === 'folders') {
       // the page opens it, and it has been looked at: the next state takes the folder away
       const id = this.sim.topFolder;
       if (id) this.emit('openDelivery', id);
       return;
     }
-    if (touch.kind === 'duck') this.tapped = { ...touch, at: performance.now() };
+    if (touch.kind === 'duck') {
+      const [sx, sy] = this.at(e.clientX, e.clientY);
+      this.tapped = { index: touch.index, x: sx, y: sy, r: touch.r * this.view.scale, at: performance.now() };
+    }
     this.shown(this.sim.touch(touch.kind, touch.index, x, z));
   }
   /** `yes`: something came of it, and the next picture shows it */
@@ -1107,41 +1119,58 @@ export class ParkEngine implements OfficeEngine {
     this.emit('hover', id && this.agentId(id));
     if (!same) this.wake();
   }
+  /** where the pointer is on the picture, for the words */
+  hand(): readonly [number, number] | null {
+    const p = this.pointer;
+    return p && this.at(p.clientX, p.clientY);
+  }
   /**
    * The pointer has not moved, but what is under it may be somebody else: asked once the island stands,
-   * and once more when the words hang where they belong. What they do because of that answer (who is
-   * pointed at says more, the others make room) is no reason to ask again: it could go on for ever.
+   * and from then on until all words hang where they belong. Whoever is pointed at says more, and the
+   * others make room: that is asked about as well, but only so often, or it could go on for ever.
    */
   private lookAgain(): void {
     const pile = this.sim.topFolder !== null;
-    if (pile !== this.pile) this.unsure = true;
+    if (pile !== this.pile) this.doubt();
     this.pile = pile;
     if (this.passing || this.held || !(this.slid || this.unsure)) return;
-    const { slid } = this;
-    if (!slid && this.gliding) return;
-    this.unsure = slid && this.gliding;
-    this.look(slid ? 'stands' : 'settled');
+    const at = this.hand();
+    if (this.slid) {
+      this.slid = false;
+      this.doubt();
+      this.look('stands');
+    } else if (at && this.gliding && this.tags.soonAt(...at)) return;
+    else if (this.look('settled') && --this.answers === 0) this.unsure = false;
+    // somebody who walks is under it for a moment only
+    else if (!this.gliding && !this.asked && !(this.hovered && this.inside(this.hovered)?.v)) this.unsure = false;
   }
-  /** who and what is under the pointer: it has moved; or the picture under it has come to rest, or the words have */
-  private look(why: 'moved' | 'stands' | 'settled' = 'moved'): void {
+  private doubt(): void {
+    this.unsure = true;
+    this.answers = ANSWERS;
+  }
+  /** who and what is under the pointer: it has moved; or the picture under it has come to rest, or the words have. True: somebody else */
+  private look(why: 'moved' | 'stands' | 'settled' = 'moved'): boolean {
     const p = this.pointer;
-    this.slid = false;
-    if (!p) return;
+    if (!p) return false;
+    const was = this.hovered;
     const again = why === 'stands';
-    /** words that are still on their way: they may only pass here, and would turn round for whoever is pointed at */
-    const passes = (id: AgentId, bubble: boolean): boolean => again && this.gliding && bubble && id !== this.hovered;
+    const rests = why !== 'moved';
     // a hand that let go beside the canvas, or a card that opened over it: no word of that comes before the next move
-    if (why !== 'moved' && document.elementFromPoint(p.clientX, p.clientY) !== this.canvas) return this.leave();
-    if (this.widget) {
-      const h = this.hit(p);
-      this.setHover(h && !passes(h.id, h.bubble) ? h.id : null, again);
+    if (rests && document.elementFromPoint(p.clientX, p.clientY) !== this.canvas) this.leave();
+    else if (this.widget) {
+      const [x, y] = this.at(p.clientX, p.clientY);
+      const h = this.tags.at(x, y, rests);
+      this.setHover(h?.id ?? null, again);
       this.setOver(h !== null || this.onIsland(p));
-      return;
+    } else {
+      const on = this.find(p.clientX, p.clientY, rests);
+      this.overThing = on?.kind === 'touch';
+      this.setHover(on?.kind === 'person' ? on.id : null, again);
+      this.cursor();
     }
-    const on = this.pick(p.clientX, p.clientY);
-    this.overThing = on?.kind === 'touch';
-    this.setHover(on?.kind === 'person' && !passes(on.id, on.bubble) ? on.id : null, again);
-    this.cursor();
+    const other = this.hovered !== was;
+    if (other && !rests) this.doubt();
+    return other;
   }
   private leave(): void {
     this.pointer = null;
@@ -1212,7 +1241,7 @@ export class ParkEngine implements OfficeEngine {
         return;
       }
       if (on?.kind === 'touch') {
-        this.touch(on);
+        this.touch(on, e);
         return;
       }
       const staff = h ? staffIdOfResident(h.id) : null;
