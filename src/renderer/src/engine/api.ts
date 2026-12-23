@@ -140,6 +140,12 @@ export interface OfficeEngine {
    */
   photo?(w: number, h: number): HTMLCanvasElement | null;
   /**
+   * (v0.1.1) The same picture without holding up the one on the screen: it is painted in parts, one
+   * with each picture of the display, all of them of this very moment. `got` hears of each, from the
+   * top; in the end true, or false when there is no picture (a part may be missing or empty then).
+   */
+  develop?(w: number, h: number, got: (part: PhotoStripe) => void): Promise<boolean>;
+  /**
    * (v0.1.1) The scene in a hand outside the canvas (the widget's small handle): take hold of it,
    * pull it (CSS px since the last time, to the right and down), let go (`at`: ms, as
    * `Event.timeStamp`). It has its own weight, and less motion is the engine's matter.
@@ -161,6 +167,14 @@ export interface OfficeEngine {
   /** screen-space bounding box of an agent in CSS px (for UI anchoring), or null */
   agentScreenRect(id: AgentId): { x: number; y: number; width: number; height: number } | null;
   destroy(): void;
+}
+
+/** (v0.1.1) `h` rows of the group photo from its row `y` on, counted from the top (`OfficeEngine.develop`) */
+export interface PhotoStripe {
+  y: number;
+  h: number;
+  /** RGBA, as `ImageData` has them */
+  pixels: Uint8ClampedArray<ArrayBuffer>;
 }
 
 export type CreateOfficeEngine = (opts: EngineOptions) => OfficeEngine;

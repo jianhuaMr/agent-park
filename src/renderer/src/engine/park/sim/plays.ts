@@ -45,6 +45,8 @@ export const MAX_PLANES = 3;
 const LOOK_S = 1;
 /** a walk can be taken back for this long: a second press comes within the time of a double click (s) */
 const BACK_S = 2;
+/** as far out as somebody comes down, as `edge` counts */
+const RIM = 0.96;
 const PHOTO_POSES = ['photoA', 'photoC', 'photoB', 'photoD', 'photoB', 'photoA', 'photoD', 'photoC'] as const;
 
 export interface Play {
@@ -511,10 +513,13 @@ export class Plays {
   /** a row of flags is there, or will be when somebody at their seat makes a list */
   private inFlags(x: number, z: number): boolean {
     for (const a of this.h.actors.values()) {
-      const seat = a.kind === 'agent' && !a.leaving ? this.h.own(a) : null;
+      const seat = this.flagSeat(a);
       if (seat && this.flags.crosses(seat, x, z)) return true;
     }
     return false;
+  }
+  private flagSeat(a: Actor): Spot | null {
+    return a.kind === 'agent' && !a.leaving ? this.h.own(a) : null;
   }
   /** nobody is there or on the way there, and nothing is put down there */
   private clearOf(x: number, z: number, but: Actor | null, r: number): boolean {
@@ -637,11 +642,11 @@ export class Plays {
     this.held = { a };
     return true;
   }
-  carry(x: number, z: number): void {
+  carry(x: number, z: number, out: boolean): void {
     const a = this.held?.a;
     if (!a?.air || !Number.isFinite(x + z)) return;
     const e = edge(this.h.map, x, z);
-    const s = e > 0.96 ? 0.96 / e : 1;
+    const s = !out && e > RIM ? RIM / e : 1;
     a.air.carry(x * s, z * s);
     this.take(a, a.air);
   }
@@ -664,7 +669,9 @@ export class Plays {
     this.held = null;
     if (!a?.air) return;
     const [x, z] = a.air.letGo();
-    a.air.to = this.h.paths.nearestOpen(x, z, (px, pz) => this.clearOf(px, pz, a, 0.4)) ?? [a.x, a.z];
+    // the way in through the gate begins outside: nobody comes down there
+    const onIsland = (px: number, pz: number): boolean => edge(this.h.map, px, pz) < RIM;
+    a.air.to = this.h.paths.nearestOpen(x, z, (px, pz) => onIsland(px, pz) && this.clearOf(px, pz, a, 0.4)) ?? this.h.paths.nearestOpen(x, z, onIsland) ?? [a.x, a.z];
     a.settled = false;
   }
 
@@ -841,8 +848,8 @@ export class Plays {
     const { who } = photo;
     // not into somebody who stays where they are, nor onto a place somebody comes back to meanwhile
     const others = [...this.h.actors.values()].filter((o) => !o.leaving && !who.includes(o));
-    const near = (s: { x: number; z: number } | null, x: number, z: number): boolean => s !== null && Math.hypot(s.x - x, s.z - z) < 0.52;
-    const taken = (x: number, z: number): boolean => others.some((o) => near(o.to, x, z) || near(o.goal, x, z) || near(this.h.own(o), x, z));
+    const theirs = others.flatMap((o) => [o.to, o.goal, this.h.own(o)]).filter((s) => s !== null);
+    const taken = (x: number, z: number): boolean => theirs.some((s) => Math.hypot(s.x - x, s.z - z) < 0.52);
     // who is on the way is where they go by the time the picture is taken
     const stay = others.map((o): Shape => (o.spot || !o.to ? shapeOf(o) : { x: o.to.x, z: o.to.z, hip: HIPS[o.to.seat], scale: o.scale }));
     const stand = (free: (x: number, z: number) => boolean): { spots: Spot[]; hidden: number } => {
@@ -850,7 +857,8 @@ export class Plays {
       return { spots, hidden: stepAside(spots, stay, yaw, this.h.paths, free) };
     };
     // also not in a row of flags, unless somebody's face is hidden because of that: the faces come first
-    let best = stand((x, z) => !taken(x, z) && !this.inFlags(x, z));
+    const rows = [...this.h.actors.values()].map((a) => this.flagSeat(a)).filter((q) => q !== null);
+    let best = stand((x, z) => !taken(x, z) && !rows.some((s) => this.flags.crosses(s, x, z)));
     if (best.hidden) {
       const plain = stand((x, z) => !taken(x, z));
       if (plain.hidden < best.hidden) best = plain;

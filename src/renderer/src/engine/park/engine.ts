@@ -7,7 +7,8 @@
  * move it aside, wheel = closer, click = choose a person / set off what is there (a tree, the pond, a
  * duck, a basket) / open the newest folder on my table / on the lawn: I walk there (view/click.ts),
  * double click = close to a person / on the lawn or beside the island back to the front. How that
- * feels: view/feel.ts.
+ * feels: view/feel.ts. While all of them stand for the photo (`gather`) the camera goes on as ever, and
+ * a click only finds who waits for the user.
  *
  * Frames: while something moves that the eye follows (the camera, a glide), every picture of the
  * display, with one paint in each; people who walk, about 60 a second; people who only work, 12;
@@ -19,7 +20,7 @@
 import { needsMe } from '../../../../shared/attention';
 import type { StaffDirectory, StaffInfo } from '../../../../shared/staff';
 import type { AgentId, AgentSnapshot, AgentStatus, Locale, OfficeStats } from '../../../../shared/types';
-import type { EngineEvents, EngineOptions, MeView, OfficeBeat, OfficeEngine } from '../api';
+import type { EngineEvents, EngineOptions, MeView, OfficeBeat, OfficeEngine, PhotoStripe } from '../api';
 import { appearanceFor, type Appearance } from '../core/appearance';
 import { localHour } from '../core/daynight';
 import { ME_ID, ME_SEED, meLook, meSnapshot, residentId, residentPresence, residentSnapshot, staffIdOfResident } from '../sim/presence';
@@ -27,25 +28,28 @@ import { SoundFx } from '../sound';
 import { P, setBones } from './art/person';
 import { PROP_TINTS, propMesh } from './art/props';
 import { crownMeshes, joined, sceneryMesh, shutMesh } from './art/scenery';
-import { later, whenIdle, type Chore } from './later';
+import { atOnce, later, nextPicture, whenIdle, type Chore } from './later';
 import { lookKey, personModel, personNow } from './people';
 import { parkAvatar, onPeople } from './portrait';
 import { MAX_BONES } from './render/bones';
 import { Gpu, type Drawable, type GpuMesh, type Shown, type ViewState } from './render/gpu';
-import { clamp, trs, type M4 } from './render/math';
+import { clamp, trs, turn, type M4 } from './render/math';
 import type { MeshData } from './render/mesher';
 import type { Packed } from './render/pack';
+import { PHOTO_PITCH_MIN } from './sim/photo';
 import { ParkSim, type Actor, type Resident } from './sim/sim';
 import type { Prop, PropKind, Touch } from './sim/stage';
 import { GroundClick } from './view/click';
 import { KEY_AHEAD, KEY_TURN, Spring, WHEEL } from './view/feel';
 import { Pace } from './view/pace';
+import { reach } from './view/reach';
 import { Less } from './view/less';
-import { Orbit, outlineOf, UNIT, type ViewPose } from './view/orbit';
+import { Orbit, outlineOf, PITCH_MIN, UNIT, type ViewPose } from './view/orbit';
+import { allIn, photoFrame, photoPose } from './view/photo';
 import { Shape } from './view/shape';
 import { FACE, Tags, type Hit } from './view/tags';
 import { Veils } from './view/veil';
-import { edge, PARK_MAP, POND, TREE, WIDGET_MAP } from './world/map';
+import { edge, PARK_MAP, POND, TO_VIEWER, TREE, WIDGET_MAP, type Spot } from './world/map';
 
 type Handler = (...args: never[]) => void;
 const PAPER = '#fbf8f1';
@@ -70,12 +74,25 @@ const SHARPEN = 0.25;
 const HITCH = 0.05;
 /** the size chosen by a button of the page, per second */
 const STEP_RATE = 15;
+/** … of the way after the group of the photo while the island comes to rest: it is over soon after that, and the shutter opens */
+const AFTER_RATE = 12;
 /** a thing that could not be shown at first comes through, per second */
 const COME = 11;
 /** ms: whoever taps again that soon where they tapped a duck means the duck */
 const TAPS_MS = 900;
 /** so often the answer to who is under a resting pointer may change because of the answer before */
 const ANSWERS = 3;
+/** turned by less than this (radians) the camera of the photo still looks from the same side: a click pulls a few px */
+const SAME_SIDE = 1 * DEG;
+const apart = (a: { yaw: number; pitch: number }, b: { yaw: number; pitch: number }): boolean => Math.max(Math.abs(a.yaw - b.yaw), Math.abs(a.pitch - b.pitch)) > SAME_SIDE;
+/**
+ * A hand that comes while the camera is still on its way to all of them has moved the island aside with a
+ * purpose when it is this far from where it went down, CSS px: at once, or when it was there for longer
+ * than a grab in passing, ms. Anything less only held the camera up
+ */
+const ASIDE_FAR = 120;
+const ASIDE = 40;
+const BRIEF_MS = 800;
 /** the height the camera looks at when it comes close */
 const LOOK_AT = 0.8;
 /** what throws a shadow on the ground */
@@ -113,6 +130,8 @@ interface Grab {
   y: number;
   x0: number;
   y0: number;
+  /** ms, as `Event.timeStamp` */
+  at: number;
   button: number;
   /** moves the island aside instead of around */
   pan: boolean;
@@ -196,7 +215,7 @@ export class ParkEngine implements OfficeEngine {
   private followId: AgentId | null = null;
   selected: AgentId | null = null;
   hovered: AgentId | null = null;
-  /** a thing that can be touched is under the pointer */
+  /** something that answers a click is under the pointer, and it is not somebody */
   private overThing = false;
   /** where the pointer is, CSS px of the page; null: not on the canvas */
   private pointer: { clientX: number; clientY: number } | null = null;
@@ -291,10 +310,22 @@ export class ParkEngine implements OfficeEngine {
       this.warmed = false;
       this.wake();
     };
-    this.gpu.onFailed = () => opts.onFailed?.();
+    this.gpu.onFailed = () => {
+      this.sent.cancel();
+      this.putDown();
+      this.gather(false);
+      opts.onFailed?.();
+    };
     if (opts.pointerInput !== false) this.bindInput();
     if (!this.widget) this.offs.push(onPeople(() => this.tags.anyAway && this.wake()));
-    this.listen(document, 'visibilitychange', () => this.wake());
+    this.listen(document, 'visibilitychange', () => {
+      if (document.hidden) {
+        // as when it is paused: I have not set out yet, so I stay
+        this.sent.cancel();
+        this.putDown();
+      }
+      this.wake();
+    });
     this.resize();
     if (typeof this.scaleOpt === 'number') this.orbit.pose = { ...this.orbit.pose, scale: this.scaleOpt };
   }
@@ -336,9 +367,13 @@ export class ParkEngine implements OfficeEngine {
     this.me = me;
     this.sync();
   }
-  /** the park shows states; who waits walks over to me because of the state, not of the moment */
-  beat(_: OfficeBeat): boolean {
-    return false;
+  /**
+   * A moment of the record, as long as it is live and goes with what is there now: a task flies over as a
+   * paper plane. Everything else the states say by themselves: who asks me something walks over because of
+   * the wait, and who has something for me brings it.
+   */
+  beat(b: OfficeBeat): boolean {
+    return this.shown(b.live && this.sim.play(b.kind, b.agentId));
   }
 
   private sync(): void {
@@ -377,7 +412,7 @@ export class ParkEngine implements OfficeEngine {
     if (this.destroyed || this.gpu.lost) return;
     const looks = new Set([...this.sim.actors.values()].map((a) => lookKey(this.lookOf(a))));
     // somebody may still wear their old clothes until the new ones are made
-    const worn = new Set([...this.figures.values()].map((f) => f.mesh));
+    const worn = new Set([...this.figures.values(), ...this.portrayed].map((f) => f.mesh));
     for (const [k, m] of this.meshes) {
       if (looks.has(k) || worn.has(m.gpu)) continue;
       this.gpu.free(m.gpu);
@@ -437,18 +472,27 @@ export class ParkEngine implements OfficeEngine {
     this.softLeft = 0;
     this.h = h;
     this.orbit.resize(w, h, dpr);
+    this.refit();
     this.paint(true);
     this.wake();
   }
 
   getScale(): number {
-    return this.orbit.scale;
+    // a flight that has not begun has a size as well
+    const { wish } = this;
+    return typeof wish?.scale === 'number' ? wish.scale : this.orbit.scale;
   }
-  /** the main view: the front, all of the island, nobody followed */
+  /** the main view: the front, all of the island, nobody followed; for the photo the front of all of them */
   resetView(): void {
     this.sent.cancel();
     this.letGo(true);
-    this.orbit.goHome();
+    if (this.former) {
+      this.shot = 'front';
+      this.bound = true;
+      this.broken = this.placed = false;
+      this.sized = null;
+      this.orbit.fly(this.photoView(this.orbit.nearest(0)));
+    } else this.orbit.goHome();
     this.flow();
   }
   setOptions(o: Partial<Pick<EngineOptions, 'reducedMotion' | 'sound' | 'maxFps' | 'scale' | 'focusMode'>>): void {
@@ -461,7 +505,9 @@ export class ParkEngine implements OfficeEngine {
     if (o.maxFps !== undefined) this.maxFps = o.maxFps;
     if (o.scale !== undefined) {
       this.scaleOpt = o.scale;
-      this.orbit.fly({ scale: o.scale }, STEP_RATE);
+      this.aimed(o.scale);
+      if (this.wish) this.wish = { ...this.wish, scale: o.scale };
+      else this.orbit.fly({ scale: o.scale }, STEP_RATE);
       this.flow();
     }
     if (this.reduced) this.sim.settle();
@@ -485,6 +531,7 @@ export class ParkEngine implements OfficeEngine {
   /** a hand takes hold of the island … */
   grab(): void {
     this.held = true;
+    this.breakOff();
     this.wish = null;
     this.orbit.grab();
     this.flow();
@@ -512,27 +559,241 @@ export class ParkEngine implements OfficeEngine {
   }
   /** go to a pose (what is left out stays); ms = 0: at once, else on springs */
   setPose(p: Partial<ViewPose>, ms = 0): void {
+    if (p.scale !== undefined || p.x !== undefined || p.y !== undefined || p.z !== undefined) this.aimed();
     if (ms > 0) this.orbit.fly(p);
     else this.orbit.pose = { ...this.orbit.pose, ...p };
     this.flow();
   }
-  /** the park as it stands there now, without names and bubbles: a new canvas of w × h px */
+  /** where the camera goes back to when the group photo is over; null: there is none */
+  private former: ViewPose | null = null;
+  /** the side from which their faces were looked at last; null: not since the camera went elsewhere */
+  private faced: { yaw: number; pitch: number } | null = null;
+  /** the side for which they took their places last */
+  private stands = 0;
+  /**
+   * Whose picture of them it is: the camera is where it belongs before them (`ours`), or on its way to the
+   * front, to be put right once they stand there (`front`); a hand has just moved it closer or aside
+   * (`moved`), and then all of them are in it (`all`), or that hand left somebody out, and so it stays (`some`).
+   */
+  private shot: 'ours' | 'front' | 'moved' | 'all' | 'some' = 'ours';
+  /** where the turn was going to end when it was last looked at whether all of them are in the picture there */
+  private foreseen: { yaw: number; pitch: number } | null = null;
+  /** the camera goes after them: the shutter waits for it */
+  private after = false;
+  /** the camera was sent before all of them from elsewhere, and is not there yet … */
+  private bound = false;
+  /** … and a hand broke that off when it was still far: the picture is nobody's, and the camera goes on once the hand is off … */
+  private broken = false;
+  /** … unless the hand has moved the island aside with a purpose: then the picture is its own */
+  private placed = false;
+  /** a size that was chosen since the camera was sent, as `ViewPose.scale`: it goes on to them with that. null: with the one they need */
+  private sized: number | null = null;
+  /** all of them stand, and nobody is asked to stand elsewhere: as told to the page */
+  private together = false;
+  /** the group photo: all of them come to the big tree and the camera before them, or everything goes back to where it was */
+  gather(on: boolean): void {
+    if (this.destroyed || this.widget || on === (this.former !== null)) return;
+    const { orbit, sim } = this;
+    // where all of them go, and what the page shows with it, take a part of this picture: the flight begins in one of its own
+    if (on) {
+      this.sent.cancel();
+      this.putDown();
+      this.letGo(true);
+      this.choose(null);
+      const { yaw } = (this.former = orbit.goal);
+      orbit.lowest(PHOTO_PITCH_MIN);
+      // they look to where the camera is going to stand, should it still turn
+      this.place(yaw);
+      this.shot = 'ours';
+      this.bound = true;
+      this.sized = null;
+      this.opens = 2;
+      const { yaw: _, ...there } = this.photoView(yaw);
+      this.fly(there);
+    } else {
+      const back = this.former!;
+      this.former = this.faced = this.foreseen = null;
+      this.together = this.after = this.bound = this.broken = this.placed = false;
+      sim.gather(false);
+      orbit.lowest(PITCH_MIN);
+      this.opens = 2;
+      this.fly({ ...back, yaw: orbit.nearest(back.yaw) });
+    }
+    this.cursor();
+    this.wake();
+  }
+  /**
+   * Once for every side the camera has come to rest on, and never on its way: whose face is hidden there
+   * by more than half? Then all of them take new places, else they only look here. Where somebody stays
+   * hidden all the same it is not tried again: there is no better place for them. The camera goes after
+   * them when somebody would not be in the picture any more.
+   * `turned`, `went`: the island turned further with this picture, the camera went on at all. In the last
+   * one of that nobody sets out yet
+   */
+  private pose(turned: boolean, went: boolean): void {
+    if (!this.former) return;
+    const { orbit, sim } = this;
+    if (this.broken && !this.held) {
+      this.broken = false;
+      if (this.placed) {
+        this.placed = this.bound = false;
+        this.shot = 'moved';
+      } else {
+        // (`moved` by a step of the wheel before that hand)
+        if (this.shot === 'moved' || this.sized !== null) this.shot = this.sized === null ? 'ours' : 'moved';
+        this.goAfter();
+        this.bound = true;
+      }
+    }
+    const { yaw, pitch } = orbit.pose;
+    const rests = !went && !orbit.busy;
+    if (this.faced && apart(this.faced, orbit.pose)) this.faced = null;
+    if (this.held) this.foreseen = null;
+    else if (sim.gathered && !this.wish && (rests || !this.faced)) {
+      if (turned || orbit.turning) this.foresee();
+      else {
+        const anew = !this.faced && sim.hiddenFaces(yaw + TO_VIEWER, pitch) > 0;
+        // only to look here they need not wait for a camera that is on its way to where they stand
+        if (rests || (!anew && this.after)) this.face(yaw, pitch, anew);
+      }
+    }
+    if (rests && !orbit.busy) this.after = false;
+    // (a hand that rests has not brought it there)
+    if (rests && !orbit.busy && !this.wish && !this.broken) this.bound = false;
+    if (!this.bound) this.sized = null;
+    const together = this.faced !== null && sim.gathered && !this.after;
+    if (together === this.together) return;
+    this.together = together;
+    this.emit('gathered', together);
+  }
+  /** the island stands: it is seen to it that they do so for this side, `anew` = at other places, and that all of them are in the picture */
+  private face(yaw: number, pitch: number, anew: boolean): void {
+    if (this.shot === 'moved') this.shot = this.allIn(this.orbit.busy ? this.orbit.ahead : this.view) ? 'all' : 'some';
+    if (!this.faced) {
+      this.faced = { yaw, pitch };
+      if (anew) this.place(yaw);
+      else this.sim.lookTo(yaw + TO_VIEWER);
+      if (this.shot === 'front' || (this.shot === 'ours' && anew) || (this.shot !== 'some' && !this.allIn(this.orbit.busy ? this.orbit.ahead : this.view))) this.goAfter();
+    }
+    if (this.shot === 'front') this.shot = 'ours';
+  }
+  /**
+   * The island still turns by itself, and where it will stand is known: if they can stay where they are
+   * then, but somebody not in the picture, the camera goes there meanwhile, not only afterwards.
+   */
+  private foresee(): void {
+    const { goal } = this.orbit;
+    if ((this.shot !== 'ours' && this.shot !== 'all') || (this.foreseen && !apart(this.foreseen, goal))) return;
+    // a face just at the half may still come out: bodies sway a little for a moment after a turn
+    if (this.sim.hiddenFaces(goal.yaw + TO_VIEWER, goal.pitch)) return;
+    this.foreseen = { yaw: goal.yaw, pitch: goal.pitch };
+    if (!this.allIn()) this.goAfter(AFTER_RATE);
+  }
+  /** all of them take places from which they are seen from this side */
+  private place(yaw: number): void {
+    this.stands = yaw;
+    this.sim.gather(true, yaw + TO_VIEWER);
+  }
+  /** a hand moves the camera closer or aside: from now on the picture is its own. Not one that was only on its way to them: of that the size alone, `size` */
+  private aimed(size?: number | 'auto'): void {
+    if (!this.former) return;
+    if (!this.broken) this.shot = 'moved';
+    if (this.bound && size !== undefined) this.sized = size === 'auto' ? null : size;
+  }
+  /** the camera is on its way to all of them, and not yet nearly there */
+  private get setOut(): boolean {
+    return this.bound && (this.wish !== null || this.orbit.far);
+  }
+  /** a hand stops the camera */
+  private breakOff(): void {
+    if (this.setOut) this.broken = true;
+  }
+  /** the camera goes to where all of them are in the picture, and turns no further for it; never closer than a hand has put it. `rate`: as for `Orbit.fly` */
+  private goAfter(rate?: number): void {
+    const { yaw, pitch } = this.orbit.goal;
+    const { yaw: _, pitch: __, ...there } = this.photoView(yaw, pitch);
+    if (this.sized !== null) there.scale = this.sized;
+    else if (this.shot === 'all') there.scale = Math.min(there.scale as number, this.orbit.scale);
+    // a flight that has not begun ends there as well
+    if (this.wish) this.wish = { ...this.wish, ...there };
+    else this.orbit.fly(there, rate);
+    this.after = true;
+    this.flow();
+  }
+  /** the window has another size: the group fits it as it did the old one. At rest it does so at once, as the whole island does */
+  private refit(): void {
+    if (!this.former || this.shot === 'moved' || this.shot === 'some' || (this.shot === 'all' && this.allIn(this.view))) return;
+    const rests = !this.wish && !this.orbit.busy;
+    this.goAfter();
+    if (rests) this.orbit.arrive();
+  }
+  /** everybody who stands for the photo, or is on the way there */
+  private get group(): Actor[] {
+    return [...this.sim.actors.values()].filter((a) => a.play?.kind === 'photo');
+  }
+  /** … and where */
+  private get spots(): Spot[] {
+    return this.group.flatMap((a) => (a.play?.spot ? [a.play.spot] : []));
+  }
+  /** in this picture; without one: in the one there will be when the island has come to rest, and for sure */
+  private allIn(v?: Orbit['view']): boolean {
+    return allIn(this.spots, v ?? this.orbit.ahead, this.w, this.h, !v);
+  }
+  /** all of them from this side: where they stand, or, if somebody is hidden from there, where they are going to */
+  private photoView(yaw: number, pitch?: number): ViewPose {
+    const { dpr } = this.view;
+    // for every side they stand before the trunk in the same way, as far as there is room
+    const by = turn(this.stands, yaw);
+    const stay = Math.abs(by) < SAME_SIDE || !this.sim.hiddenFaces(yaw + TO_VIEWER, pitch ?? PHOTO_PITCH_MIN);
+    const [sin, cos] = stay ? [0, 1] : [Math.sin(by), Math.cos(by)];
+    const at = this.spots.map(({ x, z }) => ({ x: TREE.x + (x - TREE.x) * cos + (z - TREE.z) * sin, z: TREE.z + (z - TREE.z) * cos - (x - TREE.x) * sin }));
+    return { yaw, ...photoPose(at, yaw + TO_VIEWER, this.w / dpr, this.h / dpr, pitch) };
+  }
+  /** the park as it stands there now, without names and bubbles, all of the group on it: how a picture of w × h px of it is painted */
+  private portrait(w: number, h: number): { view: ViewState; list: readonly Drawable[]; how: Shown } {
+    // who waits outside the gate is nowhere yet
+    const there = this.group.filter((a) => !a.outside);
+    // while the whole island is in the window it is whole on the card as well; a little closer that is over
+    const most = this.orbit.fitOn(w, h) * Math.max(1, this.view.scale / this.orbit.fit()) ** 3;
+    return { view: photoFrame(there, this.view, this.w, this.h, w, h, most), list: this.things(), how: { thin: this.veils.thin, paper: PAPER } };
+  }
   photo(w: number, h: number): HTMLCanvasElement | null {
     if (this.gpu.lost) return null;
-    const k = Math.min(w / this.w, h / this.h);
-    // the kept picture belongs to the window: this one is made in passing
-    this.gpu.render(w, h, { ...this.view, scale: this.view.scale * k, dpr: this.view.dpr * k }, this.things(), { moving: true, thin: this.veils.thin });
     const c = document.createElement('canvas');
     c.width = w;
     c.height = h;
     const ctx = c.getContext('2d');
-    if (!ctx || this.gpu.lost) return null;
-    ctx.fillStyle = PAPER;
-    ctx.fillRect(0, 0, w, h);
-    ctx.drawImage(this.gpu.canvas, 0, 0);
-    this.wake();
-    return c;
+    if (!ctx) return null;
+    const { view, list, how } = this.portrait(w, h);
+    const put = (s: PhotoStripe): void => ctx.putImageData(new ImageData(s.pixels, w, s.h), 0, s.y);
+    return atOnce(this.gpu.stripes(w, h, view, list, how, put, false)) ? c : null;
   }
+  develop(w: number, h: number, got: (s: PhotoStripe) => void): Promise<boolean> {
+    if (this.gpu.lost) return Promise.resolve(false);
+    const { view, list, how } = this.portrait(w, h);
+    // people go on breathing between the parts of it, but not on it
+    const still = list.map((d): Drawable => ({ ...d, model: d.model.slice(), bones: d.bones?.slice() }));
+    const thin = how.thin!.map((t) => ({ n: t.n, holes: t.holes.slice() }));
+    const work = this.gpu.stripes(w, h, view, still, { ...how, thin }, got, true);
+    this.portrayed = still;
+    return new Promise((done) => {
+      const go = (): void => {
+        let r: IteratorResult<void, boolean>;
+        try {
+          r = this.destroyed ? work.return(false) : work.next();
+        } catch (err) {
+          console.error('[park] the photo failed', err);
+          r = { done: true, value: false };
+        }
+        if (!r.done) return nextPicture(go);
+        this.portrayed = [];
+        done(r.value);
+      };
+      nextPicture(go);
+    });
+  }
+  /** whoever is on a photo that is being painted: their models are still needed */
+  private portrayed: readonly Drawable[] = [];
 
   setLocale(locale: Locale): void {
     this.locale = locale;
@@ -551,7 +812,7 @@ export class ParkEngine implements OfficeEngine {
   private wish: Partial<ViewPose> | null = null;
   /** there, on springs. Not before the page stands: to lay out its panel takes longer than a picture, and the second one of the flight would be late */
   private fly(p: Partial<ViewPose>): void {
-    if (this.opens && !this.reduced) this.wish = p;
+    if (this.opens && !this.reduced) this.wish = { ...this.wish, ...p };
     else this.orbit.fly(p);
     this.flow();
   }
@@ -562,10 +823,12 @@ export class ParkEngine implements OfficeEngine {
   }
   focus(id: AgentId): void {
     const a = this.inside(id);
-    if (!a || this.widget) return;
+    if (!a || this.widget || this.former) return;
     this.fly({ x: a.x, y: LOOK_AT, z: a.z });
   }
   follow(id: AgentId | null): void {
+    // the camera stands before all of them, and goes along with nobody
+    if (this.former) return;
     if (!id || this.widget) {
       this.letGo();
       return;
@@ -631,7 +894,10 @@ export class ParkEngine implements OfficeEngine {
 
   setPaused(paused: boolean): void {
     this.paused = paused;
-    if (paused) this.sent.cancel();
+    if (paused) {
+      this.sent.cancel();
+      this.putDown();
+    }
     this.wake();
   }
   /** pictures a second that whatever moves by itself never goes beyond on the widget and the second screen; the island itself may. The main window has no such number */
@@ -695,7 +961,9 @@ export class ParkEngine implements OfficeEngine {
       this.wish = null;
     }
     try {
+      const { turning, busy } = this.orbit;
       this.advance(first ? refresh : Math.min(gap || refresh, LONGEST), flow);
+      this.pose(turning, busy);
       // at rest nothing is drawn: this is only the look at the clock, once a second
       const now = this.now();
       const minute = Math.floor(now / 60_000);
@@ -791,6 +1059,8 @@ export class ParkEngine implements OfficeEngine {
   private advance(dt: number, flow = dt): void {
     const now = this.now();
     if (Math.floor(localHour(now)) !== this.presenceHour) this.sync();
+    // the park lets go of somebody itself, as when their session ends: they are on their way down, and out of the hand
+    if (this.down?.lifts && this.down.on!.a.air?.to !== null) this.putDown();
     const hand = this.down?.lifts ? this.at(this.down.x, this.down.y) : null;
     // the hand is where it is on the picture that comes now: that one first, if the wheel turns or the island still comes to rest
     if (hand) {
@@ -1049,7 +1319,7 @@ export class ParkEngine implements OfficeEngine {
   }
   /** somebody whose body is pressed, and where; null: this press lifts nobody */
   private grip(e: PointerEvent): Grip | null {
-    if (this.widget || e.button !== 0 || e.shiftKey) return null;
+    if (this.widget || this.former || e.button !== 0 || e.shiftKey) return null;
     const [sx, sy] = this.at(e.clientX, e.clientY);
     const h = this.tags.at(sx, sy);
     const a = h && !h.bubble && !h.away ? this.inside(h.id) : undefined;
@@ -1059,12 +1329,12 @@ export class ParkEngine implements OfficeEngine {
     const [x, z] = this.under(sx, sy, a.y + up);
     return { a, up, x: a.x - x, z: a.z - z };
   }
-  /** whoever is in the hand is under it, at the height they have now */
+  /** whoever is in the hand is under it, at the height they have now, also where they hang out over the edge */
   private carry(sx: number, sy: number): void {
     const on = this.down?.on;
     if (!on) return;
     const [x, z] = this.under(sx, sy, on.a.y + on.up);
-    this.sim.carry(x + on.x, z + on.z);
+    this.sim.carry(...reach(this.sim.map, this.view.cam, this.orbit.ground(sx, sy), [x + on.x, z + on.z]), true);
   }
   /** the drag began on somebody, and up they go; whoever cannot be lifted leaves it to the island */
   private lift(g: Grab): void {
@@ -1075,12 +1345,18 @@ export class ParkEngine implements OfficeEngine {
     this.orbit.forget();
     this.orbit.pause();
   }
-  /** whoever is in the hand comes down; false: nobody is. The island had no part in it: it does not roll on */
+  /**
+   * Whoever is in the hand comes down, whatever has ended it; false: nobody is. The island had no part
+   * in it: it does not roll on. Nor does it turn if the button is still down: the rest of that press is
+   * for nobody.
+   */
   private putDown(): boolean {
-    if (!this.down?.lifts) return false;
+    const g = this.down;
+    if (!g?.lifts) return false;
     this.down = null;
     this.held = false;
     this.sim.drop();
+    if (this.canvas.hasPointerCapture?.(g.id)) this.canvas.releasePointerCapture(g.id);
     this.cursor();
     this.wake();
     return true;
@@ -1167,12 +1443,17 @@ export class ParkEngine implements OfficeEngine {
   }
   /**
    * The ground this press may send me to. None while somebody is chosen (it only lets go of them) or the
-   * island moves (it only stops it), and none for the hand that moves it aside.
+   * island moves (it only stops it), none while I stand for the photo, and none for the hand that moves it
+   * aside.
    */
   private wayTo(e: PointerEvent): { x: number; z: number } | null {
-    if (this.widget || this.down || e.button !== 0 || e.shiftKey || this.selected || this.orbit.rolling) return null;
+    if (this.widget || this.former || this.down || e.button !== 0 || e.shiftKey || this.selected || this.orbit.rolling) return null;
     const on = this.pick(e.clientX, e.clientY);
     return on?.kind === 'ground' ? on : null;
+  }
+  /** during the photo only this answers a click: the words, or the head at the edge, of somebody who waits for the user */
+  private asks(h: Hit | null): h is Hit {
+    return h !== null && (h.bubble || h.away) && this.sim.actors.get(h.id)?.level === 'waiting';
   }
   private setOver(over: boolean): void {
     if (over === this.over) return;
@@ -1210,8 +1491,12 @@ export class ParkEngine implements OfficeEngine {
       this.look('stands');
     } else if (at && this.gliding && this.tags.soonAt(...at)) return;
     else if (this.look('settled') && --this.answers === 0) this.unsure = false;
-    // somebody who walks is under it for a moment only
-    else if (!this.gliding && !this.asked && !(this.hovered && this.inside(this.hovered)?.v)) this.unsure = false;
+    else if (!this.gliding && !this.asked && !this.goesOn()) this.unsure = false;
+  }
+  /** whoever is pointed at is there for a moment only: they walk, or will, as after they were put down */
+  private goesOn(): boolean {
+    const a = this.hovered && this.inside(this.hovered);
+    return !!a && (a.v > 0 || !a.spot);
   }
   private doubt(): void {
     this.unsure = true;
@@ -1233,7 +1518,7 @@ export class ParkEngine implements OfficeEngine {
       this.setOver(h !== null || this.onIsland(p));
     } else {
       const on = this.find(p.clientX, p.clientY, rests);
-      this.overThing = on?.kind === 'touch';
+      this.overThing = this.former ? this.asks(this.tags.at(...this.at(p.clientX, p.clientY), rests)) : on?.kind === 'touch';
       this.setHover(on?.kind === 'person' ? on.id : null, again);
       this.cursor();
     }
@@ -1249,7 +1534,7 @@ export class ParkEngine implements OfficeEngine {
     if (this.widget) this.setOver(false);
   }
   private cursor(): void {
-    const as = this.down?.drag && !this.widget ? 'grabbing' : this.hovered || this.overThing ? 'pointer' : '';
+    const as = this.down?.drag && !this.widget ? 'grabbing' : (this.hovered && !this.former) || this.overThing ? 'pointer' : '';
     if (this.canvas.style.cursor !== as) this.canvas.style.cursor = as;
   }
   private agentId(id: AgentId): AgentId | null {
@@ -1262,9 +1547,13 @@ export class ParkEngine implements OfficeEngine {
       this.pointer = { clientX: e.clientX, clientY: e.clientY };
       const g = this.down;
       if (g && g.id === e.pointerId) {
-        // the button went up where nobody told us
-        if (e.buttons === 0) this.letDown(e.timeStamp);
-        else if (this.dragged(g, e)) return;
+        // the button went up where nobody told us, or while another one stays down: that is no `pointerup`
+        if (!(e.buttons & (g.button === 2 ? 2 : 1))) {
+          // the menu of a right button comes after it, and only if it did not pull
+          if (g.button === 2) this.noMenu = g.drag;
+          this.menu = null;
+          this.letDown(e.timeStamp);
+        } else if (this.dragged(g, e)) return;
       }
       this.look();
     });
@@ -1276,7 +1565,7 @@ export class ParkEngine implements OfficeEngine {
       this.sent.press(this.wayTo(e));
       if (this.down || (e.button !== 0 && (e.button !== 2 || this.widget))) return;
       const [x, y] = [e.clientX, e.clientY];
-      this.down = { id: e.pointerId, x, y, x0: x, y0: y, pan: e.button === 2 || e.shiftKey, on: this.grip(e), button: e.button, drag: false, lifts: false };
+      this.down = { id: e.pointerId, x, y, x0: x, y0: y, at: e.timeStamp, pan: e.button === 2 || e.shiftKey, on: this.grip(e), button: e.button, drag: false, lifts: false };
       // the hand is on it: whatever it was doing, it comes to rest in it
       if (!this.widget) this.grab();
     });
@@ -1286,8 +1575,12 @@ export class ParkEngine implements OfficeEngine {
       this.menu = null;
       this.letDown(e.timeStamp);
     });
+    this.listen<PointerEvent>(el, 'lostpointercapture', (e) => {
+      if (e.pointerId === this.down?.id) this.putDown();
+    });
     this.listen<Event>(window, 'blur', (e) => {
-      if (this.down?.drag) this.letDown(e.timeStamp);
+      // in the park also a press that has not moved yet: nobody is to be lifted by it later
+      if (this.down && (this.down.drag || !this.widget)) this.letDown(e.timeStamp);
       this.held = false;
     });
     this.listen<PointerEvent>(window, 'pointerup', (e) => {
@@ -1305,6 +1598,11 @@ export class ParkEngine implements OfficeEngine {
       const on = this.meant(e);
       this.met = [this.met[0], on?.kind ?? 'beside'];
       this.sent.letGo(on?.kind === 'ground' && e.target === el ? on : null);
+      if (this.former) {
+        // the page ends the photo with it
+        if (this.asks(h)) this.emit('select', h.id);
+        return;
+      }
       if (h?.away) {
         this.goTo(h.id);
         return;
@@ -1329,7 +1627,7 @@ export class ParkEngine implements OfficeEngine {
       const h = this.hit(e);
       if (h?.away) return;
       const id = h && this.agentId(h.id);
-      if (id) {
+      if (id && !this.former) {
         this.approach(id);
         this.emit('activate', id);
       } else if (this.widget ? !h && this.onIsland(e) : bare(first) && bare(second)) this.resetView();
@@ -1353,10 +1651,14 @@ export class ParkEngine implements OfficeEngine {
           this.turnBy(by * WHEEL.turn * DEG);
           return;
         }
+        const k = Math.exp(-by * (e.ctrlKey ? WHEEL.pinch : WHEEL.size));
         const [x, y] = this.at(e.clientX, e.clientY);
+        // on the way to all of them it is a step from the size they are going to have, as with the button
+        if (this.setOut && !this.broken) this.fly({ scale: this.getScale() * k });
         // a touchpad sends many small steps: they are the movement itself
-        this.orbit.zoomBy(Math.exp(-by * (e.ctrlKey ? WHEEL.pinch : WHEEL.size)), x - this.w / 2, this.h / 2 - y, Math.abs(by) < WHEEL.fine);
-        this.scaleOpt = this.orbit.scale;
+        else this.orbit.zoomBy(k, x - this.w / 2, this.h / 2 - y, Math.abs(by) < WHEEL.fine);
+        this.scaleOpt = this.getScale();
+        this.aimed(this.scaleOpt);
         this.flow();
       },
       { passive: false }
@@ -1378,16 +1680,18 @@ export class ParkEngine implements OfficeEngine {
       this.sent.pulled();
       if (!this.widget) {
         if (g.pan) {
+          this.breakOff();
           this.letGo(true);
           // the few px that made it a drag are not caught up on
           [g.x, g.y] = [e.clientX, e.clientY];
         }
-        // nobody is under a hand that pulls; who is there afterwards is looked for once the island stands
+        // who and what is under it afterwards is looked for once the hand is off and the island stands
         this.slid = true;
         this.overThing = false;
-        this.setHover(null);
         this.canvas.setPointerCapture?.(e.pointerId);
         this.lift(g);
+        // nobody is under a hand that pulls; whoever is in it stays the one pointed at, and the page has nothing to hear
+        if (!g.lifts) this.setHover(null);
       }
       this.cursor();
     }
@@ -1402,8 +1706,11 @@ export class ParkEngine implements OfficeEngine {
     if (!g.drag && (g.pan || g.on)) return false;
     const [dx, dy] = [e.clientX - g.x, e.clientY - g.y];
     [g.x, g.y] = [e.clientX, e.clientY];
-    if (g.pan) this.orbit.pan(dx * this.view.dpr, dy * this.view.dpr);
-    else this.orbit.drag(dx, dy, this.across());
+    if (g.pan) {
+      this.breakOff();
+      this.orbit.pan(dx * this.view.dpr, dy * this.view.dpr);
+      this.aimed();
+    } else this.orbit.drag(dx, dy, this.across());
     this.flow();
     return true;
   }
@@ -1418,7 +1725,11 @@ export class ParkEngine implements OfficeEngine {
     if (!g.drag) this.orbit.forget();
     else {
       this.release(at);
-      if (g.pan) this.orbit.panned();
+      if (g.pan) {
+        this.orbit.panned();
+        const far = Math.hypot(g.x - g.x0, g.y - g.y0);
+        this.placed = this.broken && (far > ASIDE_FAR || (far > ASIDE && at - g.at > BRIEF_MS));
+      }
     }
     this.wake();
   }
@@ -1439,6 +1750,7 @@ export class ParkEngine implements OfficeEngine {
 
   destroy(): void {
     if (this.destroyed) return;
+    this.putDown();
     this.destroyed = true;
     this.sent.cancel();
     later.moves(this, false);

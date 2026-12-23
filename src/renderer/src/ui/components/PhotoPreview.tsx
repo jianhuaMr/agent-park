@@ -1,5 +1,5 @@
 /** The finished card of the group photo: save it, take another one, done. */
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { officeActions, useOffice } from '../../store/store';
 import { useT } from '../hooks';
 import { Icon } from './Icon';
@@ -11,6 +11,17 @@ type Saving = 'idle' | 'saving' | 'saved' | 'failed';
 export function PhotoPreview(): React.JSX.Element | null {
   const photo = useOffice((s) => s.ui.photo);
   return photo.mode === 'shown' ? <Preview blob={photo.blob} name={photo.name} /> : null;
+}
+
+/** the window it is shown in, and nothing of what it does */
+export function PhotoWindow({ url, footer, onClose }: { url: string | null; footer: ReactNode; onClose: () => void }): React.JSX.Element {
+  const t = useT();
+  return (
+    <Modal title={t('photo.open')} icon="camera" width={760} className="ao-photo-modal" onClose={onClose} testId="photo-preview" footer={footer}>
+      {/* async: four million pixels are unpacked beside the pictures on the screen, not in the middle of one: the park behind it may still be turning */}
+      <div className="ao-photo-frame">{url ? <img src={url} alt={t('photo.alt')} draggable={false} decoding="async" /> : null}</div>
+    </Modal>
+  );
 }
 
 function Preview({ blob, name }: { blob: Blob; name: string }): React.JSX.Element {
@@ -38,13 +49,9 @@ function Preview({ blob, name }: { blob: Blob; name: string }): React.JSX.Elemen
   const step = (type: 'retake' | 'close') => (): void => officeActions().photo({ type });
 
   return (
-    <Modal
-      title={t('photo.open')}
-      icon="camera"
-      width={760}
-      className="ao-photo-modal"
+    <PhotoWindow
+      url={url}
       onClose={step('close')}
-      testId="photo-preview"
       footer={
         <>
           <button type="button" className="ao-btn" onClick={step('retake')} data-testid="photo-again">
@@ -69,8 +76,6 @@ function Preview({ blob, name }: { blob: Blob; name: string }): React.JSX.Elemen
           ) : null}
         </>
       }
-    >
-      <div className="ao-photo-frame">{url ? <img src={url} alt={t('photo.alt')} draggable={false} /> : null}</div>
-    </Modal>
+    />
   );
 }

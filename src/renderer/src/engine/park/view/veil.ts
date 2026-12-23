@@ -8,8 +8,8 @@ import { Spring } from './feel';
 
 /** per second */
 const RATE = 11;
-/** the most people behind one crown that count */
-export const HOLES = 6;
+/** the most people behind one crown that count: all who stand for the photo may have it before them. Nobody there costs nothing */
+export const HOLES = 16;
 /** a face this far inside the egg of a crown (1 = its edge) is hidden, and until this far it stays so */
 const IN = 0.9;
 const OUT = 1.02;

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentSnapshot } from '../../../../../src/shared/types';
 import type { StaffDirectory, StaffInfo } from '../../../../../src/shared/staff';
 import type { Drawable } from '../../../../../src/renderer/src/engine/park/render/gpu';
+import type { OfficeBeat } from '../../../../../src/renderer/src/engine/api';
 import { ParkEngine } from '../../../../../src/renderer/src/engine/park/engine';
 import { ME_ID, residentId } from '../../../../../src/renderer/src/engine/sim/presence';
 import type { Actor } from '../../../../../src/renderer/src/engine/park/sim/sim';
@@ -62,7 +63,7 @@ afterEach(() => {
 /** a park with a clock of its own, 60 pictures a second */
 class Park {
   readonly e: ParkEngine;
-  constructor(o: { widget?: boolean; reducedMotion?: boolean; maxFps?: number } = {}) {
+  constructor(o: { widget?: boolean; reducedMotion?: boolean; focusMode?: boolean; maxFps?: number } = {}) {
     const { widget, ...rest } = o;
     this.e = new ParkEngine({ canvas: fakeCanvas(new Map(), 1424, 861), scene: widget ? 'widget' : 'office', locale: 'en', pointerInput: false, ...rest } as never);
     open.push(this.e);
@@ -436,6 +437,72 @@ describe('the small things', () => {
       expect(seen.filter((f) => f > 0 && f < 1).length).toBeGreaterThan(8);
     });
   }
+});
+
+describe('a moment of the record', () => {
+  const task = (id: string, live = true): OfficeBeat => ({ kind: 'handover', agentId: id, live });
+  const planes = (p: Park): Prop[] => p.wanted.filter((q) => q.kind === 'plane');
+  /** at work for a while, in a park that is painted because of that alone */
+  const office = async (o?: ConstructorParameters<typeof Park>[0], ...ids: string[]): Promise<Park> => {
+    const p = new Park(o);
+    p.e.setAgents((ids.length ? ids : ['x', 'y']).map((id) => at(id)));
+    await p.run(6);
+    return p;
+  };
+
+  it('a task that was just given flies over as a paper plane, in the very next picture, and lands in their hands', async () => {
+    const p = await office();
+    const before = p.things.length;
+    expect(p.e.beat(task('x'))).toBe(true);
+    await p.run(1 / 30);
+    expect(planes(p).length).toBe(1);
+    expect(p.things.length).toBe(before + 1);
+    const x = p.a('x');
+    let last = planes(p)[0]!;
+    await p.run(3, () => (last = planes(p)[0] ?? last));
+    expect(planes(p)).toEqual([]);
+    expect(Math.hypot(last.x - x.x, last.z - x.z)).toBeLessThan(0.6);
+    expect(p.things.length).toBe(before);
+  });
+
+  it('flies also when nothing was painted before it came', async () => {
+    const p = new Park();
+    p.e.setAgents([at('x', { status: 'resting', activity: 'none' })]);
+    await p.run(30);
+    const n = card.pictures.length;
+    await p.run(0.5);
+    expect(card.pictures.length).toBe(n);
+    expect(p.e.beat(task('x'))).toBe(true);
+    await p.run(1);
+    expect(card.pictures.length).toBeGreaterThan(n + 50);
+    expect(planes(p).length).toBe(1);
+  });
+
+  it('history is not played, nor what the states say by themselves, nor a task for somebody who is not there', async () => {
+    const p = await office();
+    for (const b of [task('x', false), task('nobody'), { kind: 'asksMe', agentId: 'x', live: true, reason: 'question' }, { kind: 'approved', agentId: 'x', live: true }] as OfficeBeat[]) expect(p.e.beat(b), b.kind).toBe(false);
+    await p.run(0.2);
+    expect(planes(p)).toEqual([]);
+    expect(p.a('x').play).toBeNull();
+  });
+
+  it('nor anything on the small island, in focus mode or with less motion', async () => {
+    for (const o of [{ widget: true }, { focusMode: true }, { reducedMotion: true }]) {
+      const p = await office(o);
+      expect(p.e.beat(task('x')), JSON.stringify(o)).toBe(false);
+      await p.run(0.2);
+      expect(planes(p)).toEqual([]);
+    }
+  });
+
+  it('three at a time, on the second screen as well; the work of the others simply begins', async () => {
+    for (const o of [{}, { maxFps: 20 }]) {
+      const p = await office(o, 'a', 'b', 'c', 'd', 'e');
+      expect(['a', 'b', 'c', 'd', 'e'].map((id) => p.e.beat(task(id)))).toEqual([true, true, true, false, false]);
+      await p.run(0.2);
+      expect(planes(p).length).toBe(3);
+    }
+  });
 });
 
 describe('pictures a second', () => {

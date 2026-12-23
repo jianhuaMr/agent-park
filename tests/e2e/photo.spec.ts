@@ -23,6 +23,18 @@ test('taken, looked at, saved where it was asked for; a second one does not repl
   const pageErrors = collectPageErrors(page);
   const bar = page.getByTestId('photo-bar');
   const take = page.getByTestId('photo-take');
+  // the PNG is made by a worker (ui/lib/photoPng.ts), which has to load from the built app's files and under its policy
+  const workers: string[] = [];
+  page.on('worker', (w) => workers.push(w.url()));
+  await page.evaluate(() => {
+    const g = globalThis as unknown as { __packedHere: number; HTMLCanvasElement: { prototype: { toBlob(...a: unknown[]): void } } };
+    const own = g.HTMLCanvasElement.prototype.toBlob;
+    g.__packedHere = 0;
+    g.HTMLCanvasElement.prototype.toBlob = function (...a) {
+      g.__packedHere++;
+      own.apply(this, a);
+    };
+  });
 
   // called off with Esc and with its button: nothing is left of it
   for (const off of [() => page.keyboard.press('Escape'), () => page.getByTestId('photo-cancel').click()]) {
@@ -61,6 +73,9 @@ test('taken, looked at, saved where it was asked for; a second one does not repl
     return seen.size;
   });
   expect(colours).toBeGreaterThan(60);
+  expect(workers).toEqual([expect.stringMatching(/^file:.*\/photoPng\.worker-[\w-]+\.js$/)]);
+  expect(await page.evaluate(() => (globalThis as unknown as { __packedHere: number }).__packedHere), 'the page itself packs nothing').toBe(0);
+  await expect.poll(() => page.workers().length, { message: 'the worker goes with the photo' }).toBe(0);
   expect(readdirSync(folder), 'nothing is written before it is asked for').toEqual([]);
 
   const save = page.getByTestId('photo-save');
@@ -132,6 +147,19 @@ test('everybody comes to the tree, at most sixteen, and goes back to their own p
   expect((await seats())[WHO]).not.toBe(before[WHO]);
   // from above at least 20 degrees, so that the back row is seen (E17)
   expect((await atRest(page)).pitch).toBeGreaterThan(19.9);
+
+  // closer with the button, then the main view in each of its ways: all of them again, not the whole island
+  const size = (): Promise<number> => page.evaluate(() => (globalThis as unknown as { __aoEngine: { getScale(): number } }).__aoEngine.getScale());
+  const all = await size();
+  const [closer, front] = [page.locator('.ao-office-controls .ao-tool-btn').first(), page.locator('.ao-home-btn')];
+  for (const back of [() => front.click(), () => page.keyboard.press('Home')]) {
+    await closer.click();
+    await atRest(page);
+    expect(await size()).toBeGreaterThan(all * 1.1);
+    await back();
+    await atRest(page);
+    expect((await size()) / all).toBeCloseTo(1, 1);
+  }
 
   await page.getByTestId('photo-cancel').click();
   await expect.poll(async () => (await posing()).gathered).toBe(false);

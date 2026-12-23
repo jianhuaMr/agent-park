@@ -37,6 +37,9 @@ const SHOT = `(() => {
   const blob = HTMLCanvasElement.prototype.toBlob;
   HTMLCanvasElement.prototype.toBlob = function () { return blob.apply(got(this), arguments); };
   if (window.OffscreenCanvas) { const go = OffscreenCanvas.prototype.convertToBlob; OffscreenCanvas.prototype.convertToBlob = function () { return go.apply(got(this), arguments); }; }
+  // the card goes to another thread as a picture: this is where it leaves the page
+  const picture = window.createImageBitmap;
+  window.createImageBitmap = function (c, ...o) { return picture.call(window, c instanceof HTMLCanvasElement ? got(c) : c, ...o); };
   const walk = (v, d = 0) => { if (typeof v === 'string') S.sent.push(v); else if (v && typeof v === 'object' && d < 5 && !ArrayBuffer.isView(v)) for (const q of Object.values(v)) walk(q, d + 1); };
   const post = Worker.prototype.postMessage;
   Worker.prototype.postMessage = function (m) { walk(m); return post.apply(this, arguments); };

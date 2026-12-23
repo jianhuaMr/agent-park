@@ -1,7 +1,7 @@
 /**
  * The group photo over the canvas: everybody comes to the big tree (`OfficeEngine.gather`), a bar
  * with the shutter, a short flash. The finished card is shown by PhotoPreview.
- * An engine without `gather` is photographed as it is; one without `photo` says "no picture".
+ * An engine without `gather` is photographed as it is; one without `develop` says "no picture".
  */
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { OfficeEngine } from '../../engine/api';

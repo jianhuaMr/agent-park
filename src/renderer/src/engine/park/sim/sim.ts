@@ -1034,8 +1034,8 @@ export class ParkSim implements Stage, Host {
     this.touched();
     return this.plays.lift(id);
   }
-  carry(x: number, z: number): void {
-    this.plays.carry(x, z);
+  carry(x: number, z: number, out = false): void {
+    this.plays.carry(x, z, out);
   }
   drop(): void {
     this.plays.drop();

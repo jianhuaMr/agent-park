@@ -20,7 +20,7 @@ export const UNIT = 20;
 export const PITCH_MIN = (14 * Math.PI) / 180;
 export const PITCH_MAX = (68 * Math.PI) / 180;
 /** closest view, CSS px per metre */
-const CLOSEST = 260;
+export const CLOSEST = 260;
 /** furthest view, share of the size at which all of it fits */
 const FURTHEST = 0.8;
 /** within this much of it (logarithm) the size is bound to the furthest */
@@ -222,6 +222,11 @@ export class Orbit {
     const k = this.aside(yaw, pitch);
     return Math.exp(k === 0 ? this.front : lerp(this.front, this.full.value(pitch), k));
   }
+  /** … and in another picture of the same view, `w` × `h` px */
+  fitOn(w: number, h: number): number {
+    const f = this.frame(this.around.at, this.tilt.at);
+    return Math.min(w / (f.r - f.l), h / (f.t - f.b));
+  }
   /** px per metre, for a size as the user knows it */
   private scaleFor(zoom: number | 'auto', yaw: number, pitch: number): number {
     const fit = this.fit(yaw, pitch);
@@ -386,6 +391,18 @@ export class Orbit {
   get pose(): ViewPose {
     return { yaw: this.around.at, pitch: this.tilt.at, scale: this.zoom, x: this.x, y: this.y, z: this.z };
   }
+  /** … and where it will be when all of that has come to rest */
+  get goal(): ViewPose {
+    return { ...this.pose, yaw: this.around.end, pitch: this.tilt.end };
+  }
+  /** … and the picture then, as if nothing kept the middle on the island */
+  get ahead(): ViewState & { cam: Camera } {
+    const [yaw, pitch] = [this.around.end, this.tilt.end];
+    const cam = cameraOf(yaw, pitch);
+    const { r, u } = cam;
+    const y = this.y ?? this.middle();
+    return { x: this.x * r[0] + this.z * r[2], y: this.x * u[0] + y * u[1] + this.z * u[2], scale: this.scaleFor(this.zoom, yaw, pitch), dpr: this.view.dpr, cam };
+  }
   /** at once */
   set pose(p: ViewPose) {
     this.around.set(p.yaw);
@@ -410,6 +427,10 @@ export class Orbit {
     if (Math.abs(turn(0, this.around.at)) > 0.5 * DEG || Math.abs(this.tilt.at - ELEV) > 0.5 * DEG) return false;
     return Math.hypot(this.offX.at, this.offY.at, this.offZ.at) < 0.1;
   }
+  /** it turns, by itself or in a hand */
+  get turning(): boolean {
+    return this.around.busy || this.tilt.busy;
+  }
   /** something moves, or is about to */
   get busy(): boolean {
     return this.around.busy || this.tilt.busy || this.wheel || this.size.busy || this.offX.busy || this.offY.busy || this.offZ.busy || this.slipX.busy || this.slipY.busy;
@@ -427,6 +448,20 @@ export class Orbit {
     return left(this.size) > SEEN || this.offs.some((s) => left(s) * px > 1);
   }
 
+  /** still a good way from the place or the size it goes to by itself: the picture is not yet the one that was meant */
+  get far(): boolean {
+    return this.going && (Math.abs(this.size.at) > 0.05 || (Math.hypot(this.offX.at, this.offY.at, this.offZ.at) * this.view.scale) / this.view.dpr > 40);
+  }
+
+  /** from now on it looks down at least this much (radians). It does not move because of that: only the next way ends there */
+  lowest(pitch: number): void {
+    this.tilt.min = pitch;
+  }
+  /** the same direction as `yaw`, by the shorter way around from where it is going to be */
+  nearest(yaw: number): number {
+    return yaw + Math.round((this.around.end - yaw) / TAU) * TAU;
+  }
+
   // ------------------------------------------------------------------ the hand on it
 
   /** a hand takes hold of the island: whatever it was doing comes to rest in it */
@@ -439,8 +474,8 @@ export class Orbit {
   drag(dx: number, dy: number, across: number): void {
     const k = (HALF_TURN * DEG) / Math.max(1, across);
     if (this.calm) {
-      this.around.set(this.around.at - dx * k);
-      this.tilt.set(this.tilt.at + dy * k * TILT_SHARE);
+      this.around.put(-dx * k);
+      this.tilt.put(dy * k * TILT_SHARE);
       this.look();
       return;
     }
@@ -449,8 +484,10 @@ export class Orbit {
   }
   /** let go, `after` s since the last step */
   release(after = 0): void {
-    this.around.release(after);
-    this.tilt.release(after);
+    for (const s of [this.around, this.tilt]) {
+      if (this.calm) s.set(s.at);
+      else s.release(after);
+    }
   }
   /** it was only a click: the few px of it are taken back */
   forget(): void {
@@ -617,9 +654,13 @@ export class Orbit {
     const { offX, offY, offZ, size } = this;
     const { cam, scale, dpr } = this.view;
     const { r, u } = cam;
-    const v = Math.hypot(offX.speed * r[0] + offZ.speed * r[2], offX.speed * u[0] + offY.speed * u[1] + offZ.speed * u[2]);
-    const rate = clamp((v * scale) / dpr / STAY.far, STAY.soft, STAY.hard);
-    // the place that is wanted stays wanted: only the way there ends here. The wheel goes on, it is a hand as well
+    // the wheel goes on, it is a hand as well
+    const grows = this.wheel ? 0 : Math.abs(size.speed) / 2;
+    // the fastest there is in the window: a corner, when the picture grows as well
+    const vx = Math.abs(offX.speed * r[0] + offZ.speed * r[2]) * scale + grows * this.w;
+    const vy = Math.abs(offX.speed * u[0] + offY.speed * u[1] + offZ.speed * u[2]) * scale + grows * this.h;
+    const rate = clamp(Math.hypot(vx, vy) / dpr / STAY.far, STAY.soft, STAY.hard);
+    // the place that is wanted stays wanted: only the way there ends here
     for (const s of this.wheel ? this.offs : [...this.offs, size]) s.go(s.at + s.speed / rate, rate);
   }
   /** nobody is followed any more: this place is as good as any */

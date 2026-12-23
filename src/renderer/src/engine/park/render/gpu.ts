@@ -22,6 +22,7 @@
  * replace (`NOISE_FS`); every job has its own short program; the camera and all bones are sent once
  * per picture; and nothing is made, compiled or sent to the chip in the middle of a movement.
  */
+import type { PhotoStripe } from '../../api';
 import { NEARBY, RIM, type MeshData } from './mesher';
 import { ballOf, CORNER, packing, STROKE, type Ball, type Packed, type Surface } from './pack';
 import { cross, FRONT, ident, norm, rgb, type Camera, type M4, type V3 } from './math';
@@ -519,6 +520,13 @@ const IDENT = ident();
 /** ink may stick out of the ball around a crown (m) */
 const INK_OUT = 0.1;
 
+/**
+ * Rows of a large picture that are painted at once. All of it in one go holds up the card, and with it
+ * everything on the screen, for longer than one picture of the display; more parts would mean the whole
+ * park once more for each
+ */
+const STRIPE = 180;
+
 /** a lost context normally comes back at once; after this long it will not */
 const RESTORE_MS = 6000;
 
@@ -591,6 +599,8 @@ export class Gpu {
   private readonly paper: [number, number, number, number] = [0, 0, 0, 0];
   private paperOf = '';
   private readonly part = { w: 0, h: 0 };
+  /** counts the contexts: what was made in one that is gone is of no use in the next */
+  private life = 0;
   /** the context is gone; the owner must rebuild when `onRestored` fires */
   get lost(): boolean {
     // the event comes later than the loss itself: ask the context too
@@ -674,6 +684,7 @@ export class Gpu {
 
   private init(): void {
     const gl = this.gl;
+    this.life++;
     // Which corner of a triangle its `flat` numbers come from: all three have the same ones (corners.test.ts), so no
     // pixel depends on it. But with the last corner, as WebGL begins, Direct3D needs a step of its own for every
     // painted triangle, a third of a millisecond a picture; with the first one it needs none
@@ -1361,7 +1372,8 @@ export class Gpu {
     gl.disable(gl.BLEND);
   }
 
-  private begin(w: number, h: number): void {
+  /** a new picture of w × h px; or, of one, what is above its lowest `low` rows, as far as `into` reaches */
+  private begin(w: number, h: number, into = this.msFb, low = 0): void {
     const gl = this.gl;
     this.vw = w;
     this.vh = h;
@@ -1369,8 +1381,8 @@ export class Gpu {
     gl.bindTexture(gl.TEXTURE_2D, this.sunTex);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.noise);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.msFb);
-    gl.viewport(0, 0, w, h);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, into);
+    gl.viewport(0, -low, w, h);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.depthMask(true);
@@ -1393,6 +1405,49 @@ export class Gpu {
     this.paper[3] = p ? 1 : 0;
   }
 
+  /** what of all this is in the window; which crowns are thin, as the bits of a number */
+  private choose(v: ViewState, w: number, h: number, all: readonly Drawable[], thin: readonly Thin[] | undefined): number {
+    const { solid, crowns, seen: people } = this;
+    solid.length = people.length = 0;
+    solid.push(this.still!);
+    let washed = 0;
+    for (let i = 0; i < crowns.length; i++) {
+      const b = crowns[i]!.mesh.ball;
+      if (!this.inSight(b[0], b[1], b[2], b[3] + INK_OUT, v, w, h)) continue;
+      if (thin?.[i]?.n) washed += 2 ** i;
+      else solid.push(crowns[i]!);
+    }
+    for (let i = 0; i < all.length; i++) {
+      const at = all[i]!.model;
+      if (this.inSight(at[12]!, at[13]!, at[14]!, REACH, v, w, h)) people.push(all[i]!);
+    }
+    return washed;
+  }
+  /** the park and everybody in it at once, for a picture of which nothing is kept */
+  private passing(): void {
+    const gl = this.gl;
+    this.gather(this.seen);
+    this.park(true, () => {
+      // a shadow lies a little above the ground: it would run over their feet
+      gl.enable(gl.STENCIL_TEST);
+      gl.stencilFunc(gl.ALWAYS, STANDS, 0xff);
+      gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+      this.bodies(HOLD_MODEL);
+      gl.disable(gl.STENCIL_TEST);
+    });
+    if (this.lotN) {
+      this.shadows();
+      this.pens();
+    }
+    // the lines of the park last: they run over people behind them, with soft edges
+    this.parkInk();
+  }
+  /** what lies over everything else: who comes or goes, and the crowns that are thin */
+  private over(washed: number, thin: readonly Thin[] | undefined): void {
+    this.faded();
+    if (washed) for (let i = 0; i < this.crowns.length; i++) if (Math.floor(washed / 2 ** i) % 2) this.veil(this.crowns[i]!, thin![i]!);
+  }
+
   /**
    * Draws one picture (w × h device px) into `this.canvas`. What of the canvas it fills, from its
    * lower left corner: less than all only with `how.share`; null: there is no picture.
@@ -1406,38 +1461,12 @@ export class Gpu {
     this.afar = v.scale <= NEARBY * v.dpr;
     this.sunMap(c, v.scale);
     this.eye(v, w, h, how.fine);
-    const { solid, crowns, seen: people } = this;
-    solid.length = people.length = 0;
-    solid.push(this.still);
-    let washed = 0;
-    for (let i = 0; i < crowns.length; i++) {
-      const b = crowns[i]!.mesh.ball;
-      if (!this.inSight(b[0], b[1], b[2], b[3] + INK_OUT, v, w, h)) continue;
-      if (how.thin?.[i]?.n) washed += 2 ** i;
-      else solid.push(crowns[i]!);
-    }
-    for (let i = 0; i < all.length; i++) {
-      const at = all[i]!.model;
-      if (this.inSight(at[12]!, at[13]!, at[14]!, REACH, v, w, h)) people.push(all[i]!);
-    }
+    const { solid, seen: people } = this;
+    const washed = this.choose(v, w, h, all, how.thin);
     if (how.moving) {
       const k = how.share ?? 1;
       this.begin(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)));
-      this.gather(people);
-      this.park(true, () => {
-        // a shadow lies a little above the ground: it would run over their feet
-        gl.enable(gl.STENCIL_TEST);
-        gl.stencilFunc(gl.ALWAYS, STANDS, 0xff);
-        gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
-        this.bodies(HOLD_MODEL);
-        gl.disable(gl.STENCIL_TEST);
-      });
-      if (this.lotN) {
-        this.shadows();
-        this.pens();
-      }
-      // the lines of the park last: they run over people behind them, with soft edges
-      this.parkInk();
+      this.passing();
     } else {
       const o = this.keptOf;
       if (o.x !== v.x || o.y !== v.y || o.scale !== v.scale || o.dpr !== v.dpr || o.yaw !== c.yaw || o.pitch !== c.pitch || o.crowns !== washed || o.paper !== this.paperOf) {
@@ -1478,8 +1507,7 @@ export class Gpu {
       gl.depthFunc(gl.LEQUAL);
       this.people(people, HOLD_MODEL);
     }
-    this.faded();
-    if (washed) for (let i = 0; i < crowns.length; i++) if (Math.floor(washed / 2 ** i) % 2) this.veil(crowns[i]!, how.thin![i]!);
+    this.over(washed, how.thin);
     if (!how.unseen) this.present();
     this.part.w = this.vw;
     this.part.h = this.vh;
@@ -1503,6 +1531,100 @@ export class Gpu {
       this.faded();
     }
     this.present();
+  }
+
+  /**
+   * A large picture beside the one of the window, whose canvas and buffers stay as they are: painted in
+   * stripes from the top, into buffers of their own. `soon`: each step paints one of them or looks
+   * whether the card has finished one, and never waits for it; `v`, `all` and `how` must stay the same
+   * until the end. Otherwise all of it is there after the first step. In the end: whether it was painted.
+   */
+  *stripes(w: number, h: number, v: ViewState, all: readonly Drawable[], how: Pick<Shown, 'thin' | 'paper'>, got: (s: PhotoStripe) => void, soon: boolean): Generator<void, boolean> {
+    if (this.lost || !this.still || w < 1 || h < 1) return false;
+    const { gl, life } = this;
+    const gone = (): boolean => this.lost || life !== this.life;
+    const most = Math.min(STRIPE, h);
+    const [ms, one] = [gl.createFramebuffer(), gl.createFramebuffer()];
+    const store = [gl.createRenderbuffer(), gl.createRenderbuffer(), gl.createRenderbuffer()] as const;
+    const room = (b: WebGLRenderbuffer, samples: number, format: number, fb: WebGLFramebuffer, at: number): void => {
+      gl.bindRenderbuffer(gl.RENDERBUFFER, b);
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, format, w, most);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, at, gl.RENDERBUFFER, b);
+    };
+    room(store[0], this.samples, gl.RGBA8, ms, gl.COLOR_ATTACHMENT0);
+    room(store[1], this.samples, gl.DEPTH24_STENCIL8, ms, gl.DEPTH_STENCIL_ATTACHMENT);
+    room(store[2], 0, gl.RGBA8, one, gl.COLOR_ATTACHMENT0);
+    const rows = new Uint8Array(w * most * 4);
+    /** the card has the lowest row first */
+    const give = (y: number, n: number): void => {
+      const pixels = new Uint8ClampedArray(w * n * 4);
+      for (let i = 0; i < n; i++) pixels.set(rows.subarray((n - 1 - i) * w * 4, (n - i) * w * 4), i * w * 4);
+      got({ y, h: n, pixels });
+    };
+    /** painted, and on their way from the card */
+    const due: { y: number; h: number; from: WebGLBuffer; done: WebGLSync }[] = [];
+    try {
+      for (let y = 0; y < h || due.length; ) {
+        if (gone()) return false;
+        if (y < h) {
+          const n = Math.min(most, h - y);
+          this.stripe(w, h, v, all, how, y, n, ms, one);
+          if (soon) {
+            const from = gl.createBuffer();
+            gl.bindBuffer(gl.PIXEL_PACK_BUFFER, from);
+            gl.bufferData(gl.PIXEL_PACK_BUFFER, w * n * 4, gl.STREAM_READ);
+            gl.readPixels(0, 0, w, n, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+            gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+            due.push({ y, h: n, from, done: gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)! });
+            gl.flush();
+          } else {
+            gl.readPixels(0, 0, w, n, gl.RGBA, gl.UNSIGNED_BYTE, rows);
+            give(y, n);
+          }
+          y += n;
+        }
+        if (soon) yield;
+        const s = due[0];
+        if (!s || gone() || gl.getSyncParameter(s.done, gl.SYNC_STATUS) !== gl.SIGNALED) continue;
+        due.shift();
+        // whatever goes wrong now leaves nothing, not the rows of the stripe before
+        rows.fill(0);
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, s.from);
+        gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, rows, 0, w * s.h * 4);
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+        gl.deleteBuffer(s.from);
+        gl.deleteSync(s.done);
+        give(s.y, s.h);
+      }
+      return !gone();
+    } finally {
+      for (const s of due) {
+        gl.deleteBuffer(s.from);
+        gl.deleteSync(s.done);
+      }
+      for (const b of store) gl.deleteRenderbuffer(b);
+      gl.deleteFramebuffer(ms);
+      gl.deleteFramebuffer(one);
+    }
+  }
+  /** `n` rows of it from `y` on, smooth, in `one` */
+  private stripe(w: number, h: number, v: ViewState, all: readonly Drawable[], how: Pick<Shown, 'thin' | 'paper'>, y: number, n: number, ms: WebGLFramebuffer, one: WebGLFramebuffer): void {
+    const gl = this.gl;
+    this.ground(how.paper);
+    this.afar = v.scale <= NEARBY * v.dpr;
+    this.sunMap(v.cam ?? FRONT, v.scale);
+    this.eye(v, w, h);
+    // whoever is not in it is left out
+    const washed = this.choose({ ...v, y: v.y + (h / 2 - y - n / 2) / v.scale }, w, n, all, how.thin);
+    this.begin(w, h, ms, h - y - n);
+    this.passing();
+    this.over(washed, how.thin);
+    gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, ms);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, one);
+    gl.blitFramebuffer(0, 0, w, n, 0, 0, w, n, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, one);
   }
 
   private resolve(to: WebGLFramebuffer | null): void {

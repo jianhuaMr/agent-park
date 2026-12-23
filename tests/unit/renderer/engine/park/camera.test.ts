@@ -6,6 +6,7 @@ import { headBox } from '../../../../../src/renderer/src/engine/park/view/heads'
 import { Orbit, outlineOf, PITCH_MAX, PITCH_MIN, UNIT } from '../../../../../src/renderer/src/engine/park/view/orbit';
 import { HALF_TURN, TURN } from '../../../../../src/renderer/src/engine/park/view/feel';
 import { blobOf, covers, HOLES, Veils } from '../../../../../src/renderer/src/engine/park/view/veil';
+import { PHOTO_MAX } from '../../../../../src/renderer/src/engine/park/sim/photo';
 import { PARK_MAP, WIDGET_MAP } from '../../../../../src/renderer/src/engine/park/world/map';
 
 const same = (a: ArrayLike<number>, b: ArrayLike<number>, digits = 9): void => {
@@ -190,6 +191,42 @@ describe('the orbit', () => {
     o.goHome();
     expect(o.pose).toEqual({ yaw: 0, pitch: ELEV, scale: 'auto', x: 0, y: null, z: 0 });
     expect(o.busy).toBe(false);
+  });
+
+  it('with less motion a pull turns it at once, and the few px of a click are taken back as ever', () => {
+    const o = orbit();
+    o.calm = true;
+    for (let i = 0; i < 4; i++) {
+      o.grab();
+      o.drag(3, 2, 1424);
+      expect(o.pose.yaw).toBeCloseTo((-3 * Math.PI) / 1424, 9);
+      expect(o.pose.pitch).toBeGreaterThan(ELEV);
+      o.forget();
+      expect(o.pose).toMatchObject({ yaw: 0, pitch: ELEV });
+      expect(o.home).toBe(true);
+      expect(o.busy).toBe(false);
+    }
+    o.grab();
+    o.drag(300, 0, 1424);
+    o.drag(56, 0, 1424);
+    const { yaw } = o.pose;
+    expect(yaw).toBeCloseTo(-Math.PI / 4, 9);
+    // let go it stays there, and does not roll on
+    o.release(0.01);
+    for (let i = 0; i < 30; i++) o.step(1 / 60);
+    expect(o.pose.yaw).toBe(yaw);
+    expect(o.busy).toBe(false);
+    // a click there does not take back the pull
+    o.grab();
+    o.drag(-3, 0, 1424);
+    o.forget();
+    expect(o.pose.yaw).toBe(yaw);
+    // up and down no further than it goes, and back from there with the first px
+    o.grab();
+    o.drag(0, 5000, 1424);
+    expect(o.pose.pitch).toBe(PITCH_MAX);
+    o.drag(0, -10, 1424);
+    expect(o.pose.pitch).toBeLessThan(PITCH_MAX);
   });
 
   it('follows somebody, and may be turned meanwhile', () => {
@@ -459,6 +496,8 @@ describe('tree crowns in the way', () => {
     const v = new Veils(crowns);
     look(v, 0, Object.fromEntries(Array.from({ length: HOLES + 4 }, (_, i) => [`p${i}`, at(4 + i * 0.1)])), true);
     expect(v.thin[0]!.n).toBe(HOLES);
+    // … and that is everybody of the photo
+    expect(HOLES).toBeGreaterThanOrEqual(PHOTO_MAX);
   });
 });
 

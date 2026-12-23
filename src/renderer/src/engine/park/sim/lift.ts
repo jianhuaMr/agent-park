@@ -3,7 +3,8 @@
  *
  * In the hand the place is the hand's, exactly; only the height and the legs, which trail behind,
  * are on springs. Let go, they keep the speed of that moment and come down on critically damped
- * springs, without a fixed time. Over water or a table they first glide aside and land then.
+ * springs, without a fixed time. Over water, a table or beyond the edge they glide aside, and sink on
+ * the way as well: nobody hangs in the air, or floats up over the lawn, before they come down.
  */
 import { P, type Pose } from '../art/person';
 import type { Pt } from '../world/map';
@@ -16,10 +17,14 @@ const UP = 13;
 const DOWN = 20;
 const ASIDE = 10;
 const LEGS = 9;
-/** nobody shoots sideways: far from open ground they glide about this fast at most (m/s) */
+/** nobody shoots sideways: far from open ground they glide about this fast at most (m/s) … */
 const GLIDE = 2.8;
-/** further than this from the place to land on they stay up */
-const NEAR = 0.2;
+/** … but are never slower on their way than this (per second): who hung out in front of the island, seen from low down, has metres to go that are only a few px */
+const SLOWEST = 2.5;
+/** closer than this to the place to land on they come straight down … */
+const NEAR = 0.1;
+/** … on the way there they sink with the way, a little behind it (share of its rate): nearly a straight line, and the feet come to the grass only when it is all but over */
+const SINKS = 0.7;
 /** the speed of the hand is what it did in about this time (s); faster than this nobody is thrown (m/s) */
 const HAND_S = 0.04;
 const THROWN = 8;
@@ -88,10 +93,10 @@ export class Flight {
     const n = Math.ceil(dt / STEP);
     for (let i = 0; i < n; i++) {
       const far = Math.hypot(this.x.at - tx, this.z.at - tz);
-      const rate = Math.min(ASIDE, Math.max(2 * GLIDE, Math.hypot(this.x.v, this.z.v)) / Math.max(far, 0.01));
+      const rate = Math.min(ASIDE, Math.max(SLOWEST, Math.max(2 * GLIDE, Math.hypot(this.x.v, this.z.v)) / Math.max(far, 0.01)));
       pull(this.x, tx, rate, dt / n);
       pull(this.z, tz, rate, dt / n);
-      pull(this.y, far > NEAR ? LIFT_Y : 0, far > NEAR ? UP : DOWN, dt / n);
+      pull(this.y, 0, far > NEAR ? SINKS * rate : DOWN, dt / n);
       if (this.y.at < 0 || (far <= NEAR && stands(this.y, 0, THERE))) rest(this.y, 0);
     }
     this.legs(dt);

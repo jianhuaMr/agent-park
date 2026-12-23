@@ -71,7 +71,8 @@ export const RATE = {
 /**
  * Whoever is followed is lifted while they walk: the camera runs out on the spot. `far`: px of the page
  * it still goes at most; at least as quick as `soft` (per second), quicker for who goes fast or is seen
- * from near, but never as hard as a blow.
+ * from near, but never as hard as a blow. On a flight close to somebody that comes first: from its
+ * fastest the edges of the picture go on for more than `far`, but stand within a tenth of a second.
  */
 export const STAY = { far: 10, soft: 22, hard: 45 };
 /** give beyond an end: how much at most, and how stiff from the start (1 = follows the hand at first) */
@@ -81,7 +82,9 @@ export const GIVE = {
   /** share of the size */
   size: { most: 0.13, soft: 0.5 },
   /** share of the window */
-  place: { most: 0.09, soft: 0.5 }
+  place: { most: 0.09, soft: 0.5 },
+  /** m of the picture: somebody in a hand that has left the island */
+  hand: { most: 0.6, soft: 1 }
 };
 /** the wheel has no end: this long after its last notch (s) the hand is taken to be off it */
 export const WHEEL_ENDS = 0.12;
@@ -129,7 +132,8 @@ export class Heavy {
   constructor(
     private readonly w: Weight,
     at: number,
-    private readonly min = -Infinity,
+    /** may change: whoever is beyond it then stays there until something moves them */
+    public min = -Infinity,
     private readonly max = Infinity
   ) {
     this.at = this.goal = at;
@@ -192,6 +196,12 @@ export class Heavy {
   }
   drag(by: number): void {
     if (this.doing === 'held') this.moved += by;
+  }
+  /** … with less motion: it is there at once, and still in the hand, which may have only clicked */
+  put(by: number): void {
+    this.grab();
+    this.at = this.goal = this.hand = clamp(this.at + by, this.min, this.max);
+    this.speed = 0;
   }
   /** the hand lets go, `after` s since the last step: a slow screen makes no other throw than a fast one */
   release(after = 0): void {
