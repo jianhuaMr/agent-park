@@ -5,7 +5,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { HERE, WINDOW } from './lib.mjs';
+import { HERE, sleep, WINDOW } from './lib.mjs';
 import { atTime, jumps, max, owed, reach, shifted, shown, top, tug } from './motion.mjs';
 
 /** @typedef {import('./lib.mjs').Stage} Stage */
@@ -18,10 +18,11 @@ const NORMAL = 65 / 180; // windows per second
 const last = (r) => /** @type {Row} */ (r[r.length - 1]);
 /** @param {Row[]} r */
 const first = (r) => /** @type {Row} */ (r[0]);
-/** @param {Stage} s @param {Pt} p @param {number} n */
-async function click(s, p, n = 1) {
+/** @param {Stage} s @param {Pt} p @param {number} n @param {number} between ms from one click to the next: in real time a hand needs some, and a quick one 80 */
+async function click(s, p, n = 1, between = 0) {
   await s.mouse('mouseMoved', p);
   for (let i = 1; i <= n; i++) {
+    if (i > 1 && between) await sleep(between);
     await s.mouse('mousePressed', p, { button: 'left', buttons: 1, clickCount: i });
     await s.mouse('mouseReleased', p, { button: 'left', clickCount: i });
   }
@@ -259,7 +260,7 @@ export async function large(run) {
       await s.focus();
       note('home', await s.live({ ms: 3000, at: [{ ms: 200, do: () => s.key('Home') }] }), 'Home');
       const at = await place(s, who);
-      note('to a person', await s.live({ ms: 2000, at: [{ ms: 200, do: () => click(s, at, 2) }] }), 'dblclick');
+      note('to a person', await s.live({ ms: 2000, at: [{ ms: 200, do: () => click(s, at, 2, 80) }] }), 'dblclick');
       // the machine itself, with nothing asked of it
       const alone = (await s.alone()).late;
       log(`  2560x1400: ${notes.join('; ')}${alone ? ` [the machine by itself lost ${alone} of 90 frames]` : ''}`);
