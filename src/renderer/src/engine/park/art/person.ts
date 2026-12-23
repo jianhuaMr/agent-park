@@ -369,7 +369,7 @@ export function setBones(bones: Float32Array, p: Pose): void {
   const most = Math.max(folder, book, food);
   if (most <= 0.03) put(B.thing, GONE);
   else if (folder === most) put(B.thing, trs(mid(0), mid(1) + 0.035, mid(2) + 0.025, 0, Math.max(0, 1.05 - p[P.torsoX]! * 1.9), 0, s(most)));
-  else if (book === most) put(B.thing, mul(trs(0, hl[1] + 0.05, hl[2] + 0.02, 0, -0.85, 0, s(most)), trs(-FAR, 0, 0)));
+  else if (book === most) put(B.thing, mul(trs(0, hl[1] + 0.05, hl[2] + 0.02, 0, -1.1, 0, s(most)), trs(-FAR, 0, 0)));
   else put(B.thing, mul(trs(hr[0] + 0.03, hr[1] + 0.08, hr[2] + 0.04, 0.2, 0, 0, s(most)), trs(-2 * FAR, 0, 0)));
   for (let i = B.thing + 1; i < MAX_BONES; i++) put(i, GONE);
 }
@@ -498,8 +498,8 @@ function accessory(m: Mesher, a: Appearance, acc: string): void {
 function openBook(m: Mesher, cover: string): void {
   for (const s of [1, -1])
     m.at(0, 0, 0, () => {
-      m.box(s * 0.078, -0.004, 0, 0.156, 0.01, 0.216, cover, { ink: 1 });
-      m.box(s * 0.071, 0.01, 0, 0.142, 0.018, 0.196, '#fffdf6', { ink: 0.6 });
+      m.box(s * 0.078, -0.004, 0, 0.156, 0.01, 0.216, cover, { ink: 0.8 });
+      m.box(s * 0.071, 0.01, 0, 0.142, 0.018, 0.196, '#fffdf6', { ink: 0 });
       for (let i = 0; i < 4; i++) m.line([[s * 0.025, 0.02, 0.06 - i * 0.038], [s * (i === 3 ? 0.08 : 0.12), 0.02, 0.06 - i * 0.038]], 0.8, '#9aa3ad');
     }, 0, 0, s * 0.24);
 }
@@ -630,7 +630,7 @@ function* shape(a: Appearance, bend: number): Generator<void, MeshData> {
 
   m.bone = B.thing;
   folderOn(m, PROP_TINTS.folder[0]!);
-  m.at(FAR, 0, 0, () => openBook(m, mixHex(acc, '#8a7f8c', 0.35)));
-  m.at(2 * FAR, 0, 0, () => sandwichOn(m, PROP_TINTS.sandwich[0]!), 0, 0, 0, 0.85);
+  m.at(FAR, 0, 0, () => openBook(m, mixHex(mixHex(acc, '#8a7f8c', 0.35), '#ffffff', 0.3)));
+  m.at(2 * FAR, -0.06, 0, () => sandwichOn(m, PROP_TINTS.sandwich[0]!), 0, 0.35, 0, 0.85);
   return m.build();
 }
