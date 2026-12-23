@@ -21,6 +21,8 @@ interface Seen {
   person: boolean;
   x: number;
   z: number;
+  /** which way its front looks, radians */
+  yaw: number;
   fade: number;
 }
 const card = vi.hoisted(() => ({ made: 0, pictures: [] as unknown[] }));
@@ -35,7 +37,7 @@ vi.mock('../../../../../src/renderer/src/engine/park/render/gpu', () => ({
     setStill(): void {}
     destroy(): void {}
     render(w: number, h: number, _: unknown, list: readonly Drawable[], how: { unseen?: boolean }): { w: number; h: number } {
-      if (!how.unseen) card.pictures.push(list.map((d): Seen => ({ of: d, mesh: d.mesh, person: d.bones !== undefined, x: d.model[12]!, z: d.model[14]!, fade: d.fade ?? 0 })));
+      if (!how.unseen) card.pictures.push(list.map((d): Seen => ({ of: d, mesh: d.mesh, person: d.bones !== undefined, x: d.model[12]!, z: d.model[14]!, yaw: Math.atan2(d.model[8]!, d.model[10]!), fade: d.fade ?? 0 })));
       return { w, h };
     }
   }
@@ -266,6 +268,30 @@ describe('the small things', () => {
     await p.run(2);
     expect(p.wanted.filter((q) => q.kind === 'flag').length).toBe(12);
     expect(p.things.length).toBe(p.wanted.length);
+  });
+
+  it('look the way the simulation says; only the flags turn on their sticks with whoever looks', async () => {
+    const p = new Park({ reducedMotion: true });
+    p.e.setAgents([at('x', list(4)), at('y', list(7))]);
+    await p.run(1);
+    /** from `a` to `b`, the short way */
+    const off = (a: number, b: number): number => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+    const { orbit } = p.e;
+    // from the front everything is as it was drawn: nothing at all is added
+    expect(orbit.yaw).toBe(0);
+    for (const deg of [0, 45, 90, 180, 270, 400]) {
+      p.e.setPose({ yaw: (deg * Math.PI) / 180 });
+      await p.run(0.5);
+      const w = p.wanted;
+      expect(p.things.length).toBe(w.length);
+      let flags = 0;
+      p.things.forEach((d, i) => {
+        const { kind, yaw } = w[i]!;
+        if (kind === 'flag') flags++;
+        expect(off(d.yaw, kind === 'flag' ? yaw + orbit.yaw : yaw), `${kind} from ${deg}`).toBeLessThan(1e-4);
+      });
+      expect(flags).toBe(11);
+    }
   });
 
   it('stand there without a picture being painted for them', async () => {

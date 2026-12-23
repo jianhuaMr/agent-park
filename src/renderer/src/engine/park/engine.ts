@@ -784,7 +784,9 @@ export class ParkEngine implements OfficeEngine {
       if (!d) this.propDraw.push((d = { mesh, model: new Float32Array(16) }));
       i++;
       d.mesh = mesh;
-      trs(p.x, p.y, p.z, p.yaw, p.pitch, p.roll, p.scale, p.scale, d.model);
+      // a flag is thin cloth: from its own side it would be a line, so it turns on its stick with whoever looks
+      const yaw = p.kind === 'flag' ? p.yaw + this.orbit.yaw : p.yaw;
+      trs(p.x, p.y, p.z, yaw, p.pitch, p.roll, p.scale, p.scale, d.model);
       d.shadow = CASTS.has(p.kind);
       d.fade = fade;
       list.push(d);
