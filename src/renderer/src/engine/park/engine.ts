@@ -49,6 +49,10 @@ const DEG = Math.PI / 180;
 const DRAG = 4;
 const AMBIENT_FPS = 12;
 const WALK_FPS = 60;
+/** the small island on the desktop, whatever moves there by itself */
+const WIDGET_FPS = 15;
+/** the longest step of what moves by itself (s) */
+const LONGEST = 0.1;
 /** the painted picture never has more pixels than this; larger windows scale it up (names stay sharp) */
 const MAX_PIXELS = 4.2e6;
 /** ms after its last movement until the camera counts as resting (and the kept picture is made);
@@ -565,10 +569,14 @@ export class ParkEngine implements OfficeEngine {
     this.paused = paused;
     this.wake();
   }
-  /** something shown changed: paint soon, but never more often than about 60 times a second */
+  /** pictures a second that whatever moves by itself never goes beyond on the widget and the second screen; the island itself may. The main window has no such number */
+  private get cap(): number | undefined {
+    return this.maxFps ?? (this.widget ? WIDGET_FPS : undefined);
+  }
+  /** something shown changed: paint soon, but never more often than about 60 times a second, or than `cap` allows */
   private wake(): void {
     this.asked = this.news = true;
-    this.schedule(Math.max(0, 15 - (performance.now() - this.paintedAt)));
+    this.schedule(Math.max(0, (this.cap ? 1000 / this.cap : 15) - (performance.now() - this.paintedAt)));
   }
   /** something moves: the very next picture of the display */
   private flow(): void {
@@ -606,7 +614,8 @@ export class ParkEngine implements OfficeEngine {
     const { refresh } = this.rate;
     // a movement that begins now did not begin with the last picture, which may be long ago, but with the wish
     const begun = this.wishedAt ? Math.max((ts - this.wishedAt) / 1000, refresh / 2) : refresh;
-    const flow = Math.min(gap || refresh, this.flowing ? HITCH : Math.min(begun, HITCH));
+    // what is on its way at a slower rate goes on by the time that passed, or it would come late
+    const flow = Math.min(gap || refresh, this.flowing ? HITCH : this.slowly && !this.wishedAt ? LONGEST : Math.min(begun, HITCH));
     if (this.flowing) this.rate.next(gap, !this.drew ? 'nothing' : this.passing ? 'park' : 'people');
     this.wishedAt = 0;
     if (this.opens) this.opens--;
@@ -615,7 +624,7 @@ export class ParkEngine implements OfficeEngine {
       this.wish = null;
     }
     try {
-      this.advance(Math.min(gap || refresh, 0.1), flow);
+      this.advance(Math.min(gap || refresh, LONGEST), flow);
       // at rest nothing is drawn: this is only the look at the clock, once a second
       const now = this.now();
       const minute = Math.floor(now / 60_000);
@@ -634,6 +643,7 @@ export class ParkEngine implements OfficeEngine {
     }
     // under a hand the clock runs with the display, painted or not: the first pull knows its time
     this.flowing = this.held || this.wish !== null || this.lively();
+    this.slowly = !this.flowing && this.stirs();
     later.moves(this, this.held || (!this.gpu.lost && (this.orbit.busy || this.softLeft > 0)));
     this.schedule(this.flowing ? 0 : 1000 / (this.pace(this.now()) || 1));
   }
@@ -641,20 +651,28 @@ export class ParkEngine implements OfficeEngine {
   private held = false;
   /** when a movement was asked for that no picture shows yet, ms */
   private wishedAt = 0;
+  /** after the last picture something was still on its way, at the rate of `cap` */
+  private slowly = false;
   /** the last tick painted something */
   private drew = false;
-  /** something moves that the eye follows: every picture of the display counts */
-  private lively(): boolean {
-    return !this.gpu.lost && (this.orbit.busy || this.fading || this.gliding || this.softLeft > 0 || this.walks());
+  /** something moves by itself: people, crowns, words */
+  private stirs(): boolean {
+    return this.fading || this.gliding || this.sim.moving;
   }
-  /** somebody walks: a step in every picture, or a fast display shows them jerk */
-  private walks(): boolean {
-    return this.sim.moving && !this.widget && this.maxFps === undefined;
+  /**
+   * Something moves that the eye follows: every picture of the display counts. That is the island
+   * everywhere; what moves by itself only where no `cap` slows it down (with a step in every second
+   * picture somebody who walks would jerk).
+   */
+  private lively(): boolean {
+    return !this.gpu.lost && (this.orbit.busy || this.softLeft > 0 || (this.cap === undefined && this.stirs()));
   }
   /** frames per second this moment is worth besides that; 0: nothing moves */
   private pace(now: number): number {
     if (this.gpu.lost) return 0;
-    if (this.sim.moving) return this.maxFps ?? (this.widget ? 30 : WALK_FPS);
+    const { cap } = this;
+    if (cap && this.stirs()) return cap;
+    if (this.sim.moving) return WALK_FPS;
     // one more picture when the camera has come to rest, or for a thing that waits for it
     if (this.passing || this.coming.size) return 30;
     if (this.reduced) return 0;
@@ -662,7 +680,7 @@ export class ParkEngine implements OfficeEngine {
     if (life === 'none') return 0;
     if (life === 'slow') return this.widget ? 2 : 4;
     if (this.focusMode && !this.someoneWaits()) return 0;
-    return Math.min(this.maxFps ?? 30, this.widget ? 8 : AMBIENT_FPS);
+    return Math.min(cap ?? 30, this.widget ? 8 : AMBIENT_FPS);
   }
   private someoneWaits(): boolean {
     for (const a of this.sim.actors.values()) if (needsMe(a.level)) return true;
@@ -784,7 +802,9 @@ export class ParkEngine implements OfficeEngine {
       if (!d) this.propDraw.push((d = { mesh, model: new Float32Array(16) }));
       i++;
       d.mesh = mesh;
-      trs(p.x, p.y, p.z, p.yaw, p.pitch, p.roll, p.scale, p.scale, d.model);
+      // a flag is thin cloth: from its own side it would be a line, so it turns on its stick with whoever looks
+      const yaw = p.kind === 'flag' ? p.yaw + this.orbit.yaw : p.yaw;
+      trs(p.x, p.y, p.z, yaw, p.pitch, p.roll, p.scale, p.scale, d.model);
       d.shadow = CASTS.has(p.kind);
       d.fade = fade;
       list.push(d);
