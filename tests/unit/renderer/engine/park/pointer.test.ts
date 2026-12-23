@@ -2525,4 +2525,174 @@ describe('the group photo', () => {
     p.e.gather(true);
     expect(group(p)).toEqual([]);
   });
+
+  describe('everybody stands', () => {
+    /** … and what the page hears of it */
+    async function watched(people: AgentSnapshot[] | number = 8, o: { reducedMotion?: boolean } = {}): Promise<{ p: Park; told: boolean[]; shut: () => void }> {
+      const p = await park(people, o);
+      const told: boolean[] = [];
+      p.e.on('gathered', (yes) => {
+        told.push(yes);
+        // never on the way, neither theirs nor the camera's
+        if (yes) expect([p.e.sim.gathered, p.e.orbit.rolling]).toEqual([true, false]);
+      });
+      return { p, told, shut: () => void (told.length = 0) };
+    }
+    const places = (p: Park): string => JSON.stringify(group(p).map((a) => [a.id, a.play!.spot!.x, a.play!.spot!.z]));
+    const hidden = (p: Park): number => p.e.sim.hiddenFaces(p.e.getYaw() + Math.PI / 4, p.e.getPose().pitch);
+    /** a pull of the hand by so many degrees, and until all of it has come to rest; `each` picture in which it moved, also the last */
+    async function turned(p: Park, deg: number, each?: () => void): Promise<void> {
+      const before = p.e.getYaw();
+      p.move([700, 30]);
+      p.press();
+      const px = (-deg / 180) * 1424;
+      for (let i = 1; i <= 90; i++) {
+        p.move([700 + px * (0.5 - Math.cos((Math.PI * i) / 90) / 2), 30], 1);
+        await p.run(1 / 60);
+        each?.();
+      }
+      p.letGo();
+      for (let i = 0; p.e.orbit.busy; i++) {
+        expect(i).toBeLessThan(600);
+        await p.run(1 / 60);
+        each?.();
+      }
+      // the first picture that stands
+      await p.run(3 / 60);
+      // a quick hand slips
+      expect((p.e.getYaw() - before) / DEG / deg).toBeGreaterThan(0.6);
+    }
+
+    it('the page hears it once, when the last of them stands and the camera as well', async () => {
+      const { p, told } = await watched();
+      p.e.gather(true);
+      let [stood, came] = [0, 0];
+      await p.run(9, () => {
+        if (!stood && p.e.sim.gathered && !p.e.orbit.busy) stood = dom.now;
+        if (!came && told.length) came = dom.now;
+      });
+      expect(told).toEqual([true]);
+      expect(came - stood).toBeLessThan(50);
+      p.e.gather(false);
+      await p.run(9);
+      expect(told).toEqual([true]);
+      // … and the next time again
+      p.e.gather(true);
+      await p.run(9);
+      expect(told).toEqual([true, true]);
+    });
+
+    it('closer, further, aside, a click: they still stand', async () => {
+      const { p, told, shut } = await watched();
+      await posed(p);
+      shut();
+      const was = places(p);
+      p.wheel(-100);
+      await p.run(1);
+      p.e.setPose({ x: TREE.x + 0.5 }, 500);
+      await p.run(2);
+      p.move([700, 30]);
+      p.press();
+      p.move([703, 30], 1);
+      await p.run(0.2);
+      p.letGo();
+      await p.run(1);
+      expect(told).toEqual([]);
+      expect(places(p)).toBe(was);
+    });
+
+    it('turned far they stay where they are until it has come to rest; then whoever is hidden is not any more', async () => {
+      const { p, told, shut } = await watched(12);
+      await posed(p);
+      let moved = 0;
+      for (const deg of [75, 90, -130, 100, 150, -60]) {
+        shut();
+        const was = places(p);
+        await turned(p, deg, () => {
+          expect(places(p)).toBe(was);
+          expect(told.length ? told : [false]).toEqual([false]);
+        });
+        // new places exactly when somebody's face is hidden from there
+        expect(places(p) !== was, `${deg}`).toBe(hidden(p) > 0);
+        if (places(p) !== was) moved++;
+        await p.run(9);
+        expect(told, `${deg}`).toEqual([false, true]);
+        expect(hidden(p), `${deg}`).toBe(0);
+        for (const a of group(p)) expect(Math.abs(turn(a.yaw, p.e.getYaw() + Math.PI / 4))).toBeLessThan(2 * DEG);
+      }
+      expect(moved).toBeGreaterThan(1);
+    });
+
+    it('a hand that holds the island still in the middle of a turn has not let go of it: nobody sets out', async () => {
+      const { p, told, shut } = await watched(12);
+      await posed(p);
+      shut();
+      const was = places(p);
+      p.move([700, 30]);
+      p.press();
+      for (let i = 1; i <= 45; i++) {
+        p.move([700 - 15 * i, 30], 1);
+        await p.run(1 / 60);
+      }
+      await p.run(2);
+      expect(p.e.orbit.busy).toBe(false);
+      expect(hidden(p)).toBeGreaterThan(0);
+      expect(places(p)).toBe(was);
+      expect(told).toEqual([false]);
+      p.letGo();
+      await p.run(9);
+      expect(places(p)).not.toBe(was);
+      expect(told).toEqual([false, true]);
+    });
+
+    it('turned a little, with every face to be seen, they only look here from where they stand', async () => {
+      const { p, told, shut } = await watched(1);
+      await posed(p);
+      shut();
+      const was = places(p);
+      await turned(p, 32);
+      await p.run(3);
+      expect(told).toEqual([false, true]);
+      expect(places(p)).toBe(was);
+      expect(hidden(p)).toBe(0);
+      for (const a of group(p)) expect(Math.abs(turn(a.yaw, p.e.getYaw() + Math.PI / 4))).toBeLessThan(2 * DEG);
+    });
+
+    it('somebody for whom there is no better place stays hidden: it is tried once for every side, and the shutter opens', async () => {
+      const { p, told, shut } = await watched();
+      vi.spyOn(p.e.sim, 'hiddenFaces').mockReturnValue(1);
+      const asked = vi.spyOn(p.e.sim, 'gather');
+      await posed(p);
+      await p.run(20);
+      expect(told).toEqual([true]);
+      expect(asked).toHaveBeenCalledTimes(2);
+      shut();
+      asked.mockClear();
+      await turned(p, 60);
+      await p.run(20);
+      expect(asked).toHaveBeenCalledTimes(1);
+      expect(told).toEqual([false, true]);
+    });
+
+    it('nothing is painted while they stand, also when all of them are at work', async () => {
+      const { p } = await watched();
+      await posed(p);
+      await p.run(2);
+      const n = card.pictures;
+      await p.run(10);
+      expect(card.pictures).toBe(n);
+    });
+
+    it('with less motion the page hears it in the next picture, also after a turn', async () => {
+      const { p, told, shut } = await watched(12, { reducedMotion: true });
+      p.e.gather(true);
+      await p.run(3 / 60);
+      expect(told).toEqual([true]);
+      shut();
+      p.e.turnBy(130 * DEG);
+      await p.run(4 / 60);
+      expect(told).toEqual([false, true]);
+      expect(hidden(p)).toBe(0);
+    });
+  });
 });

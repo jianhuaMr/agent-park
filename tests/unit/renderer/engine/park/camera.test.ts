@@ -6,6 +6,7 @@ import { headBox } from '../../../../../src/renderer/src/engine/park/view/heads'
 import { Orbit, outlineOf, PITCH_MAX, PITCH_MIN, UNIT } from '../../../../../src/renderer/src/engine/park/view/orbit';
 import { HALF_TURN, TURN } from '../../../../../src/renderer/src/engine/park/view/feel';
 import { blobOf, covers, HOLES, Veils } from '../../../../../src/renderer/src/engine/park/view/veil';
+import { PHOTO_MAX } from '../../../../../src/renderer/src/engine/park/sim/photo';
 import { PARK_MAP, WIDGET_MAP } from '../../../../../src/renderer/src/engine/park/world/map';
 
 const same = (a: ArrayLike<number>, b: ArrayLike<number>, digits = 9): void => {
@@ -495,6 +496,8 @@ describe('tree crowns in the way', () => {
     const v = new Veils(crowns);
     look(v, 0, Object.fromEntries(Array.from({ length: HOLES + 4 }, (_, i) => [`p${i}`, at(4 + i * 0.1)])), true);
     expect(v.thin[0]!.n).toBe(HOLES);
+    // … and that is everybody of the photo
+    expect(HOLES).toBeGreaterThanOrEqual(PHOTO_MAX);
   });
 });
 

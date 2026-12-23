@@ -80,6 +80,8 @@ const COME = 11;
 const TAPS_MS = 900;
 /** so often the answer to who is under a resting pointer may change because of the answer before */
 const ANSWERS = 3;
+/** turned by less than this (radians) the camera of the photo still looks from the same side: a click pulls a few px */
+const SAME_SIDE = 1 * DEG;
 /** the height the camera looks at when it comes close */
 const LOOK_AT = 0.8;
 /** what throws a shadow on the ground */
@@ -535,6 +537,10 @@ export class ParkEngine implements OfficeEngine {
   }
   /** where the camera goes back to when the group photo is over; null: there is none */
   private former: ViewPose | null = null;
+  /** the side from which their faces were looked at last; null: not since the camera went elsewhere */
+  private faced: { yaw: number; pitch: number } | null = null;
+  /** all of them stand, and nobody is asked to stand elsewhere: as told to the page */
+  private together = false;
   /** the group photo: all of them come to the big tree and the camera before them, or everything goes back to where it was */
   gather(on: boolean): void {
     if (this.destroyed || this.widget || on === (this.former !== null)) return;
@@ -554,7 +560,8 @@ export class ParkEngine implements OfficeEngine {
       this.fly(there);
     } else {
       const back = this.former!;
-      this.former = null;
+      this.former = this.faced = null;
+      this.together = false;
       sim.gather(false);
       orbit.lowest(PITCH_MIN);
       this.opens = 2;
@@ -562,6 +569,28 @@ export class ParkEngine implements OfficeEngine {
     }
     this.cursor();
     this.wake();
+  }
+  /**
+   * Once for every side the camera has come to rest on, and never on its way: whose face is hidden there
+   * by more than half? Then all of them take new places, else they only look here. Where somebody stays
+   * hidden all the same it is not tried again: there is no better place for them.
+   * `still`: the camera did not go further with this picture either. In its last one nobody sets out yet
+   */
+  private pose(still: boolean): void {
+    if (!this.former) return;
+    const { orbit, sim } = this;
+    const { yaw, pitch } = orbit.pose;
+    if (this.faced && Math.max(Math.abs(yaw - this.faced.yaw), Math.abs(pitch - this.faced.pitch)) > SAME_SIDE) this.faced = null;
+    if (still && !this.faced && sim.gathered && !orbit.busy && !this.held && !this.wish) {
+      this.faced = { yaw, pitch };
+      const here = yaw + TO_VIEWER;
+      if (sim.hiddenFaces(here, pitch)) sim.gather(true, here);
+      else sim.lookTo(here);
+    }
+    const together = this.faced !== null && sim.gathered;
+    if (together === this.together) return;
+    this.together = together;
+    this.emit('gathered', together);
   }
   /** everybody who stands for the photo, from this side */
   private photoView(yaw: number): ViewPose {
@@ -753,7 +782,9 @@ export class ParkEngine implements OfficeEngine {
       this.wish = null;
     }
     try {
+      const still = !this.orbit.busy;
       this.advance(first ? refresh : Math.min(gap || refresh, LONGEST), flow);
+      this.pose(still);
       // at rest nothing is drawn: this is only the look at the clock, once a second
       const now = this.now();
       const minute = Math.floor(now / 60_000);
