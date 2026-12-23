@@ -12,6 +12,9 @@
  *   perframe moves by frames, not by time                       awake   paints although nothing moves
  *   flicker shadows and strokes tremble                         upload  sends a model in the gesture
  *   stumble for a tenth of every second no picture, although the page has nothing to do
+ *   freeze  the thread stands still for 42 ms now and then, between two pictures and not in one
+ *   tardy   Home, the wheel and a double click are answered after 300 ms
+ *   grab    what the hand does in the first 95 ms after the press is lost
  */
 'use strict';
 (() => {
@@ -271,7 +274,7 @@
     canvas.setPointerCapture(e.pointerId);
     lifted = e.button === 0 ? (who(e.clientX, e.clientY) ?? null) : null;
     if (lifted) seat = [lifted.x, lifted.z];
-    hand = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, pan: e.button === 2 || e.shiftKey, drag: false, wait: 0, t: e.timeStamp };
+    hand = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, pan: e.button === 2 || e.shiftKey, drag: false, wait: 0, t: e.timeStamp, t0: e.timeStamp };
     if (hand.pan || lifted) return;
     // a hand on the island holds it: what is left of a push is taken up smoothly
     flight = null;
@@ -283,7 +286,7 @@
     wake();
   });
   canvas.addEventListener('pointermove', (e) => {
-    if (!hand) return;
+    if (!hand || (is('grab') && e.timeStamp - hand.t0 < 95)) return;
     const [dx, dy] = [e.clientX - hand.x, e.clientY - hand.y];
     // the island feels the first px; only a person and a push aside wait until it is more than a click
     if (!hand.drag && (lifted || hand.pan) && Math.hypot(e.clientX - hand.x0, e.clientY - hand.y0) < 3) return;
@@ -327,7 +330,9 @@
     hand = lifted = null;
     wake();
   });
-  canvas.addEventListener('dblclick', (e) => {
+  /** what answers late, on the browser's own clock */
+  const soon = (fn) => (is('tardy') ? (e) => void window.__probe.real.set(() => fn(e), 300) : fn);
+  canvas.addEventListener('dblclick', soon((e) => {
     const p = who(e.clientX, e.clientY);
     if (!p) return home();
     px.goal = p.x;
@@ -336,19 +341,19 @@
     zoom.goal = 3;
     zoom.w = 9;
     wake();
-  });
+  }));
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
-  canvas.addEventListener('wheel', (e) => {
-    e.preventDefault();
+  canvas.addEventListener('wheel', (e) => e.preventDefault(), { passive: false });
+  canvas.addEventListener('wheel', soon((e) => {
     const k = Math.exp(-e.deltaY * 0.001);
     const raw = zoom.goal * k;
     zoom.w = 36;
     zoom.goal = rubber(raw, 0.8, 6, raw < 1 ? 0.12 : 1);
     wake();
-  }, { passive: false });
+  }));
   addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT') return;
-    if (e.key === 'Home' || e.key === '0') home();
+    if (e.key === 'Home' || e.key === '0') soon(home)();
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') turnTo((is('light') ? yaw.p : yaw.goal) + (e.key === 'ArrowRight' ? -30 : 30));
   });
   document.getElementById('home').addEventListener('click', home);
@@ -393,5 +398,11 @@
   window.office = { simulation: { list: () => [...people.filter((p) => p.id !== 'me'), walker].map((p) => ({ id: p.id, displayName: p.id })) } };
   [canvas.width, canvas.height] = [innerWidth * devicePixelRatio, innerHeight * devicePixelRatio];
   void skipped, asked;
+  // only while something moves: a hold-up in a page at rest is taken for one of the machine
+  const hold = () => {
+    if (moving()) for (const t = realNow() + 42; realNow() < t; );
+    window.__probe.real.set(hold, 450 + Math.random() * 300);
+  };
+  if (is('freeze')) hold();
   wake();
 })();

@@ -2,7 +2,9 @@
  * Runs in the page before anything of the page (read as text by lib.mjs, not a module).
  *
  * It owns the page's clock, so that a frame happens exactly when the rig says so:
- *   live     the browser's own clock and frames; every frame is weighed (CPU, GPU, painted or not)
+ *   live     the browser's own clock and frames; every frame is weighed (CPU, GPU, painted or not), and
+ *            told is when it really ran: a frame that waited behind something else keeps the time of the
+ *            beat it was meant for
  *   clocked  time stands still until `frames()` moves it on: 60, 120, 144 or 480 frames a second,
  *            the same on a busy machine as on an idle one
  * and it listens at the borders of the page (timers, events, WebGL, the page canvas), never inside
@@ -55,6 +57,8 @@
     heavy: {},
     /** double clicks as the browser sees them */
     doubles: 0,
+    /** what a hand did since the last frame of a live run: [what, when it did it] */
+    heard: [],
     said: [],
     gpuName: '',
     timer: ''
@@ -106,6 +110,27 @@
     window.addEventListener(type, (e) => clocked && stamps.set(e, vt), { capture: true, passive: true });
   // told before anything of the page can keep it to itself
   window.addEventListener('dblclick', () => S.doubles++, { capture: true, passive: true });
+  // … and what sets something going, with the time at which the hand did it, however late the page hears of it:
+  // a key, the wheel, a double click; the first px of a pull, the px with which it is no click any more, and the
+  // first report after that: a push aside does not catch up on the px that made it one
+  let press = null;
+  const hear = (what, e) => S.recording && !clocked && S.heard.push([what, stamp.get.call(e)]);
+  const from = (type, fn) => window.addEventListener(type, fn, { capture: true, passive: true });
+  from('keydown', (e) => hear(e.key, e));
+  from('wheel', (e) => hear('wheel', e));
+  from('dblclick', (e) => hear('dblclick', e));
+  from('pointerdown', (e) => (press = { x: e.clientX, y: e.clientY, px: false, drag: null, along: false }));
+  from('pointermove', (e) => {
+    if (!press || !e.buttons || clocked) return;
+    if (press.drag && !press.along && Math.hypot(e.clientX - press.drag.x, e.clientY - press.drag.y) >= 1) hear('along', e), (press.along = true);
+    // several reports of the mouse come as one event with the time of the last
+    const all = e.getCoalescedEvents();
+    for (const q of all.length ? all : [e]) {
+      const far = Math.hypot(q.clientX - press.x, q.clientY - press.y);
+      if (far >= 1 && !press.px) hear('px', q), (press.px = true);
+      if (far > 4 && !press.drag) hear('drag', q), (press.drag = { x: e.clientX, y: e.clientY });
+    }
+  });
 
   let ids = 1e6;
   const timers = new Map();
@@ -166,6 +191,7 @@
 
   /** one frame: everybody who asked for it, then the notes */
   function frame(ts) {
+    const ran = realNow();
     const list = (running = rafs);
     const asked = list.size;
     rafs = new Map();
@@ -174,7 +200,7 @@
     for (const fn of list.values()) safely(fn, [ts]);
     running = null;
     if (S.recording) gpuEnd();
-    note(ts, asked);
+    note(ts, asked, clocked ? null : { ran, done: realNow(), heard: S.heard.length ? S.heard : null });
     S.after?.(ts);
   }
 
@@ -191,7 +217,8 @@
   }
 
   let lastTs = 0;
-  function note(ts, asked) {
+  /** `real`: when it really ran, and what was heard before it; nothing on the rig's own clock, where a frame runs when it is due */
+  function note(ts, asked, real) {
     if (S.recording) {
       const c = camera();
       S.log.push({
@@ -206,6 +233,7 @@
         commits: S.commits,
         heavy: Object.keys(S.heavy).length ? S.heavy : null,
         said: S.words ? S.said : null,
+        ...real,
         ...(S.watch ? { w: S.watch() } : {}),
         ...c
       });
@@ -218,6 +246,7 @@
     S.presents = S.copies = S.draws = S.commits = 0;
     S.heavy = {};
     S.said = [];
+    S.heard = [];
   }
 
   // ---------------------------------------------------------------- page code other than frames and timers
@@ -493,6 +522,7 @@
         S.presents = S.copies = S.draws = S.commits = S.cpu = S.asked = 0;
         S.heavy = {};
         S.said = [];
+        S.heard = [];
         lastTs = 0;
         if (!clocked) want();
       }
