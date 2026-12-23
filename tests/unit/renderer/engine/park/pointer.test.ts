@@ -2961,6 +2961,94 @@ describe('the group photo', () => {
       expect(p.e.getPose()).toEqual(was);
     });
 
+    it('a hand that is quicker than the camera only holds it up: once it is off, the camera goes before them all the same', async () => {
+      const { p, told } = await watched(15);
+      await posed(p);
+      const first = p.e.getScale();
+      const pull = async (button: number, px: number): Promise<void> => {
+        p.move([700, 30]);
+        p.press(false, { button });
+        for (let i = 1; i <= 30; i++) {
+          p.move([700 + (px * i) / 30, 30], button === 2 ? 2 : 1);
+          await p.run(1 / 60);
+        }
+        p.letGo({ button });
+      };
+      const hands: [string, () => Promise<void> | void][] = [
+        ['turned', () => pull(0, 50)],
+        ['turned the other way', () => pull(0, -50)],
+        ['moved aside', () => pull(2, 60)],
+        ['clicked', () => p.click([700, 30])]
+      ];
+      for (const [which, hand] of hands)
+        for (const after of [0, 0.03, 0.15]) {
+          for (const how of ['button', 'home'] as const) {
+            if (how === 'home') {
+              // away from them, and back by the button for the main view
+              p.e.setPose({ scale: 3, x: 0, z: 0 });
+              p.e.resetView();
+            } else {
+              p.e.gather(false);
+              await p.run(12);
+              told.length = 0;
+              p.e.gather(true);
+            }
+            await p.run(after);
+            await hand();
+            await p.run(12);
+            const name = `${which}, ${after} s after the ${how}`;
+            expect(p.e.getScale() / first, name).toBeGreaterThan(0.9);
+            inside(p, name);
+            expect(told.at(-1), name).toBe(true);
+          }
+        }
+    }, 30_000);
+
+    it('a step of the wheel on the way to them is one from the size they are going to have', async () => {
+      const { p } = await watched(15);
+      await posed(p);
+      const first = p.e.getScale();
+      p.wheel(100);
+      await p.run(2);
+      const step = p.e.getScale() / first;
+      expect(step).toBeLessThan(0.95);
+      for (const after of [0, 0.03, 0.15]) {
+        p.e.gather(false);
+        await p.run(12);
+        p.e.gather(true);
+        await p.run(after);
+        p.wheel(100);
+        await p.run(9);
+        expect(p.e.getScale() / first, `${after}`).toBeCloseTo(step, 2);
+        inside(p, `${after}`);
+        // and closer it was meant so
+        p.e.resetView();
+        await p.run(after);
+        for (let i = 0; i < 2; i++) p.wheel(-100);
+        await p.run(9);
+        expect(p.e.getScale() / first, `closer ${after}`).toBeCloseTo(step ** -2, 2);
+      }
+    });
+
+    it('moved aside once the camera is nearly there it stays where the hand has put it', async () => {
+      const { p } = await watched(6);
+      p.e.gather(true);
+      await p.run(1.1);
+      expect(p.e.orbit.busy).toBe(true);
+      p.move([700, 30]);
+      p.press(false, { button: 2 });
+      for (let i = 1; i <= 20; i++) {
+        p.move([700 + 5 * i, 30], 2);
+        await p.run(1 / 60);
+      }
+      p.letGo({ button: 2 });
+      await p.run(1);
+      const { x, z, scale } = p.e.getPose();
+      await p.run(12);
+      const now = p.e.getPose();
+      expect([now.x, now.z, now.scale]).toEqual([x, z, scale]);
+    });
+
     it('in a window of another size all of them are in the picture at once, and on the way there as well', async () => {
       const { p, told, shut } = await watched(15);
       const size = (w: number, h: number): void => {

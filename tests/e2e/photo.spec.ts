@@ -148,6 +148,19 @@ test('everybody comes to the tree, at most sixteen, and goes back to their own p
   // from above at least 20 degrees, so that the back row is seen (E17)
   expect((await atRest(page)).pitch).toBeGreaterThan(19.9);
 
+  // closer with the button, then the main view in each of its ways: all of them again, not the whole island
+  const size = (): Promise<number> => page.evaluate(() => (globalThis as unknown as { __aoEngine: { getScale(): number } }).__aoEngine.getScale());
+  const all = await size();
+  const [closer, front] = [page.locator('.ao-office-controls .ao-tool-btn').first(), page.locator('.ao-home-btn')];
+  for (const back of [() => front.click(), () => page.keyboard.press('Home')]) {
+    await closer.click();
+    await atRest(page);
+    expect(await size()).toBeGreaterThan(all * 1.1);
+    await back();
+    await atRest(page);
+    expect((await size()) / all).toBeCloseTo(1, 1);
+  }
+
   await page.getByTestId('photo-cancel').click();
   await expect.poll(async () => (await posing()).gathered).toBe(false);
   await expect.poll(async () => (await seats())[WHO], { timeout: 60_000, message: 'back at their own place' }).toBe(before[WHO]);

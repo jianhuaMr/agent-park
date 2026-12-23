@@ -44,7 +44,6 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
   const engineRef = useRef<OfficeEngine | null>(null);
   const homeRef = useRef<HTMLButtonElement>(null);
   const [engineError, setEngineError] = useState<string | null>(null);
-  const [zoom, setZoom] = useState<number | 'auto'>('auto');
 
   const agentsMap = useOffice((s) => s.agents);
   const order = useOffice((s) => s.order);
@@ -114,8 +113,6 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
     }
     engineRef.current = engine;
     beatFeed.current = new BeatFeed();
-    // the zoom was chosen on the other place's scale
-    setZoom('auto');
     const offE2E = exposeForE2E('__aoEngine', engine);
     let drawerTimer: ReturnType<typeof setTimeout> | undefined;
     const cancelDrawer = (): void => {
@@ -197,26 +194,20 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
   useEffect(() => engineRef.current?.setLocale(locale), [locale]);
   useEffect(() => engineRef.current?.setMe?.(meView), [meView, place]);
   useEffect(() => engineRef.current?.setOptions({ sound, reducedMotion }), [sound, reducedMotion]);
-  useEffect(() => engineRef.current?.setOptions({ scale: zoom }), [zoom]);
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine || !viewCommand) return;
     if (viewCommand.kind === 'focus' && viewCommand.id) engine.focus(viewCommand.id);
-    else if (viewCommand.kind === 'reset') {
-      setZoom('auto');
-      engine.setOptions({ scale: 'auto' });
-      engine.resetView();
-    }
+    else if (viewCommand.kind === 'reset') engine.resetView();
   }, [viewCommand]);
 
   // multiply the scale the engine actually uses (also right after an 'auto' fit); the engine
-  // clamps it to its range and snaps it to whole device pixels when close (anchored at the centre)
+  // clamps it to its range and snaps it to whole device pixels when close (anchored at the centre).
+  // The size is the engine's alone: kept here as well, it would be set again after the engine went elsewhere
   const zoomBy = (dir: 1 | -1): void => {
     const engine = engineRef.current;
     if (!engine) return;
     const scale = engine.getScale() * (dir > 0 ? ZOOM_BUTTON_FACTOR : 1 / ZOOM_BUTTON_FACTOR);
-    setZoom(scale);
-    // the same size as last time, but the canvas went elsewhere meanwhile: no change for React
     engine.setOptions({ scale });
   };
 

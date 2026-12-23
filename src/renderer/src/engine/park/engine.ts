@@ -476,6 +476,8 @@ export class ParkEngine implements OfficeEngine {
     this.letGo(true);
     if (this.former) {
       this.shot = 'front';
+      this.bound = true;
+      this.broken = false;
       this.orbit.fly(this.photoView(this.orbit.nearest(0)));
     } else this.orbit.goHome();
     this.flow();
@@ -515,6 +517,7 @@ export class ParkEngine implements OfficeEngine {
   /** a hand takes hold of the island … */
   grab(): void {
     this.held = true;
+    this.breakOff();
     this.wish = null;
     this.orbit.grab();
     this.flow();
@@ -563,6 +566,10 @@ export class ParkEngine implements OfficeEngine {
   private foreseen: { yaw: number; pitch: number } | null = null;
   /** the camera goes after them: the shutter waits for it */
   private after = false;
+  /** the camera was sent before all of them from elsewhere, and is not there yet … */
+  private bound = false;
+  /** … and a hand broke that off when it was still far: the picture is nobody's, and the camera goes on once the hand is off */
+  private broken = false;
   /** all of them stand, and nobody is asked to stand elsewhere: as told to the page */
   private together = false;
   /** the group photo: all of them come to the big tree and the camera before them, or everything goes back to where it was */
@@ -580,13 +587,14 @@ export class ParkEngine implements OfficeEngine {
       // they look to where the camera is going to stand, should it still turn
       this.place(yaw);
       this.shot = 'ours';
+      this.bound = true;
       this.opens = 2;
       const { yaw: _, ...there } = this.photoView(yaw);
       this.fly(there);
     } else {
       const back = this.former!;
       this.former = this.faced = this.foreseen = null;
-      this.together = this.after = false;
+      this.together = this.after = this.bound = this.broken = false;
       sim.gather(false);
       orbit.lowest(PITCH_MIN);
       this.opens = 2;
@@ -606,6 +614,12 @@ export class ParkEngine implements OfficeEngine {
   private pose(turned: boolean, went: boolean): void {
     if (!this.former) return;
     const { orbit, sim } = this;
+    if (this.broken && !this.held) {
+      this.broken = false;
+      if (this.shot === 'moved') this.shot = 'ours';
+      this.goAfter();
+      this.bound = true;
+    }
     const { yaw, pitch } = orbit.pose;
     const rests = !went && !orbit.busy;
     if (this.faced && apart(this.faced, orbit.pose)) this.faced = null;
@@ -619,6 +633,7 @@ export class ParkEngine implements OfficeEngine {
       }
     }
     if (rests && !orbit.busy) this.after = false;
+    if (rests && !orbit.busy && !this.wish) this.bound = false;
     const together = this.faced !== null && sim.gathered && !this.after;
     if (together === this.together) return;
     this.together = together;
@@ -626,7 +641,7 @@ export class ParkEngine implements OfficeEngine {
   }
   /** the island stands: it is seen to it that they do so for this side, `anew` = at other places, and that all of them are in the picture */
   private face(yaw: number, pitch: number, anew: boolean): void {
-    if (this.shot === 'moved') this.shot = this.allIn(this.view) ? 'all' : 'some';
+    if (this.shot === 'moved') this.shot = this.allIn(this.orbit.busy ? this.orbit.ahead : this.view) ? 'all' : 'some';
     if (!this.faced) {
       this.faced = { yaw, pitch };
       if (anew) this.place(yaw);
@@ -652,9 +667,17 @@ export class ParkEngine implements OfficeEngine {
     this.stands = yaw;
     this.sim.gather(true, yaw + TO_VIEWER);
   }
-  /** a hand moves the camera closer or aside: from now on the picture is its own */
+  /** a hand moves the camera closer or aside: from now on the picture is its own. Not one that was only on its way to them */
   private aimed(): void {
-    if (this.former) this.shot = 'moved';
+    if (this.former && !this.broken) this.shot = 'moved';
+  }
+  /** the camera is on its way to all of them, and not yet nearly there */
+  private get setOut(): boolean {
+    return this.bound && (this.wish !== null || this.orbit.far);
+  }
+  /** a hand stops the camera */
+  private breakOff(): void {
+    if (this.setOut) this.broken = true;
   }
   /** the camera goes to where all of them are in the picture, and turns no further for it; never closer than a hand has put it. `rate`: as for `Orbit.fly` */
   private goAfter(rate?: number): void {
@@ -1573,9 +1596,13 @@ export class ParkEngine implements OfficeEngine {
           this.turnBy(by * WHEEL.turn * DEG);
           return;
         }
+        const k = Math.exp(-by * (e.ctrlKey ? WHEEL.pinch : WHEEL.size));
+        const { wish } = this;
         const [x, y] = this.at(e.clientX, e.clientY);
+        // on the way to all of them it is a step from the size they are going to have, as with the button
+        if (this.setOut && !this.broken) this.fly({ scale: (typeof wish?.scale === 'number' ? wish.scale : this.orbit.scale) * k });
         // a touchpad sends many small steps: they are the movement itself
-        this.orbit.zoomBy(Math.exp(-by * (e.ctrlKey ? WHEEL.pinch : WHEEL.size)), x - this.w / 2, this.h / 2 - y, Math.abs(by) < WHEEL.fine);
+        else this.orbit.zoomBy(k, x - this.w / 2, this.h / 2 - y, Math.abs(by) < WHEEL.fine);
         this.scaleOpt = this.orbit.scale;
         this.aimed();
         this.flow();
@@ -1599,6 +1626,7 @@ export class ParkEngine implements OfficeEngine {
       this.sent.pulled();
       if (!this.widget) {
         if (g.pan) {
+          this.breakOff();
           this.letGo(true);
           // the few px that made it a drag are not caught up on
           [g.x, g.y] = [e.clientX, e.clientY];
@@ -1625,6 +1653,7 @@ export class ParkEngine implements OfficeEngine {
     const [dx, dy] = [e.clientX - g.x, e.clientY - g.y];
     [g.x, g.y] = [e.clientX, e.clientY];
     if (g.pan) {
+      this.breakOff();
       this.orbit.pan(dx * this.view.dpr, dy * this.view.dpr);
       this.aimed();
     } else this.orbit.drag(dx, dy, this.across());

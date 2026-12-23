@@ -448,6 +448,11 @@ export class Orbit {
     return left(this.size) > SEEN || this.offs.some((s) => left(s) * px > 1);
   }
 
+  /** still a good way from the place or the size it goes to by itself: the picture is not yet the one that was meant */
+  get far(): boolean {
+    return this.going && (Math.abs(this.size.at) > 0.05 || (Math.hypot(this.offX.at, this.offY.at, this.offZ.at) * this.view.scale) / this.view.dpr > 40);
+  }
+
   /** from now on it looks down at least this much (radians). It does not move because of that: only the next way ends there */
   lowest(pitch: number): void {
     this.tilt.min = pitch;
