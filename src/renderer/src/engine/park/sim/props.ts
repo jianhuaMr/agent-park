@@ -58,6 +58,8 @@ interface Bird {
   z: number;
   dir: number;
   bend: number;
+  /** m/s */
+  climb: number;
   k: number;
 }
 interface Ring {
@@ -73,6 +75,9 @@ const RING_LIFE = 1.7;
 const MAX_LEAVES = 40;
 /** nobody taps that fast: a wave is whole, or not there */
 const MAX_RINGS = 45;
+/** birds climb (m/s) until about this height: out of the crown of the big tree they fly level, or the top of the window would cut them off */
+const CLIMB = 0.75;
+const HIGH = 4.8;
 /** the birds of a tree are away for this long (s): until then it only loses leaves */
 const AWAY_S = 9;
 
@@ -115,11 +120,15 @@ export class Nature {
     if (t - (this.flown.get(i) ?? -99) >= AWAY_S) {
       this.flown.set(i, t);
       const two = this.rnd() < 0.55 ? 2 : 1;
-      // over the edge of the island, but to the side: straight away the crown would hide them
+      // along the edge of the island and over it: straight away the crown would hide them, or they would be out of
+      // the window at once (the big tree stands at the top of the opening view)
       const out = Math.atan2(c.x || 0.1, c.z || 0.1);
+      const [up, side] = i === 0 ? [0.45, 1.5] : [0.6, 1.15];
+      const y = c.y + c.r * up;
+      const climb = CLIMB * clamp((HIGH - y) / 2, 0, 1);
       for (let k = 0; k < two; k++) {
-        const dir = out + (k ? -1 : 1) * (0.9 + this.rnd() * 0.4);
-        this.birds.push({ born: t + k * 0.28, x: c.x + Math.sin(dir) * c.r * 0.85, y: c.y + c.r * 0.6, z: c.z + Math.cos(dir) * c.r * 0.85, dir, bend: (this.rnd() - 0.5) * 0.5, k: this.rnd() });
+        const dir = out + (k ? -1 : 1) * (side + this.rnd() * 0.25);
+        this.birds.push({ born: t + k * 0.28, x: c.x + Math.sin(dir) * c.r * 0.95, y, z: c.z + Math.cos(dir) * c.r * 0.95, dir, bend: (this.rnd() - 0.5) * 0.24, climb, k: this.rnd() });
       }
     }
     return true;
@@ -158,11 +167,11 @@ export class Nature {
       const s = t - b.born;
       if (s < 0) continue;
       const u = s / BIRD_LIFE;
-      const far = 1.2 * s + 1.15 * s * s * 0.5;
+      const far = 1.2 * s + 0.38 * s * s;
       const dir = b.dir + b.bend * u * 2;
-      // up in little hops, as small birds do
-      const y = b.y + 0.75 * s + Math.sin(s * 5 + b.k * 6) * 0.1;
-      out.put('bird', b.x + Math.sin(dir) * far, y, b.z + Math.cos(dir) * far, dir + b.bend * 0.5, -0.22 + Math.cos(s * 5 + b.k * 6) * 0.12, Math.sin(s * 22 + b.k * 6) * 0.3, Math.min(1, 0.4 + s * 4), clamp((u - 0.72) / 0.28, 0, 1), b.k < 0.5 ? 0 : 1);
+      // in little hops, as small birds do
+      const y = b.y + b.climb * s + Math.sin(s * 5 + b.k * 6) * 0.1;
+      out.put('bird', b.x + Math.sin(dir) * far, y, b.z + Math.cos(dir) * far, dir + b.bend * 0.5, -0.08 - 0.19 * b.climb + Math.cos(s * 5 + b.k * 6) * 0.12, Math.sin(s * 22 + b.k * 6) * 0.3, Math.min(1, 0.4 + s * 4), clamp((u - 0.72) / 0.28, 0, 1), b.k < 0.5 ? 0 : 1);
     }
     for (const r of this.rings) {
       const s = t - r.born;
