@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { HERE, WINDOW } from './lib.mjs';
-import { atTime, jumps, max, reach, shifted, shown, top } from './motion.mjs';
+import { atTime, jumps, max, owed, reach, shifted, shown, top, tug } from './motion.mjs';
 
 /** @typedef {import('./lib.mjs').Stage} Stage */
 /** @typedef {import('./lib.mjs').Row} Row */
@@ -235,36 +235,35 @@ export async function large(run) {
       const box = await s.box();
       const mid = { x: box.x + box.w / 2, y: box.y + box.h / 2 };
       const who = await s.eval('window.office.simulation.list()[0].id');
-      let frames = 0;
-      let time = 0;
+      let worst = Infinity;
       /** @type {string[]} */
       const notes = [];
-      /** @param {string} name @param {Row[]} rows @param {import('./motion.mjs').Going} [going] while the hand moves */
-      const note = (name, rows, going = {}) => {
+      /** @param {string} name @param {Row[]} rows @param {string} what sets it going: the first picture is owed to that @param {number} [sure] until then the hand moves */
+      const note = (name, rows, what, sure) => {
         const r = rows.filter((x, k) => k && shifted(x, /** @type {Row} */ (rows[k - 1]))).slice(1);
-        const p = shown(rows, [going], shifted);
-        frames += p.made;
-        time += p.time;
-        notes.push(`${name} ${((1000 * p.made) / p.time).toFixed(1)}/s, longest ${p.longest.toFixed(0)} ms`);
-        const late = r.filter((x) => x.gap > 20);
-        if (late.length) log(`  late, ${name}: ${late.slice(0, 12).map((x) => `at ${x.t.toFixed(0)} after ${x.gap.toFixed(0)} ms (page ${x.cpu.toFixed(1)}, card ${(x.gpu ?? NaN).toFixed(1)})`).join('; ')}`);
+        const p = shown(rows, [{ after: owed(rows, what), sure }], shifted);
+        // one gesture without a picture is no reading of all of them
+        worst = Number.isNaN(p.worst) ? NaN : Math.min(worst, p.worst);
+        notes.push(`${name} ${p.worst.toFixed(1)}/s, longest ${p.longest.toFixed(0)} ms`);
+        const late = r.filter((x) => (x.wait ?? x.gap) > 20);
+        if (late.length) log(`  late, ${name}: ${late.slice(0, 12).map((x) => `at ${x.t.toFixed(0)} after ${(x.wait ?? x.gap).toFixed(0)} ms (page ${x.cpu.toFixed(1)}, card ${(x.gpu ?? NaN).toFixed(1)})`).join('; ')}`);
       };
       await s.eval(`void (__probe.S.track = ${JSON.stringify(who)})`);
-      note('closer', await s.live({ ms: 2600, at: Array.from({ length: 24 }, (_, k) => ({ ms: 200 + k * 80, do: () => s.mouse('mouseWheel', mid, { deltaX: 0, deltaY: k < 12 ? -100 : 100 }) })) }));
+      note('closer', await s.live({ ms: 2600, at: Array.from({ length: 24 }, (_, k) => ({ ms: 200 + k * 80, do: () => s.mouse('mouseWheel', mid, { deltaX: 0, deltaY: k < 12 ? -100 : 100 }) })) }), 'wheel');
       await s.eval('__probe.engine().setOptions({ scale: __probe.engine().getScale() * 2.2 })');
       await s.live({ ms: 900 });
       const p = await s.empty(0.5, 0.5);
-      note('aside', await s.live({ ms: 2200, hands: [{ down: 200, up: 2000, button: 'right', path: (ms) => ({ x: p.x + 220 * Math.sin(ms / 280), y: p.y + 120 * Math.sin(ms / 400) }) }] }), { from: 300, sure: 1950 });
+      note('aside', await s.live({ ms: 2200, hands: [{ down: 200, up: 2000, button: 'right', path: (ms) => ({ x: p.x + 220 * Math.sin(ms / 280), y: p.y + 120 * Math.sin(ms / 400) }) }] }), 'drag', 1950);
       const q = await s.empty(0.1, 0.9);
-      note('turned close by', await s.live({ ms: 2400, hands: [{ down: 200, up: 1700, path: (ms) => ({ x: q.x + box.w * 0.6 * reach(ms / 1400), y: q.y }) }] }), { from: 300, sure: 1470 });
+      note('turned close by', await s.live({ ms: 2400, hands: [{ down: 200, up: 1700, path: (ms) => ({ x: q.x + tug(ms) + box.w * 0.6 * reach(ms / 1400), y: q.y }) }] }), 'px', 1470);
       await s.focus();
-      note('home', await s.live({ ms: 3000, at: [{ ms: 200, do: () => s.key('Home') }] }));
+      note('home', await s.live({ ms: 3000, at: [{ ms: 200, do: () => s.key('Home') }] }), 'Home');
       const at = await place(s, who);
-      note('to a person', await s.live({ ms: 2000, at: [{ ms: 200, do: () => click(s, at, 2) }] }));
+      note('to a person', await s.live({ ms: 2000, at: [{ ms: 200, do: () => click(s, at, 2) }] }), 'dblclick');
       // the machine itself, with nothing asked of it
-      const alone = Number(await s.eval('new Promise((done) => { let last = 0, n = 0, late = 0; const go = (t) => { if (last && t - last > 20) late++; last = t; if (++n < 90) __probe.real.raf(go); else done(late); }; __probe.real.raf(go); })'));
+      const alone = (await s.alone()).late;
       log(`  2560x1400: ${notes.join('; ')}${alone ? ` [the machine by itself lost ${alone} of 90 frames]` : ''}`);
-      say('big.move', (1000 * frames) / time, notes.join('; '));
+      say('big.move', worst, notes.join('; '));
     } finally {
       await s.close();
     }

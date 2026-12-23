@@ -115,11 +115,70 @@ export function jumps(slow, fast, key = 'yaw') {
 export const turned = (a, b) => a.yaw !== b.yaw;
 /** @param {Row} a @param {Row} b did the camera move at all, or somebody it keeps an eye on? */
 export const shifted = (a, b) => /** @type {Key[]} */ (['yaw', 'pitch', 'x', 'y', 'scale']).some((k) => a[k] !== b[k]);
+// ---------------------------------------------------------------- when a picture was there, in real time
+
 /**
- * One movement in real time. Between `from` and `sure` the hand moves all the time, so that every frame
- * owes a picture of it; until `end` nothing new sets it going, so that a movement that goes on after a
- * stop stood still in between. Without `from` and `sure`: from its first picture to its last one
- * @typedef {{ from?: number, sure?: number, end?: number }} Going
+ * ms between two beats of the screen, read from the times of the frames: as often as they come when
+ * nothing is lost. Each of them is a tenth of a ms off, all together are not
+ * @param {Row[]} rows
+ */
+export function beat(rows) {
+  const gaps = rows.slice(1).map((r, i) => r.t - /** @type {Row} */ (rows[i]).t).filter((g) => g > 1);
+  const low = part(gaps, 0.1);
+  const near = gaps.filter((g) => Math.abs(g - low) < low * 0.05);
+  return near.length ? near.reduce((a, b) => a + b, 0) / near.length : 1000 / 60;
+}
+/** a time that is a number of beats but for half a ms, told as such, to a tenth @param {number} ms @param {number} every */
+function whole(ms, every) {
+  const n = Math.round(ms / every);
+  return Math.round(10 * (Math.abs(ms - n * every) < 0.5 ? n * every : ms)) / 10;
+}
+/**
+ * When each picture of a live run was there. A frame carries the time of the beat it was meant for (`t`),
+ * and keeps it when the thread was held and it ran late: read by that time alone, a page that stood still
+ * for 42 ms looks whole. It was there with the last beat before it was finished: a frame that is a few ms
+ * late within its own beat has lost nothing, one that is finished after the next beat has lost a picture.
+ * `wait`: from the picture before to this one, by the time it carries or by when it was there, whichever
+ * is longer; whole beats are told as such
+ * @param {Row[]} rows @returns {Row[]}
+ */
+export function timed(rows) {
+  const every = beat(rows);
+  /** @type {{ t: number, seen: number } | null} */
+  let was = null;
+  return rows.map((r) => {
+    const seen = r.t + Math.max(0, Math.floor(((r.done ?? r.t) - r.t) / every)) * every;
+    const wait = was ? whole(Math.max(r.t - was.t, seen - was.seen), every) : 0;
+    was = { t: r.t, seen };
+    return { ...r, seen, wait };
+  });
+}
+/** @param {Row} r */
+const there = (r) => r.seen ?? r.t;
+/**
+ * The beat before the first picture that an input owes. What a hand does is heard before the next frame,
+ * and that frame is to show it (V011 D2: it begins to move in the very first one). An input that lay
+ * there for whole beats because nobody listened is owed for as much longer
+ * @param {Row[]} rows @param {string} what a key, 'wheel', 'dblclick', 'px' (the first px of a pull), 'drag' (more than the 4 px of a click)
+ * @param {number} [since] ms: the first one from then on
+ * @returns {number} NaN: there was no such input
+ */
+export function owed(rows, what, since = 0) {
+  const every = beat(rows);
+  for (const [i, r] of rows.entries()) {
+    const h = r.heard?.find(([w, t]) => w === what && t >= since);
+    if (!h) continue;
+    const before = i ? there(/** @type {Row} */ (rows[i - 1])) : r.t - every;
+    return before - Math.max(0, Math.floor((before - h[1]) / every)) * every;
+  }
+  return NaN;
+}
+/**
+ * One movement in real time. `after`: the beat before its first picture is owed (`owed`). Until `sure` the
+ * hand moves all the time, so that every frame owes a picture of it; until `end` nothing new sets it going,
+ * so that a movement that goes on after a stop stood still in between. `from` instead of `after`: it goes
+ * on already. Without any of them: from its first picture to its last one
+ * @typedef {{ after?: number, from?: number, sure?: number, end?: number }} Going
  */
 /**
  * What the eye gets of movements in real time: the times between one picture that shows them further on
@@ -127,24 +186,46 @@ export const shifted = (a, b) => /** @type {Key[]} */ (['yaw', 'pitch', 'x', 'y'
  * a page whose thread is free has its frames in time also when it paints nothing for half a second, and
  * the frames in which nothing moved are the very ones that were lost.
  * @param {Row[]} rows @param {Going[]} goings @param {(now: Row, was: Row) => boolean} [moved]
- * @returns {{ longest: number, made: number, time: number }} ms, pictures, ms; NaN when there was no picture
+ * @returns {{ longest: number, made: number, time: number, worst: number }} ms, pictures, ms, pictures a
+ * second in the worst second of them (of the whole movement when it is shorter); NaN when an input was not
+ * there, or brought no picture
  */
 export function shown(rows, goings, moved = turned) {
   /** @type {Row[]} */
   const seen = [];
   let was = rows[0];
   for (const r of rows.slice(1)) if (r.painted && moved(r, /** @type {Row} */ (was))) seen.push((was = r));
+  const every = beat(rows);
   /** @type {number[]} */
   const waits = [];
   let made = 0;
-  for (const { from = Infinity, sure = -Infinity, end = Infinity } of goings) {
+  let worst = Infinity;
+  let none = !seen.length;
+  for (const { after, from = Infinity, sure = -Infinity, end = Infinity } of goings) {
     const mine = seen.filter((r) => r.t <= end);
     // at `from` it goes on already: a picture that is much older belongs to what was before
-    let last = from < Infinity ? Math.max(from - 17, ...mine.filter((r) => r.t <= from).map((r) => r.t)) : (mine[0]?.t ?? NaN);
-    for (const r of mine) if (r.t > last) waits.push(r.t - last), (last = r.t), made++;
+    let last = after ?? (from < Infinity ? Math.max(from - 17, ...mine.filter((r) => r.t <= from).map(there)) : mine[0] ? there(mine[0]) : NaN);
+    const at = [last];
+    // two within one beat are one: the second lies over the first before anybody has seen it
+    for (const r of mine) if (there(r) > last + 1) waits.push(there(r) - last), at.push((last = there(r)));
+    made += at.length - 1;
+    if (after !== undefined && (Number.isNaN(after) || at.length < 2)) none = true;
     if (sure > last) waits.push(sure - last);
+    worst = Math.min(worst, slowest(at, sure > last + 1.5 * every ? sure : last));
   }
-  return seen.length ? { longest: max(waits), made, time: waits.reduce((a, b) => a + b, 0) } : { longest: NaN, made: 0, time: NaN };
+  return none ? { longest: NaN, made: 0, time: NaN, worst: NaN } : { longest: whole(max(waits), every), made, time: waits.reduce((a, b) => a + b, 0), worst };
+}
+/** pictures a second in the worst second of them @param {number[]} at when they were there, the first one is the start @param {number} end */
+function slowest(at, end) {
+  const all = at[at.length - 1] === end ? at : [...at, end];
+  const count = (/** @type {number} */ i, /** @type {number} */ j) => (1000 * (Math.min(j, at.length - 1) - i)) / (/** @type {number} */ (all[j]) - /** @type {number} */ (all[i]));
+  let worst = Infinity;
+  for (let i = 0, j = 0; i < all.length - 1; i++) {
+    while (j < all.length && /** @type {number} */ (all[j]) - /** @type {number} */ (all[i]) < 999) j++;
+    if (j === all.length) return i ? worst : count(0, all.length - 1);
+    worst = Math.min(worst, count(i, j));
+  }
+  return worst;
 }
 /**
  * the longest time between two pictures of a movement, ms: as the eye sees it, and the longest frame in
@@ -152,12 +233,14 @@ export function shown(rows, goings, moved = turned) {
  * @param {Row[]} rows @param {Going[]} goings @param {(now: Row, was: Row) => boolean} [moved]
  */
 export function longestWait(rows, goings, moved = turned) {
-  const frames = rows.filter((r, i) => i && moved(r, /** @type {Row} */ (rows[i - 1]))).map((r) => r.gap);
+  const frames = rows.filter((r, i) => i && moved(r, /** @type {Row} */ (rows[i - 1]))).map((r) => r.wait ?? r.gap);
   const { longest } = shown(rows, goings, moved);
   return Number.isNaN(longest) ? NaN : Math.max(longest, max(frames));
 }
 /** a hand's way there and back to rest as people move: slow, fast, slow; 0..1 @param {number} u */
 export const reach = (u) => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * u * (10 - 15 * u + 6 * u * u));
+/** a hand that pulls at once, 8 px in the first 30 ms: `reach` goes 1 px in its first 80 ms, and an answer that comes too late would hide behind that @param {number} ms */
+export const tug = (ms) => 8 * Math.max(0, Math.min(1, ms / 30));
 /**
  * share of the frames of a movement that brought a new picture, %. A frame that neither moves nor
  * paints between two that do is a lost one: a loop held at 30 looks whole when only the frames that

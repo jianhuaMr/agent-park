@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { longestWait, max } from '../motion.mjs';
+import { longestWait, max, owed, tug } from '../motion.mjs';
 import { need, Park } from './park.mjs';
 import { SEATED } from './steps.mjs';
 
@@ -492,8 +492,8 @@ piece('photo.save', async ({ open, say, map, spoilt, root, pictures }) => {
 
 // ---------------------------------------------------------------- in real time
 
-/** the shutter with a hand on the island, or right before one @param {Row[]} r @param {number} from @param {number} to */
-const longest = (r, from, to) => Math.max(max(r.filter((x) => x.t > from && x.t < to).map((x) => Math.max(x.gap, x.cpu + (x.gpu ?? 0)))), longestWait(r, [{ from: from + 150, sure: to - 50 }]));
+/** the shutter with a hand on the island, or right before one: `from` the press until `to` @param {Row[]} r @param {number} from @param {number} to */
+const longest = (r, from, to) => Math.max(max(r.filter((x) => x.t > from && x.t < to).map((x) => Math.max(x.wait ?? x.gap, x.cpu + (x.gpu ?? 0)))), longestWait(r, [{ after: owed(r, 'px', from - 20), sure: to - 50 }]));
 
 // each with a page of its own, and the first photo of that page: whatever is made once is made then, and a
 // photo before it would hide that
@@ -520,7 +520,7 @@ for (const id of /** @type {const} */ (['photo.shot', 'photo.drag', 'photo.then'
     await reset();
     const r = await s.stage.live({ ms: 2600, hands: Park.clicks(/** @type {Pt} */ (p), { at: 300 }) });
     const at = await took();
-    say('photo.shot', max(r.filter((x) => x.t > 250 && x.t < (at || 2500) + 100).map((x) => x.gap)), at ? 1 : 0, `the image was there after ${(at / 1000).toFixed(2)} s`);
+    say('photo.shot', max(r.filter((x) => x.t > 250 && x.t < (at || 2500) + 100).map((x) => x.wait ?? x.gap)), at ? 1 : 0, `the image was there after ${(at / 1000).toFixed(2)} s`);
   } else {
     // the picture of a warm card: a turn before, as somebody who looks for the best side does
     const before = await beside();
@@ -546,7 +546,7 @@ for (const id of /** @type {const} */ (['photo.shot', 'photo.drag', 'photo.then'
       // released after 60 ms, and 60 ms later the button is down again, on the island. The hand pulls at once,
       // 8 px in the first 30 ms: the card with the picture opens a tenth of a second later, and only a pull that
       // has begun before (4 px) goes on behind it
-      const quick = (/** @type {number} */ ms) => ({ x: path(ms).x + 8 * Math.min(1, ms / 30), y: from.y });
+      const quick = (/** @type {number} */ ms) => ({ x: path(ms).x + tug(ms), y: from.y });
       r = await s.stage.live({ ms: 2800, hands: [{ down: 100, up: 160, path: () => q }, { down: 220, up: 2400, path: quick }] });
       [a, b] = [230, 2400];
       held = (await took()) > 220 || !(await took()) ? 1 : 0;

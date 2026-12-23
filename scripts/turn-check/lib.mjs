@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
+import { timed } from './motion.mjs';
 
 /** @typedef {{ x: number, y: number }} Pt */
 /**
@@ -23,6 +24,10 @@ import { chromium } from '@playwright/test';
  * @property {number} yaw @property {number} pitch
  * @property {number | null} scale @property {number | null} x @property {number | null} y
  * @property {any} [w] what `__probe.S.watch` said after this frame
+ * Only on the browser's own clock:
+ * @property {number} [ran] @property {number} [done] ms: when the callbacks of the page really began, and when they had ended
+ * @property {[string, number][] | null} [heard] what a hand did since the frame before: a key, 'wheel', 'dblclick', 'px', 'drag', and when
+ * @property {number} [seen] ms: the beat with which its picture was there @property {number} [wait] ms since the picture before (motion.mjs `timed`)
  */
 /**
  * What the hand does: down at `down` ms, along `path` (ms since down → CSS px), up at `up`.
@@ -289,6 +294,17 @@ export class Stage {
   // ---------------------------------------------------------------- the browser's own clock
 
   /**
+   * The machine by itself, with nothing asked of the page: how many of 90 frames came late, read as those
+   * of a movement are, and the longest wait. What it loses without us is no frame of ours
+   * @returns {Promise<{ late: number, longest: number }>}
+   */
+  async alone() {
+    /** @type {[number, number][]} */
+    const n = await this.eval('new Promise((done) => { const all = []; const go = (t) => { all.push([t, __probe.realNow()]); if (all.length < 91) __probe.real.raf(go); else done(all); }; __probe.real.raf(go); })');
+    const waits = timed(n.map(([t, done]) => /** @type {Row} */ ({ t, done }))).map((r) => r.wait ?? 0);
+    return { late: waits.filter((w) => w > 20).length, longest: Math.max(...waits) };
+  }
+  /**
    * Plays a hand in real time and weighs every frame.
    * @param {{ ms: number, hands?: Hand[], at?: { ms: number, do: () => Promise<unknown> }[] }} o
    * @returns {Promise<Row[]>}
@@ -334,6 +350,7 @@ export class Stage {
     const rows = await this.eval('window.__probe.take()');
     await this.eval('window.__probe.record(false)');
     const first = rows[0]?.t ?? 0;
-    return degrees(rows.slice(1)).map((r) => ({ ...r, t: r.t - first }));
+    const since = (/** @type {number | undefined} */ t) => (t === undefined ? undefined : t - first);
+    return timed(degrees(rows).map((r) => ({ ...r, t: r.t - first, ran: since(r.ran), done: since(r.done), heard: r.heard?.map(([what, t]) => /** @type {[string, number]} */ ([what, t - first])) ?? null }))).slice(1);
   }
 }

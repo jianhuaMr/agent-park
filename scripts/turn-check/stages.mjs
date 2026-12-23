@@ -4,7 +4,7 @@
  * at 60 and 144, the other window, and the cost of the gestures that do not turn.
  */
 import { WINDOW } from './lib.mjs';
-import { atTime, between, jumps, kick, max, part, reach, settled, shifted, shown, speeds, top } from './motion.mjs';
+import { atTime, between, jumps, kick, max, owed, part, reach, settled, shifted, shown, speeds, top, tug } from './motion.mjs';
 
 /** @typedef {import('./lib.mjs').Stage} Stage */
 /** @typedef {import('./lib.mjs').Row} Row */
@@ -379,24 +379,24 @@ export async function costs(run) {
       const box = await s.box();
       const mid = { x: box.x + box.w / 2, y: box.y + box.h / 2 };
       const who = await s.eval('(window.office.simulation.list().find((a) => a.status === "idle" || a.status === "working") ?? window.office.simulation.list()[0]).id');
-      /** @param {string} name @param {Row[]} rows @param {import('./motion.mjs').Going} [going] while the hand moves */
-      const note = (name, rows, going = {}) => {
+      /** @param {string} name @param {Row[]} rows @param {string} what sets it going: the first picture is owed to that @param {number} [sure] until then the hand moves */
+      const note = (name, rows, what, sure) => {
         const r = rows.filter((x, k) => k && shifted(x, /** @type {Row} */ (rows[k - 1])) && x.painted);
         const c = r.map((x) => x.cpu + (x.gpu ?? 0));
-        (seen[name] ??= []).push({ p95: part(c, 0.95), longest: max(c), gap: Math.max(max(r.slice(1).map((x) => x.gap)), shown(rows, [going], shifted).longest) });
+        (seen[name] ??= []).push({ p95: part(c, 0.95), longest: max(c), gap: Math.max(max(r.slice(1).map((x) => x.wait ?? x.gap)), shown(rows, [{ after: owed(rows, what), sure }], shifted).longest) });
       };
       await s.eval(`void (__probe.S.track = ${JSON.stringify(who)})`);
-      note('closer', await s.live({ ms: 2600, at: Array.from({ length: 24 }, (_, k) => ({ ms: 200 + k * 80, do: () => s.mouse('mouseWheel', mid, { deltaX: 0, deltaY: k < 12 ? -100 : 100 }) })) }));
+      note('closer', await s.live({ ms: 2600, at: Array.from({ length: 24 }, (_, k) => ({ ms: 200 + k * 80, do: () => s.mouse('mouseWheel', mid, { deltaX: 0, deltaY: k < 12 ? -100 : 100 }) })) }), 'wheel');
       await s.eval('__probe.engine().setOptions({ scale: __probe.engine().getScale() * 2.2 })');
       await s.live({ ms: 900 });
       const p = await s.empty(0.5, 0.5);
-      note('aside', await s.live({ ms: 2200, hands: [{ down: 200, up: 2000, button: 'right', path: (ms) => ({ x: p.x + 220 * Math.sin(ms / 280), y: p.y + 120 * Math.sin(ms / 400) }) }] }), { from: 300, sure: 1950 });
+      note('aside', await s.live({ ms: 2200, hands: [{ down: 200, up: 2000, button: 'right', path: (ms) => ({ x: p.x + 220 * Math.sin(ms / 280), y: p.y + 120 * Math.sin(ms / 400) }) }] }), 'drag', 1950);
       const q = await s.empty(0.1, 0.9);
-      note('turned close by', await s.live({ ms: 2400, hands: [{ down: 200, up: 1700, path: (ms) => ({ x: q.x + box.w * 0.6 * reach(ms / 1400), y: q.y }) }] }), { from: 300, sure: 1470 });
+      note('turned close by', await s.live({ ms: 2400, hands: [{ down: 200, up: 1700, path: (ms) => ({ x: q.x + tug(ms) + box.w * 0.6 * reach(ms / 1400), y: q.y }) }] }), 'px', 1470);
       await s.focus();
-      note('home', await s.live({ ms: 3000, at: [{ ms: 200, do: () => s.key('Home') }] }));
+      note('home', await s.live({ ms: 3000, at: [{ ms: 200, do: () => s.key('Home') }] }), 'Home');
       const at = await place(s, who);
-      note('to a person', await s.live({ ms: 2000, at: [{ ms: 200, do: () => click(s, at, 2) }] }));
+      note('to a person', await s.live({ ms: 2000, at: [{ ms: 200, do: () => click(s, at, 2) }] }), 'dblclick');
     } finally {
       await s.close();
     }
