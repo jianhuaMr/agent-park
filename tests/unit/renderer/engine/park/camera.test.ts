@@ -199,16 +199,108 @@ describe('the orbit', () => {
     for (let i = 0; i < 240; i++) {
       const x = 5 - Math.min(i, 180) * 0.02;
       if (i === 60) o.turnBy(1, 0.1);
-      o.follow(x, 0.8, 2);
+      o.follow(x, 0.8, 2, 1 / 60);
       o.step(1 / 60);
       const at = o.toScreen(x, 0.8, 2);
       // no picture in which they leap
       expect(Math.hypot(at[0] - last[0], at[1] - last[1])).toBeLessThan(45);
       last = at;
-      // a little behind while they walk, right there once they stand
-      if (i >= 120) expect(Math.hypot(at[0] - 712, at[1] - 430.5), `${i}`).toBeLessThan(i < 210 ? 25 : 3);
+      // right there while they walk, a little too far when they stop, and there again
+      if (i >= 120) expect(Math.hypot(at[0] - 712, at[1] - 430.5), `${i}`).toBeLessThan(i < 181 ? 0.5 : i < 230 ? 7 : 0.5);
     }
     expect(o.pose.yaw).toBeCloseTo(1, 6);
+  });
+
+  it('goes along with a walk: they set out, turn a corner and stop within 12 px of the middle, on every display and over a hitch', () => {
+    const where: number[] = [];
+    for (const hz of [60, 144]) {
+      const o = orbit();
+      o.fly({ x: 0, y: 0.8, z: 0, scale: 6.7 });
+      const [mx, my] = [712, 430.5];
+      let [x, z, v, far, on, quick] = [0, 0, 0, 0, 0, 0];
+      const point = (): [number, number] => o.toScreen(0, 0.8, 0);
+      let [last, speed] = [point(), 0];
+      let t = 0;
+      const step = (dt: number, flow = dt): void => {
+        // 1.6 m/s after a third of a second; after 1.5 s around a corner, as tight as people walk, and they stop after 3
+        v = t < 3 ? Math.min(1.6, v + 5 * dt) : Math.max(0, v - 5 * dt);
+        const way = (Math.min(1, Math.max(0, (t - 1.5) / 0.25)) * Math.PI) / 2;
+        x += v * dt * Math.cos(way);
+        z += v * dt * Math.sin(way);
+        t += dt;
+        o.follow(x, 0.8, z, dt);
+        o.step(flow);
+        const at = o.toScreen(x, 0.8, z);
+        const now = point();
+        const go = Math.hypot(now[0] - last[0], now[1] - last[1]) / flow;
+        // how much quicker or slower the picture goes from one to the next
+        quick = Math.max(quick, Math.abs(go - speed) * (1 / 60 / flow));
+        [last, speed] = [now, go];
+        far = Math.max(far, Math.hypot(at[0] - mx, at[1] - my));
+        if (t > 1.2 && t < 1.5) on = Math.max(on, Math.hypot(at[0] - mx, at[1] - my));
+      };
+      o.follow(0, 0.8, 0, 1 / hz);
+      while (t < 6) step(1 / hz);
+      expect(far, `${hz}`).toBeLessThan(12);
+      expect(far, `${hz}`).toBeGreaterThan(3);
+      // even walking: they stand still in the picture
+      expect(on, `${hz}`).toBeLessThan(0.6);
+      // … which gets going softly: 214 px/s are never there at once
+      expect(quick, `${hz}`).toBeLessThan(60);
+      expect(o.busy).toBe(false);
+      expect(o.pose).toMatchObject({ x, z });
+      where.push(far);
+    }
+    expect(Math.abs(where[0]! - where[1]!)).toBeLessThan(1);
+    // people make up for a hitch, the picture does not leap: it comes after
+    const o = orbit();
+    o.fly({ x: 0, y: 0.8, z: 0, scale: 6.7 });
+    for (let i = 1; i <= 60; i++) o.follow(i * 0.025, 0.8, 0, 1 / 60), o.step(1 / 60);
+    const was = o.toScreen(0, 0.8, 0);
+    o.follow(1.5 + 0.15, 0.8, 0, 0.1);
+    o.step(0.05);
+    const now = o.toScreen(0, 0.8, 0);
+    expect(Math.hypot(now[0] - was[0], now[1] - was[1])).toBeLessThan(0.075 * 6.7 * 20 * 1.5);
+  });
+
+  it('is left on the way with somebody: it runs out ahead and does not come back', () => {
+    const o = orbit();
+    o.fly({ x: -3, y: 0.8, z: 0, scale: 6.7 });
+    for (let i = 0; i <= 120; i++) o.follow(-3 + i * 0.025, 0.8, 0, 1 / 60), o.step(1 / 60);
+    o.leave();
+    const xs: number[] = [];
+    let last = o.toScreen(0, 0.8, 0)[0];
+    for (let i = 0; i < 120; i++) {
+      o.step(1 / 60);
+      const x = o.toScreen(0, 0.8, 0)[0];
+      xs.push(x - last);
+      last = x;
+    }
+    const way = Math.sign(xs[0]!);
+    expect(way).not.toBe(0);
+    for (const d of xs) expect(d * way).toBeGreaterThan(-0.02);
+    const all = Math.abs(xs.reduce((a, b) => a + b, 0));
+    expect(all).toBeGreaterThan(5);
+    expect(all).toBeLessThan(25);
+    expect(o.busy).toBe(false);
+  });
+
+  it('is put after somebody who was put elsewhere: softly, not with the speed of the leap', () => {
+    const o = orbit();
+    o.fly({ x: 0, y: 0.8, z: 0, scale: 6.7 });
+    o.follow(0, 0.8, 0, 1 / 60);
+    let last = o.toScreen(0, 0.8, 0);
+    let most = 0;
+    for (let i = 0; i < 90; i++) {
+      o.follow(0.4, 0.8, 0, 1 / 60);
+      o.step(1 / 60);
+      const at = o.toScreen(0, 0.8, 0);
+      most = Math.max(most, Math.hypot(at[0] - last[0], at[1] - last[1]));
+      last = at;
+    }
+    // 40 px or so in all
+    expect(most).toBeLessThan(4);
+    expect(o.toScreen(0.4, 0.8, 0)[0]).toBeCloseTo(712, 1);
   });
 
   it('a hand turns it, a push runs out by itself, a touch stops it', () => {

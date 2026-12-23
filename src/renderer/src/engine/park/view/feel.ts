@@ -68,6 +68,12 @@ export const RATE = {
   /** back from beyond an end */
   back: 11
 };
+/**
+ * Whoever is followed is lifted while they walk: the camera runs out on the spot. `far`: px of the page
+ * it still goes at most; at least as quick as `soft` (per second), quicker for who goes fast or is seen
+ * from near, but never as hard as a blow.
+ */
+export const STAY = { far: 10, soft: 22, hard: 45 };
 /** give beyond an end: how much at most, and how stiff from the start (1 = follows the hand at first) */
 export const GIVE = {
   /** degrees */
@@ -315,8 +321,18 @@ export class Spring {
   get busy(): boolean {
     return this.at !== this.goal || this.speed !== 0;
   }
-  /** true while it is still on its way; `near`: closer than this it is there */
-  step(dt: number, near: number): boolean {
+  /**
+   * True while it is still on its way; `near`: closer than this it is there. `flow`: the goal itself moves
+   * so fast (per second) and was set to where it is after this step: once caught up it is met exactly.
+   */
+  step(dt: number, near: number, flow = 0): boolean {
+    if (flow !== 0) {
+      this.at += flow * dt;
+      this.speed -= flow;
+      this.step(dt, near);
+      this.speed += flow;
+      return true;
+    }
     if (!this.busy) return false;
     const { rate } = this;
     const d = this.at - this.goal;
