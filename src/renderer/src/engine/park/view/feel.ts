@@ -68,6 +68,12 @@ export const RATE = {
   /** back from beyond an end */
   back: 11
 };
+/**
+ * Whoever is followed is lifted while they walk: the camera runs out on the spot. `far`: px of the page
+ * it still goes at most; at least as quick as `soft` (per second), quicker for who goes fast or is seen
+ * from near, but never as hard as a blow.
+ */
+export const STAY = { far: 10, soft: 22, hard: 45 };
 /** give beyond an end: how much at most, and how stiff from the start (1 = follows the hand at first) */
 export const GIVE = {
   /** degrees */
@@ -79,6 +85,8 @@ export const GIVE = {
 };
 /** the wheel has no end: this long after its last notch (s) the hand is taken to be off it */
 export const WHEEL_ENDS = 0.12;
+/** ms from letting go of a click on the ground until I set out: a second press within them is a double click */
+export const WALK_AFTER = 240;
 
 /** longest step of the sums, s */
 const STEP = 1 / 500;
@@ -111,6 +119,8 @@ export class Heavy {
   /** what the hand did since the last step, and when in it (s) it let go; NaN: it holds on */
   private moved = 0;
   private gone = NaN;
+  /** it stood when the hand took hold of it, and the hand only clicked: what it does now is to come back from that */
+  private stood = false;
   private readonly top: number;
   private readonly pull: number;
   private readonly slip: number;
@@ -131,6 +141,10 @@ export class Heavy {
 
   get busy(): boolean {
     return this.doing !== 'rests' && !(this.doing === 'held' && this.moved === 0 && !(this.gone >= 0) && this.stands());
+  }
+  /** it turns by itself: a hand on it now is a brake. The way back from the few px of a click is none */
+  get rolls(): boolean {
+    return this.busy && !(this.doing === 'goes' && this.stood);
   }
   /** where it will stand if nobody touches it any more */
   get end(): number {
@@ -157,10 +171,12 @@ export class Heavy {
     this.moved = 0;
     this.gone = NaN;
     this.doing = 'goes';
+    this.stood = false;
   }
   /** a hand on it: it holds the place where the island can stand without a swing back */
   grab(): void {
     if (this.doing === 'held') return;
+    this.stood = !this.rolls;
     const v = this.speed;
     // the shortest way to stand without a swing back: what the grip and what the weight need
     const ahead = (0.92 * v) / this.w.grip + (0.36 * v * Math.abs(v)) / this.pull;
@@ -179,11 +195,16 @@ export class Heavy {
   }
   /** the hand lets go, `after` s since the last step: a slow screen makes no other throw than a fast one */
   release(after = 0): void {
-    if (this.doing === 'held') this.gone = Math.max(0, after);
+    if (this.doing !== 'held') return;
+    this.gone = Math.max(0, after);
+    this.stood = false;
   }
   /** the press was only a click: what little it pulled is taken back */
   forget(): void {
-    if (this.doing === 'held') this.go(this.taken);
+    if (this.doing !== 'held') return;
+    const { stood } = this;
+    this.go(this.taken);
+    this.stood = stood;
   }
 
   /** `dt` s pass */
@@ -300,8 +321,18 @@ export class Spring {
   get busy(): boolean {
     return this.at !== this.goal || this.speed !== 0;
   }
-  /** true while it is still on its way; `near`: closer than this it is there */
-  step(dt: number, near: number): boolean {
+  /**
+   * True while it is still on its way; `near`: closer than this it is there. `flow`: the goal itself moves
+   * so fast (per second) and was set to where it is after this step: once caught up it is met exactly.
+   */
+  step(dt: number, near: number, flow = 0): boolean {
+    if (flow !== 0) {
+      this.at += flow * dt;
+      this.speed -= flow;
+      this.step(dt, near);
+      this.speed += flow;
+      return true;
+    }
     if (!this.busy) return false;
     const { rate } = this;
     const d = this.at - this.goal;

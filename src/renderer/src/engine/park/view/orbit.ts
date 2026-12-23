@@ -10,7 +10,10 @@
 import { cameraOf, clamp, ELEV, FRONT, lerp, onGround, turn, type Camera } from '../render/math';
 import type { ViewState } from '../render/gpu';
 import { VERT } from '../render/mesher';
-import { GIVE, HALF_TURN, Heavy, RATE, rubber, SMALL, Spring, TILT, TILT_SHARE, TURN, WHEEL_ENDS } from './feel';
+import { GIVE, HALF_TURN, Heavy, RATE, rubber, SMALL, Spring, STAY, TILT, TILT_SHARE, TURN, WHEEL_ENDS } from './feel';
+
+/** m/s: faster than anybody walks */
+const RUN = 4;
 
 /** scale unit: CSS px per this many metres⁻¹ (a "world pixel" of the office is about 1/20 m) */
 export const UNIT = 20;
@@ -22,6 +25,8 @@ const CLOSEST = 260;
 const FURTHEST = 0.8;
 /** within this much of it (logarithm) the size is bound to the furthest */
 const SOFT_END = 0.02;
+/** a change of the size (logarithm) that an eye can tell: about a px at the rim */
+const SEEN = 0.002;
 /** this far from the front (radians) the view has stepped back enough for every side */
 const STEP_BACK = 0.5;
 const TAU = Math.PI * 2;
@@ -60,6 +65,8 @@ export function outlineOf(models: readonly Float32Array[], step = 0.12): Outline
 }
 
 const smooth = (t: number): number => t * t * (3 - 2 * t);
+/** how far a spring still goes that ends at 0 */
+const left = (s: Spring): number => Math.abs(s.at) + Math.abs(s.speed) / s.rate;
 const DEG = Math.PI / 180;
 
 /**
@@ -126,8 +133,14 @@ export class Orbit {
   private readonly offY = new Spring(0, RATE.place);
   private readonly offZ = new Spring(0, RATE.place);
   private readonly offs = [this.offX, this.offY, this.offZ];
-  /** the point is somebody who is followed */
+  /** the point is somebody who is followed … */
   private aim = false;
+  /** … but not now: it stands where it was then (`pause`) */
+  private waits = false;
+  /** how fast they walk (m/s): until the next step, and in the last one at all */
+  private walkX = 0;
+  private walkZ = 0;
+  private walks = false;
   /** pulled further aside than it may go: what the hand did beyond the end (m of the picture) … */
   private overX = 0;
   private overY = 0;
@@ -402,6 +415,18 @@ export class Orbit {
     return this.around.busy || this.tilt.busy || this.wheel || this.size.busy || this.offX.busy || this.offY.busy || this.offZ.busy || this.slipX.busy || this.slipY.busy;
   }
 
+  /**
+   * It turns, or is on its way somewhere, as far as an eye can tell: whoever takes hold of it now stops
+   * it (`grab`). Not the wheel, and not the way after somebody who is followed: those go on in a hand.
+   */
+  get rolling(): boolean {
+    if (this.around.rolls || this.tilt.rolls) return true;
+    if (!this.going || this.aim) return false;
+    // the last bit of a spring takes long and cannot be seen: less than a px of the page
+    const px = this.view.scale / this.view.dpr;
+    return left(this.size) > SEEN || this.offs.some((s) => left(s) * px > 1);
+  }
+
   // ------------------------------------------------------------------ the hand on it
 
   /** a hand takes hold of the island: whatever it was doing comes to rest in it */
@@ -552,10 +577,14 @@ export class Orbit {
     this.leave();
     this.fly({ yaw: Math.round(this.around.at / TAU) * TAU, pitch: ELEV, scale: 'auto', x: 0, y: null, z: 0 });
   }
-  /** keep this point in the middle */
-  follow(x: number, y: number, z: number): void {
-    if (!this.aim) {
+  /**
+   * Keep this point in the middle: somebody, who took `dt` s to come here from the last one. Whoever
+   * walks on evenly stays there; whoever sets out, turns or stops is caught up with softly.
+   */
+  follow(x: number, y: number, z: number, dt: number): void {
+    if (!this.aim || this.waits) {
       this.aim = true;
+      this.waits = false;
       this.toward(RATE.place, () => this.seek(x, y, z));
       return;
     }
@@ -565,19 +594,41 @@ export class Orbit {
       this.toward(RATE.place, () => this.seek(x, y, z));
       return;
     }
-    // they walk on: the picture comes after, softly
+    // they walk on: the picture is where it was, and goes as fast as they do (`step`)
     this.keep(this.wanted());
     const { toX, toZ } = this;
     this.offY.at += this.y! - y;
     this.seek(x, y, z);
     this.keep(this.wanted());
-    this.offX.at += toX - this.toX;
-    this.offZ.at += toZ - this.toZ;
+    const [dx, dz] = [this.toX - toX, this.toZ - toZ];
+    this.offX.at -= dx;
+    this.offZ.at -= dz;
+    // nobody walks faster than that: they were put there, and the picture only comes after
+    if (Math.hypot(dx, dz) < RUN * dt) [this.walkX, this.walkZ] = [dx / dt, dz / dt];
     this.settleIfCalm();
+  }
+  /**
+   * Whoever is followed is not, for now: the camera stays where it is, and what it still has of speed
+   * runs out softly on the spot. It is still theirs (`home`); `follow` goes to them again.
+   */
+  pause(): void {
+    if (!this.aim || this.waits) return;
+    this.waits = true;
+    const { offX, offY, offZ, size } = this;
+    const { cam, scale, dpr } = this.view;
+    const { r, u } = cam;
+    const v = Math.hypot(offX.speed * r[0] + offZ.speed * r[2], offX.speed * u[0] + offY.speed * u[1] + offZ.speed * u[2]);
+    const rate = clamp((v * scale) / dpr / STAY.far, STAY.soft, STAY.hard);
+    // the place that is wanted stays wanted: only the way there ends here. The wheel goes on, it is a hand as well
+    for (const s of this.wheel ? this.offs : [...this.offs, size]) s.go(s.at + s.speed / rate, rate);
   }
   /** nobody is followed any more: this place is as good as any */
   leave(): void {
-    if (this.aim) this.change(() => (this.aim = false));
+    if (!this.aim) return;
+    this.change(() => (this.aim = false));
+    // where it stands or runs out, not back to where they were
+    if (this.waits || this.walks) this.halt();
+    this.waits = this.walks = false;
   }
   private seek(x: number, y: number, z: number): void {
     this.x = x;
@@ -612,6 +663,7 @@ export class Orbit {
     this.asked = NaN;
     this.hold.on = false;
     this.overX = this.overY = 0;
+    this.walkX = this.walkZ = 0;
     this.around.set(this.around.end);
     this.tilt.set(this.tilt.end);
     for (const s of [this.size, this.offX, this.offY, this.offZ, this.slipX, this.slipY]) s.set(0);
@@ -642,8 +694,13 @@ export class Orbit {
     const sized = this.size.step(dt, 2e-5) || this.wheel;
     // at the goal: no step that could be seen, whatever the display
     const near = 0.003 / v.scale;
+    const { walkX, walkZ } = this;
+    this.walks = walkX !== 0 || walkZ !== 0;
+    this.walkX = this.walkZ = 0;
     if (this.going) {
-      for (const s of this.offs) s.step(dt, near);
+      this.offX.step(dt, near, walkX);
+      this.offY.step(dt, near);
+      this.offZ.step(dt, near, walkZ);
       // until then the place may be one that only the size it is going to have allows
       if (!this.aim && !sized && !this.offX.busy && !this.offY.busy && !this.offZ.busy) this.going = false;
     }

@@ -163,7 +163,7 @@ describe('props', () => {
         const size = Math.max(...hi.map((v, k) => v - lo[k]!));
         expect(size).toBeGreaterThan(0.15);
         expect(size).toBeLessThan(1.05);
-        if (['flag', 'stick', 'folder', 'paper', 'duckWalk'].includes(kind)) expect(lo[1]).toBeGreaterThan(-0.002);
+        if (['flag', 'stick', 'folder', 'paper', 'duckWalk', 'sandwich', 'leaf'].includes(kind)) expect(lo[1]).toBeGreaterThan(-0.002);
       });
     });
   it('any tint number finds a colour; the next folder of a pile lies on the last one', () => {
@@ -184,6 +184,41 @@ describe('props', () => {
       }
       expect(colours(d.afar!)).toEqual(colours(d.verts));
     }
+  });
+  it('a sandwich lies flat, with bread on top, and has no ink between its layers', () => {
+    const { verts: v, lines: l } = propMesh('sandwich', 0);
+    expect(box(propMesh('sandwich', 0)).lo[1]).toBeCloseTo(0, 6);
+    // the only strokes go around the bottom; the rest of the outline is the ink around the whole body
+    expect(l.length / LINE).toBe(3);
+    for (let i = 0; i < l.length; i += LINE) expect([l[i + 1], l[i + 4]]).toEqual([0, 0]);
+    let up = 0;
+    for (let i = 0; i < v.length; i += VERT) {
+      expect(v[i + 13]).toBeGreaterThan(1);
+      if (v[i + 4]! > 0.99 && v[i + 1]! > 0.15) up++;
+    }
+    expect(up).toBeGreaterThan(3);
+  });
+  it('the wings of a bird show their faces, not their edges, whether it comes or goes', () => {
+    const { verts: v } = propMesh('bird', 0);
+    // as the opening view looks down, and as a bird climbs (sim/props.ts)
+    const seen = [0, Math.PI].map((yaw) => {
+      const e = (34 * Math.PI) / 180;
+      const pitch = 0.22;
+      // toward the viewer, in the bird's own axes: its beak is up by `pitch`
+      const [y, z] = [Math.sin(e), Math.cos(e) * Math.cos(yaw)];
+      const eye = [0, y * Math.cos(pitch) - z * Math.sin(pitch), y * Math.sin(pitch) + z * Math.cos(pitch)];
+      let area = 0;
+      for (let i = 0; i < v.length; i += VERT * 3) {
+        const p = (k: number, j: number): number => v[i + k * VERT + j]!;
+        if (v[i + 12] !== 1 || ![0, 1, 2].every((k) => Math.abs(p(k, 0)) > 0.04) || !(p(1, 2) > -0.15)) continue;
+        const [a, b] = [1, 2].map((k) => [0, 1, 2].map((j) => p(k, j) - p(0, j))) as [number[], number[]];
+        const n = [a[1]! * b[2]! - a[2]! * b[1]!, a[2]! * b[0]! - a[0]! * b[2]!, a[0]! * b[1]! - a[1]! * b[0]!];
+        area += Math.max(0, n[0]! * eye[0]! + n[1]! * eye[1]! + n[2]! * eye[2]!) / 2;
+      }
+      return area;
+    });
+    // both wings together, square metres
+    for (const a of seen) expect(a).toBeGreaterThan(0.022);
   });
   it('no flag looks like "someone waits for you" or like an error', () => {
     for (const c of PROP_TINTS.flag) {
@@ -265,22 +300,23 @@ describe('poses', () => {
   });
   it('one thing at a time in the hands, the others far outside of the picture', () => {
     const { verts } = personMesh(appearanceFor(3));
-    const near = (name: PoseName): number => {
+    const near = (name: PoseName): number[] => {
       const m = bonesOf(name, 'stand', 0.3).subarray(B.thing * 16);
-      let n = 0;
+      const n: number[] = [];
       for (let i = 0; i < verts.length; i += VERT) {
         if (verts[i + 14] !== B.thing) continue;
         const x = m[0]! * verts[i]! + m[4]! * verts[i + 1]! + m[8]! * verts[i + 2]! + m[12]!;
         const y = m[1]! * verts[i]! + m[5]! * verts[i + 1]! + m[9]! * verts[i + 2]! + m[13]!;
-        if (Math.abs(x) < 1 && y > 0) n++;
+        if (Math.abs(x) < 1 && y > 0) n.push(i);
         else expect(Math.abs(x) > 300 || y < -40).toBe(true);
       }
       return n;
     };
-    expect(near('stand')).toBe(0);
-    const counts = (['carry', 'bookRead', 'eat'] as const).map(near);
-    for (const n of counts) expect(n).toBeGreaterThan(30);
-    expect(new Set(counts).size).toBe(3);
+    expect(near('stand')).toEqual([]);
+    const things = (['carry', 'bookRead', 'eat'] as const).map(near);
+    for (const n of things) expect(n.length).toBeGreaterThan(30);
+    // no corner belongs to two of them
+    expect(new Set(things.flat()).size).toBe(things.reduce((n, t) => n + t.length, 0));
   });
   it('who waits for long sits on the ground, the sheet in the left hand', () => {
     const p = poseAt(newPose(), 'waitSit', 'stand', 1, 0, 0.2);
