@@ -7,7 +7,7 @@ import type { AgentSnapshot } from '../../../../../src/shared/types';
 import type { StaffDirectory, StaffInfo } from '../../../../../src/shared/staff';
 import type { Drawable } from '../../../../../src/renderer/src/engine/park/render/gpu';
 import { ParkEngine } from '../../../../../src/renderer/src/engine/park/engine';
-import { residentId } from '../../../../../src/renderer/src/engine/sim/presence';
+import { ME_ID, residentId } from '../../../../../src/renderer/src/engine/sim/presence';
 import type { Actor } from '../../../../../src/renderer/src/engine/park/sim/sim';
 import { PARK_MAP } from '../../../../../src/renderer/src/engine/park/world/map';
 import { fakeCanvas, installFakeDom, type FakeLoop } from '../fakeDom';
@@ -211,6 +211,86 @@ describe('a person', () => {
     expect(p.drawn(cy)!.of).toBe(other);
     expect(p.drawn(bo)!.of).toBe(figure);
     expect(p.people.length).toBe(p.e.sim.actors.size);
+  });
+
+  /** the way they go in each picture, from the first one in which they move */
+  async function way(p: Park, id: string, go: () => void, sec = 1.6): Promise<number[]> {
+    const steps: number[] = [];
+    let { x, z } = p.a(id);
+    go();
+    await p.run(sec, () => {
+      const a = p.a(id);
+      steps.push(Math.hypot(a.x - x, a.z - z));
+      ({ x, z } = a);
+    });
+    return steps.slice(steps.findIndex((s) => s > 0));
+  }
+  /** it begins with a small step, and none after it is held back */
+  function evenly(steps: readonly number[]): void {
+    const usual = steps[40]!;
+    expect(usual).toBeGreaterThan(0.005);
+    expect(steps[0]! / usual).toBeLessThan(0.3);
+    for (let i = 1; i < 12; i++) expect(steps[i]! / steps[i - 1]!).toBeGreaterThan(0.9);
+  }
+
+  it('set out with a step as long as one picture, however long nothing moved before', async () => {
+    const p = new Park();
+    p.e.setMe({ name: 'me', present: true });
+    p.e.setAgents([at('x', { status: 'resting', activity: 'none' })]);
+    await p.run(20);
+    for (const [x, z] of [[0.3, 4.1], [4, 4.5]] as const) {
+      await p.run(10);
+      const before = card.pictures.length;
+      await p.run(4.6);
+      expect(card.pictures.length).toBe(before);
+      evenly(await way(p, ME_ID, () => {
+        p.e.sim.walkMe(x, z);
+        p.e.select(null);
+      }));
+    }
+    // somebody of whom there is news, and I, who go home by myself after a minute
+    evenly(await way(p, 'x', () => p.e.setAgents([at('x', waiting)]), 4));
+    p.e.setAgents([]);
+    evenly(await way(p, ME_ID, () => undefined, 60));
+  });
+
+  it('are as quick as before while others work: only the picture in which somebody sets out is a short one', async () => {
+    const p = new Park();
+    p.e.setMe({ name: 'me', present: true });
+    p.e.setAgents([at('x')]);
+    await p.run(30);
+    const steps = vi.spyOn(p.e.sim, 'step');
+    await p.run(2);
+    // at work: a dozen pictures a second, each of them as long as it lasts
+    const slow = steps.mock.calls.map(([dt]) => dt);
+    expect(slow.length).toBeLessThan(40);
+    expect(slow.reduce((s, d) => s + d, 0)).toBeGreaterThan(1.8);
+    steps.mockClear();
+    evenly(await way(p, ME_ID, () => {
+      p.e.sim.walkMe(0.3, 4.1);
+      p.e.select(null);
+    }));
+    expect(steps.mock.calls.reduce((s, [dt]) => s + dt, 0)).toBeGreaterThan(1.5);
+    // a late one on the way takes no time from them
+    steps.mockClear();
+    await dom.wakeAfter(50);
+    expect(steps.mock.calls).toHaveLength(1);
+    expect(steps.mock.calls[0]![0]).toBeCloseTo(0.05, 3);
+  });
+
+  it('are as quick as elsewhere on the second screen, with its fewer pictures', async () => {
+    const p = new Park({ maxFps: 20 });
+    p.e.setMe({ name: 'me', present: true });
+    p.e.setAgents([at('x', { status: 'resting', activity: 'none' })]);
+    await p.run(30);
+    const steps = vi.spyOn(p.e.sim, 'step');
+    p.e.setAgents([at('x', waiting)]);
+    await p.run(2);
+    expect(p.a('x').way.length).toBeGreaterThan(0);
+    const dts = steps.mock.calls.map(([dt]) => dt);
+    expect(dts.length).toBeLessThan(44);
+    expect(dts[0]).toBeCloseTo(1 / 60, 3);
+    expect(dts.reduce((s, d) => s + d, 0)).toBeGreaterThan(1.8);
   });
 
   it('is followed by the name of the session: the camera goes over softly when somebody else has it', async () => {
@@ -431,6 +511,61 @@ describe('pictures a second', () => {
       await p.run(2 / 60);
       expect(card.pictures.length).toBe(n + 1);
     });
+
+  // the timer of the engine ends before its time, so on a quick display a picture could come too soon
+  for (const hz of [60, 75, 120, 144, 165, 240])
+    it(`a display of ${hz} Hz: a stream of news stays within the number on both, in pictures that come evenly`, async () => {
+      for (const [o, cap] of [
+        [{ widget: true }, 15],
+        [{ maxFps: 20 }, 20],
+        [{ maxFps: 15, reducedMotion: true }, 15]
+      ] as const) {
+        const p = new Park(o);
+        p.e.setAgents(five.map((id) => at(id)));
+        await p.run(4);
+        const when: number[] = [];
+        let seen = card.pictures.length;
+        let told = 0;
+        for (let i = 1; i <= 4 * hz; i++) {
+          if ((i * 1000) / hz >= told * 33) {
+            told++;
+            p.e.setAgents(five.map((id, k) => at(id, { ...states[(told + k) % states.length], ...said(`${told}`) })));
+          }
+          await dom.wakeAfter(1000 / hz);
+          for (; seen < card.pictures.length; seen++) when.push(i);
+        }
+        const inSecond = when.map((f) => when.filter((g) => g > f - hz && g <= f).length);
+        const what = `${JSON.stringify(o)}: ${when.length} in 4 s`;
+        expect(Math.max(...inSecond), what).toBeLessThanOrEqual(cap);
+        // never more than one picture of the display later than it may
+        const gaps = when.slice(1).map((f, i) => f - when[i]!);
+        expect(Math.max(...gaps.slice(2)), what).toBeLessThanOrEqual(Math.ceil(hz / cap - 1e-6));
+        p.e.destroy();
+      }
+    });
+
+  it('the small island in a hand that keeps still: news do not go beyond it, and the next pull is seen at once', async () => {
+    const p = new Park({ widget: true });
+    p.e.setAgents(five.map((id) => at(id)));
+    await p.run(4);
+    p.e.grab();
+    for (let i = 0; i < 10; i++) {
+      p.e.pull(3);
+      await p.run(1 / 60);
+    }
+    await p.run(2);
+    expect(p.e.orbit.busy).toBe(false);
+    let n = card.pictures.length;
+    await p.run(2, () => p.e.setAgents(five.map((id) => at(id, said(`${now()}`)))));
+    expect(card.pictures.length - n).toBeGreaterThan(24);
+    expect(card.pictures.length - n).toBeLessThanOrEqual(31);
+    n = card.pictures.length;
+    for (let i = 0; i < 5; i++) {
+      p.e.pull(3);
+      await p.run(1 / 60);
+    }
+    expect(card.pictures.length - n).toBe(5);
+  });
 
   it('the main window: every one of the display while somebody walks', async () => {
     const p = new Park();

@@ -36,7 +36,7 @@ export const SPOILT = {
   robot: { what: 'full speed at once', before: (sim) => { for (const a of sim.actors.values()) if (a.way.length) a.v = sim.plays.speed(a); } },
   ship: { what: 'a second to get going', before: (sim, _dt, _now, _calm, m) => { m.v = new Map([...sim.actors.values()].map((a) => [a, a.v])); }, after: (sim, dt, _now, _calm, m) => { for (const a of sim.actors.values()) if (a.way.length) a.v = Math.min(a.v, (m.v.get(a) ?? 0) + sim.plays.speed(a) * dt); } },
   perframe: { what: 'speed loses three in a hundred in every step, however long the step is', after: (sim) => { for (const a of sim.actors.values()) a.v *= 0.97; } },
-  marble: { what: 'people slide without moving their legs', before: (sim) => { for (const a of sim.actors.values()) a.phase = 0.5; }, after: (sim) => { for (const a of sim.actors.values()) a.phase = 0.5; } },
+  marble: { what: 'people slide without moving their legs', after: (sim, _dt, _now, _calm, m) => { for (const a of sim.actors.values()) if (!a.way.length) m[a.id] = [...a.pose.slice(14, 20)]; else if (m[a.id]) m[a.id].forEach((v, i) => (a.pose[14 + i] = v)); } },
   snap: { what: 'poses change at once', after: (sim) => { for (const a of sim.actors.values()) if (a.spot && !a.way.length && !a.air) sim.still(a, sim.t); } },
   spin: { what: 'bodies face the new way at once', after: (sim) => { for (const a of sim.actors.values()) if (a.way.length) (a.yaw = Math.atan2(a.way[0][0] - a.x, a.way[0][1] - a.z)), (a.w = 0); } },
   ghosts: { what: 'ways do not look at who sits there', on: (sim) => { sim.sitting = () => []; } },
@@ -71,6 +71,7 @@ export const SPOILT = {
   grabby: { what: 'a drag from a bubble, a head at the edge or me lifts somebody' },
   jumpy: { what: 'lifted on the press' },
   chase: { what: 'the camera follows the person in the hand and says so' },
+  aside: { what: 'whoever the camera goes along with hangs 0.9 m beside the hand' },
   slam: { what: 'the camera stops from one picture to the next when the followed person is lifted' },
   dropout: { what: 'the camera has forgotten the person once they are put down' },
   noisy: { what: 'a store update for every move of the hand' },
@@ -197,6 +198,7 @@ export const SPOILT = {
   sunset: { what: 'one folder painted amber' },
   pileup: { what: 'ways, rows, faces and labels of all ten newcomers in the frame in which they come' },
   restless: { what: 'the simulation always says that it moves', on: (sim) => { Object.defineProperty(sim, 'moving', { get: () => true }); } },
+  ticking: { what: 'one picture in every second, although nothing moves', on: (sim) => { const own = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(sim), 'moving').get; Object.defineProperty(sim, 'moving', { get: () => sim.ticks === true || own.call(sim) }); }, after: (sim, _dt, now, _calm, m) => { const s = Math.floor(now / 1000); sim.ticks = s !== m.s; m.s = s; } },
   dotted: { what: 'a middle dot in the title of the photo, and a line that explains what to do' }
 };
 

@@ -272,12 +272,26 @@ piece('lift.follow lift.resume', async ({ open, say }) => {
   say('lift.resume', rest, n ? back : 0);
 });
 
-piece('lift.halt lift.soft', async ({ open, say }) => {
+/**
+ * How far the point that was pressed is from the pointer, px in the picture, nothing subtracted: the worst
+ * from the picture in which the hand has gone 4 px until it lets go. The first row is the moment of the press.
+ * @param {Row[]} r @param {(ms: number) => Pt} path @param {number} down @param {number} up
+ */
+function astray(r, path, down, up) {
+  const [was, p] = [/** @type {Row} */ (r[0]).w, path(0)];
+  const held = r.filter((q) => q.t > down && q.t < up);
+  const from = held.findIndex((q) => gap(path(q.t - down), p) > 4);
+  return max(held.slice(from).map((q) => gap({ x: q.w.x - was.x, y: q.w.y - was.y }, { x: path(q.t - down).x - p.x, y: path(q.t - down).y - p.y })));
+}
+
+piece('lift.along lift.halt lift.soft', async ({ open, say }) => {
   const s = await open({ fresh: true });
   await seated(s, 8);
-  let [far, n] = [0, 0];
+  let [far, n, off, sat] = [0, 0, 0, 0];
   /** @type {number[]} */
   const times = [];
+  /** @type {string[]} */
+  const away = [];
   /** @type {string[]} */
   const notes = [];
   for (const { id } of await near(s, 3, { left: 200 })) {
@@ -303,7 +317,8 @@ piece('lift.halt lift.soft', async ({ open, say }) => {
       await downAgain(s);
       continue;
     }
-    const q = await s.stage.play({ hz: 60, ms: 1400, hands: [{ down: 8, up: 1390, path: (ms) => ({ x: p.x + Math.min(30, ms / 3), y: p.y }) }] });
+    const path = (/** @type {number} */ ms) => ({ x: p.x + Math.min(30, ms / 3), y: p.y });
+    const q = await s.stage.play({ hz: 60, ms: 1400, hands: [{ down: 8, up: 1390, path }] });
     await s.watch(null);
     const i = q.findIndex((x) => x.w.up > 1e-3);
     if (i < 1) {
@@ -312,6 +327,9 @@ piece('lift.halt lift.soft', async ({ open, say }) => {
       continue;
     }
     n++;
+    const d = astray(q, path, 8, 1390);
+    off = Math.max(off, d);
+    away.push(`walking ${d.toFixed(1)}`);
     // the last picture before the lift is where the island was "from that moment on"
     const held = q.slice(i - 1, -1);
     const o = /** @type {Row} */ (held[0]).w.o;
@@ -323,7 +341,24 @@ piece('lift.halt lift.soft', async ({ open, say }) => {
     await s.eval('__park.e().follow(null)');
     await downAgain(s);
   }
+  // somebody who sits, close by, the camera on them
+  const seat = (await near(s, 1, { right: 120 }))[0];
+  if (seat) {
+    await followed(s, seat.id);
+    await s.watch(WHO(seat.id));
+    const p = await s.body(seat.id);
+    const path = (/** @type {number} */ ms) => ({ x: p.x + 200 * reach(ms / 700), y: p.y + 20 * reach(ms / 700) });
+    const r = await s.stage.play({ hz: 60, ms: 1000, hands: [{ down: 20, up: 900, path }] });
+    await s.watch(null);
+    if (last(between(r, 0, 890)).w.up > 0.2) {
+      sat++;
+      const d = astray(r, path, 20, 900);
+      off = Math.max(off, d);
+      away.push(`from a seat ${d.toFixed(1)}`);
+    }
+  }
   need(n, `nobody whom the camera goes along with can be lifted (${notes.join(', ')})`);
+  say('lift.along', off, Math.min(n, 2) + sat, [...away, ...notes].join(', '));
   say('lift.halt', far, n, notes.join(', '));
   // both ends count: a hard stop is as wrong as a long one
   say('lift.soft', Math.min(...times) < 0.03 ? Math.min(...times) : max(times), n, times.map((t) => t.toFixed(3)).join(' / '));
@@ -411,6 +446,7 @@ export const SPOILS = {
   grabby: `(e) => { let p = null; addEventListener('pointerdown', (q) => { const k = e.pick(q.clientX, q.clientY); const [x, z] = e.orbit.ground(...e.at(q.clientX, q.clientY)); const near = [...e.sim.actors.values()].filter((a) => a.kind === 'agent' && !a.leaving).sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z))[0]; p = { x: q.clientX, id: k?.id && e.sim.actors.get(k.id)?.kind === 'agent' ? k.id : near?.id, on: false }; }, true); addEventListener('pointermove', (q) => { if (p && !p.on && Math.abs(q.clientX - p.x) > 5) { p.on = true; e.sim.lift(p.id); e.wake?.(); } }, true); addEventListener('pointerup', () => { if (p?.on) e.sim.drop(); p = null; }, true); }`,
   jumpy: `(e) => { let on = false; addEventListener('pointerdown', (q) => { const k = e.pick(q.clientX, q.clientY); if (k?.kind === 'person' && !k.bubble && e.sim.lift(k.id)) { on = true; const a = e.sim.actors.get(k.id); e.sim.carry(a.x, a.z); e.wake?.(); } }, true); addEventListener('pointerup', () => { if (on) e.sim.drop(); on = false; }, true); }`,
   chase: `(e) => { const go = e.sim.step.bind(e.sim); let was = false; e.sim.step = (dt, now, calm) => { go(dt, now, calm); const a = e.followId && e.sim.actors.get(e.followId); if (a && a.air) { if (!was) e.emit('follow', e.followId); was = true; for (const [k, v] of [['x', a.x], ['z', a.z]]) if (typeof e.orbit[k] === 'number') e.orbit[k] += (v - e.orbit[k]) * Math.min(1, dt * 6); e.orbit.look?.(); } else was = false; }; }`,
+  aside: `(e) => { const go = e.sim.carry.bind(e.sim); e.sim.carry = (x, z) => go(x + (e.followId ? 0.9 : 0), z); }`,
   slam: `(e) => { const step = e.orbit.step.bind(e.orbit); let at = null; e.orbit.step = (dt) => { const a = e.followId && e.sim.actors.get(e.followId); if (a && a.air) { at ??= { ...e.view, cam: e.view.cam }; Object.assign(e.view, at); return; } at = null; step(dt); }; }`,
   dropout: `(e) => { const go = e.sim.drop.bind(e.sim); e.sim.drop = () => { go(); e.follow(null); }; }`,
   noisy: `(e) => { const go = e.sim.carry.bind(e.sim); e.sim.carry = (x, z) => { go(x, z); const s = window.office.simulation; window.office.emit('agents:update', { seq: ++s.seq, full: s.list().map((a) => ({ ...a })), stats: s.stats() }); }; }`

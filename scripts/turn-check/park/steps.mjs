@@ -183,11 +183,11 @@ piece('habit.still', async ({ open, say }) => {
   let [quiet, all, strolls] = [0, 0, 0];
   for (let k = 0; k < 20; k++) {
     const r = await s.stage.play({ hz: 10, ms: 30_000 });
-    // a second is still when no picture was made in it; the words that count the minutes are written once a minute
+    // a second is still when not one picture was made in it; the words that count the minutes cost one of sixty
     for (let i = 1; i + 9 < r.length; i += 10) {
       const sec = r.slice(i, i + 10);
       all++;
-      if (sec.filter((x) => x.painted).length <= 1) quiet++;
+      if (!sec.some((x) => x.painted)) quiet++;
     }
     strolls += r.filter((x) => x.w > 0).length * 3;
   }

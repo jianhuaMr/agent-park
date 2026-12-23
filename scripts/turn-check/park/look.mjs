@@ -227,7 +227,8 @@ piece('look.ink', async ({ open, say, map, root }) => {
     for (let i = 0; i < 24; i++) for (const q of sides(i) ? best : []) {
       const v = /** @type {number[]} */ (segs[q.k]);
       const mid = [0, 1, 2].map((j) => ((v[j] ?? 0) + (v[j + 3] ?? 0)) / 2);
-      const w = await s.eval(`(() => { __park.e().setPose({ yaw: ${(i * Math.PI) / 12}, pitch: 1.12, scale: 5, x: ${mid[0]}, y: ${mid[1]}, z: ${mid[2]} }, 0); return (${WIDTHS})(${JSON.stringify([v])})[0]; })()`);
+      // something may stand before its middle: then one of its halves, the pen is as wide there
+      const w = await s.eval(`(() => { __park.e().setPose({ yaw: ${(i * Math.PI) / 12}, pitch: 1.12, scale: 5, x: ${mid[0]}, y: ${mid[1]}, z: ${mid[2]} }, 0); return (${WIDTHS})(${JSON.stringify([v, [...v.slice(0, 3), ...mid], [...mid, ...v.slice(3)]])}).find((x) => x !== null) ?? null; })()`);
       if (w !== null) q.w.push(w);
     }
     best = best.sort((a, b) => b.w.length - a.w.length).slice(0, stay);

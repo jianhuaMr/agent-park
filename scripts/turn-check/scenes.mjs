@@ -869,8 +869,9 @@ async function weight(run) {
   for (let i = 0; i < 3; i++) {
     const a = await best({ busy: true }, (r) => max(costs(r)) <= 20 && max(r.map((x) => x.gap)) <= 20);
     const r = turning(a.rows);
-    say('busy.cost', max(costs(r)), `in page code ${max(r.map((x) => x.cpu)).toFixed(1)}${a.note}`);
-    say('busy.gap', max(r.map((x) => x.gap)), a.note.trim());
+    // without a single picture in which it turned nothing was measured
+    say('busy.cost', r.length ? max(costs(r)) : NaN, `in page code ${max(r.map((x) => x.cpu)).toFixed(1)}${a.note}`);
+    say('busy.gap', r.length ? max(r.map((x) => x.gap)) : NaN, a.note.trim());
     await a.s.close();
   }
 }
@@ -909,13 +910,13 @@ async function guests(run) {
       });
     }, 200);
     const turned = rows.filter((x, k) => k && x.yaw !== /** @type {Row} */ (rows[k - 1]).yaw);
-    tries.push({ task, what, gap: max(turned.map((x) => x.gap)) });
+    // they came during no turn at all: nothing was measured
+    tries.push(turned.length ? { task, what, gap: max(turned.map((x) => x.gap)) } : { task: NaN, what: 'the island did not turn', gap: NaN });
     log(`  longest piece of work ${tries[i]?.task.toFixed(1)} ms (${tries[i]?.what}), longest wait for a picture ${tries[i]?.gap.toFixed(1)} ms; the thread stood still for up to ${waited.toFixed(1)}`);
     await s.close();
   }
-  const all = tries.some((x) => Number.isNaN(x.task));
-  say('guests.task', all ? NaN : max(tries.map((x) => x.task)), `three pages: ${tries.map((x) => x.task.toFixed(1)).join(' / ')}`);
-  say('guests.gap', max(tries.map((x) => x.gap)), `three pages: ${tries.map((x) => x.gap.toFixed(1)).join(' / ')}`);
+  say('guests.task', tries.some((x) => Number.isNaN(x.task)) ? NaN : max(tries.map((x) => x.task)), `three pages: ${tries.map((x) => x.task.toFixed(1)).join(' / ')}`);
+  say('guests.gap', tries.some((x) => Number.isNaN(x.gap)) ? NaN : max(tries.map((x) => x.gap)), `three pages: ${tries.map((x) => x.gap.toFixed(1)).join(' / ')}`);
 }
 
 /** @type {Record<string, (run: Run) => Promise<void>>} */
