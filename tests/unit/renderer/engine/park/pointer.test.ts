@@ -3127,3 +3127,116 @@ describe('the group photo', () => {
     });
   });
 });
+    /** the right button pulls it aside by `px` in `sec`, and holds it there for `hold` s */
+    async function aside(p: Park, px: number, sec: number, hold = 0): Promise<void> {
+      p.move([700, 30]);
+      p.press(false, { button: 2 });
+      const n = Math.round(sec * 60);
+      for (let i = 1; i <= n; i++) {
+        p.move([700 + (px * i) / n, 30], 2);
+        await p.run(1 / 60);
+      }
+      await p.run(hold);
+      p.letGo({ button: 2 });
+    }
+
+    it('moved aside with a purpose it stays there, however early: far, or held for a while', async () => {
+      const { p, told } = await watched(15);
+      await posed(p);
+      for (const [px, sec, hold] of [[300, 1, 2], [200, 0.2, 0], [60, 0.5, 1]] as const)
+        for (const after of [0.3, 0.6])
+          for (const how of ['button', 'home'] as const) {
+            if (how === 'home') {
+              p.e.setPose({ scale: 3, x: 0, z: 0 });
+              p.e.resetView();
+            } else {
+              p.e.gather(false);
+              await p.run(12);
+              told.length = 0;
+              p.e.gather(true);
+            }
+            await p.run(after);
+            expect(p.e.orbit.far).toBe(true);
+            const tree = (): number => p.to(TREE.x, 0, TREE.z)[0];
+            await aside(p, px, sec, hold);
+            const [there, size] = [tree(), p.e.orbit.view.scale];
+            await p.run(12);
+            const which = `${px} px, ${after} s after the ${how}`;
+            // (what still runs out of a quick hand and of the flight goes on for a moment)
+            expect(Math.abs(tree() - there), which).toBeLessThan(hold ? 5 : 60);
+            expect(p.e.orbit.view.scale / size, which).toBeCloseTo(1, 1);
+            expect(tree(), which).toBeGreaterThan(712 + px / 2);
+            expect(told.at(-1), which).toBe(true);
+            // … until the main view is asked for
+            p.e.resetView();
+            await p.run(9);
+            inside(p, which);
+            expect(tree(), which).toBeLessThan(712 + 20);
+          }
+    }, 30_000);
+
+    it('a size that was chosen on the way to them stays, whatever a hand does after it', async () => {
+      const { p } = await watched(15);
+      await posed(p);
+      const first = p.e.getScale();
+      p.wheel(100);
+      await p.run(2);
+      const step = p.e.getScale() / first;
+      const hands: [string, () => Promise<void> | void][] = [
+        ['a click', () => p.click([700, 30])],
+        ['a turn', () => p.pull([700, 30])],
+        ['a grab', () => aside(p, 60, 0.4)]
+      ];
+      const sizes: [string, (n: number) => void, number][] = [
+        ['wheel', (n) => p.wheel(100 * n), step],
+        ['button', (n) => p.e.setOptions({ scale: p.e.getScale() * 1.1 ** -n }), 1 / 1.1]
+      ];
+      for (const [what, hand] of hands)
+        for (const [by, size, k] of sizes)
+          for (const n of [1, -1])
+            for (const after of [0, 0.2]) {
+              p.e.gather(false);
+              await p.run(12);
+              p.e.gather(true);
+              await p.run(after);
+              for (let i = 0; i < 3; i++) {
+                size(n);
+                await p.run(0.05);
+              }
+              await hand();
+              const which = `${by}, ${n > 0 ? 'further' : 'closer'}, ${after} s after the button, then ${what}`;
+              await p.run(10);
+              expect(p.e.getScale() / first / k ** (3 * n), which).toBeCloseTo(1, 1);
+              // it is still the group that is looked at
+              expect(Math.abs(p.to(TREE.x, 0, TREE.z)[0] - 1424 / 2), which).toBeLessThan(200);
+            }
+      // the main view forgets it
+      p.e.gather(false);
+      await p.run(12);
+      p.e.gather(true);
+      p.wheel(300);
+      p.e.resetView();
+      p.click([700, 30]);
+      await p.run(10);
+      expect(p.e.getScale() / first).toBeCloseTo(1, 1);
+    }, 60_000);
+
+    it('a size chosen while the hand holds it stays as well', async () => {
+      const { p } = await watched(15);
+      p.e.gather(true);
+      await p.run(0.15);
+      p.move([700, 30]);
+      p.press();
+      for (let i = 0; i < 60; i++) {
+        p.move([700 + i, 30], 1);
+        if (i % 20 === 10) p.wheel(100);
+        await p.run(1 / 60);
+      }
+      await p.run(1);
+      const held = p.e.getScale();
+      p.letGo();
+      await p.run(12);
+      expect(p.e.getScale() / held).toBeCloseTo(1, 1);
+      expect(Math.abs(p.to(TREE.x, 0, TREE.z)[0] - 1424 / 2)).toBeLessThan(200);
+    });
+
