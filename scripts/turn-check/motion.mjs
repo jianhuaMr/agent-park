@@ -111,6 +111,51 @@ export function jumps(slow, fast, key = 'yaw') {
   const least = key === 'yaw' || key === 'pitch' ? 0.5 : key === 'scale' ? 0.5 : 5;
   return a < least ? 0 : (100 * kick(fast, key)) / a;
 }
+/** @param {Row} a @param {Row} b did the island turn between them? */
+export const turned = (a, b) => a.yaw !== b.yaw;
+/** @param {Row} a @param {Row} b did the camera move at all, or somebody it keeps an eye on? */
+export const shifted = (a, b) => /** @type {Key[]} */ (['yaw', 'pitch', 'x', 'y', 'scale']).some((k) => a[k] !== b[k]);
+/**
+ * One movement in real time. Between `from` and `sure` the hand moves all the time, so that every frame
+ * owes a picture of it; until `end` nothing new sets it going, so that a movement that goes on after a
+ * stop stood still in between. Without `from` and `sure`: from its first picture to its last one
+ * @typedef {{ from?: number, sure?: number, end?: number }} Going
+ */
+/**
+ * What the eye gets of movements in real time: the times between one picture that shows them further on
+ * and the next, whatever the frames of the page did meanwhile. The time between two frames cannot tell:
+ * a page whose thread is free has its frames in time also when it paints nothing for half a second, and
+ * the frames in which nothing moved are the very ones that were lost.
+ * @param {Row[]} rows @param {Going[]} goings @param {(now: Row, was: Row) => boolean} [moved]
+ * @returns {{ longest: number, made: number, time: number }} ms, pictures, ms; NaN when there was no picture
+ */
+export function shown(rows, goings, moved = turned) {
+  /** @type {Row[]} */
+  const seen = [];
+  let was = rows[0];
+  for (const r of rows.slice(1)) if (r.painted && moved(r, /** @type {Row} */ (was))) seen.push((was = r));
+  /** @type {number[]} */
+  const waits = [];
+  let made = 0;
+  for (const { from = Infinity, sure = -Infinity, end = Infinity } of goings) {
+    const mine = seen.filter((r) => r.t <= end);
+    // at `from` it goes on already: a picture that is much older belongs to what was before
+    let last = from < Infinity ? Math.max(from - 17, ...mine.filter((r) => r.t <= from).map((r) => r.t)) : (mine[0]?.t ?? NaN);
+    for (const r of mine) if (r.t > last) waits.push(r.t - last), (last = r.t), made++;
+    if (sure > last) waits.push(sure - last);
+  }
+  return seen.length ? { longest: max(waits), made, time: waits.reduce((a, b) => a + b, 0) } : { longest: NaN, made: 0, time: NaN };
+}
+/**
+ * the longest time between two pictures of a movement, ms: as the eye sees it, and the longest frame in
+ * which it moved, which also counts the one that set it going
+ * @param {Row[]} rows @param {Going[]} goings @param {(now: Row, was: Row) => boolean} [moved]
+ */
+export function longestWait(rows, goings, moved = turned) {
+  const frames = rows.filter((r, i) => i && moved(r, /** @type {Row} */ (rows[i - 1]))).map((r) => r.gap);
+  const { longest } = shown(rows, goings, moved);
+  return Number.isNaN(longest) ? NaN : Math.max(longest, max(frames));
+}
 /** a hand's way there and back to rest as people move: slow, fast, slow; 0..1 @param {number} u */
 export const reach = (u) => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * u * (10 - 15 * u + 6 * u * u));
 /**
