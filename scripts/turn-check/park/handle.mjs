@@ -223,12 +223,13 @@ piece('widget.walk', async ({ open, say }) => {
   // nobody walks on the small island: they change what they do, and words come and go
   const r = [];
   const states = [{ activity: 'thinking' }, { activity: 'reading' }, { status: 'done', activity: 'none' }, { activity: 'writing' }, { activity: 'running', currentTool: { id: 't', name: 'Bash', summary: 'made up', startedAt: 0 } }];
+  // everybody goes through all of these, one after the other
   await s.many(5);
   await s.wait(2000);
   await s.watch('__park.sim().moving');
   r.push(...(await s.stage.play({
-    hz: 60, ms: 8000,
-    at: Array.from({ length: 16 }, (_, i) => ({ ms: 100 + i * 480, do: () => s.change(`a0${i % 5}`, () => ({ ...states[i % states.length], liveText: { text: `words ${i}`, at: 0, kind: 'text' } })) }))
+    hz: 60, ms: 16_000,
+    at: Array.from({ length: 32 }, (_, i) => ({ ms: 100 + i * 480, do: () => s.change(`a0${i % 5}`, () => ({ ...states[(i + Math.floor(i / 5)) % states.length], liveText: { text: `words ${i}`, at: 0, kind: 'text' } })) }))
   })));
   await s.watch(null);
   // the most of any second in which somebody moves
@@ -236,7 +237,7 @@ piece('widget.walk', async ({ open, say }) => {
   const on = r.filter((x) => x.w);
   for (const x of on) most = Math.max(most, r.filter((y) => y.painted && y.t > x.t - 1000 && y.t <= x.t).length);
   n = on.filter((x) => x.painted).length;
-  say('widget.walk', most, n, `${r.filter((x) => x.painted).length} pictures in 8 s, somebody moved in ${on.length} of ${r.length} frames`);
+  say('widget.walk', most, n, `${r.filter((x) => x.painted).length} pictures in 16 s, somebody moved in ${on.length} of ${r.length} frames`);
 });
 
 piece('widget.hand', async ({ open, say }) => {

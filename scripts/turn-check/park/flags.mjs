@@ -75,7 +75,8 @@ piece('flag.count', async ({ open, say }) => {
 });
 
 piece('flag.size flag.edge', async ({ open, say }) => {
-  const s = await open();
+  // on a page of its own: a flag that another scene left behind is still going down
+  const s = await open({ fresh: true });
   await s.many(1, { todos: Park.todos(8, 8) });
   await s.until(SITS, 40, 1000);
   await s.wait(1500);
@@ -121,7 +122,7 @@ piece('flag.size flag.edge', async ({ open, say }) => {
     w.push(px);
   }
   need(Math.max(...w) > 0, 'the flag is nowhere to be seen');
-  say('flag.edge', (100 * Math.min(...w)) / Math.max(...w), w.length, `${Math.min(...w)} to ${Math.max(...w)} px wide`);
+  say('flag.edge', (100 * Math.min(...w)) / Math.max(...w), w.length, `${Math.min(...w)} to ${Math.max(...w)} px wide, narrowest at yaw ${w.indexOf(Math.min(...w)) * 15}`);
 });
 
 /** @type {Record<string, string>} */
