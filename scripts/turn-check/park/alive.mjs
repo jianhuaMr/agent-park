@@ -1,5 +1,5 @@
 /** The park with everything going on at once: what is amber, what it costs, and what comes to rest again. */
-import { max, part, reach } from '../motion.mjs';
+import { longestWait, max, part, reach } from '../motion.mjs';
 import { traced } from '../trace.mjs';
 import { need, Park } from './park.mjs';
 
@@ -114,7 +114,7 @@ piece('alive.median alive.p95 alive.max alive.gap', async ({ open, say, log }) =
     const c = turning(cold);
     const w = turning(warm.filter((x) => x.t > 3000));
     const known = (/** @type {Row[]} */ r) => r.length > 60 && r.filter((x) => x.gpu === null).length < r.length * 0.1;
-    all.push({ mid: known(w) ? part(costs(w), 0.5) : NaN, p95: known(c) ? part(costs(c), 0.95) : NaN, max: known(c) ? max(costs(c)) : NaN, gap: c.length > 60 ? max(c.map((x) => x.gap)) : NaN, kinds: n, rows: flags, note: '' });
+    all.push({ mid: known(w) ? part(costs(w), 0.5) : NaN, p95: known(c) ? part(costs(c), 0.95) : NaN, max: known(c) ? max(costs(c)) : NaN, gap: c.length > 60 ? longestWait(cold, [{ from: 350, sure: 3200 }]) : NaN, kinds: n, rows: flags, note: '' });
     log(`  ${c.length} + ${w.length} frames; ${KINDS.map((k) => `${k} ${px[k]} px`).join(', ')}; ${flags} rows of flags`);
     if (n < 5) log('  not everything that plays is drawn');
     await s.close();
@@ -159,7 +159,7 @@ piece('crowd.task crowd.gap', async ({ open, say }) => {
     // … and the island turned when they came, and went on turning: s of it from then on
     const moved = turning(rows);
     const turned = moved.some((x) => x.t < NEWS) ? moved.filter((x) => x.t > NEWS).reduce((n, x) => n + x.gap, 0) / 1000 : 0;
-    tries.push({ task, what, gap: max(moved.map((x) => x.gap)), there, turned });
+    tries.push({ task, what, gap: longestWait(rows, [{ from: 400, sure: 2850 }]), there, turned });
     await s.close();
   }
   const there = Math.min(...tries.map((x) => x.there));
@@ -286,6 +286,8 @@ const TREACLE = `(e) => {
 /** @type {Record<string, string>} */
 export const SPOILS = {
   treacle: TREACLE,
+  // on the browser's own clock only: when the rig stops the time to look at the picture, it is painted as ever
+  stumble: `(e) => { const [go, draw] = [e.advance.bind(e), e.paint.bind(e)]; const still = () => { const t = __probe.now; return t % 1000 < 100 && Math.abs(__probe.realNow() - t) < 1; }; e.advance = (...a) => { if (!still()) go(...a); }; e.paint = (...a) => { if (!still()) draw(...a); }; }`,
   pileup: `(e) => { const go = e.setAgents.bind(e); let n = 0; e.setAgents = (l) => { go(l); if (n && l.length - n > 5) { const from = __probe.realNow(); while (__probe.realNow() - from < 45); } n = l.length; }; }`,
   sunset: `(e) => { const go = e.tags.draw.bind(e.tags); e.tags.draw = () => { go(); const f = window.__park?.props('folder')[0]; if (!f) return; const p = __park.to(f.x, f.y, f.z), b = __park.box(), g = __probe.pageCanvas().getContext('2d'); g.fillStyle = '#ffc531'; g.fillRect(p.x - b.x - 6, p.y - b.y - 4, 12, 8); }; }`
 };

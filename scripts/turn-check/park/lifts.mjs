@@ -1,5 +1,5 @@
 /** Somebody in the hand: under the pointer in every picture, the island and the camera at rest, always down again. */
-import { between, max, part, reach } from '../motion.mjs';
+import { between, longestWait, max, part, reach, shown } from '../motion.mjs';
 import { need, Park } from './park.mjs';
 import { SEATED, WAITS } from './steps.mjs';
 
@@ -387,7 +387,9 @@ piece('lift.react', async ({ open, say }) => {
 });
 
 /** frames in which somebody was in the hand and moved, and what they cost @param {Row[]} r */
-const carried = (r) => r.filter((x, i) => i && x.w && r[i - 1]?.w && x.w.up > 0.05 && (x.w.x !== r[i - 1]?.w.x || x.w.y !== r[i - 1]?.w.y));
+const carried = (r) => r.filter((x, i) => i && along(x, /** @type {Row} */ (r[i - 1])));
+/** somebody is in the hand and has moved with it since @param {Row} now @param {Row} was */
+const along = (now, was) => !!now.w && !!was.w && now.w.up > 0.05 && (now.w.x !== was.w.x || now.w.y !== was.w.y);
 /** how long somebody was carried, in sixtieths of a second: a slow page has fewer pictures and the same time @param {Row[]} r */
 const sixtieths = (r) => Math.round(r.reduce((t, x) => t + x.gap, 0) / (1000 / 60));
 const costs = (/** @type {Row[]} */ r) => r.map((x) => x.cpu + (x.gpu ?? 0));
@@ -403,7 +405,8 @@ piece('lift.median lift.p95 lift.max lift.gap', async ({ open, say, log }) => {
     need(who, 'nobody within reach');
     await s.watch(WHO(who.id));
     // the very first lift of this page
-    const cold = carried(await s.stage.live({ ms: 3400, hands: [{ down: 200, up: 3300, path: swing(who.p, 90) }] }));
+    const first = await s.stage.live({ ms: 3400, hands: [{ down: 200, up: 3300, path: swing(who.p, 90) }] });
+    const cold = carried(first);
     if (!cold.length) need(false, 'nobody can be lifted');
     await s.until(SEATED, 20, 500);
     // three seconds of turning, then to and fro once more: the usual cost
@@ -417,7 +420,7 @@ piece('lift.median lift.p95 lift.max lift.gap', async ({ open, say, log }) => {
     const warm = b ? carried(await s.stage.live({ ms: 3300, hands: [{ down: 20, up: 3200, path: swing(b.p, 90) }] })) : [];
     await s.watch(null);
     const known = (/** @type {Row[]} */ r) => r.length > 60 && r.filter((x) => x.gpu === null).length < r.length * 0.1;
-    all.push({ mid: known(warm) ? part(costs(warm), 0.5) : NaN, p95: known(cold) ? part(costs(cold), 0.95) : NaN, max: known(cold) ? max(costs(cold)) : NaN, gap: cold.length > 60 ? max(cold.map((x) => x.gap)) : NaN, n: Math.min(sixtieths(cold), sixtieths(warm)) });
+    all.push({ mid: known(warm) ? part(costs(warm), 0.5) : NaN, p95: known(cold) ? part(costs(cold), 0.95) : NaN, max: known(cold) ? max(costs(cold)) : NaN, gap: cold.length > 60 ? longestWait(first, [{ from: 350, sure: 3250, end: 3300 }], along) : NaN, n: Math.min(sixtieths(cold), sixtieths(warm)) });
     log(`  ${cold.length} + ${warm.length} frames with somebody in the hand`);
     await s.close();
   }
@@ -434,10 +437,12 @@ piece('lift.big', async ({ open, say }) => {
   const who = (await near(s, 1, { left: 160, right: 160 }))[0];
   need(who, 'nobody within reach');
   await s.watch(WHO(who.id));
-  const r = carried(await s.stage.live({ ms: 5200, hands: [{ down: 200, up: 5100, path: swing(who.p, 150) }] }));
+  const all = await s.stage.live({ ms: 5200, hands: [{ down: 200, up: 5100, path: swing(who.p, 150) }] });
+  const r = carried(all);
   await s.watch(null);
   need(r.length, 'nobody can be lifted');
-  say('lift.big', (1000 * r.filter((x) => x.painted).length) / r.reduce((n, x) => n + x.gap, 0), r.length, `card ${part(r.map((x) => x.gpu ?? 0), 0.5).toFixed(1)} ms`);
+  const p = shown(all, [{ from: 350, sure: 5050, end: 5100 }], along);
+  say('lift.big', (1000 * p.made) / p.time, r.length, `card ${part(r.map((x) => x.gpu ?? 0), 0.5).toFixed(1)} ms`);
 });
 
 /** @type {Record<string, string>} */

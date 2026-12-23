@@ -11,6 +11,7 @@
  *   wall    pitch and zoom end at a wall                        late    starts two frames after the hand
  *   perframe moves by frames, not by time                       awake   paints although nothing moves
  *   flicker shadows and strokes tremble                         upload  sends a model in the gesture
+ *   stumble for a tenth of every second no picture, although the page has nothing to do
  */
 'use strict';
 (() => {
@@ -225,6 +226,7 @@
   function tick(ts) {
     raf = 0;
     const dt = last ? Math.min(0.1, (ts - last) / 1000) : Math.min(1 / 60, Math.max(1 / 250, (ts - woke) / 1000));
+    if (is('stumble') && ts % 1000 < 100) return void (raf = requestAnimationFrame(tick));
     if (is('steady') && last && ts - last < 32) return void (raf = requestAnimationFrame(tick));
     last = ts;
     const walking = walker.t > 0;

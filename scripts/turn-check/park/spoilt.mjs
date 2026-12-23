@@ -196,6 +196,7 @@ export const SPOILT = {
   balding: { what: 'the whole crown goes thin, and stays so' },
   flick: { what: 'the thin place is there from one frame to the next' },
   sunset: { what: 'one folder painted amber' },
+  stumble: { what: 'for a tenth of every second no picture is made, although the thread is free' },
   pileup: { what: 'ways, rows, faces and labels of all ten newcomers in the frame in which they come' },
   restless: { what: 'the simulation always says that it moves', on: (sim) => { Object.defineProperty(sim, 'moving', { get: () => true }); } },
   ticking: { what: 'one picture in every second, although nothing moves', on: (sim) => { const own = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(sim), 'moving').get; Object.defineProperty(sim, 'moving', { get: () => sim.ticks === true || own.call(sim) }); }, after: (sim, _dt, now, _calm, m) => { const s = Math.floor(now / 1000); sim.ticks = s !== m.s; m.s = s; } },
