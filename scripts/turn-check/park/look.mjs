@@ -36,14 +36,15 @@ piece('look.front', async ({ open, say, pictures }) => {
         await p.people(make);
         await p.skip(60_000);
         await p.stage.rest(500);
-        // whoever is there on their own account sits elsewhere since: the first picture is the park alone
-        if (name === 'nobody') await p.eval('__park.actors().forEach((a) => { a.y = -60; })');
+        // whoever is there on their own account sits elsewhere since: the first picture is the park alone.
+        // Far aside, not below the ground: v0.1.0 paints everybody at height 0
+        if (name === 'nobody') await p.eval('__park.actors().forEach((a) => { a.x = 1e4; })');
         sheets.push(await p.eval(SHEET));
       }
       // the same people in the same poses, or it is no comparison of the picture: they are left out where they differ
       const who = "Object.fromEntries(__park.actors().map((a) => [a.id, [a.x, a.z, a.yaw, ...a.pose.slice(0, 20)].map((v) => Math.round(v * 50) / 50)]))";
       const [was, now] = [await old.eval(who), await s.eval(who)];
-      const boxes = "(() => { const e = __park.e(), k = e.view.scale; return Object.fromEntries(__park.actors().map((a) => { const [x, y] = e.orbit ? e.orbit.toScreen(a.x, 0, a.z) : [0, 0]; return [a.id, [x - 0.7 * k, y - 1.7 * k, 2.4 * k, 2.2 * k]]; })); })()";
+      const boxes = "(() => { const e = __park.e(), k = e.view.scale; return Object.fromEntries(__park.actors().map((a) => { const [x, y] = (e.orbit ?? e).toScreen(a.x, 0, a.z); return [a.id, [x - 0.7 * k, y - 1.7 * k, 2.4 * k, 2.2 * k]]; })); })()";
       const [then, here] = [await old.eval(boxes), await s.eval(boxes)];
       const other = name === 'nobody' ? [] : Object.keys({ ...was, ...now }).filter((id) => JSON.stringify(was[id]) !== JSON.stringify(now[id]));
       const d = await s.eval(`(async () => {
