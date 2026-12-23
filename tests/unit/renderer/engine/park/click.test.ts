@@ -99,6 +99,31 @@ describe('a click on the ground', () => {
     expect(did).toEqual(['look 1 2', 'walk 1 2', 'back']);
   });
 
+  it('a finger that pulls is never counted: the walk from the tap before it goes on, one that has not begun does not', () => {
+    for (const ms of [100, 300, 1000]) {
+      const c = click();
+      did = [];
+      c.press(A);
+      c.letGo(A);
+      c.counted(1);
+      vi.advanceTimersByTime(ms);
+      c.press(B);
+      c.pulled();
+      c.letGo(null);
+      vi.advanceTimersByTime(2000);
+      expect(did, `${ms} ms after the tap`).toEqual(ms < 240 ? ['look 1 2', 'back'] : ['look 1 2', 'walk 1 2']);
+      // the next pair of taps is one again
+      did = [];
+      for (const n of [1, 2]) {
+        c.press(B);
+        c.letGo(B);
+        c.counted(n);
+        vi.advanceTimersByTime(300);
+      }
+      expect(did).toEqual(['look 3 4', 'walk 3 4', 'back']);
+    }
+  });
+
   it('when I am not there I am not sent, and nothing is taken back', () => {
     const [walk, back] = [vi.fn(() => false), vi.fn(() => false)];
     const c = new GroundClick({ look: () => false, walk, back });

@@ -23,6 +23,10 @@ export class GroundClick {
   private at: Place | null = null;
   /** I look, or am on my way, because of the last press: a second one takes that back */
   private mine = false;
+  /** … on my way, not only looking */
+  private left = false;
+  /** the system has counted this press: a mouse's at once, a finger's only when it was a tap, never when it pulls */
+  private told = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly me: Walker) {}
@@ -31,17 +35,21 @@ export class GroundClick {
   press(at: Place | null): void {
     this.cancel();
     this.at = at;
+    this.told = false;
   }
   /** … and the system counts it (`mousedown.detail`): 2 is the second of two at one place within the time of a double click */
   counted(n: number): void {
+    this.told = true;
     if (n > 1) return this.undo();
     this.mine = this.at !== null && this.me.look(this.at.x, this.at.z);
+    this.left = false;
     // nobody there who could go
     if (!this.mine) this.cancel();
   }
-  /** it pulls, so it was no click */
+  /** it pulls, so it was no click. A walk that a finger's tap before it began was meant, and goes on */
   pulled(): void {
-    this.undo();
+    if (this.told || !this.left) this.undo();
+    else this.cancel();
   }
   /** the button is let go of; `at`: the ground there, null: that is something else by now */
   letGo(at: Place | null): void {
@@ -49,7 +57,7 @@ export class GroundClick {
     const { x, z } = at;
     this.timer = setTimeout(() => {
       this.cancel();
-      this.me.walk(x, z);
+      this.left = this.me.walk(x, z);
     }, WALK_AFTER);
   }
   /** whoever has not set out yet stays */
