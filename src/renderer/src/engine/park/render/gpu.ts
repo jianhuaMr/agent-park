@@ -674,6 +674,11 @@ export class Gpu {
 
   private init(): void {
     const gl = this.gl;
+    // Which corner of a triangle its `flat` numbers come from: all three have the same ones (corners.test.ts), so no
+    // pixel depends on it. But with the last corner, as WebGL begins, Direct3D needs a step of its own for every
+    // painted triangle, a third of a millisecond a picture; with the first one it needs none
+    const flat = gl.getExtension('WEBGL_provoking_vertex') as { FIRST_VERTEX_CONVENTION_WEBGL: number; provokingVertexWEBGL(which: number): void } | null;
+    flat?.provokingVertexWEBGL(flat.FIRST_VERTEX_CONVENTION_WEBGL);
     const [body, hull, line, cast, shade, noise] = this.progs([BODY_VS, BODY_FS, 'BONES'], [HULL_VS, INK_FS, 'BONES'], [LINE_VS, INK_FS, 'BONES', 'LINE'], [CAST_VS, NONE_FS, 'BONES'], [SHADE_VS, SHADE_FS], [QUAD_VS, NOISE_FS]);
     this.body = { still: body!, bones: body! };
     this.hull = { still: hull!, bones: hull! };
