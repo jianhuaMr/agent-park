@@ -11,7 +11,7 @@
 
 - 转岛：按住空地拖动，整座岛跟着转。左右可以一直转，上下可以抬高或压低。每一面都是画完整的。
 - 回到主视角：双击空地、按 `Home` 或 `0`，或者点画面角上的“回到主视角”。
-- 双击一个人，镜头靠近并跟着他，同时还能绕着他转。
+- 双击一个有会话的人，镜头靠近并跟着他，同时还能绕着他转。
 - 大树挡住人时，挡住的那一块树冠变淡。
 - 有人确定在等你、却不在画面里时，画面边上出现他的头像，点一下就转过去。
 - 点草地，你走过去，等你的人会到你身边来等。一分钟没有再点，你回到自己的位子。
@@ -407,7 +407,12 @@
   - 为什么：空地上的拖动改了意思，画面里没有教程文字，只能写在这里。
 - `7fb03bf` [Docs] The rules name the prefixes in use, and the index lists the task paper of v0.1.1
   - 为什么：守则里还写着分家前的前缀；V011.md 是现行的要求，不只是记录。
-- （本提交）[Docs] CHANGELOG: v0.1.1
+- `fd04aaa` [Docs] CHANGELOG: v0.1.1
+- `c278e6b` [Docs] README and PARK: a click on a colleague without a session, and on "me", does something else
+  - 为什么：没有会话的同事点开的是档案，镜头不跟；鼠标碰不到“我”。原文说得太宽。
+- `f4bac3b` [Docs] PARK: the camera does not turn for the group photo, the people face it
+  - 为什么：大家按镜头现在的方向站位，镜头只靠过去，原文写反了。
+- （本提交）[Docs] CHANGELOG: only somebody with a session is followed, and the commits of the texts
 
 ## v0.1.0 — 2026-12-22
 
