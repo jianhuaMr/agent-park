@@ -71,7 +71,8 @@ export const RATE = {
 /**
  * Whoever is followed is lifted while they walk: the camera runs out on the spot. `far`: px of the page
  * it still goes at most; at least as quick as `soft` (per second), quicker for who goes fast or is seen
- * from near, but never as hard as a blow.
+ * from near, but never as hard as a blow. On a flight close to somebody that comes first: from its
+ * fastest the edges of the picture go on for more than `far`, but stand within a tenth of a second.
  */
 export const STAY = { far: 10, soft: 22, hard: 45 };
 /** give beyond an end: how much at most, and how stiff from the start (1 = follows the hand at first) */

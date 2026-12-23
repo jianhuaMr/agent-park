@@ -2086,6 +2086,40 @@ describe('a drag that begins on somebody', () => {
       expect(p.e.getPose()).toMatchObject({ x: p.a('x').x, z: p.a('x').z });
     });
 
+    it('and the picture still grows on the way to them: also at its edges it stands within a fifth of a second, and not in one picture', async () => {
+      for (const wait of [0.05, 0.1, 0.2, 0.35, 0.6]) {
+        const p = await seated(Array.from({ length: 8 }, (_, i) => at(`a${i}`)));
+        // whoever sits nearest to the middle: there the picture grows, and hardly goes anywhere
+        const id = [...p.e.sim.actors.values()].sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z))[0]!.id;
+        /** points of the island; how far the one that went furthest is from where it was, of those in the window */
+        const rim = (): Xy[] => ([[0, 0], [7, 0], [-7, 0], [0, 7], [0, -7]] as const).map(([x, z]) => p.to(x, 0, z));
+        const inside = ([x, y]: Xy): boolean => x > 0 && y > 0 && x < p.e.orbit.w && y < p.e.orbit.h;
+        const most = (now: Xy[], was: Xy[]): number => Math.max(...now.map((q, i) => (inside(q) ? far(q, was[i]!) : 0)));
+        const q = p.on1(id);
+        p.click(q);
+        p.click(q);
+        p.double();
+        await p.run(wait);
+        const before = rim();
+        await p.run(1 / 60);
+        const from = rim();
+        const speed = most(from, before);
+        const size = p.e.orbit.view.scale;
+        const way: Xy[][] = [];
+        await carry(p, id, () => [30, 0], 0.8, () => way.push(rim()));
+        const where = `after ${wait} s`;
+        // it was on its way, and growing: this says something only then
+        expect(speed, where).toBeGreaterThan(2);
+        expect(p.e.orbit.view.scale / size, where).toBeGreaterThan(1.005);
+        const steps = way.map((w, i) => most(w, way[i - 1] ?? from));
+        // as far as a walk may carry it on, or else as quick to stand as is not yet a blow: half of the way in the first picture
+        expect(Math.max(...way.map((w) => most(w, from))), where).toBeLessThan(Math.max(12, steps[0]! * 2.1));
+        for (const w of way.slice(11)) expect(most(w, way.at(-1)!), where).toBeLessThan(0.5);
+        expect(steps[0]!, where).toBeGreaterThan(speed * 0.5);
+        for (let i = 1; i < steps.length; i++) expect(steps[i]!, where).toBeLessThan(steps[i - 1]! + 0.01);
+      }
+    });
+
     it('and they sit: it does not move at all, not even near the rim, where the middle of the picture is held back', async () => {
       const p = await seated(Array.from({ length: 14 }, (_, i) => at(`a${i}`)));
       const rim = [...p.e.sim.actors.values()].sort((a, b) => Math.hypot(b.x, b.z) - Math.hypot(a.x, a.z))[0]!;

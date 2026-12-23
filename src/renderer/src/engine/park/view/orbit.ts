@@ -619,9 +619,13 @@ export class Orbit {
     const { offX, offY, offZ, size } = this;
     const { cam, scale, dpr } = this.view;
     const { r, u } = cam;
-    const v = Math.hypot(offX.speed * r[0] + offZ.speed * r[2], offX.speed * u[0] + offY.speed * u[1] + offZ.speed * u[2]);
-    const rate = clamp((v * scale) / dpr / STAY.far, STAY.soft, STAY.hard);
-    // the place that is wanted stays wanted: only the way there ends here. The wheel goes on, it is a hand as well
+    // the wheel goes on, it is a hand as well
+    const grows = this.wheel ? 0 : Math.abs(size.speed) / 2;
+    // the fastest there is in the window: a corner, when the picture grows as well
+    const vx = Math.abs(offX.speed * r[0] + offZ.speed * r[2]) * scale + grows * this.w;
+    const vy = Math.abs(offX.speed * u[0] + offY.speed * u[1] + offZ.speed * u[2]) * scale + grows * this.h;
+    const rate = clamp(Math.hypot(vx, vy) / dpr / STAY.far, STAY.soft, STAY.hard);
+    // the place that is wanted stays wanted: only the way there ends here
     for (const s of this.wheel ? this.offs : [...this.offs, size]) s.go(s.at + s.speed / rate, rate);
   }
   /** nobody is followed any more: this place is as good as any */
