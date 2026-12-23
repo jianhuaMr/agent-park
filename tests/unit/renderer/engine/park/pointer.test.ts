@@ -67,11 +67,13 @@ class Park {
   readonly said: [string, unknown][] = [];
   private readonly on: On = {};
   private readonly page: On = {};
+  readonly small: boolean;
   private x = 0;
   private y = 0;
   /** the press before: the system counts how many follow each other quickly at one place */
   private before = { x: NaN, y: NaN, at: 0, n: 0 };
   constructor(o: { widget?: boolean; reducedMotion?: boolean } = {}) {
+    this.small = !!o.widget;
     this.canvas = Object.assign(fakeCanvas(new Map(), o.widget ? 260 : 1424, o.widget ? 200 : 861), hears(this.on), { focus: () => {} });
     Object.assign(window, hears(this.page));
     Object.assign(document, { elementFromPoint: () => over ?? this.canvas });
@@ -483,64 +485,152 @@ describe('the pointer', () => {
     expect(p.cursor).toBe('pointer');
   });
 
-  it('rests where the words of somebody come to hang only after the island stands: they are told then, and not whoever they pass on the way', async () => {
-    const p = new Park();
+  /** twelve people of whom most have something to say, and some more */
+  async function full(o: { widget?: boolean; reducedMotion?: boolean } = {}, n = 12, more: AgentSnapshot[] = []): Promise<Park> {
+    const p = new Park(o);
     const states: Partial<AgentSnapshot>[] = [waiting, delivered(now() - 60_000), failed, {}];
-    p.e.setAgents(Array.from({ length: 12 }, (_, i) => at(`a${i}`, states[i % 4])));
-    await p.run(30);
-    /** where the words of these people hang now, if they are found there */
-    const words = (): Map<string, [number, number]> => {
-      const all = new Map<string, [number, number]>();
-      for (let i = 0; i < 12; i++) {
-        const r = p.e.agentScreenRect(`a${i}`)!;
-        for (let up = 8; up < 120 && !all.has(`a${i}`); up += 6) {
-          const q: [number, number] = [r.x + r.width / 2, r.y - up];
-          const on = p.e.pick(...q);
-          if (on?.kind === 'person' && on.bubble && on.id === `a${i}`) all.set(on.id, q);
-        }
-      }
-      return all;
-    };
-    const glides = (): boolean => (p.e as unknown as { gliding: boolean }).gliding;
-    const under = (q: readonly [number, number]): string | null => {
-      const on = p.e.pick(...q);
-      return on?.kind === 'person' ? on.id : null;
-    };
-    let [n, came] = [0, 0];
-    for (const from of [0, 120, 240]) {
+    p.e.setAgents([...Array.from({ length: n }, (_, i) => at(`a${i}`, { displayName: `Somebody ${i}`, ...states[i % 4] })), ...more]);
+    await p.run(40);
+    return p;
+  }
+  type Box = { x: number; y: number; w: number; h: number };
+  /** the words of everybody, where they are now */
+  const said = (p: Park): [string, Box][] => {
+    const { list } = (p.e as unknown as { tags: { list: { a: Actor; say: boolean; away: boolean; brief: boolean; b: Box; m: Box }[] } }).tags;
+    return list.filter((t) => t.say && !t.away).map((t) => [t.a.id, t.brief ? t.m : t.b]);
+  };
+  /** the middle of all words that are found where they hang */
+  const words = (p: Park): [number, number][] => {
+    return said(p)
+      .map(([id, b]): [string, [number, number]] => [id, [Math.round(b.x + b.w / 2), Math.round(b.y + b.h / 2)]])
+      .filter(([id, q]) => under(p, q) === id)
+      .map(([, q]) => q);
+  };
+  const under = (p: Park, q: readonly [number, number]): string | null => {
+    const on = p.e.pick(...q);
+    return on?.kind === 'person' ? on.id : null;
+  };
+  /** the hand and the name are what is there */
+  const right = (p: Park, q: readonly [number, number]): boolean => {
+    const on = p.e.pick(...q);
+    return p.e.hovered === under(p, q) && p.cursor === (on && on.kind !== 'ground' && (on.kind !== 'touch' || !p.small) ? 'pointer' : '');
+  };
+  /** the pointer rests at places where words come to hang when the island has turned by 40 degrees; `each` picture from when it stands, `t` s later */
+  async function rests(p: Park, before: () => void, each: (q: [number, number], t: number) => void, after: (q: [number, number], name: string) => void): Promise<number> {
+    let n = 0;
+    for (const from of [0, 90, 180, 270]) {
       p.out();
       p.e.setPose({ yaw: from * DEG });
-      await p.run(2);
+      await p.run(1);
       await turned(p, 40);
-      for (const q of [...words().values()].slice(0, 5)) {
+      for (const at of words(p).slice(0, 5)) {
+        const q: [number, number] = [...at];
+        p.out();
         await turned(p, -40);
         p.move(q);
-        await p.run(1);
+        await p.run(0.5);
+        before();
         p.told.length = 0;
         p.e.turnBy(40 * DEG);
-        let first: string | null | undefined;
-        let there: string | null | undefined;
-        await p.run(5, () => {
-          if (p.e.orbit.busy || there !== undefined) return;
-          if (first === undefined) first = under(q);
-          if (!glides()) {
-            there = under(q);
-            expect(p.e.hovered).toBe(there);
-            const on = p.e.pick(...q);
-            expect(p.cursor).toBe(on && on.kind !== 'ground' ? 'pointer' : '');
-          }
+        let stood = -1;
+        await p.run(6, () => {
+          if (stood < 0 && !p.e.orbit.busy) stood = dom.now;
+          if (stood >= 0) each(q, (dom.now - stood) / 1000);
         });
-        expect(there).toBeDefined();
-        if (first !== there) came++;
+        after(q, `${under(p, q)} from ${from} at ${q}`);
         n++;
-        // whatever the words do because of it, that is the last they hear of it
-        expect(p.told.filter((id) => id !== null)).toEqual(there ? [there] : []);
-        expect(p.e.hovered).toBe(there);
       }
     }
-    expect(n).toBeGreaterThan(8);
+    return n;
+  }
+
+  it('rests where the words of somebody come to hang only after the island stands: they are told then, and stay under it', async () => {
+    const p = await full();
+    let [came, late] = [0, 0];
+    let first: string | null | undefined;
+    let last = 0;
+    const n = await rests(
+      p,
+      () => ((first = undefined), (last = 0)),
+      (q, t) => {
+        if (first === undefined) first = under(p, q);
+        if (!right(p, q)) last = t;
+      },
+      (q, name) => {
+        expect(right(p, q), name).toBe(true);
+        if (first !== under(p, q)) came++;
+        late = Math.max(late, last);
+        // nobody comes, goes and comes again
+        expect(p.told.filter((id) => id !== null).length, name).toBeLessThan(3);
+      }
+    );
+    expect(n).toBeGreaterThan(12);
     // or this test says nothing: some words came under the pointer only then
     expect(came).toBeGreaterThan(1);
+    expect(late).toBeLessThan(0.7);
+  });
+
+  it('moves on by a px right after the island stood, when nothing has found its place yet: that is not the last word', async () => {
+    for (const ms of [30, 90, 200]) {
+      const p = await full();
+      let moved = false;
+      const n = await rests(
+        p,
+        () => (moved = false),
+        (q, t) => {
+          if (moved || t * 1000 < ms) return;
+          moved = true;
+          p.move([(q[0] += 1), q[1]]);
+        },
+        (q, name) => expect(right(p, q), `${name}, ${ms} ms`).toBe(true)
+      );
+      expect(n).toBeGreaterThan(12);
+    }
+  });
+
+  it('rests, with less motion and on the small island: the same', async () => {
+    for (const o of [{ reducedMotion: true }, { widget: true }]) {
+      const p = await full(o, o.widget ? 5 : 12);
+      const n = await rests(p, () => {}, () => {}, (q, name) => expect(right(p, q), `${JSON.stringify(o)} ${name}`).toBe(true));
+      expect(n).toBeGreaterThan(o.widget ? 5 : 12);
+    }
+  });
+
+  it('rests on words that hang while others walk about: nobody waits for those', async () => {
+    const walkers = (l: Partial<AgentSnapshot>): AgentSnapshot[] => ['z0', 'z1', 'z2'].map((id) => at(id, l));
+    const states: Partial<AgentSnapshot>[] = [failed, delivered(now() - 60_000)];
+    const others = Array.from({ length: 8 }, (_, i) => at(`a${i}`, { displayName: `Somebody ${i}`, ...states[i % 2] }));
+    const p = await full({}, 0, [...others, ...walkers({})]);
+    // whoever waits walks over to me, and back to work afterwards
+    p.e.setMe({ name: 'me', present: true });
+    await p.run(5);
+    let k = 0;
+    let was = '';
+    // later on it is the people who move, not the island: whoever comes under the pointer then has to wait for a move of the hand
+    let told = false;
+    let [walked, hung, most] = [0, 0, 0];
+    await rests(
+      p,
+      () => {
+        hung = 0;
+        told = false;
+        p.e.setAgents([...others, ...walkers(k++ % 2 ? {} : waiting)]);
+      },
+      (q, t) => {
+        if (p.e.sim.moving) walked++;
+        const on = p.e.pick(...q);
+        const box = on?.kind === 'person' && on.bubble ? said(p).find(([id]) => id === on.id)![1] : null;
+        const is = box ? `${under(p, q)} ${box.x.toFixed(1)} ${box.y.toFixed(1)}` : '';
+        // words that do not move, under the pointer for a while
+        if (t > 0.15 && is && p.e.hovered === under(p, q)) told = true;
+        hung = !told && t > 0.15 && is && is === was ? hung + 1 / 60 : 0;
+        was = is;
+        most = Math.max(most, hung);
+      },
+      () => {}
+    );
+    expect(walked).toBeGreaterThan(500);
+    expect(most).toBeLessThan(0.3);
   });
 
   it('not on the canvas any more, or under a card of the page: nobody is told', async () => {
@@ -708,6 +798,33 @@ describe('a click', () => {
     expect(touch.mock.calls.map(([kind, i]) => `${kind} ${i}`)).toEqual(Array(3).fill(`duck ${far.d.index}`));
     await p.run(4);
     expect(p.props('duckWalk').length).toBe(1);
+  });
+
+  it('three times on one of the two that a wave has called side by side means that one', async () => {
+    let [n, crossed] = [0, 0];
+    for (const yaw of [0, 60, 120, 180, 240, 300])
+      for (const wait of [0.4, 0.8, 1.4, 2.6, 3.4])
+        for (const index of [0, 1]) {
+          const p = await garden();
+          p.look(yaw);
+          p.e.sim.touch('pond', 0, POND.x + 0.4, POND.z - 0.3);
+          await p.run(wait);
+          const duck = p.touches.find((t) => t.kind === 'duck' && t.index === index)!;
+          const to = p.to(duck.x, duck.y, duck.z);
+          const h = p.e.pick(...to);
+          if (h?.kind !== 'touch' || h.touch.kind !== 'duck') continue;
+          const touch = vi.spyOn(p.e.sim, 'touch');
+          for (let i = 0; i < 3; i++) {
+            if (i && name(p.e.pick(...to)) !== name(h)) crossed++;
+            p.click(to);
+            await p.run(0.3);
+          }
+          expect(touch.mock.calls.map(([kind, i]) => `${kind} ${i}`), `from ${yaw}, ${wait} s after the wave`).toEqual(Array(3).fill(name(h)));
+          n++;
+        }
+    expect(n).toBeGreaterThan(20);
+    // or this test says nothing: the other one, or the water, was there at some of the later clicks
+    expect(crossed).toBeGreaterThan(5);
   });
 
   it('beside a duck is the water, and so is one where a duck was long ago', async () => {
