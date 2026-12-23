@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Row } from '../../../scripts/turn-check/lib.mjs';
 import { longestWait, owed, shown, timed, tug } from '../../../scripts/turn-check/motion.mjs';
-import { finished, type Event } from '../../../scripts/turn-check/trace.mjs';
+import { finished, presented, type Event } from '../../../scripts/turn-check/trace.mjs';
 
 const BEAT = 1000 / 60;
 /** the browser tells the time of a frame in tenths of a ms */
@@ -139,6 +139,70 @@ describe('when a frame is finished', () => {
   it('leaves rows of the own clock of the rig alone', () => {
     const rows = [{ t: 0 }, { t: 16.7 }] as Row[];
     expect(finished(rows, frame(0.3, 1.6))).toEqual(rows);
+  });
+});
+
+describe('when a picture came on the screen', () => {
+  /** a drag whose frames are all finished in time; `way`: beats from the beat of picture `n` to the screen, null: it never came */
+  const drag = (way: (n: number) => number | null, turns: (t: number) => boolean = (t) => t >= 95): Row[] =>
+    timed(frames({ heard: [['px', 95]], turns }).map(({ seen: _seen, wait: _wait, on: _on, ...r }, n) => {
+      const w = way(n);
+      return w === null ? r : { ...r, came: r.t + w * BEAT + 0.1 };
+    }));
+  const all = (rows: Row[]): number => Math.max(...rows.map((r) => r.wait!));
+  it('says nothing of a way that is the same for all, long or short', () => {
+    for (const beats of [1, 2, 3]) {
+      expect(wait(drag(() => beats))).toBe(16.7);
+      expect(all(drag(() => beats))).toBe(16.7);
+    }
+  });
+  it('catches what the card holds back, although the thread was in time', () => {
+    // the pictures after it wait behind it and stay late: the screen stood still once
+    const once = drag((n) => (n < 40 ? 1 : 3));
+    expect(wait(once)).toBe(50);
+    expect(all(once)).toBe(50);
+    expect(Math.max(...once.map((r) => r.gap))).toBeLessThan(17);
+    expect(wait(drag((n) => (n < 70 ? 2 : 3)))).toBe(33.3);
+    expect(shown(once, [{ after: owed(once, 'px'), sure: 1400 }]).worst).toBeLessThan(59.4);
+  });
+  it('counts a picture that never came, and does not know of the last ones', () => {
+    const lost = drag((n) => (n === 40 || n === 41 ? null : 2));
+    expect(wait(lost)).toBe(50);
+    expect(all(lost)).toBe(50);
+    expect(wait(drag((n) => (n > 80 ? null : 2)))).toBe(16.7);
+    expect(wait(drag(() => null))).toBe(16.7);
+  });
+  it('counts from the input when the first pictures did not come', () => {
+    expect(wait(drag((n) => (n === 6 || n === 7 ? null : 2)))).toBe(50);
+  });
+  it('keeps the worse of the two readings', () => {
+    const r = timed(pull({ held: [[701, 46]] }).map(({ seen: _seen, wait: _wait, on: _on, ...x }) => ({ ...x, came: x.t + 3 * BEAT })));
+    expect(wait(r)).toBe(50);
+    expect(shown(r, [{ after: owed(r, 'px'), sure: 1400 }]).made).toBeLessThan(shown(drag(() => 3), [{ after: 83.3, sure: 1400 }]).made);
+  });
+  it('does not take a rest for a loss: a frame without a picture is told as there at once', () => {
+    // a picture now and then, as in a park in which nothing is dragged
+    const rest = drag((n) => (n % 6 ? 0 : 1), (t) => Math.round(t / BEAT) % 6 === 0);
+    expect(all(rest)).toBe(16.7);
+  });
+  it('goes by the name the browser gives each frame', () => {
+    const at = (name: string, ph: string, ms: number, id?: string): Event => ({ name, ph, at: ms, long: 0, args: id ? { id } : {} });
+    const frame = (id: string, from: number): Event[] => [at('AnimationFrame', 'b', from - 14, id), at('AnimationFrame::Render', 'b', from), at('AnimationFrame::Render', 'e', from + 1.2)];
+    const rows = [0.3, 17, 33.6].map((ran) => ({ t: ran - 0.3, ran, done: ran + 0.8 }) as Row);
+    const log = [...frame('a', 0.2), ...frame('b', 16.9), ...frame('c', 33.5), at('AnimationFrame::Presentation', 'n', 33.4, 'a'), at('AnimationFrame::Presentation', 'n', 66.8, 'c')];
+    expect(finished(rows, log.sort((p, q) => p.at - q.at)).map((r) => r.came)).toEqual([33.4, undefined, 66.8]);
+  });
+  it('finds a frame of a tenth of a ms, with a clock that is told in tenths', () => {
+    // over before the page says it began, and the next one begins right after it
+    const at = (name: string, ph: string, ms: number, id?: string): Event => ({ name, ph, at: ms, long: 0, args: id ? { id } : {} });
+    const frame = (id: string, from: number, to: number, came: number): Event[] => [at('AnimationFrame', 'b', from, id), at('AnimationFrame::Render', 'b', from), at('AnimationFrame::Render', 'e', to), at('AnimationFrame::Presentation', 'n', came, id)];
+    const rows = [16.8, 33.6, 34, 50.2].map((ran) => ({ t: ran, ran, done: ran }) as Row);
+    const log = [...frame('a', 16.62, 16.71, 33), ...frame('b', 33.44, 33.52, 50), ...frame('c', 33.94, 34.01, 66), ...frame('d', 50.21, 50.3, 83)];
+    expect(finished(rows, log).map((r) => r.came)).toEqual([33, 50, 66, 83]);
+  });
+  it('has a witness that counts whole pictures only', () => {
+    const step = (id: string, ph: string, at: number, state = 'STATE_PRESENTED_ALL'): Event => ({ name: 'PipelineReporter', ph, at, long: 0, id, args: ph === 'b' ? { frame_reporter: { state } } : {} });
+    expect(presented([step('1', 'b', 0), step('1', 'e', 33), step('1', 'b', 33, 'STATE_DROPPED'), step('2', 'b', 20), step('2', 'e', 50), step('1', 'e', 60)])).toEqual([33, 50]);
   });
 });
 

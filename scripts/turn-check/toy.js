@@ -15,6 +15,7 @@
  *   freeze  the thread stands still for 42 ms now and then, moving or not, between two pictures and not in one
  *   trail   what a frame goes on with in a promise takes 25 ms now and then
  *   once    the freeze again, but only on every third page that is opened
+ *   card    the thread is free, but now and then the card is busy for 60 ms with something else (burn.js)
  *   tardy   Home, the wheel and a double click are answered after 300 ms
  *   grab    what the hand does in the first 95 ms after the press is lost
  */
@@ -408,6 +409,14 @@
     window.__probe.real.set(hold, 450 + Math.random() * 300);
   };
   if (is('freeze')) hold();
+  if (is('card')) {
+    window.__burn.ready(60);
+    const busy = () => {
+      window.__burn.now();
+      window.__probe.real.set(busy, 450 + Math.random() * 300);
+    };
+    busy();
+  }
   if (is('once')) fetch('/nth').then((r) => r.text()).then((n) => n % 3 === 1 && hold());
   wake();
 })();
