@@ -181,6 +181,12 @@ function words(ctx: Pen, l: CardLayout): void {
   }
 }
 
+/** every point of it was painted. The park fills its picture to the edge: where nothing is, the graphics card went away */
+export function painted(pixels: Uint8ClampedArray<ArrayBuffer>): boolean {
+  const all = new Uint32Array(pixels.buffer, pixels.byteOffset, pixels.length / 4);
+  return !all.includes(0);
+}
+
 /** The card while the parts of its picture (w × h px) come in, on a canvas that takes its size */
 export class Card<C extends HTMLCanvasElement | OffscreenCanvas> {
   private readonly ctx: Pen;
@@ -202,11 +208,12 @@ export class Card<C extends HTMLCanvasElement | OffscreenCanvas> {
     paper(ctx, this.l);
   }
   put({ y, h, pixels }: PhotoStripe): void {
+    if (!painted(pixels)) return;
     const { photo } = this.l;
     this.ctx.putImageData(new ImageData(pixels, photo.w, h), photo.x, photo.y + y);
     this.left -= h;
   }
-  /** the finished card; null: a part of the picture never came */
+  /** the finished card; null: a part of the picture never came, or was empty */
   finish(): C | null {
     if (this.left) return null;
     frame(this.ctx, this.l.photo);

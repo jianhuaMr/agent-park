@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import page from '../../../../src/renderer/index.html?raw';
 import type { PhotoStripe } from '../../../../src/renderer/src/engine/api';
-import { Card, PHOTO_H, PHOTO_W, type CardText } from '../../../../src/renderer/src/ui/lib/photoCard';
+import { Card, painted, PHOTO_H, PHOTO_W, type CardText } from '../../../../src/renderer/src/ui/lib/photoCard';
 import { PACK_MS, START_MS, startCard, type CardPlan } from '../../../../src/renderer/src/ui/lib/photoPng';
 import source from '../../../../src/renderer/src/ui/lib/photoPng.ts?raw';
 import { shoot } from '../../../../src/renderer/src/ui/lib/photoShot';
@@ -13,8 +13,8 @@ const fromPage = new Blob(['page']);
 const soon = setTimeout;
 const text: CardText = { date: 'd', count: { before: 'b ', n: '7', after: ' a' } };
 const plan: CardPlan = { w: 30, h: 20, text };
-/** ten rows of it */
-const part = (y: number): PhotoStripe => ({ y, h: 10, pixels: new Uint8ClampedArray(30 * 10 * 4).fill(255) });
+/** ten rows of it, every point painted, or none */
+const part = (y: number, ink = 255): PhotoStripe => ({ y, h: 10, pixels: new Uint8ClampedArray(30 * 10 * 4).fill(ink) });
 
 /** what the worker does when it starts, and when it is asked for the PNG */
 interface Plan {
@@ -195,10 +195,19 @@ describe('the card', () => {
     expect(sheet.how).toEqual({ willReadFrequently: true });
   });
 
-  it('is none when a part of the picture never came', () => {
+  it('is none when a part of the picture never came, or came back empty', () => {
     const missing = card();
     missing.c.put(part(0));
     expect(missing.c.finish()).toBeNull();
+    // the graphics card went away while it was read back: it answers with nothing at all
+    const empty = card();
+    empty.c.put(part(0));
+    empty.c.put(part(10, 0));
+    expect(empty.c.finish()).toBeNull();
+    // … or in the middle of a part
+    const half = part(10);
+    half.pixels.fill(0, 600);
+    expect([painted(part(0).pixels), painted(half.pixels), painted(part(0, 0).pixels)]).toEqual([true, false, false]);
   });
 });
 
@@ -257,12 +266,14 @@ describe('the worker itself', () => {
     expect((await load(undefined)).said).toEqual([false]);
   });
 
-  it('half a picture, none, a canvas that fails or a PNG that fails: null', async () => {
+  it('an empty picture, half of one, a canvas that fails or a PNG that fails: null, never an empty photo', async () => {
     const never = async (parts: PhotoStripe[], Offscreen: unknown = Sheet): Promise<void> => {
       const w = await load(Offscreen);
       for (const m of [plan, ...parts, 'done']) await w.give(m);
       expect(w.said).toEqual([true, null]);
     };
+    await never([part(0, 0), part(10, 0)]);
+    await never([part(0), part(10, 0)]);
     await never([part(0)]);
     await never([]);
     await never(
