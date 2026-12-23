@@ -33,15 +33,20 @@ test('the small handle: there with the pointer, turns the island and leaves the 
   const pen = (type: 'mouseMoved' | 'mousePressed' | 'mouseReleased', at: number, down: boolean): Promise<unknown> =>
     cdp.send('Input.dispatchMouseEvent', { type, x: at, y, button: type === 'mouseMoved' && !down ? 'none' : 'left', buttons: down ? 1 : 0, clickCount: type === 'mouseMoved' ? 0 : 1, pointerType: 'pen' });
   await pen('mouseMoved', x, false);
-  const lines = (await mainLogs(app)).length;
   await pen('mousePressed', x, true);
+  // the leaving that Windows tells of can come before the press, and then the window lets go for a moment:
+  // from the press on it is the hand that counts
+  const told = async (): Promise<string[]> => (await mainLogs(app)).filter((l) => /widget interactive: /.test(l));
+  await expect(handle).toHaveAttribute('data-held', '');
+  await expect.poll(async () => (await told()).at(-1), { message: 'the window takes the mouse' }).toMatch(/interactive: true/);
+  const before = (await told()).length;
   for (let i = 1; i <= 30; i++) {
     await pen('mouseMoved', x - (i * width) / 30, true);
     await widget.waitForTimeout(16);
   }
   const outside = (await viewOf(widget, 'widget')).yaw;
   expect(Math.abs(outside - start.yaw)).toBeGreaterThan(10);
-  expect((await mainLogs(app)).slice(lines).filter((l) => /widget interactive: false/.test(l))).toEqual([]);
+  expect((await told()).slice(before), 'and does so as long as the hand holds on').toEqual([]);
   await pen('mouseReleased', x - width, false);
   const turned = await atRest(widget, 'widget');
   expect(fromFront(turned.yaw)).toBeGreaterThan(10);
