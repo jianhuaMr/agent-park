@@ -432,6 +432,61 @@ describe('pictures a second', () => {
       expect(card.pictures.length).toBe(n + 1);
     });
 
+  // the timer of the engine ends before its time, so on a quick display a picture could come too soon
+  for (const hz of [60, 75, 120, 144, 165, 240])
+    it(`a display of ${hz} Hz: a stream of news stays within the number on both, in pictures that come evenly`, async () => {
+      for (const [o, cap] of [
+        [{ widget: true }, 15],
+        [{ maxFps: 20 }, 20],
+        [{ maxFps: 15, reducedMotion: true }, 15]
+      ] as const) {
+        const p = new Park(o);
+        p.e.setAgents(five.map((id) => at(id)));
+        await p.run(4);
+        const when: number[] = [];
+        let seen = card.pictures.length;
+        let told = 0;
+        for (let i = 1; i <= 4 * hz; i++) {
+          if ((i * 1000) / hz >= told * 33) {
+            told++;
+            p.e.setAgents(five.map((id, k) => at(id, { ...states[(told + k) % states.length], ...said(`${told}`) })));
+          }
+          await dom.wakeAfter(1000 / hz);
+          for (; seen < card.pictures.length; seen++) when.push(i);
+        }
+        const inSecond = when.map((f) => when.filter((g) => g > f - hz && g <= f).length);
+        const what = `${JSON.stringify(o)}: ${when.length} in 4 s`;
+        expect(Math.max(...inSecond), what).toBeLessThanOrEqual(cap);
+        // never more than one picture of the display later than it may
+        const gaps = when.slice(1).map((f, i) => f - when[i]!);
+        expect(Math.max(...gaps.slice(2)), what).toBeLessThanOrEqual(Math.ceil(hz / cap - 1e-6));
+        p.e.destroy();
+      }
+    });
+
+  it('the small island in a hand that keeps still: news do not go beyond it, and the next pull is seen at once', async () => {
+    const p = new Park({ widget: true });
+    p.e.setAgents(five.map((id) => at(id)));
+    await p.run(4);
+    p.e.grab();
+    for (let i = 0; i < 10; i++) {
+      p.e.pull(3);
+      await p.run(1 / 60);
+    }
+    await p.run(2);
+    expect(p.e.orbit.busy).toBe(false);
+    let n = card.pictures.length;
+    await p.run(2, () => p.e.setAgents(five.map((id) => at(id, said(`${now()}`)))));
+    expect(card.pictures.length - n).toBeGreaterThan(24);
+    expect(card.pictures.length - n).toBeLessThanOrEqual(31);
+    n = card.pictures.length;
+    for (let i = 0; i < 5; i++) {
+      p.e.pull(3);
+      await p.run(1 / 60);
+    }
+    expect(card.pictures.length - n).toBe(5);
+  });
+
   it('the main window: every one of the display while somebody walks', async () => {
     const p = new Park();
     p.e.setAgents([at('x')]);

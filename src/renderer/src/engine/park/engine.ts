@@ -192,10 +192,14 @@ export class ParkEngine implements OfficeEngine {
   private heard: Map<AgentId, AgentStatus> | null = null;
   private ready = false;
   private paintedAt = 0;
+  /** the picture of the display it was painted for, on the clock of the frames */
+  private shownAt = 0;
   private paintedMinute = 0;
   private hiddenAt = 0;
   /** a picture is wanted; and there may be something new to say on it */
   private asked = true;
+  /** … because the island itself moves */
+  private island = false;
   private news = true;
 
   constructor(opts: EngineOptions) {
@@ -591,7 +595,7 @@ export class ParkEngine implements OfficeEngine {
   }
   /** something moves: the very next picture of the display */
   private flow(): void {
-    this.asked = true;
+    this.asked = this.island = true;
     later.moves(this, true);
     if (!this.flowing) this.wishedAt ||= performance.now();
     this.schedule(0);
@@ -618,6 +622,10 @@ export class ParkEngine implements OfficeEngine {
   private tick(ts: number): void {
     this.raf = 0;
     if (this.destroyed || this.paused || document.hidden) return;
+    if (!this.held && this.early(ts)) {
+      this.raf = requestAnimationFrame((t) => this.tick(t));
+      return;
+    }
     const gap = this.last ? (ts - this.last) / 1000 : 0;
     this.last = ts;
     if (this.hiddenAt && performance.now() - this.hiddenAt > AWAY_MS) this.sim.settle();
@@ -643,9 +651,12 @@ export class ParkEngine implements OfficeEngine {
       const due = fps > 0 && (!this.held || performance.now() - this.paintedAt > 1000 / fps - 4);
       // some words count the minutes
       const older = minute !== this.paintedMinute && this.tags.speaking;
-      this.drew = this.asked || due || older || this.lively();
-      if (this.drew) this.paint();
-      this.paintedMinute = minute;
+      this.drew = this.lively() || ((this.asked || due || older) && !this.early(ts));
+      if (this.drew) {
+        this.paint();
+        this.shownAt = ts;
+      }
+      if (this.drew || !older) this.paintedMinute = minute;
       this.tell();
     } catch (err) {
       console.error('[park] frame failed', err);
@@ -659,6 +670,15 @@ export class ParkEngine implements OfficeEngine {
     this.schedule(this.flowing ? 0 : 1000 / (this.pace(this.now()) || 1));
     // it stands again: the pointer has not moved, but what is under it may be somebody else
     if (this.slid && !this.passing && !this.held) this.look(true);
+  }
+  /**
+   * Less than `cap` allows has passed since the last picture, and the island does not move. The timer
+   * ends a little before its time, and a quick display has pictures in between: those are let go by,
+   * so the pictures come evenly, a little fewer rather than more. The ms is for the unsteady clock.
+   */
+  private early(ts: number): boolean {
+    const { cap } = this;
+    return cap !== undefined && !this.island && !this.passing && !this.wish && !this.lively() && ts - this.shownAt < 1000 / cap - 1;
   }
   /** a hand is on the island, still or not */
   private held = false;
@@ -878,7 +898,7 @@ export class ParkEngine implements OfficeEngine {
       c.globalAlpha = 1;
     }
     this.flowBy = 0;
-    this.asked = this.news = false;
+    this.asked = this.news = this.island = false;
     if (!this.refining && this.tags.coarse) {
       this.refining = true;
       later.add(this.refine(), true);
