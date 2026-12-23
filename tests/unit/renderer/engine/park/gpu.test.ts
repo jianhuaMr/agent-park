@@ -7,6 +7,8 @@ import { appearanceFor } from '../../../../../src/renderer/src/engine/core/appea
 import { newPose, P, personMesh, poseAt, setBones } from '../../../../../src/renderer/src/engine/park/art/person';
 import { propMesh } from '../../../../../src/renderer/src/engine/park/art/props';
 import { MAX_BONES } from '../../../../../src/renderer/src/engine/park/render/bones';
+import type { PhotoStripe } from '../../../../../src/renderer/src/engine/api';
+import { atOnce } from '../../../../../src/renderer/src/engine/park/later';
 import { Gpu, type Drawable, type GpuMesh } from '../../../../../src/renderer/src/engine/park/render/gpu';
 import { trs } from '../../../../../src/renderer/src/engine/park/render/math';
 
@@ -30,6 +32,10 @@ interface Call {
 let calls: Call[] = [];
 /** no range of places reached beyond its buffer, or began where the card does not allow it */
 let bad: string[] = [];
+/** everything it was told, by name, while somebody wants to know */
+let told: [string, unknown[]][] | null = null;
+/** the card is gone; and whether it has finished what it was given */
+let [gone, finished] = [false, true];
 
 function card(): WebGL2RenderingContext {
   let vao: unknown = null;
@@ -45,7 +51,8 @@ function card(): WebGL2RenderingContext {
     getError: () => 'NO_ERROR',
     getProgramParameter: () => true,
     getUniformLocation: (_p: unknown, n: string) => n,
-    isContextLost: () => false,
+    isContextLost: () => gone,
+    getSyncParameter: () => (finished ? 'SIGNALED' : 'UNSIGNALED'),
     enable: (k: string) => k === 'STENCIL_TEST' && (asked = true),
     disable: (k: string) => k === 'STENCIL_TEST' && !(asked = false),
     stencilFunc: (f: string, n: number) => (when = `${f} ${n}`),
@@ -65,13 +72,25 @@ function card(): WebGL2RenderingContext {
     drawArraysInstanced: (_m: unknown, _f: number, _c: number, many: number) => draw(true, many, 1)
   };
   return new Proxy({} as WebGL2RenderingContext, {
-    get: (_, k) => (/^[A-Z]/.test(String(k)) ? k : (does[String(k)] ?? (() => (String(k).startsWith('create') ? {} : undefined))))
+    get: (_, k) => {
+      const name = String(k);
+      if (/^[A-Z]/.test(name)) return k;
+      const f = does[name] ?? (() => (/^create|^fence/.test(name) ? {} : undefined));
+      return !told ? f : (...a: never[]) => {
+        const r = f(...a);
+        // what is made is written down itself
+        told?.push([name, /^create|^fence/.test(name) ? [r] : a]);
+        return r;
+      };
+    }
   });
 }
 
 beforeEach(() => {
   calls = [];
   bad = [];
+  told = null;
+  [gone, finished] = [false, true];
   vi.stubGlobal('document', { createElement: () => ({ width: 1, height: 1, getContext: card, addEventListener: () => undefined, removeEventListener: () => undefined }) });
 });
 afterEach(() => void vi.unstubAllGlobals());
@@ -196,5 +215,146 @@ describe('while the island turns', () => {
     expect(outline!.stencil).toBe('');
     // a shadow lies only where nobody stands
     expect(calls.find((c) => c.vao === who.near.bare)!.stencil).toBe('EQUAL 0 INCR');
+  });
+});
+
+describe('a large picture beside the one of the window', () => {
+  const [W, H] = [600, 400];
+  /** the rows are numbered from the bottom, as the card has them; `from`: the lowest row of the stripe that is read */
+  const fill = (rows: Uint8Array, from: number, n: number): void => {
+    for (let i = 0; i < n; i++) rows.fill((from + i) % 251, i * W * 4, (i + 1) * W * 4);
+  };
+  const rowsOf = (s: PhotoStripe): number[] => Array.from({ length: s.h }, (_, i) => s.pixels[i * W * 4]!);
+  const upright = (y: number, h: number): number[] => Array.from({ length: h }, (_, i) => (H - 1 - y - i) % 251);
+  interface Shot {
+    gpu: Gpu;
+    canvas: { width: number; height: number };
+    got: PhotoStripe[];
+    go: (soon: boolean) => Generator<void, boolean>;
+    says: (name: string) => unknown[][];
+  }
+  function shot(): Shot {
+    const gpu = new Gpu();
+    gpu.setStill(propMesh('folder', 0), 5, [5, 5, 2]);
+    const who = gpu.mesh(propMesh('duck', 0));
+    const list = [person(who, 0)];
+    gpu.render(1000, 700, VIEW, list, { moving: true });
+    const gl = (gpu as unknown as { gl: Record<string, unknown> }).gl;
+    // what is read is what the last picture was looked at from: its viewport begins that far below
+    let low = 0;
+    const held = new Map<unknown, number>();
+    let bound: unknown = null;
+    const own = gl;
+    const spy: Record<string, (...a: never[]) => void> = {
+      viewport: (_x: number, y: number) => (low = -y),
+      bindBuffer: (kind: string, b: unknown) => kind === 'PIXEL_PACK_BUFFER' && (bound = b),
+      readPixels: (_x: number, _y: number, _w: number, n: number, _f: string, _t: string, to: Uint8Array | number) => (typeof to === 'number' ? held.set(bound, low) : fill(to, low, n)),
+      getBufferSubData: (_k: string, _at: number, to: Uint8Array, _f: number, n: number) => !gone && fill(to, held.get(bound)!, n / W / 4)
+    };
+    told = [];
+    (gpu as unknown as { gl: unknown }).gl = new Proxy(own, {
+      get: (t, k) => {
+        const f = t[k as string];
+        const more = spy[k as string];
+        return typeof f === 'function' && more ? (...a: never[]) => (more(...a), (f as (...a: never[]) => unknown)(...a)) : f;
+      }
+    });
+    const got: PhotoStripe[] = [];
+    return {
+      gpu,
+      got,
+      canvas: gpu.canvas,
+      go: (soon) => gpu.stripes(W, H, VIEW, list, {}, (s) => got.push(s), soon),
+      says: (name) => told!.filter(([n]) => n === name).map(([, a]) => a)
+    };
+  }
+  /** all that was made for it is thrown away again */
+  function clean(s: Shot): void {
+    for (const what of ['Framebuffer', 'Renderbuffer', 'Buffer', 'Sync']) {
+      const made = s.says(what === 'Sync' ? 'fenceSync' : `create${what}`).map((a) => a[0]);
+      const freed = s.says(`delete${what}`).map((a) => a[0]);
+      expect(made.length, what).toBeGreaterThan(0);
+      expect(new Set(freed), what).toEqual(new Set(made));
+    }
+  }
+
+  it('is painted a stripe a step, from the top, and nobody ever waits for the card', () => {
+    const s = shot();
+    finished = false;
+    const work = s.go(true);
+    const painted: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      expect(work.next().done).toBe(false);
+      painted.push(s.says('fenceSync').length);
+    }
+    // the card has not said that it is ready: nothing was read, and nothing asked that would hold everything up
+    expect(painted).toEqual([1, 2, 3, 3, 3, 3]);
+    expect(s.got).toEqual([]);
+    expect(s.says('getBufferSubData')).toEqual([]);
+    finished = true;
+    for (let i = 0; i < 3; i++) {
+      expect(work.next()).toEqual(i < 2 ? { done: false, value: undefined } : { done: true, value: true });
+      expect(s.got).toHaveLength(i + 1);
+    }
+    expect(s.got.map((q) => [q.y, q.h])).toEqual([[0, 180], [180, 180], [360, 40]]);
+    // upright: the first row of each is its highest one
+    for (const q of s.got) expect(rowsOf(q)).toEqual(upright(q.y, q.h));
+    expect(s.says('readPixels').every((a) => a[6] === 0)).toBe(true);
+    for (const never of ['finish', 'clientWaitSync']) expect(s.says(never)).toEqual([]);
+    clean(s);
+  });
+
+  it('leaves the canvas and the buffers of the window as they are', () => {
+    const s = shot();
+    const { width, height } = s.canvas;
+    const parts = s.gpu as unknown as Record<string, unknown>;
+    const main = parts['msFb'];
+    expect(main).toBeTruthy();
+    expect(atOnce(s.go(true))).toBe(true);
+    expect([s.canvas.width, s.canvas.height]).toEqual([width, height]);
+    expect([width, height]).toEqual([1000, 700]);
+    // what gets a size, or is painted into, are its own ones, of a stripe
+    const made = new Set(s.says('createRenderbuffer').map((a) => a[0]));
+    expect(made.size).toBe(3);
+    for (const a of s.says('bindRenderbuffer')) expect(made.has(a[1])).toBe(true);
+    for (const a of s.says('renderbufferStorageMultisample')) expect(a.slice(3)).toEqual([W, 180]);
+    const own = new Set(s.says('createFramebuffer').map((a) => a[0]));
+    for (const [name, a] of told!.filter(([n]) => n === 'bindFramebuffer')) if (a[1] === main || a[1] === null) throw new Error(`${name} of the window`);
+    expect(own.size).toBe(2);
+  });
+
+  it('is there after one step for whoever cannot wait, with the same rows', () => {
+    const s = shot();
+    expect(s.go(false).next()).toEqual({ done: true, value: true });
+    expect(s.got.map((q) => [q.y, q.h])).toEqual([[0, 180], [180, 180], [360, 40]]);
+    for (const q of s.got) expect(rowsOf(q)).toEqual(upright(q.y, q.h));
+  });
+
+  it('is none when the card goes away, also when it is back before the next step: nothing is given that was not painted', () => {
+    const s = shot();
+    const work = s.go(true);
+    work.next();
+    gone = true;
+    expect(work.next()).toEqual({ done: true, value: false });
+    expect(s.got).toEqual([]);
+    clean(s);
+    gone = false;
+    const again = shot();
+    const next = again.go(true);
+    next.next();
+    (again.gpu as unknown as { life: number }).life++;
+    expect(next.next()).toEqual({ done: true, value: false });
+    // it went while a stripe was read back: that one is empty, not the one before it once more
+    const last = shot();
+    const read = last.go(true);
+    read.next();
+    read.next();
+    expect(last.got).toHaveLength(1);
+    const looks = vi.spyOn(last.gpu, 'lost', 'get').mockReturnValue(false);
+    gone = true;
+    read.next();
+    expect(new Set(last.got[1]!.pixels)).toEqual(new Set([0]));
+    looks.mockRestore();
+    expect(read.next()).toEqual({ done: true, value: false });
   });
 });

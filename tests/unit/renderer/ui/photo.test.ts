@@ -1,11 +1,9 @@
-/** The group photo without its looks: the steps, what the store does around them, and one shot. */
+/** The group photo without its looks: the steps, and what the store does around them. One shot: photoPng.test.ts */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentSnapshot } from '@shared/types';
 import { makeFakeAgent, statsOf } from '../../../../src/renderer/src/mock/fakeAgents';
 import { PHOTO_OFF, photoStep, photoWithoutPark, type PhotoState } from '../../../../src/renderer/src/store/photo';
 import { createOfficeStore } from '../../../../src/renderer/src/store/store';
-import type { CardText } from '../../../../src/renderer/src/ui/lib/photoCard';
-import { shoot } from '../../../../src/renderer/src/ui/lib/photoShot';
 import { READY_AFTER_MS, startShutter } from '../../../../src/renderer/src/ui/lib/shutter';
 
 const blob = new Blob(['x']);
@@ -148,40 +146,5 @@ describe('in the store', () => {
     store.getState().photo({ type: 'open' });
     store.getState().setParkDrawn(false);
     expect(store.getState().ui).toMatchObject({ parkDrawn: false, photo: PHOTO_OFF });
-  });
-});
-
-describe('one shot', () => {
-  const text: CardText = { date: 'd', count: null };
-  const canvas = (out: Blob | null = blob) => ({ width: 30, height: 20, toBlob: (cb: (b: Blob | null) => void) => cb(out) }) as unknown as HTMLCanvasElement;
-  const now = async (): Promise<void> => undefined;
-
-  it('asks once for the picture, puts it on the card, and drops the pixels of both', async () => {
-    const pic = canvas();
-    const card = canvas();
-    const photo = vi.fn(() => pic);
-    const compose = vi.fn((p: HTMLCanvasElement) => {
-      expect(p.width).toBe(30);
-      return card;
-    });
-    await expect(shoot({ photo }, text, now, compose)).resolves.toBe(blob);
-    expect(photo.mock.calls).toEqual([[2160, 1440]]);
-    expect(compose).toHaveBeenCalledWith(pic, text);
-    expect([pic.width, pic.height, card.width, card.height]).toEqual([0, 0, 0, 0]);
-  });
-
-  it('no engine, no picture, a throw or no PNG: null, and nothing stays behind', async () => {
-    const pic = canvas();
-    const card = canvas(null);
-    const boom = (): never => {
-      throw new Error('x');
-    };
-    await expect(shoot(null, text, now)).resolves.toBeNull();
-    await expect(shoot({}, text, now)).resolves.toBeNull();
-    await expect(shoot({ photo: () => null }, text, now)).resolves.toBeNull();
-    await expect(shoot({ photo: boom }, text, now)).resolves.toBeNull();
-    await expect(shoot({ photo: () => pic }, text, now, boom)).resolves.toBeNull();
-    await expect(shoot({ photo: () => canvas() }, text, now, () => card)).resolves.toBeNull();
-    expect([pic.width, card.width]).toEqual([0, 0]);
   });
 });

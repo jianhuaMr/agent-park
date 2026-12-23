@@ -3,11 +3,12 @@
  * tree, the date and, when something was handed in today, how many pieces. No names, no projects,
  * no version: the card is passed on.
  *
- * `layoutCard` is pure (text widths come in from outside), `drawCard` needs a 2D context.
+ * `layoutCard` is pure (text widths come in from outside), `Card` needs a canvas, on whichever thread.
  * The count is the one day total of the whole program (docs/PARK.md): it stands on this card only,
  * never in the park, the widget or on the board (tests/unit/trust/noCounters.test.ts).
  */
 import type { Locale } from '@shared/types';
+import type { PhotoStripe } from '../../engine/api';
 import { translate } from '../../i18n';
 
 /** the picture asked of the engine; the card around it is a little larger */
@@ -103,6 +104,8 @@ export function layoutCard(photoW: number, photoH: number, text: CardText, measu
   return { w, h, photo, mark: { x: photo.x, y: middle - p.mark / 2, size: p.mark }, baseline, runs };
 }
 
+type Pen = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+
 const font = (size: number, weight: number): string => `${weight} ${size}px ${FONT}`;
 
 /** the logo's tree, few lines (a 100 x 100 drawing) */
@@ -111,7 +114,7 @@ const LIGHT = 'M18 38A15 15 0 0 1 32 22A18 18 0 0 1 62 17Q66 28 56 34Q42 44 26 4
 const TRUNK = 'M46 63Q48 80 38 90Q50 86 62 90Q54 80 55 63Z';
 const GRASS = 'M20 91Q50 84 82 91';
 
-function drawMark(ctx: CanvasRenderingContext2D, m: CardLayout['mark']): void {
+function drawMark(ctx: Pen, m: CardLayout['mark']): void {
   ctx.save();
   ctx.translate(m.x, m.y);
   ctx.scale(m.size / 100, m.size / 100);
@@ -133,7 +136,7 @@ function drawMark(ctx: CanvasRenderingContext2D, m: CardLayout['mark']): void {
 }
 
 /** the pen line round the picture: by hand, so not quite straight */
-function frame(ctx: CanvasRenderingContext2D, r: CardLayout['photo']): void {
+function frame(ctx: Pen, r: CardLayout['photo']): void {
   const a = r.w / 1500;
   const wave = (t: number, k: number): number => Math.sin(t * 9 + k) * a * 0.6 + Math.sin(t * 23 + k * 2) * a * 0.4;
   const n = 48;
@@ -159,7 +162,7 @@ function frame(ctx: CanvasRenderingContext2D, r: CardLayout['photo']): void {
   ctx.stroke();
 }
 
-export function drawCard(ctx: CanvasRenderingContext2D, l: CardLayout, photo: CanvasImageSource): void {
+function paper(ctx: Pen, l: CardLayout): void {
   ctx.fillStyle = PAPER;
   ctx.fillRect(0, 0, l.w, l.h);
   // a white page around the card must not swallow it
@@ -167,12 +170,8 @@ export function drawCard(ctx: CanvasRenderingContext2D, l: CardLayout, photo: Ca
   ctx.strokeStyle = PAPER_EDGE;
   ctx.lineWidth = edge;
   ctx.strokeRect(edge / 2, edge / 2, l.w - edge, l.h - edge);
-
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(photo, l.photo.x, l.photo.y, l.photo.w, l.photo.h);
-  frame(ctx, l.photo);
-
-  drawMark(ctx, l.mark);
+}
+function words(ctx: Pen, l: CardLayout): void {
   ctx.textBaseline = 'alphabetic';
   ctx.textAlign = 'left';
   for (const r of l.runs) {
@@ -182,17 +181,37 @@ export function drawCard(ctx: CanvasRenderingContext2D, l: CardLayout, photo: Ca
   }
 }
 
-/** The finished card on a canvas of its own; null: no 2D context to be had. */
-export function composeCard(photo: HTMLCanvasElement, text: CardText): HTMLCanvasElement | null {
-  const c = document.createElement('canvas');
-  const ctx = c.getContext('2d');
-  if (!ctx) return null;
-  const l = layoutCard(photo.width, photo.height, text, (t, size, weight) => {
-    ctx.font = font(size, weight);
-    return ctx.measureText(t).width;
-  });
-  c.width = l.w;
-  c.height = l.h;
-  drawCard(ctx, l, photo);
-  return c;
+/** The card while the parts of its picture (w × h px) come in, on a canvas that takes its size */
+export class Card<C extends HTMLCanvasElement | OffscreenCanvas> {
+  private readonly ctx: Pen;
+  private readonly l: CardLayout;
+  /** rows of the picture that are still missing */
+  private left: number;
+  constructor(private readonly canvas: C, w: number, h: number, text: CardText) {
+    // all of it is made without the graphics card, which has the park to paint
+    const ctx = canvas.getContext('2d', { willReadFrequently: true }) as Pen | null;
+    if (!ctx) throw new Error('no canvas');
+    this.ctx = ctx;
+    this.left = h;
+    this.l = layoutCard(w, h, text, (t, size, weight) => {
+      ctx.font = font(size, weight);
+      return ctx.measureText(t).width;
+    });
+    canvas.width = this.l.w;
+    canvas.height = this.l.h;
+    paper(ctx, this.l);
+  }
+  put({ y, h, pixels }: PhotoStripe): void {
+    const { photo } = this.l;
+    this.ctx.putImageData(new ImageData(pixels, photo.w, h), photo.x, photo.y + y);
+    this.left -= h;
+  }
+  /** the finished card; null: a part of the picture never came */
+  finish(): C | null {
+    if (this.left) return null;
+    frame(this.ctx, this.l.photo);
+    drawMark(this.ctx, this.l.mark);
+    words(this.ctx, this.l);
+    return this.canvas;
+  }
 }

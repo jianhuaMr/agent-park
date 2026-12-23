@@ -1,7 +1,9 @@
-/** The card becomes a PNG on another thread; without one the page still makes it, and nothing stays behind. */
+/** The card and its PNG are made on another thread; without one the page still makes them, and nothing stays behind. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import page from '../../../../src/renderer/index.html?raw';
-import { PACK_MS, START_MS, startPng } from '../../../../src/renderer/src/ui/lib/photoPng';
+import type { PhotoStripe } from '../../../../src/renderer/src/engine/api';
+import { Card, PHOTO_H, PHOTO_W, type CardText } from '../../../../src/renderer/src/ui/lib/photoCard';
+import { PACK_MS, START_MS, startCard, type CardPlan } from '../../../../src/renderer/src/ui/lib/photoPng';
 import source from '../../../../src/renderer/src/ui/lib/photoPng.ts?raw';
 import { shoot } from '../../../../src/renderer/src/ui/lib/photoShot';
 
@@ -9,30 +11,33 @@ const fromWorker = new Blob(['worker']);
 const fromPage = new Blob(['page']);
 /** the real one, also while a test has its own clock: another thread never answers at once */
 const soon = setTimeout;
+const text: CardText = { date: 'd', count: { before: 'b ', n: '7', after: ' a' } };
+const plan: CardPlan = { w: 30, h: 20, text };
+/** ten rows of it */
+const part = (y: number): PhotoStripe => ({ y, h: 10, pixels: new Uint8ClampedArray(30 * 10 * 4).fill(255) });
 
-/** what the worker does when it starts, and when it has the picture */
+/** what the worker does when it starts, and when it is asked for the PNG */
 interface Plan {
   start?: (w: FakeWorker) => void;
-  picture?: (w: FakeWorker) => void;
+  done?: (w: FakeWorker) => void;
   refuse?: boolean;
 }
-let plan: Plan;
+let does: Plan;
 let workers: FakeWorker[];
-let closed: number;
 
 class FakeWorker {
   onmessage: ((e: { data: unknown }) => void) | null = null;
   onmessageerror: (() => void) | null = null;
   onerror: ((e: { preventDefault(): void }) => void) | null = null;
-  got: { picture: unknown; moved: unknown[] }[] = [];
+  got: { what: unknown; moved: unknown[] | undefined }[] = [];
   ended = 0;
   constructor(
     readonly url: URL,
     readonly options: { type?: string }
   ) {
-    if (plan.refuse) throw new Error('no worker here');
+    if (does.refuse) throw new Error('no worker here');
     workers.push(this);
-    queueMicrotask(() => (plan.start ?? ((w) => w.say(true)))(this));
+    queueMicrotask(() => (does.start ?? ((w) => w.say(true)))(this));
   }
   say(data: unknown): void {
     this.onmessage?.({ data });
@@ -40,26 +45,66 @@ class FakeWorker {
   fail(): void {
     this.onerror?.({ preventDefault: () => undefined });
   }
-  postMessage(picture: unknown, moved: unknown[]): void {
-    this.got.push({ picture, moved });
-    soon(() => (plan.picture ?? ((w) => w.say(fromWorker)))(this), 0);
+  postMessage(what: unknown, moved?: unknown[]): void {
+    this.got.push({ what, moved });
+    if (what === 'done') soon(() => (does.done ?? ((w) => w.say(fromWorker)))(this), 0);
   }
   terminate(): void {
     this.ended++;
   }
 }
 
-function canvas(): HTMLCanvasElement & { packed: number } {
-  const c = { width: 30, height: 20, packed: 0, toBlob: (cb: (b: Blob | null) => void) => (c.packed++, expect(c.width).toBe(30), cb(fromPage)) };
-  return c as unknown as HTMLCanvasElement & { packed: number };
+/** what a canvas was asked to do: which pixels were put where, and what was written on it */
+class Sheet {
+  put: [unknown, number, number][] = [];
+  said: string[] = [];
+  how: unknown;
+  packed: unknown[] = [];
+  constructor(
+    public width = 1,
+    public height = 1
+  ) {
+    sheets.push(this);
+  }
+  getContext(_: string, how: unknown): unknown {
+    this.how = how;
+    const does: Record<string, unknown> = {
+      measureText: (t: string) => ({ width: t.length }),
+      putImageData: (d: { data: unknown }, x: number, y: number) => this.put.push([d.data, x, y]),
+      fillText: (t: string) => this.said.push(t)
+    };
+    return new Proxy({}, { get: (_t, k) => does[String(k)] ?? (() => undefined), set: () => true });
+  }
+  toBlob(cb: (b: Blob | null) => void, type: string): void {
+    this.packed.push([type, this.width, this.height]);
+    cb(fromPage);
+  }
+  async convertToBlob(o: unknown): Promise<Blob> {
+    this.packed.push([o, this.width, this.height]);
+    return fromWorker;
+  }
 }
+let sheets: Sheet[];
 
 beforeEach(() => {
-  plan = {};
+  does = {};
   workers = [];
-  closed = 0;
+  sheets = [];
   vi.stubGlobal('Worker', FakeWorker);
-  vi.stubGlobal('createImageBitmap', async (c: HTMLCanvasElement) => ({ width: c.width, height: c.height, close: () => closed++ }));
+  vi.stubGlobal('document', { createElement: () => new Sheet() });
+  vi.stubGlobal('Path2D', class {});
+  vi.stubGlobal(
+    'ImageData',
+    class {
+      constructor(
+        readonly data: Uint8ClampedArray,
+        readonly width: number,
+        readonly height: number
+      ) {
+        expect(data.length).toBe(width * height * 4);
+      }
+    }
+  );
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -67,90 +112,129 @@ afterEach(() => {
 });
 
 describe('the PNG', () => {
-  it('is made by the worker: the picture is moved there, not copied, and the page packs nothing', async () => {
-    const c = canvas();
-    plan.picture = (w) => {
-      // the pixels of the page are gone before the worker has begun
-      expect([c.width, c.height]).toEqual([0, 0]);
-      w.say(fromWorker);
-    };
-    const png = startPng();
-    await expect(png.make(c)).resolves.toBe(fromWorker);
-    const [w] = workers;
-    expect(w!.got).toHaveLength(1);
-    expect(w!.got[0]!.picture).toMatchObject({ width: 30, height: 20 });
-    expect(w!.got[0]!.moved).toEqual([w!.got[0]!.picture]);
-    expect(c.packed).toBe(0);
-    png.stop();
-    expect(w!.ended).toBe(1);
+  it('is made by the worker, card and all: the parts of the picture are moved there, not copied, and the page draws and packs nothing', async () => {
+    const card = startCard(plan);
+    // the first one comes before the worker is there, the other one after
+    const [a, b] = [part(0), part(10)];
+    card.add(a);
+    await new Promise((r) => soon(r, 5));
+    card.add(b);
+    await expect(card.make()).resolves.toBe(fromWorker);
+    expect(workers).toHaveLength(1);
+    expect(workers[0]!.got).toEqual([
+      { what: plan, moved: undefined },
+      { what: a, moved: [a.pixels.buffer] },
+      { what: b, moved: [b.pixels.buffer] },
+      { what: 'done', moved: undefined }
+    ]);
+    expect(sheets).toEqual([]);
+    card.stop();
+    expect(workers[0]!.ended).toBe(1);
   });
 
   it.each<[string, Plan]>([
     ['there are no workers', { refuse: true }],
     ['its file does not load', { start: (w) => w.fail() }],
     ['it cannot draw', { start: (w) => w.say(false) }]
-  ])('%s: the page makes it as before', async (_, p) => {
-    plan = p;
-    const c = canvas();
-    await expect(startPng().make(c)).resolves.toBe(fromPage);
-    expect([c.packed, c.width]).toEqual([1, 0]);
+  ])('%s: the page makes it, with every part that came', async (_, p) => {
+    does = p;
+    const card = startCard(plan);
+    const [a, b] = [part(0), part(10)];
+    card.add(a);
+    await new Promise((r) => soon(r, 5));
+    card.add(b);
+    await expect(card.make()).resolves.toBe(fromPage);
     expect(workers.flatMap((w) => w.got)).toEqual([]);
+    const [sheet] = sheets;
+    expect(sheet!.put.map((q) => q[0])).toEqual([a.pixels, b.pixels]);
+    expect(sheet!.packed).toEqual([['image/png', 34, 25]]);
+    // … and its pixels do not stay
+    expect([sheet!.width, sheet!.height]).toEqual([0, 0]);
   });
 
   it('it never says that it is there: the page makes it after a while', async () => {
     vi.useFakeTimers();
-    plan.start = () => undefined;
-    const c = canvas();
-    const made = startPng().make(c);
+    does.start = () => undefined;
+    const card = startCard(plan);
+    card.add(part(0));
+    card.add(part(10));
+    const made = card.make();
     await vi.advanceTimersByTimeAsync(START_MS - 1);
-    expect(c.packed).toBe(0);
+    expect(sheets).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
     await expect(made).resolves.toBe(fromPage);
   });
 
-  it('the picture cannot be taken or handed over: the page still has it', async () => {
-    vi.stubGlobal('createImageBitmap', () => Promise.reject(new Error('x')));
-    await expect(startPng().make(canvas())).resolves.toBe(fromPage);
-    vi.stubGlobal('createImageBitmap', async () => ({ close: () => closed++ }));
-    vi.spyOn(FakeWorker.prototype, 'postMessage').mockImplementation(() => {
-      throw new Error('x');
-    });
-    await expect(startPng().make(canvas())).resolves.toBe(fromPage);
-    expect(closed).toBe(1);
-  });
-
   it('it fails with the picture, or never answers: null', async () => {
-    for (const picture of [(w: FakeWorker) => w.fail(), (w: FakeWorker) => w.say(null)]) {
-      plan.picture = picture;
-      const c = canvas();
-      await expect(startPng().make(c)).resolves.toBeNull();
-      expect([c.packed, c.width]).toEqual([0, 0]);
+    for (const done of [(w: FakeWorker) => w.fail(), (w: FakeWorker) => w.say(null)]) {
+      does.done = done;
+      await expect(startCard(plan).make()).resolves.toBeNull();
     }
     vi.useFakeTimers();
-    plan.picture = () => undefined;
-    const made = startPng().make(canvas());
+    does.done = () => undefined;
+    const made = startCard(plan).make();
     await vi.advanceTimersByTimeAsync(PACK_MS);
     await expect(made).resolves.toBeNull();
+    expect(sheets).toEqual([]);
+  });
+});
+
+describe('the card', () => {
+  const card = (): { c: Card<HTMLCanvasElement>; sheet: Sheet } => {
+    const sheet = new Sheet();
+    return { c: new Card(sheet as unknown as HTMLCanvasElement, 30, 20, text), sheet };
+  };
+
+  it('puts every part in its place under the words, without the graphics card, which has the park to paint', () => {
+    const { c, sheet } = card();
+    c.put(part(10));
+    c.put(part(0));
+    expect(c.finish()).toBe(sheet);
+    expect(sheet.put.map(([, x, y]) => [x, y])).toEqual([[2, 12], [2, 2]]);
+    expect(sheet.said).toEqual(['d', 'b ', '7', ' a']);
+    expect(sheet.how).toEqual({ willReadFrequently: true });
+  });
+
+  it('is none when a part of the picture never came', () => {
+    const missing = card();
+    missing.c.put(part(0));
+    expect(missing.c.finish()).toBeNull();
   });
 });
 
 describe('one shot', () => {
-  const now = async (): Promise<void> => undefined;
-  const text = { date: 'd', count: null };
+  /** gives both halves of the picture, and says that this was all of it */
+  const develop = async (_w: number, h: number, got: (s: PhotoStripe) => void): Promise<boolean> => {
+    for (let i = 0; i < 2; i++) got({ y: (i * h) / 2, h: h / 2, pixels: new Uint8ClampedArray(4) });
+    return true;
+  };
 
-  it('has a worker of its own, which goes with it; without a picture there is none', async () => {
-    const card = canvas();
-    await expect(shoot({ photo: () => canvas() }, text, now, () => card)).resolves.toBe(fromWorker);
-    expect(card.packed).toBe(0);
-    await expect(shoot({ photo: () => canvas() }, text, now, () => null)).resolves.toBeNull();
+  it('asks once for the picture, and has a worker of its own, which goes with it', async () => {
+    const asked = vi.fn(develop);
+    await expect(shoot({ develop: asked }, text)).resolves.toBe(fromWorker);
+    expect(asked.mock.calls.map((c) => c.slice(0, 2))).toEqual([[PHOTO_W, PHOTO_H]]);
+    expect([PHOTO_W, PHOTO_H]).toEqual([2160, 1440]);
+    expect(workers[0]!.got.map((g) => (g.what as PhotoStripe).y ?? g.what)).toEqual([{ w: 2160, h: 1440, text }, 0, 720, 'done']);
+    await shoot({ develop }, text);
     expect(workers.map((w) => w.ended)).toEqual([1, 1]);
-    await expect(shoot({ photo: () => null }, text, now)).resolves.toBeNull();
-    expect(workers).toHaveLength(2);
+  });
+
+  it('no engine, one that takes none, no picture, a throw or no PNG: null, and no worker stays', async () => {
+    await expect(shoot(null, text)).resolves.toBeNull();
+    await expect(shoot({}, text)).resolves.toBeNull();
+    expect(workers).toEqual([]);
+    await expect(shoot({ develop: async () => false }, text)).resolves.toBeNull();
+    await expect(shoot({ develop: () => Promise.reject(new Error('x')) }, text)).resolves.toBeNull();
+    does.done = (w) => w.say(null);
+    await expect(shoot({ develop }, text)).resolves.toBeNull();
+    expect(workers.map((w) => w.ended)).toEqual([1, 1, 1]);
+    // nobody asks for the PNG of a picture there is not
+    expect(workers[0]!.got.map((g) => g.what)).not.toContain('done');
   });
 });
 
 describe('the worker itself', () => {
-  const load = async (Offscreen: unknown): Promise<{ said: unknown[]; give: (picture: unknown) => Promise<void> }> => {
+  const load = async (Offscreen: unknown): Promise<{ said: unknown[]; give: (data: unknown) => Promise<void> }> => {
     const said: unknown[] = [];
     const self: { postMessage(m: unknown): void; onmessage?: (e: { data: unknown }) => Promise<void> } = { postMessage: (m) => said.push(m) };
     vi.stubGlobal('self', self);
@@ -160,39 +244,43 @@ describe('the worker itself', () => {
     return { said, give: (data) => self.onmessage!({ data }) };
   };
 
-  it('says whether it can, then answers a picture with a PNG of the same size, and trouble with null', async () => {
-    const asked: unknown[] = [];
-    const picture = { width: 2376, height: 1778 };
-    class Offscreen {
-      held: unknown = null;
-      constructor(
-        readonly width: number,
-        readonly height: number
-      ) {}
-      getContext(): { transferFromImageBitmap(p: unknown): void } {
-        return { transferFromImageBitmap: (p) => (this.held = p) };
-      }
-      async convertToBlob(o: unknown): Promise<Blob> {
-        asked.push([this.width, this.height, this.held, o]);
-        if (asked.length > 1) throw new Error('x');
-        return fromWorker;
-      }
-    }
-    vi.useFakeTimers();
-    const w = await load(Offscreen);
+  it('says whether it can, then answers with the PNG of the whole card', async () => {
+    const w = await load(Sheet);
     expect(w.said).toEqual([true]);
-    const first = w.give(picture);
-    // the park paints its next pictures before this one is read back
-    await vi.advanceTimersByTimeAsync(100);
-    expect(asked).toEqual([]);
-    await vi.advanceTimersByTimeAsync(100);
-    await first;
-    const second = w.give(picture);
-    await vi.advanceTimersByTimeAsync(200);
-    await second;
-    expect(w.said).toEqual([true, fromWorker, null]);
-    expect(asked[0]).toEqual([2376, 1778, picture, { type: 'image/png' }]);
+    for (const m of [plan, part(0), part(10)]) await w.give(m);
+    expect(w.said).toEqual([true]);
+    await w.give('done');
+    expect(w.said).toEqual([true, fromWorker]);
+    expect(sheets).toHaveLength(1);
+    expect(sheets[0]!.packed).toEqual([[{ type: 'image/png' }, 34, 25]]);
+    expect(sheets[0]!.said).toEqual(['d', 'b ', '7', ' a']);
     expect((await load(undefined)).said).toEqual([false]);
+  });
+
+  it('half a picture, none, a canvas that fails or a PNG that fails: null', async () => {
+    const never = async (parts: PhotoStripe[], Offscreen: unknown = Sheet): Promise<void> => {
+      const w = await load(Offscreen);
+      for (const m of [plan, ...parts, 'done']) await w.give(m);
+      expect(w.said).toEqual([true, null]);
+    };
+    await never([part(0)]);
+    await never([]);
+    await never(
+      [part(0), part(10)],
+      class extends Sheet {
+        override convertToBlob(): Promise<Blob> {
+          return Promise.reject(new Error('x'));
+        }
+      }
+    );
+    await never(
+      [part(0), part(10)],
+      class extends Sheet {
+        override getContext(): unknown {
+          return null;
+        }
+      }
+    );
   });
 
   it('is a file next to the page, so that the policy of the page needs no exception', () => {

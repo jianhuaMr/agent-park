@@ -9,6 +9,8 @@
 const STEP = 4;
 /** a browser that is a picture behind has no free time at all: a step is due all the same after … ms */
 const PATIENCE = 60;
+/** a display that has shown no picture for so long is not looked at, ms */
+const UNSEEN = 200;
 /** time for the graphics card to finish what it was given, ms */
 const CARD = 34;
 
@@ -83,6 +85,19 @@ export function atOnce<T>(g: Generator<unknown, T>): T {
     const r = g.next();
     if (r.done) return r.value;
   }
+}
+
+/** with the next picture of the display; soon as well where there is none, as in a hidden window */
+export function nextPicture(fn: () => void): void {
+  let due = true;
+  const go = (): void => {
+    if (!due) return;
+    due = false;
+    clearTimeout(late);
+    fn();
+  };
+  const late = setTimeout(go, UNSEEN);
+  requestAnimationFrame(go);
 }
 
 /** in the free time between two pictures, once `ms` of it are left; soon in any case */

@@ -20,7 +20,7 @@
 import { needsMe } from '../../../../shared/attention';
 import type { StaffDirectory, StaffInfo } from '../../../../shared/staff';
 import type { AgentId, AgentSnapshot, AgentStatus, Locale, OfficeStats } from '../../../../shared/types';
-import type { EngineEvents, EngineOptions, MeView, OfficeBeat, OfficeEngine } from '../api';
+import type { EngineEvents, EngineOptions, MeView, OfficeBeat, OfficeEngine, PhotoStripe } from '../api';
 import { appearanceFor, type Appearance } from '../core/appearance';
 import { localHour } from '../core/daynight';
 import { ME_ID, ME_SEED, meLook, meSnapshot, residentId, residentPresence, residentSnapshot, staffIdOfResident } from '../sim/presence';
@@ -28,7 +28,7 @@ import { SoundFx } from '../sound';
 import { P, setBones } from './art/person';
 import { PROP_TINTS, propMesh } from './art/props';
 import { crownMeshes, joined, sceneryMesh, shutMesh } from './art/scenery';
-import { later, whenIdle, type Chore } from './later';
+import { atOnce, later, nextPicture, whenIdle, type Chore } from './later';
 import { lookKey, personModel, personNow } from './people';
 import { parkAvatar, onPeople } from './portrait';
 import { MAX_BONES } from './render/bones';
@@ -412,7 +412,7 @@ export class ParkEngine implements OfficeEngine {
     if (this.destroyed || this.gpu.lost) return;
     const looks = new Set([...this.sim.actors.values()].map((a) => lookKey(this.lookOf(a))));
     // somebody may still wear their old clothes until the new ones are made
-    const worn = new Set([...this.figures.values()].map((f) => f.mesh));
+    const worn = new Set([...this.figures.values(), ...this.portrayed].map((f) => f.mesh));
     for (const [k, m] of this.meshes) {
       if (looks.has(k) || worn.has(m.gpu)) continue;
       this.gpu.free(m.gpu);
@@ -749,26 +749,51 @@ export class ParkEngine implements OfficeEngine {
     const at = this.spots.map(({ x, z }) => ({ x: TREE.x + (x - TREE.x) * cos + (z - TREE.z) * sin, z: TREE.z + (z - TREE.z) * cos - (x - TREE.x) * sin }));
     return { yaw, ...photoPose(at, yaw + TO_VIEWER, this.w / dpr, this.h / dpr, pitch) };
   }
-  /** the park as it stands there now, without names and bubbles, all of the group on it: a new canvas of w × h px */
-  photo(w: number, h: number): HTMLCanvasElement | null {
-    if (this.gpu.lost) return null;
+  /** the park as it stands there now, without names and bubbles, all of the group on it: how a picture of w × h px of it is painted */
+  private portrait(w: number, h: number): { view: ViewState; list: readonly Drawable[]; how: Shown } {
     // who waits outside the gate is nowhere yet
     const there = this.group.filter((a) => !a.outside);
     // while the whole island is in the window it is whole on the card as well; a little closer that is over
     const most = this.orbit.fitOn(w, h) * Math.max(1, this.view.scale / this.orbit.fit()) ** 3;
-    const view = photoFrame(there, this.view, this.w, this.h, w, h, most);
-    // the kept picture belongs to the window: this one is made in passing
-    const part = this.gpu.render(w, h, view, this.things(), { moving: true, thin: this.veils.thin, paper: PAPER });
+    return { view: photoFrame(there, this.view, this.w, this.h, w, h, most), list: this.things(), how: { thin: this.veils.thin, paper: PAPER } };
+  }
+  photo(w: number, h: number): HTMLCanvasElement | null {
+    if (this.gpu.lost) return null;
     const c = document.createElement('canvas');
     c.width = w;
     c.height = h;
     const ctx = c.getContext('2d');
-    if (!part || !ctx || this.gpu.lost) return null;
-    ctx.drawImage(this.gpu.canvas, 0, 0);
-    // at once a picture of the window's own size again, before a hand pulls
-    this.wake();
-    return c;
+    if (!ctx) return null;
+    const { view, list, how } = this.portrait(w, h);
+    const put = (s: PhotoStripe): void => ctx.putImageData(new ImageData(s.pixels, w, s.h), 0, s.y);
+    return atOnce(this.gpu.stripes(w, h, view, list, how, put, false)) ? c : null;
   }
+  develop(w: number, h: number, got: (s: PhotoStripe) => void): Promise<boolean> {
+    if (this.gpu.lost) return Promise.resolve(false);
+    const { view, list, how } = this.portrait(w, h);
+    // people go on breathing between the parts of it, but not on it
+    const still = list.map((d): Drawable => ({ ...d, model: d.model.slice(), bones: d.bones?.slice() }));
+    const thin = how.thin!.map((t) => ({ n: t.n, holes: t.holes.slice() }));
+    const work = this.gpu.stripes(w, h, view, still, { ...how, thin }, got, true);
+    this.portrayed = still;
+    return new Promise((done) => {
+      const go = (): void => {
+        let r: IteratorResult<void, boolean>;
+        try {
+          r = this.destroyed ? work.return(false) : work.next();
+        } catch (err) {
+          console.error('[park] the photo failed', err);
+          r = { done: true, value: false };
+        }
+        if (!r.done) return nextPicture(go);
+        this.portrayed = [];
+        done(r.value);
+      };
+      nextPicture(go);
+    });
+  }
+  /** whoever is on a photo that is being painted: their models are still needed */
+  private portrayed: readonly Drawable[] = [];
 
   setLocale(locale: Locale): void {
     this.locale = locale;

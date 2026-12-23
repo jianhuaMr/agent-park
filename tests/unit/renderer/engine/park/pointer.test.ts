@@ -18,7 +18,16 @@ import { fakeCanvas, installFakeDom, type FakeLoop } from '../fakeDom';
 import { agent, delivered, failed, waiting } from './people';
 
 /** what the graphics card was asked for: how many pictures, and of the last one its size and its view */
-const card = vi.hoisted(() => ({ pictures: 0, lost: false, last: null as null | { w: number; h: number; v: { x: number; y: number; scale: number; dpr: number } } }));
+const card = vi.hoisted(() => ({
+  pictures: 0,
+  lost: false,
+  last: null as null | { w: number; h: number; v: { x: number; y: number; scale: number; dpr: number } },
+  /** the parts of the photo: what the camera and everybody on it was when the part was painted; and what was thrown away */
+  parts: [] as string[],
+  freed: [] as unknown[],
+  ended: 0,
+  breaks: false
+}));
 vi.mock('../../../../../src/renderer/src/engine/park/render/gpu', () => ({
   Gpu: class {
     canvas = { width: 1, height: 1 };
@@ -26,7 +35,25 @@ vi.mock('../../../../../src/renderer/src/engine/park/render/gpu', () => ({
       return card.lost;
     }
     mesh = (): unknown => ({});
-    free(): void {}
+    free(m: unknown): void {
+      card.freed.push(m);
+    }
+    /** four parts; `soon`: one a step, else all of them at once */
+    *stripes(w: number, h: number, v: NonNullable<typeof card.last>['v'], all: { model: ArrayLike<number>; bones?: ArrayLike<number> }[], how: { thin?: unknown }, got: (s: unknown) => void, soon: boolean): Generator<void, boolean> {
+      card.last = { w, h, v: { ...v } };
+      try {
+        for (let y = 0; y < h; y += h / 4) {
+          if (card.lost) return false;
+          if (card.breaks) throw new Error('made up');
+          card.parts.push(JSON.stringify([v, all.map((d) => [Array.from(d.model), Array.from(d.bones ?? [])]), how.thin]));
+          got({ y, h: h / 4, pixels: new Uint8ClampedArray(0) });
+          if (soon) yield;
+        }
+        return true;
+      } finally {
+        card.ended++;
+      }
+    }
     setStill(): void {}
     destroy(): void {}
     render(w: number, h: number, v: { x: number; y: number; scale: number; dpr: number }, _: unknown, how: { unseen?: boolean }): { w: number; h: number } {
@@ -51,8 +78,11 @@ beforeEach(() => {
   dom = installFakeDom();
   vi.setSystemTime(new Date(2026, 5, 10, 11, 0, 0));
   Object.assign(window, { innerWidth: 1424 });
-  card.pictures = 0;
-  card.lost = false;
+  card.pictures = card.ended = 0;
+  card.lost = card.breaks = false;
+  card.parts = [];
+  card.freed = [];
+  vi.stubGlobal('ImageData', class {});
   over = null;
 });
 afterEach(() => {
@@ -2692,15 +2722,101 @@ describe('the group photo', () => {
       }
     });
 
-    it('nothing is left of it: the very next picture is one of the window again, and none follows', async () => {
+    it('the picture of the window is not touched by it: none is painted again', async () => {
       const p = await sized(6, 1424, 773);
       await p.run(1);
-      shot(p);
       const n = card.pictures;
-      await p.run(2 / 60);
-      expect([card.last!.w, card.last!.h, card.pictures]).toEqual([1424, 773, n + 1]);
+      shot(p);
+      await expect(developed(p)).resolves.toBe(true);
       await p.run(3);
-      expect(card.pictures).toBe(n + 1);
+      expect(card.pictures).toBe(n);
+    });
+
+    /** the photo as the page takes it, while `each` happens with every picture of the display */
+    async function developed(p: Park, each: () => void = () => undefined, got: (s: { y: number; h: number }) => void = () => undefined): Promise<boolean> {
+      let end: boolean | null = null;
+      void p.e.develop(W, H, got).then((r) => (end = r));
+      for (let i = 0; i < 40 && end === null; i++) {
+        each();
+        await p.run(1 / 60);
+      }
+      return end!;
+    }
+
+    it('comes in parts, one with a picture of the display, and all of them are of the moment it was asked for', async () => {
+      const p = await sized(15, 1424, 773);
+      shot(p);
+      // … as the one in one piece, from the same moment
+      const [moment] = card.parts;
+      card.parts = [];
+      const { x, y } = p.e.orbit.view;
+      const each: number[] = [];
+      const from: number[] = [];
+      p.move([700, 30]);
+      p.press();
+      let i = 0;
+      const n = card.pictures;
+      const hand = (): void => {
+        each.push(card.parts.length);
+        p.move([700 + ++i * 20, 30], 1);
+      };
+      await expect(developed(p, hand, (s) => from.push(s.y, s.h))).resolves.toBe(true);
+      expect(from).toEqual([0, 360, 360, 360, 720, 360, 1080, 360]);
+      expect(each.slice(0, 5)).toEqual([0, 1, 2, 3, 4]);
+      expect(card.parts).toEqual([moment, moment, moment, moment]);
+      // the island has gone on in the hand, a picture of it with each picture of the display, and so have they
+      expect([p.e.orbit.view.x, p.e.orbit.view.y]).not.toEqual([x, y]);
+      expect(card.pictures - n).toBeGreaterThanOrEqual(4);
+      p.letGo();
+      await p.run(1);
+      card.parts = [];
+      shot(p);
+      expect(card.parts[0]).not.toBe(moment);
+    });
+
+    it('needs the clothes of whoever is on it until it is painted, and no longer', async () => {
+      const dress = (n: number, i: number): AgentSnapshot[] => Array.from({ length: n }, (_, k) => at(`a${k}`, { avatarSeed: 1000 * i + k }));
+      const p = await sized(15, 1424, 773);
+      p.e.setAgents(dress(15, 1));
+      await p.run(1);
+      const figures = (p.e as unknown as { figures: Map<unknown, { mesh: unknown }> }).figures;
+      const worn = new Set([...figures.values()].map((f) => f.mesh));
+      const tidy = (): void => {
+        for (const _ of (p.e as unknown as { dropMeshes(): Iterable<unknown> }).dropMeshes());
+      };
+      let i = 1;
+      const seen = await developed(p, () => {
+        // new ones for all of them, and the old ones are looked through at once
+        if (i === 1) p.e.setAgents(dress(15, ++i));
+        p.e.step(1 / 60);
+        tidy();
+        if (card.ended === 0) expect(card.freed.filter((m) => worn.has(m))).toEqual([]);
+      });
+      expect(seen).toBe(true);
+      await p.run(1);
+      tidy();
+      expect(card.freed.filter((m) => worn.has(m)).length).toBeGreaterThan(10);
+    });
+
+    it('is none when the card goes away meanwhile, when painting fails or the park is closed; nothing is left behind', async () => {
+      const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      for (const what of ['lost', 'breaks', 'closed'] as const) {
+        const p = await sized(6, 1424, 773);
+        card.ended = 0;
+        let i = 0;
+        const end = await developed(p, () => {
+          if (++i !== 3) return;
+          if (what === 'closed') p.e.destroy();
+          else card[what] = true;
+        });
+        expect(end, what).toBe(false);
+        expect(card.ended, what).toBe(1);
+        expect((p.e as unknown as { portrayed: unknown[] }).portrayed, what).toEqual([]);
+        card.lost = card.breaks = false;
+        if (what !== 'closed') p.e.destroy();
+      }
+      expect(said).toHaveBeenCalledTimes(1);
+      said.mockRestore();
     });
 
     it('is none without the graphics card, and one again when that is back', async () => {
@@ -2708,7 +2824,8 @@ describe('the group photo', () => {
       card.lost = true;
       const n = card.pictures;
       expect(p.e.photo(W, H)).toBeNull();
-      expect(card.pictures).toBe(n);
+      await expect(p.e.develop(W, H, () => undefined)).resolves.toBe(false);
+      expect([card.pictures, card.parts.length]).toEqual([n, 0]);
       card.lost = false;
       (p.e as unknown as { gpu: { onRestored(): void } }).gpu.onRestored();
       whole(p, shot(p).on, 'restored');
@@ -3030,103 +3147,6 @@ describe('the group photo', () => {
       }
     });
 
-    it('moved aside once the camera is nearly there it stays where the hand has put it', async () => {
-      const { p } = await watched(6);
-      p.e.gather(true);
-      await p.run(1.1);
-      expect(p.e.orbit.busy).toBe(true);
-      p.move([700, 30]);
-      p.press(false, { button: 2 });
-      for (let i = 1; i <= 20; i++) {
-        p.move([700 + 5 * i, 30], 2);
-        await p.run(1 / 60);
-      }
-      p.letGo({ button: 2 });
-      await p.run(1);
-      const { x, z, scale } = p.e.getPose();
-      await p.run(12);
-      const now = p.e.getPose();
-      expect([now.x, now.z, now.scale]).toEqual([x, z, scale]);
-    });
-
-    it('in a window of another size all of them are in the picture at once, and on the way there as well', async () => {
-      const { p, told, shut } = await watched(15);
-      const size = (w: number, h: number): void => {
-        Object.assign(p.canvas, { clientWidth: w, clientHeight: h });
-        p.e.resize();
-      };
-      await posed(p);
-      await turned(p, 31);
-      await p.run(9);
-      shut();
-      for (const [w, h] of [[1000, 640], [760, 560], [1900, 1000], [1044, 773]] as const) {
-        size(w, h);
-        const which = `${w} x ${h}`;
-        inside(p, which);
-        const q = box(p);
-        expect(Math.max((q.r - q.l) / w, (q.b - q.t) / h, p.e.getScale() / 13), which).toBeGreaterThan(0.55);
-        const yaw = p.e.getYaw();
-        await p.run(1);
-        expect(p.e.getYaw(), which).toBe(yaw);
-      }
-      expect(told).toEqual([]);
-      p.e.gather(false);
-      await p.run(9);
-      p.e.gather(true);
-      size(900, 600);
-      await p.run(0.3);
-      expect(p.e.orbit.busy).toBe(true);
-      size(760, 560);
-      await p.run(9);
-      inside(p, 'in the flight');
-      p.e.turnBy(170 * DEG);
-      await p.run(9);
-      p.e.resetView();
-      await p.run(0.3);
-      size(1044, 773);
-      await p.run(9);
-      inside(p, 'on the way to the front');
-      expect(Math.abs(turn(0, p.e.getYaw()))).toBeLessThan(0.01 * DEG);
-    });
-
-    it('somebody for whom there is no better place stays hidden: it is tried once for every side, and the shutter opens', async () => {
-      const { p, told, shut } = await watched();
-      vi.spyOn(p.e.sim, 'hiddenFaces').mockReturnValue(1);
-      const asked = vi.spyOn(p.e.sim, 'gather');
-      await posed(p);
-      await p.run(20);
-      expect(told).toEqual([true]);
-      expect(asked).toHaveBeenCalledTimes(2);
-      shut();
-      asked.mockClear();
-      await turned(p, 60);
-      await p.run(20);
-      expect(asked).toHaveBeenCalledTimes(1);
-      expect(told).toEqual([false, true]);
-    });
-
-    it('nothing is painted while they stand, also when all of them are at work', async () => {
-      const { p } = await watched();
-      await posed(p);
-      await p.run(2);
-      const n = card.pictures;
-      await p.run(10);
-      expect(card.pictures).toBe(n);
-    });
-
-    it('with less motion the page hears it in the next picture, also after a turn', async () => {
-      const { p, told, shut } = await watched(12, { reducedMotion: true });
-      p.e.gather(true);
-      await p.run(3 / 60);
-      expect(told).toEqual([true]);
-      shut();
-      p.e.turnBy(130 * DEG);
-      await p.run(4 / 60);
-      expect(told).toEqual([false, true]);
-      expect(hidden(p)).toBe(0);
-    });
-  });
-});
     /** the right button pulls it aside by `px` in `sec`, and holds it there for `hold` s */
     async function aside(p: Park, px: number, sec: number, hold = 0): Promise<void> {
       p.move([700, 30]);
@@ -3240,3 +3260,100 @@ describe('the group photo', () => {
       expect(Math.abs(p.to(TREE.x, 0, TREE.z)[0] - 1424 / 2)).toBeLessThan(200);
     });
 
+    it('moved aside once the camera is nearly there it stays where the hand has put it', async () => {
+      const { p } = await watched(6);
+      p.e.gather(true);
+      await p.run(1.1);
+      expect(p.e.orbit.busy).toBe(true);
+      p.move([700, 30]);
+      p.press(false, { button: 2 });
+      for (let i = 1; i <= 20; i++) {
+        p.move([700 + 5 * i, 30], 2);
+        await p.run(1 / 60);
+      }
+      p.letGo({ button: 2 });
+      await p.run(1);
+      const { x, z, scale } = p.e.getPose();
+      await p.run(12);
+      const now = p.e.getPose();
+      expect([now.x, now.z, now.scale]).toEqual([x, z, scale]);
+    });
+
+    it('in a window of another size all of them are in the picture at once, and on the way there as well', async () => {
+      const { p, told, shut } = await watched(15);
+      const size = (w: number, h: number): void => {
+        Object.assign(p.canvas, { clientWidth: w, clientHeight: h });
+        p.e.resize();
+      };
+      await posed(p);
+      await turned(p, 31);
+      await p.run(9);
+      shut();
+      for (const [w, h] of [[1000, 640], [760, 560], [1900, 1000], [1044, 773]] as const) {
+        size(w, h);
+        const which = `${w} x ${h}`;
+        inside(p, which);
+        const q = box(p);
+        expect(Math.max((q.r - q.l) / w, (q.b - q.t) / h, p.e.getScale() / 13), which).toBeGreaterThan(0.55);
+        const yaw = p.e.getYaw();
+        await p.run(1);
+        expect(p.e.getYaw(), which).toBe(yaw);
+      }
+      expect(told).toEqual([]);
+      p.e.gather(false);
+      await p.run(9);
+      p.e.gather(true);
+      size(900, 600);
+      await p.run(0.3);
+      expect(p.e.orbit.busy).toBe(true);
+      size(760, 560);
+      await p.run(9);
+      inside(p, 'in the flight');
+      p.e.turnBy(170 * DEG);
+      await p.run(9);
+      p.e.resetView();
+      await p.run(0.3);
+      size(1044, 773);
+      await p.run(9);
+      inside(p, 'on the way to the front');
+      expect(Math.abs(turn(0, p.e.getYaw()))).toBeLessThan(0.01 * DEG);
+    });
+
+    it('somebody for whom there is no better place stays hidden: it is tried once for every side, and the shutter opens', async () => {
+      const { p, told, shut } = await watched();
+      vi.spyOn(p.e.sim, 'hiddenFaces').mockReturnValue(1);
+      const asked = vi.spyOn(p.e.sim, 'gather');
+      await posed(p);
+      await p.run(20);
+      expect(told).toEqual([true]);
+      expect(asked).toHaveBeenCalledTimes(2);
+      shut();
+      asked.mockClear();
+      await turned(p, 60);
+      await p.run(20);
+      expect(asked).toHaveBeenCalledTimes(1);
+      expect(told).toEqual([false, true]);
+    });
+
+    it('nothing is painted while they stand, also when all of them are at work', async () => {
+      const { p } = await watched();
+      await posed(p);
+      await p.run(2);
+      const n = card.pictures;
+      await p.run(10);
+      expect(card.pictures).toBe(n);
+    });
+
+    it('with less motion the page hears it in the next picture, also after a turn', async () => {
+      const { p, told, shut } = await watched(12, { reducedMotion: true });
+      p.e.gather(true);
+      await p.run(3 / 60);
+      expect(told).toEqual([true]);
+      shut();
+      p.e.turnBy(130 * DEG);
+      await p.run(4 / 60);
+      expect(told).toEqual([false, true]);
+      expect(hidden(p)).toBe(0);
+    });
+  });
+});

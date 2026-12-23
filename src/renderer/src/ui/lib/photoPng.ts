@@ -1,29 +1,33 @@
 /**
- * The card as a PNG without stopping the park: `toBlob` holds the page's own thread for some 40 ms
- * until the graphics card has given the picture back, and packs it there in pieces of 15 ms. So a
- * worker does both. A worker for each photo, gone with it: it starts while the card is being made,
- * and a photo is seldom taken.
+ * The card and its PNG without stopping the park: to put it together and to pack it takes a tenth of a
+ * second, and on the page's own thread that would be a tenth of a second without a picture. So a worker
+ * does both, and does it without the graphics card: large pictures that go through it hold up everything
+ * on the screen. A worker for each photo, gone with it: it starts while the photo is being painted, and
+ * a photo is seldom taken.
  */
-
-/** drop the pixels at once: two canvases of this size are 30 MB */
-export function drop(c: HTMLCanvasElement | null | undefined): void {
-  if (!c) return;
-  c.width = 0;
-  c.height = 0;
-}
+import type { PhotoStripe } from '../../engine/api';
+import { Card, type CardText } from './photoCard';
 
 /** no sign of life from the worker: the page does it itself */
 export const START_MS = 3000;
 /** it has the picture and does not answer: no photo */
 export const PACK_MS = 15_000;
 
-export interface PngMaker {
-  /** takes the canvas over and drops it; null: no PNG */
-  make(c: HTMLCanvasElement): Promise<Blob | null>;
+/** what the worker is told: which card, then the parts of its picture, then `'done'` */
+export type ToWorker = CardPlan | PhotoStripe | 'done';
+export interface CardPlan {
+  /** the picture, px */
+  w: number;
+  h: number;
+  text: CardText;
+}
+export interface CardMaker {
+  /** a part of the picture; its pixels are given away */
+  add(part: PhotoStripe): void;
+  /** all of them are there; null: no PNG */
+  make(): Promise<Blob | null>;
   stop(): void;
 }
-
-const here = (c: HTMLCanvasElement): Promise<Blob | null> => new Promise((done) => c.toBlob(done, 'image/png'));
 
 /** the next message, or null: an error, or nothing for `ms` */
 function answer<T>(w: Worker, ms: number): Promise<T | null> {
@@ -42,39 +46,56 @@ function answer<T>(w: Worker, ms: number): Promise<T | null> {
   });
 }
 
-/** hands the picture to the worker; false: the canvas still has it */
-async function hand(c: HTMLCanvasElement, w: Worker): Promise<boolean> {
-  let picture: ImageBitmap | undefined;
-  try {
-    picture = await createImageBitmap(c);
-    w.postMessage(picture, [picture]);
-    return true;
-  } catch {
-    picture?.close();
-    return false;
-  }
+/** without a worker */
+async function here({ w, h, text }: CardPlan, parts: readonly PhotoStripe[]): Promise<Blob | null> {
+  const card = new Card(document.createElement('canvas'), w, h, text);
+  for (const p of parts) card.put(p);
+  const c = card.finish();
+  if (!c) return null;
+  const png = await new Promise<Blob | null>((done) => c.toBlob(done, 'image/png'));
+  // 17 MB, at once
+  c.width = c.height = 0;
+  return png;
 }
 
-/** Ask for it before the card is made: the worker starts meanwhile. */
-export function startPng(): PngMaker {
+/** Ask for it before the picture is painted: the worker starts meanwhile. */
+export function startCard(plan: CardPlan): CardMaker {
   let w: Worker | null = null;
+  /** what came before the worker was there; only when it has said that it can, the page gives it away */
+  const parts: PhotoStripe[] = [];
+  let given = false;
+  const give = (): void => {
+    for (const p of parts.splice(0)) w!.postMessage(p, [p.pixels.buffer]);
+  };
   let ready: Promise<boolean | null> = Promise.resolve(null);
   try {
     w = new Worker(new URL('./photoPng.worker.ts', import.meta.url), { type: 'module' });
-    ready = answer<boolean>(w, START_MS);
+    ready = answer<boolean>(w, START_MS).then((can) => {
+      if (!can) return false;
+      given = true;
+      w!.postMessage(plan);
+      give();
+      return true;
+    });
+    // told by `make`
+    ready.catch(() => undefined);
   } catch {
     /* no worker to be had */
   }
   return {
-    async make(c) {
-      try {
-        if (!w || !(await ready) || !(await hand(c, w))) return await here(c);
-        drop(c);
-        return await answer<Blob>(w, PACK_MS);
-      } finally {
-        drop(c);
-      }
+    add(part) {
+      parts.push(part);
+      if (given) give();
     },
-    stop: () => w?.terminate()
+    async make() {
+      if (!(await ready)) return here(plan, parts.splice(0));
+      const png = answer<Blob>(w!, PACK_MS);
+      w!.postMessage('done');
+      return png;
+    },
+    stop() {
+      parts.length = 0;
+      w?.terminate();
+    }
   };
 }

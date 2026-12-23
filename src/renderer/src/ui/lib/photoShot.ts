@@ -1,31 +1,18 @@
-/** One picture: ask the engine, put it on the card, make the PNG; whatever goes wrong is null. */
+/** One picture: the engine paints it part by part, a worker makes the card and its PNG; whatever goes wrong is null. */
 import type { OfficeEngine } from '../../engine/api';
-import { composeCard, PHOTO_H, PHOTO_W, type CardText } from './photoCard';
-import { drop, startPng, type PngMaker } from './photoPng';
+import { PHOTO_H, PHOTO_W, type CardText } from './photoCard';
+import { startCard, type CardMaker } from './photoPng';
 
-export async function shoot(
-  engine: Pick<OfficeEngine, 'photo'> | null,
-  text: CardText,
-  /** lets the page draw between the two heavy parts */
-  breathe: () => Promise<void> = () => new Promise((r) => setTimeout(r, 0)),
-  compose: typeof composeCard = composeCard
-): Promise<Blob | null> {
-  let photo: HTMLCanvasElement | null | undefined;
-  let card: HTMLCanvasElement | null = null;
-  let png: PngMaker | null = null;
+export async function shoot(engine: Pick<OfficeEngine, 'develop'> | null, text: CardText): Promise<Blob | null> {
+  if (!engine?.develop) return null;
+  let card: CardMaker | null = null;
   try {
-    photo = engine?.photo?.(PHOTO_W, PHOTO_H);
-    if (!photo || !photo.width || !photo.height) return null;
-    png = startPng();
-    await breathe();
-    card = compose(photo, text);
-    drop(photo);
-    return card ? await png.make(card) : null;
+    // the moment of the picture is now: nothing comes before it
+    const { add, make } = (card = startCard({ w: PHOTO_W, h: PHOTO_H, text }));
+    return (await engine.develop(PHOTO_W, PHOTO_H, add)) ? await make() : null;
   } catch {
     return null;
   } finally {
-    png?.stop();
-    drop(photo);
-    drop(card);
+    card?.stop();
   }
 }
