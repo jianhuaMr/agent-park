@@ -133,7 +133,7 @@ const SCENES = {
     'habit.words': { ref: 'E10', says: '小习惯的打盹不带 zZ，不写成“休息”', what: 'free people whose habit is a nap with a zZ, or called "resting" in a label, card or list, zh and en', unit: '', max: 0, by: 'page', owner: 'engine, page', spoilt: 'snore', witness: seen('zZ over somebody who really is at rest, and nappers in the same picture') },
     'habit.crowd': { ref: 'B4', says: '散步', what: 'people on a stroll at the same time, ten free ones, an hour in six parks', unit: '', max: 2, own: 'more than two and the lawn draws the eye away from who waits', by: 'sim', owner: 'sim', spoilt: 'sheep', witness: seen('steps with somebody on a stroll', 1000) },
     'habit.quiet': { ref: 'E9', says: '没人工作、没人等待时，散步之间至少安静 120 秒', what: 'the same hour: shortest time from the end of a stroll to the beginning of the next', unit: 's', min: 120, by: 'sim', owner: 'sim', spoilt: 'sheep', witness: seen('steps with somebody on a stroll', 1000) },
-    'habit.still': { ref: 'E9', says: '10 分钟里至少 70% 的时间一帧不画', what: 'the same: share of ten minutes in which nothing asks for a picture, the worst of six parks; on the page the pictures themselves', unit: '%', min: 70, by: 'sim+page', owner: 'sim, engine', spoilt: 'sheep', witness: seen('steps with somebody on a stroll', 1000) }
+    'habit.still': { ref: 'E9', says: '10 分钟里至少 70% 的时间一帧不画', what: 'the same: share of the seconds of ten minutes in which nothing asks for a single picture, the worst of six parks; on the page the pictures themselves', unit: '%', min: 70, by: 'sim+page', owner: 'sim, engine', spoilt: 'sheep', also: ['ticking'], witness: seen('steps with somebody on a stroll', 1000) }
   },
 
   // ------------------------------------------------------------ B5 to B7, E3, E4, E16, E25

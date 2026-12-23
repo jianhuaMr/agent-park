@@ -864,7 +864,8 @@ piece('habit.kinds habit.crowd habit.quiet habit.still', ({ m, World, say }) => 
   for (let seed = 1; seed <= 6; seed++) {
     const w = new World([], { rest: Array.from({ length: 10 }, (_, i) => `q${seed}${i}`), seed });
     w.run(6);
-    let [none, all, on, since] = [0, 0, 0, -Infinity];
+    // by the second, as on the page: one picture in it, and it is not still
+    let [none, all, on, since, step, asked] = [0, 0, 0, -Infinity, 0, false];
     w.run(600, () => {
       const n = w.all.filter((/** @type {any} */ a) => a.play?.kind === 'stroll').length;
       crowd = Math.max(crowd, n);
@@ -872,8 +873,11 @@ piece('habit.kinds habit.crowd habit.quiet habit.still', ({ m, World, say }) => 
       if (!n && on) since = w.now;
       on = n;
       if (n) on2++;
+      if (w.sim.moving || w.sim.life(w.now) !== 'none') asked = true;
+      if (++step % 15) return;
       all++;
-      if (!w.sim.moving && w.sim.life(w.now) === 'none') none++;
+      if (!asked) none++;
+      asked = false;
     }, 15);
     shares.push((none / all) * 100);
     still = Math.min(still, (none / all) * 100);
