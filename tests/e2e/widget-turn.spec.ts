@@ -1,6 +1,9 @@
 /**
- * The small handle of the widget's island (docs/tasks/V011.md A7, A9). Written ahead: skipped with a
- * reason until there is one (wired.ts).
+ * The small handle of the widget's island (docs/tasks/V011.md A7, A9).
+ *
+ * It is pulled with a pen: the real cursor of the computer is somewhere else while a test runs, so
+ * Windows says "the mouse left" (WM_MOUSELEAVE) after every press a test makes, and Chromium takes the
+ * mouse from whatever holds it. That is not so under a real hand, and a pen is held like a mouse is.
  */
 import { atRest, CANVAS, fromFront, groundPoint, openIsland, viewOf, widgetBounds } from './hand';
 import { collectPageErrors, expect, mainLogs, test, waitForLog } from './helpers';
@@ -26,17 +29,20 @@ test('the small handle: there with the pointer, turns the island and leaves the 
   const box = (await handle.boundingBox())!;
   const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
   const width = (await widget.locator(CANVAS.widget).boundingBox())!.width;
-  await widget.mouse.move(x, y);
+  const cdp = await widget.context().newCDPSession(widget);
+  const pen = (type: 'mouseMoved' | 'mousePressed' | 'mouseReleased', at: number, down: boolean): Promise<unknown> =>
+    cdp.send('Input.dispatchMouseEvent', { type, x: at, y, button: type === 'mouseMoved' && !down ? 'none' : 'left', buttons: down ? 1 : 0, clickCount: type === 'mouseMoved' ? 0 : 1, pointerType: 'pen' });
+  await pen('mouseMoved', x, false);
   const lines = (await mainLogs(app)).length;
-  await widget.mouse.down();
+  await pen('mousePressed', x, true);
   for (let i = 1; i <= 30; i++) {
-    await widget.mouse.move(x - (i * width) / 30, y);
+    await pen('mouseMoved', x - (i * width) / 30, true);
     await widget.waitForTimeout(16);
   }
   const outside = (await viewOf(widget, 'widget')).yaw;
   expect(Math.abs(outside - start.yaw)).toBeGreaterThan(10);
   expect((await mainLogs(app)).slice(lines).filter((l) => /widget interactive: false/.test(l))).toEqual([]);
-  await widget.mouse.up();
+  await pen('mouseReleased', x - width, false);
   const turned = await atRest(widget, 'widget');
   expect(fromFront(turned.yaw)).toBeGreaterThan(10);
   expect(await widgetBounds(app.electronApp), 'the window neither moves nor changes its size').toEqual(place);
