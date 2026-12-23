@@ -104,6 +104,51 @@ piece('lift.first lift.under lift.up lift.island', async ({ open, say }) => {
   say('lift.island', still, carried);
 });
 
+piece('lift.rim', async ({ open, say }) => {
+  const s = await open({ fresh: true });
+  await s.many(30);
+  await s.until(SEATED, 40, 1000);
+  let [off, n] = [0, 0];
+  /** @type {string[]} */
+  const notes = [];
+  for (const pitch of [14, 18, 24, 34]) {
+    let [worst, who] = [0, ''];
+    await s.until(SEATED, 25, 1000);
+    const pose = async () => {
+      await s.stage.front();
+      await s.eval(`__probe.engine().setPose({ pitch: ${(pitch * Math.PI) / 180} }, 0)`);
+      await s.stage.rest(300);
+    };
+    await pose();
+    // in the air somebody has to come toward the eye to stay under the hand, the more so the lower it looks:
+    // where the island ends there, whoever has to stay on it slides away
+    /** @type {string[]} */
+    const front = await s.eval("__park.actors().filter((a) => a.kind === 'agent' && !a.outside && !a.leaving).map((a) => [a.id, __park.to(a.x, 0, a.z).y]).sort((a, b) => b[1] - a[1]).map(([id]) => id)");
+    let tried = 0;
+    for (const id of front) {
+      if (tried === 4) break;
+      await pose();
+      const p = await s.eval(`__park.body('${id}')`);
+      if (!p) continue;
+      tried++;
+      await s.watch(WHO(id));
+      // aside and back within 16 px: the pointer is over the island all the time
+      const path = (/** @type {number} */ ms) => ({ x: p.x + 16 * Math.sin(ms / 180), y: p.y });
+      const r = await s.stage.play({ hz: 60, ms: 1000, hands: [{ down: 20, up: 900, path }] });
+      await s.watch(null);
+      await s.until(`__park.sim().actors.get('${id}').y < 0.005`, 4, 100);
+      if (max(r.map((q) => q.w?.up ?? 0)) < 0.2) continue;
+      n++;
+      const d = astray(r, path, 20, 900);
+      if (d > worst) [worst, who] = [d, id];
+    }
+    notes.push(`${pitch} degrees ${worst.toFixed(1)} px${worst > 3 ? ` (${who})` : ''}`);
+    off = Math.max(off, worst);
+  }
+  need(n, 'nobody at the front rim can be lifted');
+  say('lift.rim', off, n, notes.join(', '));
+});
+
 /** where to press to take hold of something that is not a body @param {Park} s @param {'bubble' | 'head' | 'me'} what @returns {Promise<Pt | null>} */
 const other = (s, what) => s.eval(`(() => {
   const c = __probe.pageCanvas(), e = __park.e();
