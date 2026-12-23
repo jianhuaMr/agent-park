@@ -239,6 +239,9 @@ piece('play.still', async ({ open, say }) => {
   let [worst, n] = [0, 0];
   /** @type {string[]} */
   const notes = [];
+  // the time in the park when it paints although nothing moves: words count the minutes, and whoever reads a miss
+  // has to know whether one of them had just gone by
+  const clock = (/** @type {number} */ ms) => new Date(ms).toTimeString().slice(0, 8);
   /** @param {string} name @param {() => Promise<unknown>} act @param {number} sec */
   const one = async (name, act, sec) => {
     await act();
@@ -249,6 +252,7 @@ piece('play.still', async ({ open, say }) => {
     await s.wait(sec * 1000);
     // a colleague on a stroll is no play: when it is over (a park that never says so is not waited for long)
     let k = 0;
+    let when = '';
     for (let i = 0; i < 3; i++) {
       await s.until('!__park.sim().moving', 60, 1000);
       // the words count the minutes: not across one
@@ -256,10 +260,13 @@ piece('play.still', async ({ open, say }) => {
       if (left < 6500) await s.wait(left + 500);
       // the picture in which everything has come to rest
       await s.stage.rest(600);
-      k = (await s.stage.play({ hz: 60, ms: 5000 })).filter((x) => x.painted).length;
+      const from = await s.now();
+      const still = (await s.stage.play({ hz: 60, ms: 5000 })).filter((x) => x.painted);
+      k = still.length;
+      if (k) when = `${k}, ${clock(from + /** @type {Row} */ (still[0]).t)} to ${clock(from + /** @type {Row} */ (still[k - 1]).t)}`;
       if (!k || !(await s.eval("__park.actors().some((a) => a.play?.kind === 'stroll')"))) break;
     }
-    if (k) notes.push(`${name}: ${k}`);
+    if (k) notes.push(`${name}: ${when}`);
     worst = Math.max(worst, k);
   };
   for (const [name, act, sec] of plays) await one(name, () => s.eval(`(() => { const p = __park.sim(); ${act}; __park.e().select(null); })()`), sec);
