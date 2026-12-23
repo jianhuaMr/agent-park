@@ -183,6 +183,10 @@ export class ParkEngine implements OfficeEngine {
   private pointer: { clientX: number; clientY: number } | null = null;
   /** the picture has moved under it since somebody was last looked for there */
   private slid = false;
+  /** … or it has only just come to rest: the words are still on their way to their places, or the pile has come or gone */
+  private unsure = false;
+  /** something lies on my table */
+  private pile = false;
   private over = false;
   /** at the main view, as told to the page */
   private home: boolean | null = null;
@@ -685,8 +689,7 @@ export class ParkEngine implements OfficeEngine {
     this.slowly = !this.flowing && this.stirs();
     later.moves(this, this.held || (!this.gpu.lost && (this.orbit.busy || this.softLeft > 0)));
     this.schedule(this.flowing ? 0 : 1000 / (this.pace(this.now()) || 1));
-    // it stands again: the pointer has not moved, but what is under it may be somebody else
-    if (this.slid && !this.passing && !this.held) this.look(true);
+    this.lookAgain();
   }
   /**
    * Less than `cap` allows has passed since the last picture, and the island does not move. The timer
@@ -1075,22 +1078,40 @@ export class ParkEngine implements OfficeEngine {
     this.emit('hover', id && this.agentId(id));
     if (!same) this.wake();
   }
-  /** who and what is under the pointer; `again`: the picture has come to rest under it */
-  private look(again = false): void {
+  /**
+   * The pointer has not moved, but what is under it may be somebody else: asked once the island stands,
+   * and once more when the words hang where they belong. What they do because of that answer (who is
+   * pointed at says more, the others make room) is no reason to ask again: it could go on for ever.
+   */
+  private lookAgain(): void {
+    const pile = this.sim.topFolder !== null;
+    if (pile !== this.pile) this.unsure = true;
+    this.pile = pile;
+    if (this.passing || this.held || !(this.slid || this.unsure)) return;
+    const { slid } = this;
+    if (!slid && this.gliding) return;
+    this.unsure = slid && this.gliding;
+    this.look(slid ? 'stands' : 'settled');
+  }
+  /** who and what is under the pointer: it has moved; or the picture under it has come to rest, or the words have */
+  private look(why: 'moved' | 'stands' | 'settled' = 'moved'): void {
     const p = this.pointer;
     this.slid = false;
     if (!p) return;
+    const again = why === 'stands';
+    /** words that are still on their way: they may only pass here, and would turn round for whoever is pointed at */
+    const passes = (id: AgentId, bubble: boolean): boolean => again && this.gliding && bubble && id !== this.hovered;
     // a hand that let go beside the canvas, or a card that opened over it: no word of that comes before the next move
-    if (again && document.elementFromPoint(p.clientX, p.clientY) !== this.canvas) return this.leave();
+    if (why !== 'moved' && document.elementFromPoint(p.clientX, p.clientY) !== this.canvas) return this.leave();
     if (this.widget) {
       const h = this.hit(p);
-      this.setHover(h?.id ?? null, again);
+      this.setHover(h && !passes(h.id, h.bubble) ? h.id : null, again);
       this.setOver(h !== null || this.onIsland(p));
       return;
     }
     const on = this.pick(p.clientX, p.clientY);
     this.overThing = on?.kind === 'touch';
-    this.setHover(on?.kind === 'person' ? on.id : null, again);
+    this.setHover(on?.kind === 'person' && !passes(on.id, on.bubble) ? on.id : null, again);
     this.cursor();
   }
   private leave(): void {

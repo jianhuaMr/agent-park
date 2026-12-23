@@ -14,7 +14,7 @@ import { FRONT, type Camera } from '../../../../../src/renderer/src/engine/park/
 import { ME_ID, residentId } from '../../../../../src/renderer/src/engine/sim/presence';
 import { LIDS, PARK_MAP, PILE, POND, TREE } from '../../../../../src/renderer/src/engine/park/world/map';
 import { fakeCanvas, installFakeDom, type FakeLoop } from '../fakeDom';
-import { agent, delivered } from './people';
+import { agent, delivered, failed, waiting } from './people';
 
 const card = vi.hoisted(() => ({ pictures: 0 }));
 vi.mock('../../../../../src/renderer/src/engine/park/render/gpu', () => ({
@@ -475,6 +475,66 @@ describe('the pointer', () => {
     expect(p.cursor).toBe('pointer');
   });
 
+  it('rests where the words of somebody come to hang only after the island stands: they are told then, and not whoever they pass on the way', async () => {
+    const p = new Park();
+    const states: Partial<AgentSnapshot>[] = [waiting, delivered(now() - 60_000), failed, {}];
+    p.e.setAgents(Array.from({ length: 12 }, (_, i) => at(`a${i}`, states[i % 4])));
+    await p.run(30);
+    /** where the words of these people hang now, if they are found there */
+    const words = (): Map<string, [number, number]> => {
+      const all = new Map<string, [number, number]>();
+      for (let i = 0; i < 12; i++) {
+        const r = p.e.agentScreenRect(`a${i}`)!;
+        for (let up = 8; up < 120 && !all.has(`a${i}`); up += 6) {
+          const q: [number, number] = [r.x + r.width / 2, r.y - up];
+          const on = p.e.pick(...q);
+          if (on?.kind === 'person' && on.bubble && on.id === `a${i}`) all.set(on.id, q);
+        }
+      }
+      return all;
+    };
+    const glides = (): boolean => (p.e as unknown as { gliding: boolean }).gliding;
+    const under = (q: readonly [number, number]): string | null => {
+      const on = p.e.pick(...q);
+      return on?.kind === 'person' ? on.id : null;
+    };
+    let [n, came] = [0, 0];
+    for (const from of [0, 120, 240]) {
+      p.out();
+      p.e.setPose({ yaw: from * DEG });
+      await p.run(2);
+      await turned(p, 40);
+      for (const q of [...words().values()].slice(0, 5)) {
+        await turned(p, -40);
+        p.move(q);
+        await p.run(1);
+        p.told.length = 0;
+        p.e.turnBy(40 * DEG);
+        let first: string | null | undefined;
+        let there: string | null | undefined;
+        await p.run(5, () => {
+          if (p.e.orbit.busy || there !== undefined) return;
+          if (first === undefined) first = under(q);
+          if (!glides()) {
+            there = under(q);
+            expect(p.e.hovered).toBe(there);
+            const on = p.e.pick(...q);
+            expect(p.cursor).toBe(on && on.kind !== 'ground' ? 'pointer' : '');
+          }
+        });
+        expect(there).toBeDefined();
+        if (first !== there) came++;
+        n++;
+        // whatever the words do because of it, that is the last they hear of it
+        expect(p.told.filter((id) => id !== null)).toEqual(there ? [there] : []);
+        expect(p.e.hovered).toBe(there);
+      }
+    }
+    expect(n).toBeGreaterThan(8);
+    // or this test says nothing: some words came under the pointer only then
+    expect(came).toBeGreaterThan(1);
+  });
+
   it('not on the canvas any more, or under a card of the page: nobody is told', async () => {
     const p = await quiet('x');
     // near enough for them to stay under the pointer when the wheel turns
@@ -515,6 +575,24 @@ describe('the pointer', () => {
       expect(p.told).toEqual([]);
     });
     expect(moving).toBeGreaterThan(20);
+    expect(p.told).toEqual(['x']);
+  });
+
+  it('on the words of the one who was there before: they are told again as soon as it stands, not gone and back', async () => {
+    const p = new Park({ widget: true });
+    p.e.setAgents([at('x', waiting), at('y'), at('z')]);
+    await p.run(8);
+    const r = p.e.agentScreenRect('x')!;
+    const q = Array.from({ length: 30 }, (_, i): [number, number] => [r.x + r.width / 2, r.y - 4 - i * 2]).find((c) => {
+      const on = p.e.pick(...c);
+      return on?.kind === 'person' && on.bubble;
+    })!;
+    p.move(q);
+    expect(p.told).toEqual(['x']);
+    p.told.length = 0;
+    for (let i = 0; i < 4; i++) p.e.turnBy(90 * DEG);
+    await p.run(8);
+    expect(p.e.pick(...q)).toMatchObject({ id: 'x', bubble: true });
     expect(p.told).toEqual(['x']);
   });
 });
@@ -878,6 +956,42 @@ describe('the pile on my table', () => {
     p.click(p.to(PILE.x, PILE.y, PILE.z));
     expect(p.said).toEqual([]);
     expect(touch).not.toHaveBeenCalled();
+  });
+
+  it('goes away under a pointer that rests on it, and comes back under it: the hand with it, and nobody is told', async () => {
+    const p = await quiet();
+    p.e.setAgents(news(2));
+    await p.run(2);
+    p.look(0);
+    const to = p.thing('folders');
+    p.move(to);
+    expect(p.cursor).toBe('pointer');
+    p.told.length = 0;
+    // one is left: that is still the pile
+    p.e.setAgents(news(2, [1]));
+    await p.run(2);
+    expect(p.cursor).toBe('pointer');
+    p.e.setAgents(news(2, [1, 0]));
+    await p.run(2);
+    expect(p.e.pick(...to)?.kind).toBe('ground');
+    expect(p.cursor).toBe('');
+    // … and at rest nothing is painted for it
+    const n = card.pictures;
+    await p.run(1);
+    expect(card.pictures).toBe(n);
+    p.e.setAgents([...news(2, [1, 0]), at('d2', delivered(now()) as Partial<AgentSnapshot>)]);
+    await p.run(6);
+    expect(p.e.pick(...to)).toMatchObject({ kind: 'touch', touch: { kind: 'folders' } });
+    expect(p.cursor).toBe('pointer');
+    expect(p.told).toEqual([]);
+    // a card of the page lies over it by then: the pointer is on that
+    over = {};
+    p.e.setAgents(news(2, [1, 0]));
+    await p.run(2);
+    over = null;
+    p.e.setAgents([...news(2, [1, 0]), at('d2', delivered(now()) as Partial<AgentSnapshot>)]);
+    await p.run(6);
+    expect(p.cursor).toBe('');
   });
 
   it('is a thing like the others: whoever is chosen stays so, a double click leaves the camera, a drag turns the island', async () => {
