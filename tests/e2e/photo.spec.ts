@@ -125,7 +125,7 @@ test('the save dialog is closed without a choice: nothing is written and nothing
   await expectNothingPainted(page, 'after the photo');
 });
 
-// written ahead: skipped with a reason until the engine calls them together (wired.ts)
+// runs since the engine calls them together; without that call it is skipped with a reason (wired.ts)
 test('everybody comes to the tree, at most sixteen, and goes back to their own places', async () => {
   const why = notWired('gathering');
   test.info().skip(why !== '', why);

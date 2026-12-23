@@ -1,6 +1,6 @@
 /**
- * I walk where I click (docs/tasks/V011.md B1, E1, E2). Written ahead: skipped with a reason until the
- * engine takes the click (wired.ts).
+ * I walk where I click (docs/tasks/V011.md B1, E1, E2). Runs since the engine takes the click; it would
+ * be skipped with a reason only if that call were taken out again (wired.ts).
  */
 import type { Page } from '@playwright/test';
 import { atRest, backHome, drag, expectNothingPainted, groundPoint, openPark, viewOf, type EngineLike, type Point } from './hand';

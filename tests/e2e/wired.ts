@@ -1,8 +1,8 @@
 /**
- * What the behaviour of the park can do already but the window does not offer yet. A test of such a
- * part is written out and waits: `test.info().skip(notWired('…') !== '', notWired('…'))`. Nobody has to
- * remember to switch it on: the sources themselves say when the part is there
- * (tests/unit/scripts/wired.test.ts).
+ * Parts of the park whose window tests were written before the window offered them. All of them are
+ * there since v0.1.1, so nothing is skipped now. A test asks `test.info().skip(notWired('…') !== '',
+ * notWired('…'))`: the sources themselves say whether the part is there
+ * (tests/unit/scripts/wired.test.ts), and it waits with a reason if they do not.
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
