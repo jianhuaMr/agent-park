@@ -36,7 +36,7 @@ export const SPOILT = {
   robot: { what: 'full speed at once', before: (sim) => { for (const a of sim.actors.values()) if (a.way.length) a.v = sim.plays.speed(a); } },
   ship: { what: 'a second to get going', before: (sim, _dt, _now, _calm, m) => { m.v = new Map([...sim.actors.values()].map((a) => [a, a.v])); }, after: (sim, dt, _now, _calm, m) => { for (const a of sim.actors.values()) if (a.way.length) a.v = Math.min(a.v, (m.v.get(a) ?? 0) + sim.plays.speed(a) * dt); } },
   perframe: { what: 'speed loses three in a hundred in every step, however long the step is', after: (sim) => { for (const a of sim.actors.values()) a.v *= 0.97; } },
-  marble: { what: 'people slide without moving their legs', before: (sim) => { for (const a of sim.actors.values()) a.phase = 0.5; }, after: (sim) => { for (const a of sim.actors.values()) a.phase = 0.5; } },
+  marble: { what: 'people slide without moving their legs', after: (sim, _dt, _now, _calm, m) => { for (const a of sim.actors.values()) if (!a.way.length) m[a.id] = [...a.pose.slice(14, 20)]; else if (m[a.id]) m[a.id].forEach((v, i) => (a.pose[14 + i] = v)); } },
   snap: { what: 'poses change at once', after: (sim) => { for (const a of sim.actors.values()) if (a.spot && !a.way.length && !a.air) sim.still(a, sim.t); } },
   spin: { what: 'bodies face the new way at once', after: (sim) => { for (const a of sim.actors.values()) if (a.way.length) (a.yaw = Math.atan2(a.way[0][0] - a.x, a.way[0][1] - a.z)), (a.w = 0); } },
   ghosts: { what: 'ways do not look at who sits there', on: (sim) => { sim.sitting = () => []; } },
