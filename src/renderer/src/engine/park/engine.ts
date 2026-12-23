@@ -665,6 +665,8 @@ export class ParkEngine implements OfficeEngine {
     const begun = this.wishedAt ? Math.max((ts - this.wishedAt) / 1000, refresh / 2) : refresh;
     // what is on its way at a slower rate goes on by the time that passed, or it would come late
     const flow = Math.min(gap || refresh, this.flowing ? HITCH : this.slowly && !this.wishedAt ? LONGEST : Math.min(begun, HITCH));
+    // whoever sets out now did not begin with the last picture either: their first step is one picture long
+    const first = !this.flowing && !this.slowly && (this.rested || this.sim.moving);
     if (this.flowing) this.rate.next(gap, !this.drew ? 'nothing' : this.passing ? 'park' : 'people');
     this.wishedAt = 0;
     if (this.opens) this.opens--;
@@ -673,7 +675,7 @@ export class ParkEngine implements OfficeEngine {
       this.wish = null;
     }
     try {
-      this.advance(Math.min(gap || refresh, LONGEST), flow);
+      this.advance(first ? refresh : Math.min(gap || refresh, LONGEST), flow);
       // at rest nothing is drawn: this is only the look at the clock, once a second
       const now = this.now();
       const minute = Math.floor(now / 60_000);
@@ -697,7 +699,9 @@ export class ParkEngine implements OfficeEngine {
     this.flowing = this.held || this.wish !== null || this.lively();
     this.slowly = !this.flowing && this.stirs();
     later.moves(this, this.held || (!this.gpu.lost && (this.orbit.busy || this.softLeft > 0)));
-    this.schedule(this.flowing ? 0 : 1000 / (this.pace(this.now()) || 1));
+    const fps = this.pace(this.now());
+    this.rested = !this.flowing && fps === 0;
+    this.schedule(this.flowing ? 0 : 1000 / (fps || 1));
     this.lookAgain();
   }
   /**
@@ -715,6 +719,8 @@ export class ParkEngine implements OfficeEngine {
   private wishedAt = 0;
   /** after the last picture something was still on its way, at the rate of `cap` */
   private slowly = false;
+  /** … or nothing at all moved: the clock is looked at once a second */
+  private rested = false;
   /** the last tick painted something */
   private drew = false;
   /** something moves by itself: people, crowns, words */
