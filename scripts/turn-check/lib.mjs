@@ -113,7 +113,12 @@ export class Stage {
     page.on('console', (m) => m.type() === 'error' && s.errors.push(m.text().slice(0, 300)));
     await page.addInitScript(PROBE);
     await page.goto(url);
-    await page.waitForFunction('!!window.__probe?.engine()', null, { timeout: 20_000 });
+    // asked from outside: the page runs no text as code, and the browser's own way of waiting would try to
+    for (const from = performance.now(); !(await s.eval('!!window.__probe?.engine()')); await sleep(50)) {
+      if (performance.now() - from < 20_000) continue;
+      await page.close();
+      throw new Error('no engine on the page after 20 s');
+    }
     await sleep(900);
     if (o.people) {
       await s.eval(`(async (n) => {
