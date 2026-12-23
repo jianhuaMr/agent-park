@@ -302,10 +302,11 @@ piece('photo.marks photo.clean', async ({ open, say }) => {
   for (const id of ['a02', 'a05']) await s.change(id, () => ({ status: 'waiting', activity: 'none', waiting: { reason: 'permission', certain: true, message: 'made up' } }));
   await s.skip(3000);
   // close to one of them, further and further to the side, until the other one is off the picture
+  const outside = () => s.eval("(() => { const b = __park.box(); return ['a02', 'a05'].filter((id) => { const a = __park.sim().actors.get(id), p = __park.to(a.x, 1, a.z); return p.x < b.x || p.y < b.y || p.x > b.x + b.width || p.y > b.y + b.height; }); })()");
   /** @type {any[]} */
   let tags = [];
   for (const [id, no] of [['a02', 'a05'], ['a05', 'a02']]) for (const d of [2.6, 4, 5.5, 7]) {
-    if (tags.filter((t) => t.away).length === 1) break;
+    if ((await outside()).length === 1) break;
     const at = await s.eval(`(() => { const [p, q] = ['${id}', '${no}'].map((id) => __park.sim().actors.get(id)); const d = Math.hypot(p.x - q.x, p.z - q.z) || 1; return { x: p.x + ((p.x - q.x) / d) * ${d}, z: p.z + ((p.z - q.z) / d) * ${d} }; })()`);
     await s.eval(`__park.e().setPose({ x: ${at.x}, y: 0.7, z: ${at.z}, scale: 5 }, 500)`);
     await s.stage.rest(2500);
@@ -318,13 +319,14 @@ piece('photo.marks photo.clean', async ({ open, say }) => {
   const notes = [];
   for (const id of ['a02', 'a05']) {
     const t = tags.find((q) => q.id === id);
-    if (t?.level === 'waiting') seen++;
     const mark = t && !t.away && (t.says || t.brief) && inside({ x: t.box.x + t.box.w / 2, y: t.box.y + t.box.h / 2 });
     const head = t && t.away && inside(t.head);
     if (!mark && !head) bad++, notes.push(`${id}: neither mark nor head on the screen`);
     else notes.push(`${id}: ${head ? 'head' : 'mark'}`);
   }
-  if (tags.filter((t) => t.away).length !== 1) seen = Math.min(seen, 1), notes.push('nobody, or everybody, is off the picture');
+  // who waits is asked of the simulation: a mark that is not there is what the row looks for
+  seen = await s.eval("['a02', 'a05'].filter((id) => __park.sim().actors.get(id)?.level === 'waiting').length");
+  if ((await outside()).length !== 1) seen = Math.min(seen, 1), notes.push('nobody, or everybody, is off the picture');
   const over = await s.eval(WRITTEN);
   need(over >= 0, 'the engine hands over no picture');
   if (over > 60) bad++, notes.push(`${over} px of marks in the image`);
@@ -474,7 +476,7 @@ piece('photo.save', async ({ open, say, map, spoilt, root, pictures }) => {
     const more = files().filter((f) => !there.includes(f));
     const less = there.filter((f) => !files().includes(f));
     if (more.length + less.length) bad += more.length + less.length, notes.push(`${what}: ${more.map((f) => `also ${f.slice(folder.length + 1)}`).concat(less.length ? ['not where it was chosen'] : []).join(', ')}`);
-    for (const f of there) if (existsSync(f)) {
+    for (const f of files()) {
       const b = readFileSync(f);
       // width and height of a PNG stand in its head
       if (b.length === png.length && b.readUInt32BE(16) === image.w && b.readUInt32BE(20) === image.h && image.w >= 2160 && image.h >= 1440) n++;
@@ -639,7 +641,9 @@ const card = (what) => `() => { window.__onCard = (c, g, clear) => { ${what} }; 
 export const SPOILS = {
   everywhere: `(e) => { const add = () => { if (document.querySelector('[data-testid="open-photo"]') || document.querySelector('#more-photo')) return; const c = window.__probe.pageCanvas(); if (!c) return; const b = document.createElement('button'); b.id = 'more-photo'; b.textContent = '合影'; b.style.cssText = 'position:fixed;left:300px;top:4px;z-index:99'; (document.querySelector('header') ?? document.body).append(b); }; new MutationObserver(add).observe(document.body, { childList: true, subtree: true }); }`,
   fidgety: `(e) => { const go = e.sim.step.bind(e.sim); let at = null; e.sim.step = (dt, now, calm) => { const y = e.getPose().yaw; const on = [...e.sim.actors.values()].some((a) => a.play?.kind === 'photo'); if (!on) at = null; else if (at === null) at = y; else if (Math.abs(y - at) > Math.PI / 6) { at = y; e.sim.gather(false); e.sim.gather(true, y + Math.PI / 4); } go(dt, now, calm); }; }`,
-  lowdown: `(e) => { const o = e.orbit; Object.defineProperty(o.tilt, 'min', { get: () => (14 * Math.PI) / 180, set: () => undefined, configurable: true }); }`,
+  // whoever holds the view at 20 degrees: after each picture it lies at 14 again
+  lowdown: `(e) => { let on = false; const go = e.gather?.bind(e), p = e.paint.bind(e), t = e.orbit.tilt, D = Math.PI / 180; if (go) e.gather = (x) => { on = x; go(x); }; e.paint = (...q) => { p(...q); if (on && t.at < 20.5 * D) t.at = 14 * D; }; }`,
+  clutch: `(e) => { const go = e.gather?.bind(e), s = e.sim, step = s.step.bind(s); let held = null; if (go) e.gather = (x) => { held = x ? [...s.actors.values()].find((a) => a.air) ?? null : null; go(x); }; s.step = (...q) => { step(...q); if (held) held.y = 0.4; }; }`,
   hushed: `(e) => { const T = e.tags; const go = e.gather?.bind(e); let on = false; if (go) e.gather = (x) => { on = x; go(x); }; for (const n of ['draw', 'step', 'plan']) { const f = T[n]; if (typeof f === 'function') T[n] = function (...a) { const r = f.apply(T, a); if (on) { T.list.length = 0; if (T.heads) T.heads.length = 0; } return r; }; } }`,
   brag: card(`clear(); g.fillStyle = '#fffdf6'; g.fillRect(c.width * 0.05, c.height * 0.88, c.width * 0.9, c.height * 0.11); g.fillStyle = '#222'; g.font = '56px sans-serif'; g.fillText('2026年1月15日', c.width * 0.05, c.height * 0.94); g.fillText(window.office.simulation.list().slice(0, 3).map((a) => a.displayName).join(' '), c.width * 0.3, c.height * 0.94); g.fillText('今天完成 8 件', c.width * 0.75, c.height * 0.94); return c;`),
   tally: '() => undefined',

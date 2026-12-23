@@ -104,11 +104,11 @@ piece('alive.median alive.p95 alive.max alive.gap', async ({ open, say, log }) =
       for (const id of await flagsUp(s)) up.add(id);
     }
     const flags = up.size;
-    // a plane is in the air for a second: a slow page may be frozen between two of them
-    for (let k = 0; k < 6 && !px.plane; k++) {
+    // a plane is in the air for a second, and leaves may fall behind a tree: a slow page may be frozen between two
+    for (let k = 0; k < 8 && KINDS.some((q) => !px[q]); k++) {
       for (const { do: throwOne } of everything(s, 100)) await throwOne();
       await s.stage.play({ hz: 60, ms: 350 });
-      px.plane = (await s.drawn('plane')).n;
+      for (const q of KINDS) if (!px[q]) px[q] = (await s.drawn(q)).n;
     }
     const n = KINDS.filter((k) => (px[k] ?? 0) > 0).length;
     const c = turning(cold);
@@ -240,13 +240,13 @@ piece('play.still', async ({ open, say }) => {
     const r = await s.stage.play({ hz: 60, ms: 1500 });
     if (r.filter((x) => x.painted).length > 10) n++;
     await s.wait(sec * 1000);
-    // the words count the minutes: not across one
-    const left = 60_000 - ((await s.now()) % 60_000);
-    if (left < 6000) await s.wait(left + 500);
     // a colleague on a stroll is no play: when it is over (a park that never says so is not waited for long)
     let k = 0;
     for (let i = 0; i < 3; i++) {
       await s.until('!__park.sim().moving', 60, 1000);
+      // the words count the minutes: not across one
+      const left = 60_000 - ((await s.now()) % 60_000);
+      if (left < 6500) await s.wait(left + 500);
       // the picture in which everything has come to rest
       await s.stage.rest(600);
       k = (await s.stage.play({ hz: 60, ms: 5000 })).filter((x) => x.painted).length;

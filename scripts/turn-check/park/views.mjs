@@ -165,7 +165,8 @@ piece('edge.missing edge.false edge.click', async ({ open, say, map }) => {
       } else if (f > 0.75 && head) wrong++, notes.push(`${id} is to be seen, yaw ${yaw}`);
     }
     for (const h of heads) if (!certain.includes(h.id)) wrong++, notes.push(`a head for ${h.id}`);
-    const h = heads.find((q) => certain.includes(q.id) && (seen.get(q.id) ?? 0) < 0.1 && q.head.x > box.x && q.head.y > box.y);
+    // whoever has a head: that only the right ones have one is the row above
+    const h = heads.find((q) => (seen.get(q.id) ?? 0) < 0.1 && q.head.x > box.x && q.head.y > box.y);
     if (h && clicked < 6) {
       clicked++;
       await s.click({ x: h.head.x, y: h.head.y });
@@ -212,7 +213,7 @@ piece('home.button home.faint home.state', async ({ open, say }) => {
     await s.stage.mouse('mouseMoved', { x: 300, y: 3 });
     await s.stage.rest(600);
     const at = await s.eval(HOME);
-    need(at.now, 'no button for the way home');
+    need(at.now || at.old, 'no button for the way home');
     const same = (/** @type {any} */ h, /** @type {string} */ what) => {
       states++;
       const n = Math.abs(h.now - 1) + h.old + (h.x !== at.x || h.y !== at.y ? 1 : 0);
@@ -243,9 +244,11 @@ piece('home.button home.faint home.state', async ({ open, say }) => {
       await s.stage.rest(1800);
       const away = await s.eval(HOME);
       same(away, what);
-      changes++;
+      // under its old name there is nothing to compare: the button itself is the miss
+      if (!at.now) continue;
       if (!(away.strength > 0)) wrong++;
       // strong = as strong as it gets; faint = clearly less
+      changes++;
       const share = (100 * at.strength) / away.strength;
       faint = Math.max(faint, share);
       looks++;
@@ -261,6 +264,7 @@ piece('home.button home.faint home.state', async ({ open, say }) => {
   }
   const said = notes.slice(0, 4).join('; ');
   say('home.button', bad, states, said);
+  if (!changes) return;
   say('home.faint', faint, looks, said);
   say('home.state', wrong, changes, said);
 });
@@ -295,9 +299,15 @@ piece('less.show less.late', async ({ open, say }) => {
     const ways = max(Object.keys(b.on).map((id) => r.filter((q) => { const p = q.w.on[id], [x, y] = [a.on[id], b.on[id]]; return p && x && y && Math.hypot(p[0] - x[0], p[1] - x[1]) > 0.01 && Math.hypot(p[0] - y[0], p[1] - y[1]) > 0.01; }).length));
     const n = max(r.map((q) => q.w.shows));
     if (n) shows += n, notes.push(`${name} is played`);
-    if (!came(a, b)) return void notes.push(`${name}: nothing comes of it`);
+    let more = 0;
+    // much too late is a number as well
+    for (let c = came(a, b); !c; c = came(a, await s.eval(NOW))) {
+      if (more >= 40) return void notes.push(`${name}: nothing comes of it`);
+      more += 4;
+      await s.skip(4000);
+    }
     done++;
-    late = Math.max(late, ways + 1);
+    late = Math.max(late, ways + 1 + more * 60);
     if (ways) notes.push(`${name}: ${ways} pictures on the way`);
   };
   const once = (/** @type {() => Promise<unknown>} */ go) => () => ({ at: [{ ms: 50, do: go }] });
@@ -352,7 +362,7 @@ export const SPOILS = {
   onehand: `(e) => { const o = e.orbit; const x = o.pan.bind(o); o.pan = (dx, dy) => { o.turnBy ? o.turnBy(dx * 0.003) : x(dx, dy); }; }`,
   loose: `(e) => { const o = e.orbit, go = o.follow.bind(o), late = []; let last = null; o.follow = (x, y, z) => { const t = e.now(); late.push([t, x, y, z]); while (late.length > 1 && late[1][0] <= t - 1000) late.shift(); last = late[0]; go(last[1], last[2], last[3]); }; e.letGo = () => undefined; }`,
   offcentre: `(e) => { const o = e.orbit, go = o.follow.bind(o); let who = null, y0 = 0; o.follow = (x, y, z) => { const a = e.getPose().yaw; if (who !== e.followId) (who = e.followId), (y0 = a); const [s, c] = [Math.sin(a - y0), Math.cos(a - y0)]; go(x * c + z * s, y, z * c - x * s); }; }`,
-  blind: `(e) => { const swap = (f) => { const l = [...e.sim.actors.values()], was = l.map((a) => a.level); l.forEach((a) => { if (a.level === 'waiting') a.level = 'working'; else if (a.level === 'working') a.level = 'waiting'; }); try { return f(); } finally { l.forEach((a, i) => { a.level = was[i]; }); } }; const p = e.paint.bind(e); e.paint = (...q) => swap(() => p(...q)); e.fly = () => undefined; e.focus = () => undefined; const f = e.follow.bind(e); e.follow = (id) => { if (!id) f(id); }; }`,
+  blind: `(e) => { const swap = (f) => { const l = [...e.sim.actors.values()], was = l.map((a) => a.level); l.forEach((a) => { if (a.id === 'a00' && a.level === 'waiting') a.level = 'working'; }); try { return f(); } finally { l.forEach((a, i) => { a.level = was[i]; }); } }; const p = e.paint.bind(e); e.paint = (...q) => swap(() => p(...q)); e.fly = () => undefined; e.focus = () => undefined; const f = e.follow.bind(e); e.follow = (id) => { if (!id) f(id); }; }`,
   gallery: `(e) => { const go = e.hidden.bind(e), p = e.paint.bind(e); e.hidden = () => true; e.paint = (...q) => { const l = [...e.sim.actors.values()], was = l.map((a) => a.level); l.forEach((a, i) => { if (i % 2) a.level = 'waiting'; }); try { return p(...q); } finally { l.forEach((a, i) => { a.level = was[i]; }); } }; }`,
   plain: `() => { const s = document.createElement('style'); s.textContent = '.ao-home-btn, .ao-home-btn.is-home, .ao-home-btn.is-away { opacity: 1 !important; color: #555 !important; }'; document.head.append(s); }`,
   twobuttons: `(e) => { const b = document.querySelector('.ao-home-btn'); if (!b) return; const old = document.documentElement.lang.startsWith('en') || /front/i.test(b.title) ? 'Fit to window' : '适应窗口', name = b.getAttribute('aria-label'); b.title = old; b.setAttribute('aria-label', old); const put = (on) => { document.querySelector('#home2')?.remove(); if (!on) return; const c = b.cloneNode(true); c.id = 'home2'; c.title = name; c.setAttribute('aria-label', name); c.style.cssText = 'opacity:1'; b.after(c); }; e.on('view', (home) => put(!home)); }`

@@ -144,6 +144,8 @@
   const people = [{ id: 'a', x: 3, z: 1 }, { id: 'b', x: -4, z: 3 }, { id: 'c', x: 1, z: -5 }, { id: 'me', x: -2, z: -3 }];
   const walker = { id: 'w', x: 0, z: 6 };
   let lifted = null;
+  /** where they were before the hand took them: they go back there */
+  let seat = [0, 0];
 
   const cam = { r: [1, 0, 0], u: [0, 1, 0], f: [0, 0, 1], x: 0, y: 0, s: 40 };
   function look() {
@@ -266,6 +268,7 @@
     if (hand) return;
     canvas.setPointerCapture(e.pointerId);
     lifted = e.button === 0 ? (who(e.clientX, e.clientY) ?? null) : null;
+    if (lifted) seat = [lifted.x, lifted.z];
     hand = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, pan: e.button === 2 || e.shiftKey, drag: false, wait: 0, t: e.timeStamp };
     if (hand.pan || lifted) return;
     // a hand on the island holds it: what is left of a push is taken up smoothly
@@ -318,6 +321,7 @@
       }
       if (reduced) (yaw.v = 0), (yaw.goal = yaw.p);
     }
+    if (lifted) [lifted.x, lifted.z] = seat;
     hand = lifted = null;
     wake();
   });

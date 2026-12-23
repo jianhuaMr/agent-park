@@ -353,6 +353,8 @@ piece('lift.react', async ({ open, say }) => {
 
 /** frames in which somebody was in the hand and moved, and what they cost @param {Row[]} r */
 const carried = (r) => r.filter((x, i) => i && x.w && r[i - 1]?.w && x.w.up > 0.05 && (x.w.x !== r[i - 1]?.w.x || x.w.y !== r[i - 1]?.w.y));
+/** how long somebody was carried, in sixtieths of a second: a slow page has fewer pictures and the same time @param {Row[]} r */
+const sixtieths = (r) => Math.round(r.reduce((t, x) => t + x.gap, 0) / (1000 / 60));
 const costs = (/** @type {Row[]} */ r) => r.map((x) => x.cpu + (x.gpu ?? 0));
 const swing = (/** @type {Pt} */ p, /** @type {number} */ far) => (/** @type {number} */ ms) => ({ x: p.x + far * Math.sin(ms / 260), y: p.y + 0.3 * far * Math.sin(ms / 410) });
 
@@ -380,7 +382,7 @@ piece('lift.median lift.p95 lift.max lift.gap', async ({ open, say, log }) => {
     const warm = b ? carried(await s.stage.live({ ms: 3300, hands: [{ down: 20, up: 3200, path: swing(b.p, 90) }] })) : [];
     await s.watch(null);
     const known = (/** @type {Row[]} */ r) => r.length > 60 && r.filter((x) => x.gpu === null).length < r.length * 0.1;
-    all.push({ mid: known(warm) ? part(costs(warm), 0.5) : NaN, p95: known(cold) ? part(costs(cold), 0.95) : NaN, max: known(cold) ? max(costs(cold)) : NaN, gap: cold.length > 60 ? max(cold.map((x) => x.gap)) : NaN, n: Math.min(cold.length, warm.length) });
+    all.push({ mid: known(warm) ? part(costs(warm), 0.5) : NaN, p95: known(cold) ? part(costs(cold), 0.95) : NaN, max: known(cold) ? max(costs(cold)) : NaN, gap: cold.length > 60 ? max(cold.map((x) => x.gap)) : NaN, n: Math.min(sixtieths(cold), sixtieths(warm)) });
     log(`  ${cold.length} + ${warm.length} frames with somebody in the hand`);
     await s.close();
   }
