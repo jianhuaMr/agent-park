@@ -3,7 +3,7 @@
  * off at every stage by everything that can break it off, the way home from anywhere, the whole way
  * at 60 and 144, the other window, and the cost of the gestures that do not turn.
  */
-import { WINDOW } from './lib.mjs';
+import { sleep, WINDOW } from './lib.mjs';
 import { atTime, between, jumps, kick, max, owed, part, reach, settled, shifted, shown, speeds, top, tug } from './motion.mjs';
 
 /** @typedef {import('./lib.mjs').Stage} Stage */
@@ -23,10 +23,11 @@ const near = (yaw) => Math.abs(yaw - Math.round(yaw / 360) * 360);
 /** @param {Pt} from @param {number} v px a second */
 const steady = (from, v, vy = 0) => /** @param {number} ms */ (ms) => ({ x: from.x + (v * ms) / 1000, y: from.y + (vy * ms) / 1000 });
 
-/** @param {Stage} s @param {Pt} p @param {number} n */
-async function click(s, p, n = 1) {
+/** @param {Stage} s @param {Pt} p @param {number} n @param {number} between ms from one click to the next: in real time a hand needs some, and a quick one 80 */
+async function click(s, p, n = 1, between = 0) {
   await s.mouse('mouseMoved', p);
   for (let i = 1; i <= n; i++) {
+    if (i > 1 && between) await sleep(between);
     await s.mouse('mousePressed', p, { button: 'left', buttons: 1, clickCount: i });
     await s.mouse('mouseReleased', p, { button: 'left', clickCount: i });
   }
@@ -393,10 +394,12 @@ export async function costs(run) {
       note('aside', await s.live({ ms: 2200, hands: [{ down: 200, up: 2000, button: 'right', path: (ms) => ({ x: p.x + 220 * Math.sin(ms / 280), y: p.y + 120 * Math.sin(ms / 400) }) }] }), 'along', 1950);
       const q = await s.empty(0.1, 0.9);
       note('turned close by', await s.live({ ms: 2400, hands: [{ down: 200, up: 1700, path: (ms) => ({ x: q.x + tug(ms) + box.w * 0.6 * reach(ms / 1400), y: q.y }) }] }), 'px', 1470);
+      // the island has to stand: what is left of the turn, hundredths of a px, would pass for the answer to the key
+      await s.live({ ms: 1500 });
       await s.focus();
       note('home', await s.live({ ms: 3000, at: [{ ms: 200, do: () => s.key('Home') }] }), 'Home');
       const at = await place(s, who);
-      note('to a person', await s.live({ ms: 2000, at: [{ ms: 200, do: () => click(s, at, 2) }] }), 'dblclick');
+      note('to a person', await s.live({ ms: 2000, at: [{ ms: 200, do: () => click(s, at, 2, 80) }] }), 'dblclick');
     } finally {
       await s.close();
     }

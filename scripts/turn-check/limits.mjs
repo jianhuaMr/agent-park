@@ -38,7 +38,7 @@ export const TURNING = {
   'later.p95': { says: '95% ≤ 10 ms', what: 'the drags after the first one, the worst of three pages', unit: 'ms', max: 10 },
   'later.max': { says: '没有超过 20 ms 的帧', what: 'the same, longest frame', unit: 'ms', max: 20 },
   'later.gap': { says: '没有超过 20 ms 的帧', what: 'the same drags, each from the first px of the hand on: longest time between two pictures', unit: 'ms', max: 20 },
-  'move.p95': { says: '转动、平移、缩放、镜头飞行…；从不掉帧；95% ≤ 10 ms', what: 'closer, aside, turned close by, home, to a person: the worst of them', unit: 'ms', max: 10 },
+  'move.p95': { says: '转动、平移、缩放、镜头飞行…；从不掉帧；95% ≤ 10 ms', what: 'closer, aside, turned close by, home, to a person (a double click as quick as a hand, 80 ms from click to click): the worst of them', unit: 'ms', max: 10 },
   'move.max': { says: '转动、平移、缩放、镜头飞行…；从不掉帧', what: 'the same, longest frame', unit: 'ms', max: 20 },
   'move.gap': { says: '转动、平移、缩放、镜头飞行…；从不掉帧', what: 'the same, each from the moment the page hears of what sets it going (wheel, key, double click, the hand): longest time between two pictures', unit: 'ms', max: 20 },
   'first.uploads': { says: '着色器、模型、缓冲都提前备好，不在手势里编译或上传', what: 'shaders, models and buffers made during the first drag', unit: '', max: 0 },
