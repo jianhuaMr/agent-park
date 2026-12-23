@@ -33,7 +33,7 @@ import { lookKey, personModel, personNow } from './people';
 import { parkAvatar, onPeople } from './portrait';
 import { MAX_BONES } from './render/bones';
 import { Gpu, type Drawable, type GpuMesh, type Shown, type ViewState } from './render/gpu';
-import { clamp, trs, type M4 } from './render/math';
+import { clamp, trs, turn, type M4 } from './render/math';
 import type { MeshData } from './render/mesher';
 import type { Packed } from './render/pack';
 import { PHOTO_PITCH_MIN } from './sim/photo';
@@ -45,11 +45,11 @@ import { Pace } from './view/pace';
 import { reach } from './view/reach';
 import { Less } from './view/less';
 import { Orbit, outlineOf, PITCH_MIN, UNIT, type ViewPose } from './view/orbit';
-import { photoFrame, photoPose } from './view/photo';
+import { allIn, photoFrame, photoPose } from './view/photo';
 import { Shape } from './view/shape';
 import { FACE, Tags, type Hit } from './view/tags';
 import { Veils } from './view/veil';
-import { edge, PARK_MAP, POND, TO_VIEWER, TREE, WIDGET_MAP } from './world/map';
+import { edge, PARK_MAP, POND, TO_VIEWER, TREE, WIDGET_MAP, type Spot } from './world/map';
 
 type Handler = (...args: never[]) => void;
 const PAPER = '#fbf8f1';
@@ -74,6 +74,8 @@ const SHARPEN = 0.25;
 const HITCH = 0.05;
 /** the size chosen by a button of the page, per second */
 const STEP_RATE = 15;
+/** … of the way after the group of the photo while the island comes to rest: it is over soon after that, and the shutter opens */
+const AFTER_RATE = 12;
 /** a thing that could not be shown at first comes through, per second */
 const COME = 11;
 /** ms: whoever taps again that soon where they tapped a duck means the duck */
@@ -82,6 +84,7 @@ const TAPS_MS = 900;
 const ANSWERS = 3;
 /** turned by less than this (radians) the camera of the photo still looks from the same side: a click pulls a few px */
 const SAME_SIDE = 1 * DEG;
+const apart = (a: { yaw: number; pitch: number }, b: { yaw: number; pitch: number }): boolean => Math.max(Math.abs(a.yaw - b.yaw), Math.abs(a.pitch - b.pitch)) > SAME_SIDE;
 /** the height the camera looks at when it comes close */
 const LOOK_AT = 0.8;
 /** what throws a shadow on the ground */
@@ -459,6 +462,7 @@ export class ParkEngine implements OfficeEngine {
     this.softLeft = 0;
     this.h = h;
     this.orbit.resize(w, h, dpr);
+    this.refit();
     this.paint(true);
     this.wake();
   }
@@ -470,8 +474,10 @@ export class ParkEngine implements OfficeEngine {
   resetView(): void {
     this.sent.cancel();
     this.letGo(true);
-    if (this.former) this.orbit.fly(this.photoView(this.orbit.nearest(0)));
-    else this.orbit.goHome();
+    if (this.former) {
+      this.shot = 'front';
+      this.orbit.fly(this.photoView(this.orbit.nearest(0)));
+    } else this.orbit.goHome();
     this.flow();
   }
   setOptions(o: Partial<Pick<EngineOptions, 'reducedMotion' | 'sound' | 'maxFps' | 'scale' | 'focusMode'>>): void {
@@ -484,6 +490,7 @@ export class ParkEngine implements OfficeEngine {
     if (o.maxFps !== undefined) this.maxFps = o.maxFps;
     if (o.scale !== undefined) {
       this.scaleOpt = o.scale;
+      this.aimed();
       this.orbit.fly({ scale: o.scale }, STEP_RATE);
       this.flow();
     }
@@ -535,6 +542,7 @@ export class ParkEngine implements OfficeEngine {
   }
   /** go to a pose (what is left out stays); ms = 0: at once, else on springs */
   setPose(p: Partial<ViewPose>, ms = 0): void {
+    if (p.scale !== undefined || p.x !== undefined || p.y !== undefined || p.z !== undefined) this.aimed();
     if (ms > 0) this.orbit.fly(p);
     else this.orbit.pose = { ...this.orbit.pose, ...p };
     this.flow();
@@ -543,6 +551,18 @@ export class ParkEngine implements OfficeEngine {
   private former: ViewPose | null = null;
   /** the side from which their faces were looked at last; null: not since the camera went elsewhere */
   private faced: { yaw: number; pitch: number } | null = null;
+  /** the side for which they took their places last */
+  private stands = 0;
+  /**
+   * Whose picture of them it is: the camera is where it belongs before them (`ours`), or on its way to the
+   * front, to be put right once they stand there (`front`); a hand has just moved it closer or aside
+   * (`moved`), and then all of them are in it (`all`), or that hand left somebody out, and so it stays (`some`).
+   */
+  private shot: 'ours' | 'front' | 'moved' | 'all' | 'some' = 'ours';
+  /** where the turn was going to end when it was last looked at whether all of them are in the picture there */
+  private foreseen: { yaw: number; pitch: number } | null = null;
+  /** the camera goes after them: the shutter waits for it */
+  private after = false;
   /** all of them stand, and nobody is asked to stand elsewhere: as told to the page */
   private together = false;
   /** the group photo: all of them come to the big tree and the camera before them, or everything goes back to where it was */
@@ -558,14 +578,15 @@ export class ParkEngine implements OfficeEngine {
       const { yaw } = (this.former = orbit.goal);
       orbit.lowest(PHOTO_PITCH_MIN);
       // they look to where the camera is going to stand, should it still turn
-      sim.gather(true, yaw + TO_VIEWER);
+      this.place(yaw);
+      this.shot = 'ours';
       this.opens = 2;
       const { yaw: _, ...there } = this.photoView(yaw);
       this.fly(there);
     } else {
       const back = this.former!;
-      this.former = this.faced = null;
-      this.together = false;
+      this.former = this.faced = this.foreseen = null;
+      this.together = this.after = false;
       sim.gather(false);
       orbit.lowest(PITCH_MIN);
       this.opens = 2;
@@ -577,34 +598,103 @@ export class ParkEngine implements OfficeEngine {
   /**
    * Once for every side the camera has come to rest on, and never on its way: whose face is hidden there
    * by more than half? Then all of them take new places, else they only look here. Where somebody stays
-   * hidden all the same it is not tried again: there is no better place for them.
-   * `still`: the camera did not go further with this picture either. In its last one nobody sets out yet
+   * hidden all the same it is not tried again: there is no better place for them. The camera goes after
+   * them when somebody would not be in the picture any more.
+   * `turned`, `went`: the island turned further with this picture, the camera went on at all. In the last
+   * one of that nobody sets out yet
    */
-  private pose(still: boolean): void {
+  private pose(turned: boolean, went: boolean): void {
     if (!this.former) return;
     const { orbit, sim } = this;
     const { yaw, pitch } = orbit.pose;
-    if (this.faced && Math.max(Math.abs(yaw - this.faced.yaw), Math.abs(pitch - this.faced.pitch)) > SAME_SIDE) this.faced = null;
-    if (still && !this.faced && sim.gathered && !orbit.busy && !this.held && !this.wish) {
-      this.faced = { yaw, pitch };
-      const here = yaw + TO_VIEWER;
-      if (sim.hiddenFaces(here, pitch)) sim.gather(true, here);
-      else sim.lookTo(here);
+    const rests = !went && !orbit.busy;
+    if (this.faced && apart(this.faced, orbit.pose)) this.faced = null;
+    if (this.held) this.foreseen = null;
+    else if (sim.gathered && !this.wish && (rests || !this.faced)) {
+      if (turned || orbit.turning) this.foresee();
+      else {
+        const anew = !this.faced && sim.hiddenFaces(yaw + TO_VIEWER, pitch) > 0;
+        // only to look here they need not wait for a camera that is on its way to where they stand
+        if (rests || (!anew && this.after)) this.face(yaw, pitch, anew);
+      }
     }
-    const together = this.faced !== null && sim.gathered;
+    if (rests && !orbit.busy) this.after = false;
+    const together = this.faced !== null && sim.gathered && !this.after;
     if (together === this.together) return;
     this.together = together;
     this.emit('gathered', together);
+  }
+  /** the island stands: it is seen to it that they do so for this side, `anew` = at other places, and that all of them are in the picture */
+  private face(yaw: number, pitch: number, anew: boolean): void {
+    if (this.shot === 'moved') this.shot = this.allIn(this.view) ? 'all' : 'some';
+    if (!this.faced) {
+      this.faced = { yaw, pitch };
+      if (anew) this.place(yaw);
+      else this.sim.lookTo(yaw + TO_VIEWER);
+      if (this.shot === 'front' || (this.shot === 'ours' && anew) || (this.shot !== 'some' && !this.allIn(this.orbit.busy ? this.orbit.ahead : this.view))) this.goAfter();
+    }
+    if (this.shot === 'front') this.shot = 'ours';
+  }
+  /**
+   * The island still turns by itself, and where it will stand is known: if they can stay where they are
+   * then, but somebody not in the picture, the camera goes there meanwhile, not only afterwards.
+   */
+  private foresee(): void {
+    const { goal } = this.orbit;
+    if ((this.shot !== 'ours' && this.shot !== 'all') || (this.foreseen && !apart(this.foreseen, goal))) return;
+    // a face just at the half may still come out: bodies sway a little for a moment after a turn
+    if (this.sim.hiddenFaces(goal.yaw + TO_VIEWER, goal.pitch)) return;
+    this.foreseen = { yaw: goal.yaw, pitch: goal.pitch };
+    if (!this.allIn()) this.goAfter(AFTER_RATE);
+  }
+  /** all of them take places from which they are seen from this side */
+  private place(yaw: number): void {
+    this.stands = yaw;
+    this.sim.gather(true, yaw + TO_VIEWER);
+  }
+  /** a hand moves the camera closer or aside: from now on the picture is its own */
+  private aimed(): void {
+    if (this.former) this.shot = 'moved';
+  }
+  /** the camera goes to where all of them are in the picture, and turns no further for it; never closer than a hand has put it. `rate`: as for `Orbit.fly` */
+  private goAfter(rate?: number): void {
+    const { yaw, pitch } = this.orbit.goal;
+    const { yaw: _, pitch: __, ...there } = this.photoView(yaw, pitch);
+    if (this.shot === 'all') there.scale = Math.min(there.scale as number, this.orbit.scale);
+    // a flight that has not begun ends there as well
+    if (this.wish) this.wish = { ...this.wish, ...there };
+    else this.orbit.fly(there, rate);
+    this.after = true;
+    this.flow();
+  }
+  /** the window has another size: the group fits it as it did the old one. At rest it does so at once, as the whole island does */
+  private refit(): void {
+    if (!this.former || this.shot === 'moved' || this.shot === 'some' || (this.shot === 'all' && this.allIn(this.view))) return;
+    const rests = !this.wish && !this.orbit.busy;
+    this.goAfter();
+    if (rests) this.orbit.arrive();
   }
   /** everybody who stands for the photo, or is on the way there */
   private get group(): Actor[] {
     return [...this.sim.actors.values()].filter((a) => a.play?.kind === 'photo');
   }
-  /** … from this side */
-  private photoView(yaw: number): ViewPose {
-    const at = this.group.flatMap((a) => (a.play?.spot ? [a.play.spot] : []));
+  /** … and where */
+  private get spots(): Spot[] {
+    return this.group.flatMap((a) => (a.play?.spot ? [a.play.spot] : []));
+  }
+  /** in this picture; without one: in the one there will be when the island has come to rest, and for sure */
+  private allIn(v?: Orbit['view']): boolean {
+    return allIn(this.spots, v ?? this.orbit.ahead, this.w, this.h, !v);
+  }
+  /** all of them from this side: where they stand, or, if somebody is hidden from there, where they are going to */
+  private photoView(yaw: number, pitch?: number): ViewPose {
     const { dpr } = this.view;
-    return { yaw, ...photoPose(at, yaw + TO_VIEWER, this.w / dpr, this.h / dpr) };
+    // for every side they stand before the trunk in the same way, as far as there is room
+    const by = turn(this.stands, yaw);
+    const stay = Math.abs(by) < SAME_SIDE || !this.sim.hiddenFaces(yaw + TO_VIEWER, pitch ?? PHOTO_PITCH_MIN);
+    const [sin, cos] = stay ? [0, 1] : [Math.sin(by), Math.cos(by)];
+    const at = this.spots.map(({ x, z }) => ({ x: TREE.x + (x - TREE.x) * cos + (z - TREE.z) * sin, z: TREE.z + (z - TREE.z) * cos - (x - TREE.x) * sin }));
+    return { yaw, ...photoPose(at, yaw + TO_VIEWER, this.w / dpr, this.h / dpr, pitch) };
   }
   /** the park as it stands there now, without names and bubbles, all of the group on it: a new canvas of w × h px */
   photo(w: number, h: number): HTMLCanvasElement | null {
@@ -793,9 +883,9 @@ export class ParkEngine implements OfficeEngine {
       this.wish = null;
     }
     try {
-      const still = !this.orbit.busy;
+      const { turning, busy } = this.orbit;
       this.advance(first ? refresh : Math.min(gap || refresh, LONGEST), flow);
-      this.pose(still);
+      this.pose(turning, busy);
       // at rest nothing is drawn: this is only the look at the clock, once a second
       const now = this.now();
       const minute = Math.floor(now / 60_000);
@@ -1487,6 +1577,7 @@ export class ParkEngine implements OfficeEngine {
         // a touchpad sends many small steps: they are the movement itself
         this.orbit.zoomBy(Math.exp(-by * (e.ctrlKey ? WHEEL.pinch : WHEEL.size)), x - this.w / 2, this.h / 2 - y, Math.abs(by) < WHEEL.fine);
         this.scaleOpt = this.orbit.scale;
+        this.aimed();
         this.flow();
       },
       { passive: false }
@@ -1533,8 +1624,10 @@ export class ParkEngine implements OfficeEngine {
     if (!g.drag && (g.pan || g.on)) return false;
     const [dx, dy] = [e.clientX - g.x, e.clientY - g.y];
     [g.x, g.y] = [e.clientX, e.clientY];
-    if (g.pan) this.orbit.pan(dx * this.view.dpr, dy * this.view.dpr);
-    else this.orbit.drag(dx, dy, this.across());
+    if (g.pan) {
+      this.orbit.pan(dx * this.view.dpr, dy * this.view.dpr);
+      this.aimed();
+    } else this.orbit.drag(dx, dy, this.across());
     this.flow();
     return true;
   }

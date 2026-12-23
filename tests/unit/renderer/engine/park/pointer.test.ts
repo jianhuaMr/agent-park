@@ -2848,6 +2848,159 @@ describe('the group photo', () => {
       for (const a of group(p)) expect(Math.abs(turn(a.yaw, p.e.getYaw() + Math.PI / 4))).toBeLessThan(2 * DEG);
     });
 
+    /** all of them are in the window, over the bar with the shutter */
+    function inside(p: Park, which: string): void {
+      const [w, h] = [p.canvas.clientWidth, p.canvas.clientHeight];
+      const q = box(p);
+      expect(Math.min(q.l, w - q.r, q.t, h - 70 - q.b), which).toBeGreaterThan(0);
+    }
+
+    it('the main view is as close and as high as the first one, from whichever side it is asked for', async () => {
+      for (const o of [{}, { reducedMotion: true }]) {
+        const { p } = await watched(15, o);
+        await posed(p);
+        const first = box(p);
+        for (const [deg, how] of [[-173, 'button'], [120, 'double'], [88, 'button'], [30, 'button']] as const) {
+          p.e.turnBy(deg * DEG);
+          await p.run(12);
+          if (how === 'button') p.e.resetView();
+          else {
+            p.click([30, 30]);
+            await p.run(0.1);
+            p.click([30, 30]);
+            p.double();
+          }
+          await p.run(12);
+          const which = `${deg} by ${how}`;
+          expect(Math.abs(turn(0, p.e.getYaw())), which).toBeLessThan(0.01 * DEG);
+          inside(p, which);
+          const q = box(p);
+          expect(Math.abs(q.b - first.b), which).toBeLessThan(30);
+          expect(Math.abs(q.t - first.t), which).toBeLessThan(30);
+        }
+        p.e.destroy();
+      }
+    });
+
+    it('turned a little nobody of them stands beside the picture when the shutter opens, however few they are', async () => {
+      let stayed = 0;
+      for (const n of [1, 3, 6, 10, 15]) {
+        const { p, told, shut } = await watched(n);
+        for (const deg of [-19, 31, 44, -31, -44]) {
+          await posed(p);
+          shut();
+          const was = places(p);
+          await turned(p, deg);
+          let open = 0;
+          await p.run(9, () => {
+            if (told.at(-1) && !open++) inside(p, `${n}, ${deg}`);
+          });
+          expect(told, `${n}, ${deg}`).toEqual([false, true]);
+          if (places(p) === was) stayed++;
+          p.e.gather(false);
+          p.e.setPose({ yaw: 0, scale: 'auto', x: 0, y: null, z: 0 });
+          await p.run(12);
+        }
+        p.e.destroy();
+      }
+      expect(stayed).toBeGreaterThan(5);
+    }, 30_000);
+
+    it('the camera goes after them while the island comes to rest: the shutter does not wait long, and a hand may stop it', async () => {
+      for (const again of [false, true]) {
+        const { p, told, shut } = await watched(3);
+        await posed(p);
+        const was = places(p);
+        shut();
+        const go = async (px: number): Promise<void> => {
+          p.move([700, 30]);
+          p.press();
+          for (let i = 1; i <= 60; i++) {
+            p.move([700 + (px * i) / 60, 30], 1);
+            await p.run(1 / 60);
+          }
+          p.letGo();
+        };
+        await go(348);
+        const moves = p.e.getPose().x;
+        await p.run(0.2);
+        // on its way already
+        expect(p.e.orbit.turning).toBe(true);
+        expect(p.e.getPose().x).not.toBe(moves);
+        if (again) await go(30);
+        const t = dom.now;
+        let open = 0;
+        await p.run(6, () => {
+          if (told.at(-1) && !open) open = dom.now - t;
+        });
+        expect(places(p)).toBe(was);
+        expect(told).toEqual([false, true]);
+        expect(open).toBeLessThan(1500);
+        inside(p, `${again}`);
+        p.e.destroy();
+      }
+    });
+
+    it('the size a hand has chosen stays: further away all of them come into it, closer it was meant so', async () => {
+      const { p } = await watched(1);
+      await posed(p);
+      for (let i = 0; i < 4; i++) p.wheel(100);
+      await p.run(2);
+      const { scale } = p.e.getPose();
+      await turned(p, 44);
+      await p.run(3);
+      inside(p, 'further away');
+      expect(p.e.getPose().scale).toBeCloseTo(scale as number, 9);
+      p.e.resetView();
+      await p.run(9);
+      p.e.setPose({ scale: 13, x: TREE.x + 3, y: 1, z: TREE.z });
+      await p.run(1);
+      await turned(p, 25);
+      const was = { ...p.e.getPose() };
+      await p.run(5);
+      expect(p.e.getPose()).toEqual(was);
+    });
+
+    it('in a window of another size all of them are in the picture at once, and on the way there as well', async () => {
+      const { p, told, shut } = await watched(15);
+      const size = (w: number, h: number): void => {
+        Object.assign(p.canvas, { clientWidth: w, clientHeight: h });
+        p.e.resize();
+      };
+      await posed(p);
+      await turned(p, 31);
+      await p.run(9);
+      shut();
+      for (const [w, h] of [[1000, 640], [760, 560], [1900, 1000], [1044, 773]] as const) {
+        size(w, h);
+        const which = `${w} x ${h}`;
+        inside(p, which);
+        const q = box(p);
+        expect(Math.max((q.r - q.l) / w, (q.b - q.t) / h, p.e.getScale() / 13), which).toBeGreaterThan(0.55);
+        const yaw = p.e.getYaw();
+        await p.run(1);
+        expect(p.e.getYaw(), which).toBe(yaw);
+      }
+      expect(told).toEqual([]);
+      p.e.gather(false);
+      await p.run(9);
+      p.e.gather(true);
+      size(900, 600);
+      await p.run(0.3);
+      expect(p.e.orbit.busy).toBe(true);
+      size(760, 560);
+      await p.run(9);
+      inside(p, 'in the flight');
+      p.e.turnBy(170 * DEG);
+      await p.run(9);
+      p.e.resetView();
+      await p.run(0.3);
+      size(1044, 773);
+      await p.run(9);
+      inside(p, 'on the way to the front');
+      expect(Math.abs(turn(0, p.e.getYaw()))).toBeLessThan(0.01 * DEG);
+    });
+
     it('somebody for whom there is no better place stays hidden: it is tried once for every side, and the shutter opens', async () => {
       const { p, told, shut } = await watched();
       vi.spyOn(p.e.sim, 'hiddenFaces').mockReturnValue(1);

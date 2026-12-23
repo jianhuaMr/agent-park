@@ -395,6 +395,14 @@ export class Orbit {
   get goal(): ViewPose {
     return { ...this.pose, yaw: this.around.end, pitch: this.tilt.end };
   }
+  /** … and the picture then, as if nothing kept the middle on the island */
+  get ahead(): ViewState & { cam: Camera } {
+    const [yaw, pitch] = [this.around.end, this.tilt.end];
+    const cam = cameraOf(yaw, pitch);
+    const { r, u } = cam;
+    const y = this.y ?? this.middle();
+    return { x: this.x * r[0] + this.z * r[2], y: this.x * u[0] + y * u[1] + this.z * u[2], scale: this.scaleFor(this.zoom, yaw, pitch), dpr: this.view.dpr, cam };
+  }
   /** at once */
   set pose(p: ViewPose) {
     this.around.set(p.yaw);
@@ -418,6 +426,10 @@ export class Orbit {
     if (this.zoom !== 'auto' || this.aim || Math.abs(this.size.at) > 0.01) return false;
     if (Math.abs(turn(0, this.around.at)) > 0.5 * DEG || Math.abs(this.tilt.at - ELEV) > 0.5 * DEG) return false;
     return Math.hypot(this.offX.at, this.offY.at, this.offZ.at) < 0.1;
+  }
+  /** it turns, by itself or in a hand */
+  get turning(): boolean {
+    return this.around.busy || this.tilt.busy;
   }
   /** something moves, or is about to */
   get busy(): boolean {
