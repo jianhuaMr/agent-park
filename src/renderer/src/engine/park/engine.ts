@@ -306,7 +306,11 @@ export class ParkEngine implements OfficeEngine {
     if (opts.pointerInput !== false) this.bindInput();
     if (!this.widget) this.offs.push(onPeople(() => this.tags.anyAway && this.wake()));
     this.listen(document, 'visibilitychange', () => {
-      if (document.hidden) this.putDown();
+      if (document.hidden) {
+        // as when it is paused: I have not set out yet, so I stay
+        this.sent.cancel();
+        this.putDown();
+      }
       this.wake();
     });
     this.resize();

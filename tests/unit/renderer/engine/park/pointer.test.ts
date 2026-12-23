@@ -1216,16 +1216,38 @@ describe('a click on the ground', () => {
     await sends(p);
   });
 
-  it('does not count any more once the park is paused, the view goes home or the park is closed', async () => {
+  it('does not count any more once the park is paused or hidden, the view goes home, the picture is lost for good or the park is closed', async () => {
     const p = await atHome();
     const walk = vi.spyOn(p.e.sim, 'walkMe');
-    for (const stop of [() => p.e.setPaused(true), () => p.e.resetView(), () => p.e.destroy()]) {
+    const failed = (): void => (p.e as unknown as { gpu: { onFailed(): void } }).gpu.onFailed();
+    for (const [name, stop] of Object.entries({ paused: () => p.e.setPaused(true), hidden: () => p.hide(true), home: () => p.e.resetView(), failed, closed: () => p.e.destroy() })) {
       p.click(lawn(p));
       stop();
       await p.run(0.5);
       p.e.setPaused(false);
+      p.hide(false);
       await p.run(0.5);
-      expect(walk).not.toHaveBeenCalled();
+      expect(walk, name).not.toHaveBeenCalled();
+    }
+  });
+
+  it('with less motion a press that sends me nowhere leaves no head turned', async () => {
+    const p = await atHome([at('x')], { reducedMotion: true });
+    await p.run(1);
+    const head = (): number[] => [...me(p).look, ...[P.headX, P.headY, P.torsoY].map((i) => me(p).pose[i]!)];
+    const was = head();
+    for (const end of [() => p.lost(), () => p.hide(true), () => p.e.setPaused(true)]) {
+      p.look(0);
+      p.move(lawn(p));
+      p.press();
+      await p.run(0.6);
+      end();
+      await p.run(4);
+      p.letGo();
+      p.hide(false);
+      p.e.setPaused(false);
+      await p.run(1);
+      head().forEach((v, i) => expect(v, `${end} ${i}`).toBeCloseTo(was[i]!, 2));
     }
   });
 
