@@ -54,15 +54,23 @@ async function park(which) {
   const at = await serve(dir);
   const window = await browser();
   let through = 0;
+  /** @param {string} name */
+  const rowsOf = (name) => /** @type {{ rows: string[] }} */ (WORSE[name]).rows.filter((id) => !which.length || which.includes(name) || which.includes(id) || which.some((s) => PARK_SCENES[s]?.includes(id)));
+  const log = (/** @type {string} */ s) => void (flags.has('--log') && console.log(s));
+  /** @param {string} id @param {import('./park/judge.mjs').Judged} r */
+  const told = (id, r) => Object.entries(r.halves).map(([half, q]) => `${half} ${Number.isFinite(q.value) ? +q.value.toFixed(3) : 'none'}${q.seen >= (PARK[id]?.witness.min ?? 1) ? '' : q.seen ? ` (seen only ${q.seen} times)` : ' (nothing seen)'}${q.note ? ` (${q.note})` : ''}`).join('; ');
   try {
+    // first the product as it is: a row it misses by itself is not shown to catch anything
+    const good = await judgePark(window, { url: at.url, root: ROOT, rows: [...new Set(names.flatMap(rowsOf))], pictures: join(OUT, 'spoilt-not'), log });
     for (const name of names) {
-      const rows = /** @type {{ rows: string[] }} */ (WORSE[name]).rows.filter((id) => !which.length || which.includes(name) || which.includes(id) || which.some((s) => PARK_SCENES[s]?.includes(id)));
-      const found = await judgePark(window, { url: at.url, root: ROOT, rows, spoilt: name, pictures: join(OUT, `spoilt-${name}`), log: (s) => void (flags.has('--log') && console.log(s)) });
+      const rows = rowsOf(name);
+      const found = await judgePark(window, { url: at.url, root: ROOT, rows, spoilt: name, pictures: join(OUT, `spoilt-${name}`), log });
       for (const [id, r] of found) {
-        const ok = catches(id, r) && (PARK[id]?.by === 'sim' || onPage(name));
-        if (!ok) through++;
-        const read = Object.entries(r.halves).map(([half, q]) => `${half} ${Number.isFinite(q.value) ? +q.value.toFixed(3) : 'none'}${q.seen >= (PARK[id]?.witness.min ?? 1) ? '' : q.seen ? ` (seen only ${q.seen} times)` : ' (nothing seen)'}${q.note ? ` (${q.note})` : ''}`).join('; ');
-        console.log(`${ok ? ' ok ' : 'WRONG'} ${name}, ${WORSE[name]?.what}: ${id} ${ok ? 'caught' : 'NOT caught'}: ${read}`);
+        const as = /** @type {import('./park/judge.mjs').Judged} */ (good.get(id));
+        const caught = catches(id, r) && (PARK[id]?.by === 'sim' || onPage(name));
+        if (!caught || !as.ok) through++;
+        const verdict = !as.ok ? 'proves NOTHING, the good version misses it too' : caught ? 'caught' : 'NOT caught';
+        console.log(`${caught && as.ok ? ' ok ' : 'WRONG'} ${name}, ${WORSE[name]?.what}: ${id} ${verdict}: ${told(id, r)}; not spoilt: ${told(id, as)}`);
       }
     }
   } finally {
