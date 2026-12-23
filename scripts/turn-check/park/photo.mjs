@@ -526,6 +526,8 @@ for (const id of /** @type {const} */ (['photo.shot', 'photo.drag', 'photo.then'
     const before = await beside();
     await s.stage.live({ ms: 2600, hands: [{ down: 50, up: 2300, path: (ms) => ({ x: before.x + (wide * (1 - Math.cos(ms / 480))) / 2, y: before.y }) }] });
     await sleep(1800);
+    // the group may have gone to other places for it, and until everybody stands the shutter takes nothing
+    need(await s.until(READY, 14) < 14, 'the shutter does not open again after a turn');
     const from = await beside();
     await reset();
     const path = (/** @type {number} */ ms) => ({ x: from.x + wide * (0.5 - Math.cos(Math.min(ms, 2400) / 764) / 2), y: from.y });
