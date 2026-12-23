@@ -511,10 +511,13 @@ export class Plays {
   /** a row of flags is there, or will be when somebody at their seat makes a list */
   private inFlags(x: number, z: number): boolean {
     for (const a of this.h.actors.values()) {
-      const seat = a.kind === 'agent' && !a.leaving ? this.h.own(a) : null;
+      const seat = this.flagSeat(a);
       if (seat && this.flags.crosses(seat, x, z)) return true;
     }
     return false;
+  }
+  private flagSeat(a: Actor): Spot | null {
+    return a.kind === 'agent' && !a.leaving ? this.h.own(a) : null;
   }
   /** nobody is there or on the way there, and nothing is put down there */
   private clearOf(x: number, z: number, but: Actor | null, r: number): boolean {
@@ -841,8 +844,8 @@ export class Plays {
     const { who } = photo;
     // not into somebody who stays where they are, nor onto a place somebody comes back to meanwhile
     const others = [...this.h.actors.values()].filter((o) => !o.leaving && !who.includes(o));
-    const near = (s: { x: number; z: number } | null, x: number, z: number): boolean => s !== null && Math.hypot(s.x - x, s.z - z) < 0.52;
-    const taken = (x: number, z: number): boolean => others.some((o) => near(o.to, x, z) || near(o.goal, x, z) || near(this.h.own(o), x, z));
+    const theirs = others.flatMap((o) => [o.to, o.goal, this.h.own(o)]).filter((s) => s !== null);
+    const taken = (x: number, z: number): boolean => theirs.some((s) => Math.hypot(s.x - x, s.z - z) < 0.52);
     // who is on the way is where they go by the time the picture is taken
     const stay = others.map((o): Shape => (o.spot || !o.to ? shapeOf(o) : { x: o.to.x, z: o.to.z, hip: HIPS[o.to.seat], scale: o.scale }));
     const stand = (free: (x: number, z: number) => boolean): { spots: Spot[]; hidden: number } => {
@@ -850,7 +853,8 @@ export class Plays {
       return { spots, hidden: stepAside(spots, stay, yaw, this.h.paths, free) };
     };
     // also not in a row of flags, unless somebody's face is hidden because of that: the faces come first
-    let best = stand((x, z) => !taken(x, z) && !this.inFlags(x, z));
+    const rows = [...this.h.actors.values()].map((a) => this.flagSeat(a)).filter((q) => q !== null);
+    let best = stand((x, z) => !taken(x, z) && !rows.some((s) => this.flags.crosses(s, x, z)));
     if (best.hidden) {
       const plain = stand((x, z) => !taken(x, z));
       if (plain.hidden < best.hidden) best = plain;
