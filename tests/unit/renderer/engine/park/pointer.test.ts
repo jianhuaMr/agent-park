@@ -125,6 +125,10 @@ class Park {
     this.taken = false;
     this.send(this.on, 'lostpointercapture');
   }
+  /** the system asks for a menu: after the right button went up, whichever other one is still down */
+  asksMenu(): void {
+    this.send(this.on, 'contextmenu', { button: 2 });
+  }
   /** the window is minimised, or shown again */
   hide(hidden: boolean): void {
     Object.assign(document, { hidden });
@@ -1852,9 +1856,16 @@ describe('a drag that begins on somebody', () => {
         expect(seen, where).toBeGreaterThan(5);
         if (dy) expect(before, where).toBeGreaterThan(100);
         p.letGo();
-        let air = 0;
-        await p.run(3, () => (air += a.air ? 1 : 0));
+        let [air, top] = [0, Infinity];
+        await p.run(3, () => {
+          if (!a.air) return;
+          air++;
+          top = Math.min(top, feet(p, 'x')[1]);
+          last = feet(p, 'x');
+        });
         expect(air / 60, where).toBeLessThan(2.3);
+        // from in front of the island they do not float up over the lawn first, to come down there
+        if (dy > 0) expect(last[1] - top, where).toBeLessThan(3);
         expect(edge(PARK_MAP, a.x, a.z), where).toBeLessThan(0.96);
       }
   });
@@ -1865,6 +1876,7 @@ describe('a drag that begins on somebody', () => {
       ['taken away by the system', (p) => p.lost()],
       ['somebody else has the pointer now', (p) => p.untaken()],
       ['the button went up unseen', (p) => p.move([700, 400], 0)],
+      ['the button went up, another one is still down', (p) => p.move(p.hand, 2)],
       ['the window has lost the focus', (p) => p.blur()],
       ['the park is stopped', (p) => p.e.setPaused(true), (p) => p.e.setPaused(false)],
       ['the window is hidden', (p) => p.hide(true), (p) => p.hide(false)],
@@ -1904,6 +1916,49 @@ describe('a drag that begins on somebody', () => {
         expect(p.a('y').air, name).not.toBeNull();
         p.letGo();
       }
+  });
+
+  it('goes on when another button comes and goes meanwhile', async () => {
+    const p = await seated([at('x')]);
+    await carry(p, 'x', () => [30, 0], 0.5);
+    for (const buttons of [3, 1]) {
+      p.move(p.hand, buttons);
+      await p.run(0.3);
+      expect(p.a('x').y).toBeGreaterThan(0.4);
+      expect(p.cursor).toBe('grabbing');
+    }
+    p.letGo();
+    await p.run(1);
+    expect(p.a('x').air).toBeNull();
+  });
+
+  it('and a pull with the right button that ends while the left one is down: the island stays, and no menu opens', async () => {
+    const p = await seated([at('x')]);
+    const menus = vi.fn();
+    p.e.on('contextMenu', menus);
+    const q = p.on1('x');
+    const pull = async (px: number): Promise<void> => {
+      p.move(q);
+      p.press(false, { button: 2 });
+      for (let i = 1; i <= 5; i++) {
+        p.move([q[0] + (i * px) / 5, q[1]], 2);
+        await p.run(1 / 60);
+      }
+      p.move(p.hand, 3);
+      p.move(p.hand, 1);
+      p.asksMenu();
+      await p.run(3);
+    };
+    await pull(50);
+    expect(menus).not.toHaveBeenCalled();
+    const stands = ground(p);
+    p.move([q[0] + 200, q[1]], 1);
+    await p.run(0.5);
+    expect(ground(p)).toEqual(stands);
+    p.letGo();
+    // … and one that pulled nothing has its menu
+    await pull(0);
+    expect(menus).toHaveBeenCalledTimes(1);
   });
 
   it('ends when the park is closed: the pointer is free again', async () => {

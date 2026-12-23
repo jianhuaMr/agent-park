@@ -1368,9 +1368,13 @@ export class ParkEngine implements OfficeEngine {
       this.pointer = { clientX: e.clientX, clientY: e.clientY };
       const g = this.down;
       if (g && g.id === e.pointerId) {
-        // the button went up where nobody told us
-        if (e.buttons === 0) this.letDown(e.timeStamp);
-        else if (this.dragged(g, e)) return;
+        // the button went up where nobody told us, or while another one stays down: that is no `pointerup`
+        if (!(e.buttons & (g.button === 2 ? 2 : 1))) {
+          // the menu of a right button comes after it, and only if it did not pull
+          if (g.button === 2) this.noMenu = g.drag;
+          this.menu = null;
+          this.letDown(e.timeStamp);
+        } else if (this.dragged(g, e)) return;
       }
       this.look();
     });

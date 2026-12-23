@@ -177,6 +177,33 @@ describe('in the hand', () => {
       expect(w.sim.paths.isOpen(a.x, a.z)).toBe(true);
     }
   });
+  it('they sink in every step of the way there, and do not come down before they are there', () => {
+    for (const hz of [60, 144])
+      for (const [x, z] of [[POND.x, POND.z], [2.7, -1.75], [0, 9.5], [11, 10], [12.5, 0], [-5.1, 8.6]] as const) {
+        const w = lifted();
+        const a = w.a('a');
+        w.sim.carry(x, z, true);
+        w.run(0.5, undefined, 1 / hz);
+        w.sim.drop();
+        const to = { x: a.air!.to![0], z: a.air!.to![1] };
+        const whole = dist(a, to);
+        expect(whole).toBeGreaterThan(0.4);
+        let was = a.y;
+        let [half, slides] = [NaN, NaN];
+        w.run(4, () => {
+          if (a.y > 0) expect(a.y, `from ${x}, ${z}`).toBeLessThan(was - 1e-6);
+          if (Number.isNaN(slides) && a.y < 0.01) slides = dist(a, to);
+          if (Number.isNaN(half) && dist(a, to) < whole / 2) half = a.y;
+          was = a.y;
+          return !a.air;
+        }, 1 / hz);
+        expect(a.y).toBe(0);
+        // nearly a straight line, not only a hair in every step
+        expect(half, `from ${x}, ${z}`).toBeLessThan(0.4);
+        // … and then there is hardly any way left that the feet would slide over the grass
+        expect(slides, `from ${x}, ${z}`).toBeLessThan(0.04);
+      }
+  });
   it('comes down on the island also when every place there is taken', () => {
     const w = lifted();
     w.sim.carry(12, 9, true);
