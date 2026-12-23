@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Row } from '../../../scripts/turn-check/lib.mjs';
 import { longestWait, owed, shown, timed, tug } from '../../../scripts/turn-check/motion.mjs';
+import { finished, type Event } from '../../../scripts/turn-check/trace.mjs';
 
 const BEAT = 1000 / 60;
 /** the browser tells the time of a frame in tenths of a ms */
@@ -44,6 +45,21 @@ function frames({ ms = 1500, held = [], start = () => 0.5, work = 0.6, heard = [
 /** a drag from its first px on, the hand moves to the end */
 const pull = (o: Page): Row[] => frames({ ...o, heard: [['px', 95]], turns: (t) => t >= 95 });
 const wait = (rows: Row[]): number => longestWait(rows, [{ after: owed(rows, 'px'), sure: 1400 }]);
+/**
+ * What somebody sees who looks at the screen and knows nothing of frames: at every beat it takes the last
+ * picture that is finished by then, `before` ms before it: the browser has to take it over. The longest time
+ * it shows one and the same, in beats
+ */
+function sameFor(rows: Row[], before: number): number {
+  let [longest, same, was] = [0, 0, -1];
+  for (let k = 12; k * BEAT < 1400; k++) {
+    const n = rows.filter((r) => r.painted && r.done! + before <= k * BEAT).length;
+    same = n === was ? same + 1 : 1;
+    was = n;
+    longest = Math.max(longest, same);
+  }
+  return longest;
+}
 /** forty moments, all over the time between two beats */
 const moments = Array.from({ length: 40 }, (_, i) => 700 + i * 5.3);
 
@@ -54,18 +70,31 @@ describe('the time between two pictures', () => {
     // read by the time of the frames alone: that is how they slipped through
     expect(all.filter((r) => Math.max(...r.map((x) => x.gap)) < 17).length).toBeGreaterThan(10);
   });
-  it('catches every hold-up of 34 ms, and of 25 ms those that cost a picture', () => {
+  it('catches every hold-up of 34 ms, and of any length those after which the screen shows the same picture for longer', () => {
     expect(moments.map((at) => wait(pull({ held: [[at, 34]] }))).filter((w) => w <= 20)).toHaveLength(0);
-    const short = moments.map((at) => pull({ held: [[at, 25]] }));
-    const lost = short.filter((r) => r.some((x) => x.done! - x.t > BEAT));
-    expect(lost.length).toBeGreaterThan(10);
-    expect(lost.length).toBeLessThan(moments.length);
-    expect(short.filter((r) => wait(r) > 20)).toEqual(lost);
+    let [lost, whole] = [0, 0];
+    for (let ms = 1; ms <= 60; ms += 1.5) for (const at of moments) {
+      const r = pull({ held: [[at, ms]] });
+      // the time of a frame is told in tenths of a ms: a picture that is ready so close to the edge can be read either way
+      const [n, most] = [sameFor(r, 1.1), sameFor(r, 1.3)];
+      if (n > 1) lost++;
+      if (most === 1) whole++;
+      // the rows never say less than the screen shows, and never say that something is lost when nothing is
+      if (n > 1 || most === 1) expect(wait(r) > 20, `${ms} ms at ${at}: ${wait(r)} ms, the screen shows one picture for ${n} beats`).toBe(n > 1);
+      expect(wait(r)).toBeGreaterThan(n * BEAT - 1);
+    }
+    expect(Math.min(lost, whole)).toBeGreaterThan(300);
+    expect(1600 - lost - whole).toBeLessThan(30);
   });
   it('does not mind when a frame begins late within its own beat', () => {
     expect(wait(pull({}))).toBe(16.7);
     expect(wait(pull({ start: (n) => (n * 7.3) % 14 }))).toBe(16.7);
     expect(wait(pull({ held: [[720, 12]] }))).toBe(16.7);
+  });
+  it('knows that a picture that is ready only just before the beat does not make it', () => {
+    const at = (after: number): number => Math.max(...timed([0, 1, 2, 3].map((n) => ({ t: n * BEAT, ran: n * BEAT + 0.2, done: n * BEAT + (n === 2 ? after : 1) }) as Row)).map((r) => r.wait!));
+    expect(at(15.4)).toBe(16.7);
+    expect(at(15.7)).toBe(33.3);
   });
   it('counts two pictures within one beat as one', () => {
     // the frame that waited is finished after the beat of the next one, which lies over it at once
@@ -82,6 +111,34 @@ describe('the time between two pictures', () => {
   it('leaves rows of the own clock of the rig as they are', () => {
     const r = Array.from({ length: 60 }, (_, i) => ({ t: (i * 1000) / 144, gap: 1000 / 144, painted: true, yaw: i }) as Row);
     expect(shown(r, [{ from: 50, sure: 400 }]).longest).toBeCloseTo(1000 / 144, 1);
+  });
+});
+
+describe('when a frame is finished', () => {
+  const row = (t: number, ran = t + 0.4): Row => ({ t, ran, done: ran + 0.8 }) as Row;
+  const mark = (ph: string, at: number): Event => ({ name: 'AnimationFrame::Render', ph, at, long: 0 });
+  /** the browser says of a frame when it began and when it was laid out and painted */
+  const frame = (from: number, to: number): Event[] => [mark('b', from), { name: 'UpdateLayoutTree', ph: 'X', at: to - 0.2, long: 0.1 }, mark('e', to)];
+  const done = (rows: Row[], log: Event[]): number[] => finished(rows, log).map((r) => Math.round(r.done! * 10) / 10);
+  it('is over when the page is laid out and painted, not with its callbacks', () => {
+    // the second frame goes on for 22 ms in a promise; the third one runs late, and right within its own beat
+    const rows = [row(0), row(16.7), row(33.3, 40.2)];
+    const log = [...frame(0.3, 1.6), ...frame(17, 39.9), ...frame(40.1, 41.7)];
+    expect(done(rows, log)).toEqual([1.6, 39.9, 41.7]);
+    expect(timed(rows).map((r) => Math.round(r.wait!))).toEqual([0, 17, 17]);
+    expect(timed(finished(rows, log)).map((r) => Math.round(r.wait!))).toEqual([0, 33, 17]);
+  });
+  it('takes nothing from another frame, and nothing without a record', () => {
+    const rows = [row(0), row(16.7), row(33.3)];
+    expect(done(rows, [...frame(0.3, 1.6), ...frame(33.6, 34.8)])).toEqual([1.6, 17.9, 34.8]);
+    expect(done(rows, [])).toEqual([1.2, 17.9, 34.5]);
+    // the record begins in the middle of a frame, or before the first one that is told
+    expect(done(rows, [mark('e', 0.9), ...frame(17, 18.2)])).toEqual([1.2, 18.2, 34.5]);
+    expect(done(rows, [...frame(-16.3, -15), ...frame(0.3, 1.6)])).toEqual([1.6, 17.9, 34.5]);
+  });
+  it('leaves rows of the own clock of the rig alone', () => {
+    const rows = [{ t: 0 }, { t: 16.7 }] as Row[];
+    expect(finished(rows, frame(0.3, 1.6))).toEqual(rows);
   });
 });
 

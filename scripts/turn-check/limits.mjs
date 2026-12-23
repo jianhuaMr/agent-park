@@ -34,7 +34,7 @@ export const TURNING = {
   'cost.median': { says: '标准窗口 1424x861、15 个人：每帧总用时（CPU + GPU）中位数 ≤ 6 ms', what: 'page code + graphics card, a drag after 3 s of turning (the card at its working clock), the worst of three pages', unit: 'ms', max: 6 },
   'cost.p95': { says: '95% ≤ 10 ms', what: 'the very first drag after opening, the worst of three pages', unit: 'ms', max: 10 },
   'cost.max': { says: '整段拖动里没有超过 20 ms 的帧（含第一次转动）', what: 'the same drag, longest frame', unit: 'ms', max: 20 },
-  'gap.max': { says: '整段拖动里没有超过 20 ms 的帧', what: 'the same drag, from the first px of the hand on: longest time between two pictures, each read by when it was really there (16.7 on a screen of 60, 33.3 with one lost)', unit: 'ms', max: 20 },
+  'gap.max': { says: '整段拖动里没有超过 20 ms 的帧', what: 'the same drag, from the first px of the hand on: longest time between two pictures, each read by when the page had really finished it, laid out and painted (16.7 on a screen of 60, 33.3 with one that came a beat late)', unit: 'ms', max: 20 },
   'later.p95': { says: '95% ≤ 10 ms', what: 'the drags after the first one, the worst of three pages', unit: 'ms', max: 10 },
   'later.max': { says: '没有超过 20 ms 的帧', what: 'the same, longest frame', unit: 'ms', max: 20 },
   'later.gap': { says: '没有超过 20 ms 的帧', what: 'the same drags, each from the first px of the hand on: longest time between two pictures', unit: 'ms', max: 20 },

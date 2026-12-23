@@ -12,7 +12,9 @@
  *   perframe moves by frames, not by time                       awake   paints although nothing moves
  *   flicker shadows and strokes tremble                         upload  sends a model in the gesture
  *   stumble for a tenth of every second no picture, although the page has nothing to do
- *   freeze  the thread stands still for 42 ms now and then, between two pictures and not in one
+ *   freeze  the thread stands still for 42 ms now and then, moving or not, between two pictures and not in one
+ *   trail   what a frame goes on with in a promise takes 25 ms now and then
+ *   once    the freeze again, but only on every third page that is opened
  *   tardy   Home, the wheel and a double click are answered after 300 ms
  *   grab    what the hand does in the first 95 ms after the press is lost
  */
@@ -239,6 +241,9 @@
     }
     step(dt);
     paint();
+    if (is('trail') && moving() && n % 40 === 39) void Promise.resolve().then(() => {
+      for (const t = realNow() + 25; realNow() < t; );
+    });
     asked = false;
     if (moving() || walking || is('awake')) raf = requestAnimationFrame(tick);
     else last = 0;
@@ -398,11 +403,11 @@
   window.office = { simulation: { list: () => [...people.filter((p) => p.id !== 'me'), walker].map((p) => ({ id: p.id, displayName: p.id })) } };
   [canvas.width, canvas.height] = [innerWidth * devicePixelRatio, innerHeight * devicePixelRatio];
   void skipped, asked;
-  // only while something moves: a hold-up in a page at rest is taken for one of the machine
   const hold = () => {
-    if (moving()) for (const t = realNow() + 42; realNow() < t; );
+    for (const t = realNow() + 42; realNow() < t; );
     window.__probe.real.set(hold, 450 + Math.random() * 300);
   };
   if (is('freeze')) hold();
+  if (is('once')) fetch('/nth').then((r) => r.text()).then((n) => n % 3 === 1 && hold());
   wake();
 })();

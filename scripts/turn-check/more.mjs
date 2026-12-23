@@ -263,12 +263,13 @@ export async function large(run) {
       note('home', await s.live({ ms: 3000, at: [{ ms: 200, do: () => s.key('Home') }] }), 'Home');
       const at = await place(s, who);
       note('to a person', await s.live({ ms: 2000, at: [{ ms: 200, do: () => click(s, at, 2, 80) }] }), 'dblclick');
-      // the machine itself, with nothing asked of it
-      const alone = (await s.alone()).late;
-      log(`  2560x1400: ${notes.join('; ')}${alone ? ` [the machine by itself lost ${alone} of 90 frames]` : ''}`);
+      log(`  2560x1400: ${notes.join('; ')}`);
       say('big.move', worst, notes.join('; '));
     } finally {
       await s.close();
     }
+    // for whoever reads a miss; it excuses nothing
+    const { late } = await run.machine();
+    if (late) log(`  right after it the machine itself lost ${late} of 90 frames of an empty page`);
   }
 }

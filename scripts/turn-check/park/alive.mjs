@@ -1,6 +1,6 @@
 /** The park with everything going on at once: what is amber, what it costs, and what comes to rest again. */
 import { longestWait, max, owed, part, reach, tug } from '../motion.mjs';
-import { traced } from '../trace.mjs';
+import { longestTask } from '../trace.mjs';
 import { need, Park } from './park.mjs';
 
 /** @typedef {import('./judge.mjs').Ctx} Ctx */
@@ -141,16 +141,13 @@ piece('crowd.task crowd.gap', async ({ open, say }) => {
     const w = (await s.stage.box()).w * 0.7;
     const t = await s.now();
     s.list = [...s.list, ...Array.from({ length: 10 }, (_, k) => Park.agent(`n${i}${k}`, t, { todos: Park.todos(4, 8), createdAt: t }))];
-    /** @type {Row[]} */
-    let rows = [];
-    const { task, what } = await traced(s.stage, async (begin_, end) => {
-      await begin_();
-      rows = await s.stage.live({
-        ms: 3700,
-        hands: [{ down: 200, up: 3200, path: (ms) => ({ x: from.x + tug(ms) + w * reach(ms / 2900), y: from.y }) }],
-        at: [{ ms: NEWS, do: () => s.send() }, { ms: 3190, do: end }]
-      });
-    }, 200);
+    const rows = await s.stage.live({
+      ms: 3700,
+      tasks: true,
+      hands: [{ down: 200, up: 3200, path: (ms) => ({ x: from.x + tug(ms) + w * reach(ms / 2900), y: from.y }) }],
+      at: [{ ms: NEWS, do: () => s.send() }]
+    });
+    const { task, what } = longestTask(s.stage.log, 200, 3190);
     // … and they are really there in the end, with their flags
     await s.stage.freeze();
     await s.skip(25_000);
