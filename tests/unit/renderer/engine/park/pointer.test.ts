@@ -10,7 +10,8 @@ import { crownMeshes, joined } from '../../../../../src/renderer/src/engine/park
 import type { Actor } from '../../../../../src/renderer/src/engine/park/sim/sim';
 import type { Prop, PropKind, Touch, TouchKind } from '../../../../../src/renderer/src/engine/park/sim/stage';
 import { Shape } from '../../../../../src/renderer/src/engine/park/view/shape';
-import { FRONT, type Camera } from '../../../../../src/renderer/src/engine/park/render/math';
+import { P } from '../../../../../src/renderer/src/engine/park/art/person';
+import { FRONT, turn, type Camera } from '../../../../../src/renderer/src/engine/park/render/math';
 import { ME_ID, residentId } from '../../../../../src/renderer/src/engine/sim/presence';
 import { LIDS, PARK_MAP, PILE, POND, TREE } from '../../../../../src/renderer/src/engine/park/world/map';
 import { fakeCanvas, installFakeDom, type FakeLoop } from '../fakeDom';
@@ -68,6 +69,8 @@ class Park {
   private readonly page: On = {};
   private x = 0;
   private y = 0;
+  /** the press before: the system counts how many follow each other quickly at one place */
+  private before = { x: NaN, y: NaN, at: 0, n: 0 };
   constructor(o: { widget?: boolean; reducedMotion?: boolean } = {}) {
     this.canvas = Object.assign(fakeCanvas(new Map(), o.widget ? 260 : 1424, o.widget ? 200 : 861), hears(this.on), { focus: () => {} });
     Object.assign(window, hears(this.page));
@@ -92,13 +95,18 @@ class Park {
     this.send(this.on, 'pointermove', { buttons });
   }
   /** `card`: not on the park, but on something of the page that lies over it */
-  press(card = false): void {
+  press(card = false, how: { button?: number; shiftKey?: boolean } = {}): void {
     // the window hears of it on its way down
     this.send(this.page, 'pointerdown', { buttons: 1 });
-    if (!card) this.send(this.on, 'pointerdown', { buttons: 1 });
+    if (card) return;
+    const { x, y, before: b } = this;
+    const n = dom.now - b.at <= 500 && Math.hypot(x - b.x, y - b.y) <= 4 ? b.n + 1 : 1;
+    this.before = { x, y, at: dom.now, n };
+    this.send(this.on, 'pointerdown', { buttons: 1, ...how });
+    this.send(this.on, 'mousedown', { buttons: 1, detail: n, ...how });
   }
-  letGo(): void {
-    this.send(this.page, 'pointerup');
+  letGo(how: object = {}): void {
+    this.send(this.page, 'pointerup', how);
   }
   click(p: readonly [number, number]): void {
     this.move(p);
@@ -731,6 +739,338 @@ describe('a click', () => {
     for (let y = 20; y < 200; y += 30) for (let x = 20; x < 260; x += 30) p.click([x, y]);
     expect(touch).not.toHaveBeenCalled();
     expect(p.said.length).toBeGreaterThan(30);
+  });
+});
+
+describe('a click on the ground', () => {
+  /** I sit at my table, and nobody goes for a stroll */
+  async function atHome(people: AgentSnapshot[] = [], o: { reducedMotion?: boolean } = {}): Promise<Park> {
+    const p = new Park(o);
+    p.e.setMe({ name: 'me', present: true });
+    p.e.setAgents(people);
+    await p.run(8);
+    p.look(0);
+    await p.run(0.5);
+    p.said.length = 0;
+    return p;
+  }
+  const me = (p: Park): Actor => p.a(ME_ID);
+  const where = (p: Park): { x: number; z: number } => ({ x: me(p).x, z: me(p).z });
+  const off = (a: { x: number; z: number }, b: { x: number; z: number }): number => Math.hypot(a.x - b.x, a.z - b.z);
+  /** open lawn, away from my table */
+  const [NEAR, FAR] = [{ x: 0.3, z: 4.1 }, { x: 4, z: 4.5 }];
+  const lawn = (p: Park, q = NEAR): [number, number] => {
+    const to = p.to(q.x, 0, q.z);
+    expect(p.e.pick(...to)?.kind).toBe('ground');
+    return to;
+  };
+  /** which way my face looks */
+  const face = (p: Park): number => me(p).yaw + me(p).pose[P.headY]! + me(p).pose[P.torsoY]!;
+  /** it does send me: a test that I stay says something only when this holds as well */
+  async function sends(p: Park, q = FAR): Promise<void> {
+    p.e.select(null);
+    await p.run(3);
+    p.click(lawn(p, q));
+    await p.run(0.5);
+    expect(me(p).goal, 'and at rest a click sends me').toMatchObject({ id: 'mine' });
+  }
+
+  it('I look there in the next picture, and set out 240 ms after it was let go of, not before; the page and the camera have nothing to do with it', async () => {
+    const p = await atHome();
+    const [from, was] = [where(p), face(p)];
+    const things = p.props('ripple').length + p.props('leaf').length;
+    p.move(lawn(p));
+    p.press();
+    await p.run(1 / 60);
+    const there = Math.atan2(NEAR.x - from.x, NEAR.z - from.z);
+    expect(Math.abs(turn(was, there)) - Math.abs(turn(face(p), there))).toBeGreaterThan(1 * DEG);
+    // held for as long as one likes
+    await p.run(0.6);
+    expect(off(where(p), from)).toBe(0);
+    p.letGo();
+    const at = dom.now;
+    let set = 0;
+    await p.run(0.4, () => (set ||= off(where(p), from) > 1e-4 ? dom.now - at : 0));
+    expect(set).toBeGreaterThanOrEqual(240);
+    expect(set).toBeLessThan(280);
+    expect(p.props('ripple').length + p.props('leaf').length).toBe(things);
+    await p.run(8);
+    expect(off(where(p), NEAR)).toBeLessThan(0.02);
+    expect(p.said).toEqual([]);
+    expect(p.e.orbit.home).toBe(true);
+  });
+
+  it('twice in time: I never set out, only the camera goes home', async () => {
+    const p = await atHome();
+    p.look(40);
+    const walk = vi.spyOn(p.e.sim, 'walkMe');
+    const from = where(p);
+    const to = lawn(p);
+    p.click(to);
+    await p.run(0.2);
+    p.click(to);
+    p.double();
+    await p.run(5);
+    expect(walk).not.toHaveBeenCalled();
+    expect(off(where(p), from)).toBe(0);
+    expect(p.e.getYaw()).toBeCloseTo(0, 6);
+    // three of them: the last one stops the way home, and is no walk either
+    p.look(40);
+    for (let i = 0; i < 3; i++) {
+      p.click(to);
+      if (i === 1) p.double();
+      await p.run(0.15);
+    }
+    await p.run(3);
+    expect(walk).not.toHaveBeenCalled();
+    walk.mockRestore();
+    p.look(0);
+    await sends(p);
+  });
+
+  it('twice, the second one late: I am back where I was, or go on to where I was going', async () => {
+    const p = await atHome();
+    for (const late of [0.27, 0.48]) {
+      for (const how of ['sat', 'walked', 'stood'] as const) {
+        p.look(0);
+        await p.run(0.2);
+        if (how === 'walked') {
+          p.click(lawn(p, FAR));
+          await p.run(1);
+        }
+        const goal = me(p).goal;
+        const from = where(p);
+        const before = how === 'walked' ? null : from;
+        const to = lawn(p, { x: -3.9, z: 6.2 });
+        p.click(to);
+        await p.run(late);
+        expect(me(p).goal, `${how}, ${late}: on my way`).not.toBe(goal);
+        p.click(to);
+        p.double();
+        expect(me(p).goal, `${how}, ${late}`).toBe(goal);
+        await p.run(9);
+        expect(off(where(p), before ?? FAR), `${how}, ${late}`).toBeLessThan(0.02);
+        expect(p.e.orbit.home).toBe(true);
+      }
+      // and at my table again for the next round
+      await p.run(70);
+      expect(me(p).goal).toBe(PARK_MAP.me);
+    }
+  });
+
+  it('a double click on something else takes back no walk from before it', async () => {
+    const p = await atHome();
+    p.click(lawn(p, FAR));
+    await p.run(0.7);
+    const goal = me(p).goal;
+    const tree = p.thing('tree');
+    for (let i = 0; i < 2; i++) {
+      p.click(tree);
+      await p.run(0.12);
+    }
+    expect(me(p).goal).toBe(goal);
+    await p.run(8);
+    expect(off(where(p), FAR)).toBeLessThan(0.02);
+  });
+
+  it('elsewhere, before I have set out for the first one: I go to the second', async () => {
+    const p = await atHome();
+    const walk = vi.spyOn(p.e.sim, 'walkMe');
+    // with a hand that trembles: the island gives way by a hair, and is on its way back when the second one comes
+    const [x, y] = lawn(p);
+    p.move([x, y]);
+    p.press();
+    p.move([x + 3, y], 1);
+    await p.run(0.08);
+    p.letGo();
+    await p.run(0.1);
+    expect(p.e.orbit.busy).toBe(true);
+    p.click(lawn(p, FAR));
+    await p.run(8);
+    expect(walk).toHaveBeenCalledTimes(1);
+    expect(off(where(p), FAR)).toBeLessThan(0.05);
+  });
+
+  it('with somebody chosen only lets go of them, whoever chose them', async () => {
+    const p = await atHome([at('x')]);
+    const from = where(p);
+    const look = vi.spyOn(p.e.sim, 'lookMe');
+    for (const how of ['click', 'page']) {
+      if (how === 'click') p.click(p.on1('x'));
+      else p.e.select('x');
+      await p.run(1);
+      expect(p.e.selected, how).toBe('x');
+      p.click(lawn(p));
+      await p.run(1);
+      expect(p.e.selected).toBeNull();
+      expect(off(where(p), from), how).toBe(0);
+    }
+    expect(look).not.toHaveBeenCalled();
+    await sends(p);
+  });
+
+  it('on the gliding island only stops it, whatever made it glide', async () => {
+    const p = await atHome();
+    const walk = vi.spyOn(p.e.sim, 'walkMe');
+    const look = vi.spyOn(p.e.sim, 'lookMe');
+    const glides: [string, () => void | Promise<void>, number][] = [
+      ['thrown', () => p.pull(lawn(p, FAR)), 0.1],
+      ['a key', () => p.e.turnBy(30 * DEG), 0.2],
+      ['tilted', () => p.e.turnBy(0, 15 * DEG), 0.2],
+      ['on its way home', () => p.e.resetView(), 0.25],
+      ['on its way home in its very first moment', () => p.e.resetView(), 1 / 60]
+    ];
+    for (const [how, go, after] of glides) {
+      p.e.setPose(how.includes('home') ? { yaw: 0, scale: 2.5, x: 3, z: 3 } : { yaw: 0, scale: 'auto', x: 0, y: null, z: 0 });
+      await p.run(1);
+      look.mockClear();
+      await go();
+      look.mockClear();
+      await p.run(after);
+      expect(p.e.orbit.rolling, how).toBe(true);
+      p.click(lawn(p));
+      await p.run(1);
+      const { yaw, pitch, x, z } = p.e.getPose();
+      await p.run(1);
+      expect(p.e.getPose(), `${how}: it stands`).toMatchObject({ yaw, pitch, x, z });
+      expect(look, how).not.toHaveBeenCalled();
+      expect(walk, how).not.toHaveBeenCalled();
+    }
+    walk.mockRestore();
+    p.look(0);
+    await sends(p);
+  });
+
+  it('is no brake when nothing can be seen to move: right after the wheel, or in the last hair of a flight', async () => {
+    const p = await atHome();
+    p.move(lawn(p));
+    p.wheel(-100);
+    await p.run(0.05);
+    expect(p.e.orbit.busy).toBe(true);
+    await sends(p);
+    p.e.setPose({ yaw: 0, scale: 2.5, x: 3, z: 3 });
+    await p.run(1);
+    p.e.resetView();
+    let [stands, rests] = [0, 0];
+    await p.run(4, () => {
+      if (!p.e.orbit.rolling) stands ||= dom.now;
+      if (!p.e.orbit.busy) rests ||= dom.now;
+    });
+    // not the way home itself, but what comes after it
+    expect(stands).toBeGreaterThan(0);
+    expect(rests - stands).toBeGreaterThan(200);
+  });
+
+  it('somebody is followed on their way: the camera goes along, and I go where I am sent', async () => {
+    const p = await atHome([at('x')]);
+    // near enough for the island to go beyond the edge: only then the middle of the picture is theirs
+    p.e.setPose({ scale: 90 });
+    p.e.follow('x');
+    await p.run(3);
+    p.e.setAgents([at('x', waiting as Partial<AgentSnapshot>)]);
+    for (let i = 0; i < 300 && !(p.e.orbit.busy && p.a('x').way.length); i++) await p.run(1 / 60);
+    expect([p.e.orbit.busy, p.e.orbit.rolling]).toEqual([true, false]);
+    const free = Array.from({ length: 60 }, (_, i): [number, number] => [712 + 260 * Math.cos(i), 430 + 260 * Math.sin(i)]).find((q) => p.e.pick(...q)?.kind === 'ground')!;
+    p.click(free);
+    await p.run(0.4);
+    expect(me(p).goal).toMatchObject({ id: 'mine' });
+  });
+
+  it('a pull is none, nor a hand that moves the island aside, nor one on people and things or beside the island', async () => {
+    const p = await atHome([at('x')]);
+    const walk = vi.spyOn(p.e.sim, 'walkMe');
+    const look = vi.spyOn(p.e.sim, 'lookMe');
+    const from = where(p);
+    const at0 = lawn(p);
+    // a pull: I looked, and look away again as soon as it is one
+    p.move(at0);
+    p.press();
+    expect(look).toHaveBeenCalledTimes(1);
+    await p.run(0.05);
+    const looks = Math.abs(me(p).look[1]!);
+    expect(looks).toBeGreaterThan(0.05);
+    for (let i = 1; i <= 30; i++) {
+      p.move([at0[0] + i * 5, at0[1]], 1);
+      await p.run(1 / 60);
+    }
+    expect(Math.abs(me(p).look[1]!)).toBeLessThan(looks * 0.2);
+    p.letGo();
+    await p.run(3);
+    look.mockClear();
+    for (const how of [{ button: 2 }, { shiftKey: true }]) {
+      p.look(0);
+      p.move(lawn(p));
+      p.press(false, how);
+      p.letGo(how);
+      await p.run(1);
+    }
+    for (const to of [p.thing('tree'), p.thing('pond'), p.on1('x'), [5, 5] as const]) {
+      p.click(to);
+      await p.run(0.5);
+      p.e.select(null);
+    }
+    // pressed on the lawn, let go of on a card that came over it
+    p.move(lawn(p));
+    p.press();
+    p.letGo({ target: {} });
+    await p.run(1);
+    expect(look).toHaveBeenCalledTimes(1);
+    expect(walk).not.toHaveBeenCalled();
+    expect(off(where(p), from)).toBe(0);
+    walk.mockRestore();
+    await sends(p);
+  });
+
+  it('does not count any more once the park is paused, the view goes home or the park is closed', async () => {
+    const p = await atHome();
+    const walk = vi.spyOn(p.e.sim, 'walkMe');
+    for (const stop of [() => p.e.setPaused(true), () => p.e.resetView(), () => p.e.destroy()]) {
+      p.click(lawn(p));
+      stop();
+      await p.run(0.5);
+      p.e.setPaused(false);
+      await p.run(0.5);
+      expect(walk).not.toHaveBeenCalled();
+    }
+  });
+
+  it('with less motion I am there at once, and nobody is seen to look or walk', async () => {
+    const p = await atHome([], { reducedMotion: true });
+    const from = where(p);
+    const pose = [...me(p).pose];
+    p.click(lawn(p));
+    const seen: number[] = [];
+    await p.run(0.4, () => {
+      expect(me(p).way.length).toBe(0);
+      seen.push(off(where(p), from));
+      if (off(where(p), from) === 0) for (const i of [P.headX, P.headY, P.torsoY]) expect(me(p).pose[i]).toBeCloseTo(pose[i]!, 1);
+    });
+    expect(new Set(seen.map((d) => d.toFixed(3))).size).toBe(2);
+    expect(off(where(p), NEAR)).toBeLessThan(0.02);
+    // and back at once
+    p.click(lawn(p, FAR));
+    await p.run(0.3);
+    expect(off(where(p), FAR)).toBeLessThan(0.02);
+    p.click(lawn(p, FAR));
+    await p.run(1 / 60);
+    expect(off(where(p), NEAR)).toBeLessThan(0.02);
+  });
+
+  it('nobody is sent on the small island, nor while I am away', async () => {
+    const w = new Park({ widget: true });
+    w.e.setAgents([at('x')]);
+    await w.run(2);
+    const gone = new Park();
+    gone.e.setAgents([]);
+    await gone.run(2);
+    for (const p of [w, gone]) {
+      const [look, walk] = [vi.spyOn(p.e.sim, 'lookMe'), vi.spyOn(p.e.sim, 'walkMe')];
+      p.click(p.to(0.4, 0, p === w ? 1.6 : 4.1));
+      await p.run(0.5);
+      expect(walk).not.toHaveBeenCalled();
+      expect(look).toHaveBeenCalledTimes(p === w ? 0 : 1);
+      expect(p.e.sim.moving).toBe(false);
+    }
   });
 });
 
