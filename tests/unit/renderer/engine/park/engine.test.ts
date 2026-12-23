@@ -62,8 +62,9 @@ afterEach(() => {
 /** a park with a clock of its own, 60 pictures a second */
 class Park {
   readonly e: ParkEngine;
-  constructor(o: { widget?: boolean; reducedMotion?: boolean } = {}) {
-    this.e = new ParkEngine({ canvas: fakeCanvas(new Map(), 1424, 861), scene: o.widget ? 'widget' : 'office', locale: 'en', pointerInput: false, reducedMotion: o.reducedMotion } as never);
+  constructor(o: { widget?: boolean; reducedMotion?: boolean; maxFps?: number } = {}) {
+    const { widget, ...rest } = o;
+    this.e = new ParkEngine({ canvas: fakeCanvas(new Map(), 1424, 861), scene: widget ? 'widget' : 'office', locale: 'en', pointerInput: false, ...rest } as never);
     open.push(this.e);
   }
   async run(sec: number, each?: () => void): Promise<void> {
@@ -355,4 +356,146 @@ describe('the small things', () => {
       expect(seen.filter((f) => f > 0 && f < 1).length).toBeGreaterThan(8);
     });
   }
+});
+
+describe('pictures a second', () => {
+  /** what the engine keeps to itself and the eye sees: something is on its way */
+  interface Inner {
+    gliding: boolean;
+    fading: boolean;
+    tags: { list: { a: Actor; talk: { at: number } }[] };
+  }
+  const inner = (p: Park): Inner => p.e as unknown as Inner;
+  const said = (text: string): Partial<AgentSnapshot> => ({ liveText: { text, at: now(), kind: 'text' } }) as Partial<AgentSnapshot>;
+  const states: Partial<AgentSnapshot>[] = [{ activity: 'thinking' }, { activity: 'reading' }, { status: 'done', activity: 'none' }, { activity: 'writing' }, waiting as Partial<AgentSnapshot>];
+  const five = [0, 1, 2, 3, 4].map((i) => `n${i}`);
+
+  /** news of somebody twice a second: poses change, words come and go. The most pictures of any second, and what was going on */
+  async function busy(p: Park, sec: number): Promise<{ most: number; walked: number; glided: number }> {
+    let people = five.map((id) => at(id));
+    p.e.setAgents(people);
+    await p.run(4);
+    const when: number[] = [];
+    let [seen, frame, walked, glided] = [card.pictures.length, 0, 0, 0];
+    await p.run(sec, () => {
+      if (++frame % 29 === 0) {
+        const i = Math.round(frame / 29);
+        people = people.map((a, k) => (k === i % 5 ? at(a.id, { ...states[(i + Math.floor(i / 5)) % states.length], ...said(`words ${i}`) }) : a));
+        p.e.setAgents(people);
+      }
+      for (; seen < card.pictures.length; seen++) when.push(frame);
+      if (p.e.sim.moving) walked++;
+      if (inner(p).gliding) glided++;
+    });
+    const inSecond = Array.from({ length: frame - 60 }, (_, i) => when.filter((f) => f > i && f <= i + 60).length);
+    return { most: Math.max(...inSecond), walked, glided };
+  }
+
+  for (const [where, o, cap] of [
+    ['the small island', { widget: true }, 15],
+    ['the second screen', { maxFps: 20 }, 20]
+  ] as const)
+    it(`${where}: ${cap} at most, whether people move or words do, and also when news come`, async () => {
+      const p = new Park(o);
+      const r = await busy(p, 12);
+      expect(r.most).toBeLessThanOrEqual(cap);
+      // it had something to show
+      expect(r.glided).toBeGreaterThan(60);
+      expect(r.walked).toBeGreaterThan(60);
+      expect(r.most).toBeGreaterThan(cap - 3);
+    });
+
+  for (const [where, o] of [
+    ['the small island', { widget: true }],
+    ['the second screen with less motion', { maxFps: 15, reducedMotion: true }]
+  ] as const)
+    it(`${where}: a stream of news does not go beyond it either, and a single one is there at once`, async () => {
+      const p = new Park(o);
+      const people = (text: string): AgentSnapshot[] => five.map((id) => at(id, said(text)));
+      p.e.setAgents(people('0'));
+      await p.run(4);
+      let n = card.pictures.length;
+      for (let i = 0; i < 40; i++) {
+        p.e.setAgents(people(`${i}`));
+        await p.run(3 / 60);
+      }
+      expect(card.pictures.length - n).toBeGreaterThan(24);
+      expect(card.pictures.length - n).toBeLessThanOrEqual(31);
+      // nobody works, nothing moves: the next one waits for nothing
+      p.e.setAgents(five.map((id) => at(id, { status: 'done', activity: 'none' })));
+      await p.run(6);
+      n = card.pictures.length;
+      await p.run(2);
+      expect(card.pictures.length).toBe(n);
+      p.e.setAgents(five.map((id) => at(id, id === 'n0' ? (waiting as Partial<AgentSnapshot>) : { status: 'done', activity: 'none' })));
+      await p.run(2 / 60);
+      expect(card.pictures.length).toBe(n + 1);
+    });
+
+  it('the main window: every one of the display while somebody walks', async () => {
+    const p = new Park();
+    p.e.setAgents([at('x')]);
+    await p.run(6);
+    p.e.setAgents([at('x'), at('y')]);
+    await p.run(0.5);
+    const n = card.pictures.length;
+    await p.run(1);
+    expect(p.e.sim.moving).toBe(true);
+    expect(card.pictures.length - n).toBe(60);
+  });
+
+  it('the small island under a hand: every one of the display, from the first pull until it has run out', async () => {
+    const p = new Park({ widget: true });
+    p.e.setAgents(five.map((id) => at(id)));
+    await p.run(4);
+    let n = card.pictures.length;
+    const yaw = p.e.getYaw();
+    p.e.grab();
+    for (let i = 0; i < 60; i++) {
+      p.e.pull(3);
+      // somebody has news meanwhile
+      if (i === 20) p.e.setAgents(five.map((id) => at(id, said('meanwhile'))));
+      await p.run(1 / 60);
+    }
+    expect(card.pictures.length - n).toBe(60);
+    expect(Math.abs(p.e.getYaw() - yaw)).toBeGreaterThan(0.3);
+    p.e.release();
+    n = card.pictures.length;
+    let on = 0;
+    while (p.e.orbit.busy && on < 120) {
+      await p.run(1 / 60);
+      on++;
+    }
+    expect(on).toBeGreaterThan(10);
+    expect(card.pictures.length - n).toBeGreaterThanOrEqual(on);
+  });
+
+  it('fewer pictures are no slower words: they come and go in the same time as in the main window', async () => {
+    /** seconds until the words of somebody are there, and until they have gone again */
+    const times = async (o: ConstructorParameters<typeof Park>[0]): Promise<[number, number]> => {
+      const p = new Park(o);
+      p.e.setAgents([at('x')]);
+      await p.run(8);
+      const talk = (): number => inner(p).tags.list.find((t) => t.a.id === 'x')?.talk.at ?? 0;
+      const until = async (done: () => boolean): Promise<number> => {
+        let t = 0;
+        for (; !done() && t < 5; t += 1 / 60) await p.run(1 / 60);
+        return t;
+      };
+      expect(talk()).toBe(0);
+      p.e.setAgents([at('x', waiting as Partial<AgentSnapshot>)]);
+      const come = await until(() => talk() > 0.95);
+      await p.run(3);
+      expect(talk()).toBe(1);
+      p.e.setAgents([at('x')]);
+      return [come, await until(() => talk() < 0.05)];
+    };
+    const main = await times({});
+    for (const o of [{ maxFps: 20 }, { maxFps: 15 }, { widget: true }]) {
+      const slow = await times(o);
+      // later by no more than the picture before and the one it is seen in
+      slow.forEach((t, i) => expect(t - main[i]!, `${JSON.stringify(o)} ${i ? 'go' : 'come'}: ${t} against ${main[i]}`).toBeLessThan(2.1 / 15));
+      slow.forEach((t) => expect(t).toBeGreaterThan(1 / 15));
+    }
+  });
 });
