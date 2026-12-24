@@ -14,6 +14,7 @@ import {
   describeDisplays,
   displayRef,
   INITIAL_BOARD_STATE,
+  isTablet,
   matchDisplay,
   relocateMainForBoard,
   relocateMainPlan,
@@ -131,6 +132,18 @@ describe('chooseBoardDisplay', () => {
     expect(bestCandidate([PRIMARY, SMALL, twin])).toBe(twin);
   });
 
+  it('(v0.1.2) a tablet that serves as a display comes before a larger monitor, whatever the system calls it', () => {
+    for (const label of ['Sidecar Display (AirPlay)', '随航显示器', 'iPad']) {
+      const tablet = { ...SMALL, label };
+      expect(isTablet(tablet)).toBe(true);
+      expect(chooseBoardDisplay([PRIMARY, LARGE, tablet], undefined)).toBe(tablet);
+      // what was chosen before still wins, and it is never the main display by itself
+      expect(chooseBoardDisplay([PRIMARY, LARGE, tablet], ref(LARGE))).toBe(LARGE);
+      expect(chooseBoardDisplay([{ ...tablet, primary: true }, LARGE], undefined)).toBe(LARGE);
+    }
+    for (const d of [PRIMARY, SMALL, LARGE, { label: 'Compad 27' }]) expect(isTablet(d)).toBe(false);
+  });
+
   it('never the only display unless picked', () => {
     expect(chooseBoardDisplay([PRIMARY], undefined)).toBeNull();
     expect(canEnterBoard([PRIMARY], undefined)).toBe(false);
@@ -191,6 +204,21 @@ describe('boardStep', () => {
       { type: 'open', display: SMALL, rect: boardWindowBounds(SMALL) },
       { type: 'status' }
     ]);
+  });
+
+  it('(v0.1.2) a tablet that is taken away closes the board; back under another number and in another size, it returns there', () => {
+    const tablet = { ...SMALL, label: 'Sidecar Display (AirPlay)' };
+    const shown = boardStep(INITIAL_BOARD_STATE, { type: 'enter', displays: [PRIMARY, tablet] }).state;
+    const gone = boardStep(shown, { type: 'displays', displays: [PRIMARY] });
+    expect(gone.state.phase).toBe('waiting');
+    expect(types(gone.effects)).toContain('close');
+    // another display is not the one it waits for
+    expect(boardStep(gone.state, { type: 'displays', displays: [PRIMARY, LARGE] }).state.phase).toBe('waiting');
+    // the bars that Sidecar can show at its edges make the display smaller
+    const smaller = { ...tablet, id: 31, bounds: { x: 1512, y: 0, width: 1112, height: 760 }, workArea: { x: 1512, y: 24, width: 1112, height: 736 } };
+    const back = boardStep(gone.state, { type: 'displays', displays: [PRIMARY, LARGE, smaller] });
+    expect(back.state).toMatchObject({ phase: 'shown', shownOn: 31, shownRect: boardWindowBounds(smaller), target: ref(smaller) });
+    expect(types(back.effects)).toEqual(['open', 'persist', 'status']);
   });
 
   it('off + enter with no second display: stays off, says why', () => {
