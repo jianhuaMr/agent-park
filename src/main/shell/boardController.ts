@@ -38,6 +38,7 @@ import {
   type BoardState,
   type DisplayInfo
 } from './board';
+import { ON_EVERY_DESKTOP } from './macWindow';
 import { hardenWindow } from './windows';
 import { HEARTBEAT_E2E, RendererGuard } from './rendererGuard';
 import { keepThrottlingInStep } from './throttling';
@@ -290,6 +291,12 @@ export class BoardController {
     });
     this.win = win;
     hardenWindow(win);
+    if (process.platform === 'darwin') {
+      // with displays that share their Spaces, a swipe to the next one must not take the board along
+      win.setVisibleOnAllWorkspaces(true, ON_EVERY_DESKTOP);
+      // it cannot be brought to the front to be worked with, so it is not in the Window menu
+      win.excludedFromShownWindowsMenu = true;
+    }
     win.once('ready-to-show', () => {
       if (win.isDestroyed()) return;
       // the OS may have adjusted the rect while the window was hidden: put it where the board is

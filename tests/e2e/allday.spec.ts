@@ -184,7 +184,7 @@ test('a certain wait notifies once; do-not-disturb holds the next one and ends w
   // off: one summary with the away digest's numbers (both colleagues wait now)
   await setDnd(app, false);
   await expect.poll(async () => (await notified(app!)).length, { timeout: 10_000 }).toBe(2);
-  expect((await notified(app))[1]).toEqual({ title: '勿扰已结束', body: '勿扰期间：等你 2 · 完成 0' });
+  expect((await notified(app))[1]).toEqual({ title: '勿扰已结束', body: '勿扰期间：等你 2，完成 0' });
   await page.waitForTimeout(4_000); // the held one is not delivered afterwards
   expect(await notified(app)).toHaveLength(2);
   if (SHOTS) await page.screenshot({ path: join(SHOTS, 'waiting-today.png') });

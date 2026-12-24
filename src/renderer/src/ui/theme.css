@@ -182,24 +182,24 @@ code,
   outline-offset: 2px;
 }
 
-/* ---------- scrollbars ---------- */
-::-webkit-scrollbar {
+/* ---------- scrollbars (macOS has its own, which come and go by themselves) ---------- */
+html:not(.is-mac) ::-webkit-scrollbar {
   width: 10px;
   height: 10px;
 }
-::-webkit-scrollbar-track {
+html:not(.is-mac) ::-webkit-scrollbar-track {
   background: transparent;
 }
-::-webkit-scrollbar-thumb {
+html:not(.is-mac) ::-webkit-scrollbar-thumb {
   background: #d3c7af;
   border: 3px solid transparent;
   background-clip: padding-box;
   border-radius: 5px;
 }
-::-webkit-scrollbar-thumb:hover {
+html:not(.is-mac) ::-webkit-scrollbar-thumb:hover {
   background-color: var(--border-strong);
 }
-::-webkit-scrollbar-corner {
+html:not(.is-mac) ::-webkit-scrollbar-corner {
   background: transparent;
 }
 

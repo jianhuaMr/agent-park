@@ -14,6 +14,7 @@ declare global {
 
 function applyNow(store: StoreApi<OfficeStore>, p: MockParams): void {
   const s = store.getState();
+  if (p.fullScreen) document.documentElement.classList.add('is-fullscreen');
   if (p.select !== undefined) {
     const id = s.order[p.select];
     if (id) s.select(id, { focus: true });

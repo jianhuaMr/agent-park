@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { sanitizeSettings } from '@shared/settings';
+import { contentProblems, parseArgs as dmgArgs, promised } from '../../../scripts/check-dmg.mjs';
 import { parseArgs } from '../../../scripts/smoke-packaged.mjs';
 import { migrateSettings } from '../../../src/main/core/settingsMigrations';
 import { parseStaffFileReport } from '../../../src/main/core/staff/file';
@@ -39,6 +40,50 @@ describe('Windows installer', () => {
     expect(nsh.indexOf('${ifNot} ${isUpdated}')).toBeGreaterThan(-1);
     expect(nsh.indexOf('--remove-hooks')).toBeGreaterThan(nsh.indexOf('${ifNot} ${isUpdated}'));
     expect(read('src/main/linkage/removeHooks.ts')).toContain("'--remove-hooks'");
+  });
+});
+
+describe('macOS disk images', () => {
+  const config = read('electron-builder.yml');
+  const mac = config.slice(config.indexOf('\nmac:'), config.indexOf('\nwin:'));
+
+  it('are one for each kind of Mac, ad-hoc signed, for the systems Electron supports, and nothing for an updater', () => {
+    expect(mac).toMatch(/target:\n\s+- target: dmg\n\s+arch: \[arm64, x64\]\n/);
+    expect(mac).not.toMatch(/target: (zip|pkg)/);
+    for (const line of ["identity: '-'", 'hardenedRuntime: false', 'notarize: false', "minimumSystemVersion: '13.0'", 'icon: resources/icon.icns', 'writeUpdateInfo: false']) expect(mac).toContain(line);
+    expect(config).toMatch(/^publish: null$/m);
+  });
+
+  it('have the file name that the check reads', () => {
+    expect(mac).toContain('artifactName: Agent-Park-${version}-mac-${arch}.${ext}');
+    for (const arch of ['arm64', 'x64']) expect(promised(`release/Agent-Park-${version}-mac-${arch}.dmg`)).toEqual({ version, arch });
+    for (const file of ['agent-park-0.1.2-arm64.dmg', `Agent-Park-${version}-mac-universal.dmg`, `Agent-Park-${version}-mac-arm64.zip`]) expect(promised(file)).toBeNull();
+  });
+
+  it('hold the app and the link it is dragged to, and nothing else that is seen', () => {
+    const app = { name: 'Agent Park.app' };
+    const link = { name: 'Applications', link: '/Applications' };
+    expect(contentProblems([app, link, { name: '.background' }, { name: '.VolumeIcon.icns' }])).toEqual([]);
+    expect(contentProblems([app])).toEqual(['no link to /Applications in the image']);
+    expect(contentProblems([link, { name: 'Electron.app' }])).toHaveLength(1);
+    expect(contentProblems([app, link, { name: 'readme.txt' }])).toEqual(['something else in the image: readme.txt']);
+  });
+
+  it('the check takes several, and says what is wrong with its arguments', () => {
+    expect(dmgArgs(['a.dmg', 'b.dmg', '--seconds', '9', '--shots', 'out'])).toEqual({ images: ['a.dmg', 'b.dmg'], seconds: 9, shots: 'out' });
+    expect(() => dmgArgs([])).toThrow(/usage/);
+    expect(() => dmgArgs(['a.dmg', '--shots', '--seconds'])).toThrow(/needs a folder/);
+    expect(() => dmgArgs(['a.dmg', '--fast'])).toThrow(/unknown option/);
+  });
+
+  it('CI makes and checks them on every change, keeps them for a trial, and no release takes them', () => {
+    const ci = read('.github/workflows/ci.yml');
+    const job = ci.slice(ci.indexOf('\n  macos:'), ci.indexOf('\n  macos-e2e:'));
+    expect(job).toContain("if: ${{ github.workflow == 'CI' }}");
+    expect(job).toContain('node scripts/check-dmg.mjs release/*.dmg');
+    expect(job).toContain('name: macos-trial-dmg');
+    expect(job).toContain("CSC_IDENTITY_AUTO_DISCOVERY: 'false'");
+    expect(read('.github/workflows/beta-release.yml')).not.toMatch(/dmg|macos/i);
   });
 });
 

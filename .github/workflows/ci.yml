@@ -1,7 +1,8 @@
-# CI: typecheck, unit tests, build and the Electron E2E suite on Linux (Xvfb), Windows and macOS.
+# CI: typecheck, unit tests, build and the Electron E2E suite on Linux (Xvfb) and Windows.
 # Windows also makes the installer, installs it, starts the installed app, takes pictures of its
 # window, upgrades to it from the version before and uninstalls it (scripts/check-installer.ps1).
 # That installer is the artifact `installer-windows`, the very file that beta-release.yml publishes.
+# macOS runs the unit tests, makes the disk images and starts the app from one of them; its E2E tests by hand.
 # E2E runs in E2E mode: temp userData + temp CLAUDE_CONFIG_DIR; no Claude Code, no network,
 # nothing outside the runner's temp dirs. No secrets are used.
 name: CI
@@ -14,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       macos:
-        description: also test on macOS
+        description: also run the E2E tests on macOS
         type: boolean
         default: false
   # beta-release.yml runs this whole workflow first: nothing is published unless it passes
@@ -199,11 +200,12 @@ jobs:
           path: test-results/
           if-no-files-found: ignore
 
+  # The images are only checked and kept for a trial by hand: nothing publishes them.
   macos:
-    name: macOS — unit + E2E tests, packaged-app smoke test
-    # Apple silicon runner. The app is packaged for macOS but this is the only place it runs there.
-    # by hand only: there is no macOS build yet, and its minutes cost ten times as much
-    if: ${{ inputs.macos == true }}
+    name: macOS — unit tests, disk images, packaged-app smoke test
+    # not in a release run: that one publishes the Windows installer only (docs/RELEASING.md)
+    if: ${{ github.workflow == 'CI' }}
+    # Apple silicon; standard runners are free for a public repository
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -223,8 +225,73 @@ jobs:
       - name: Unit tests
         run: npm test
 
+      # Runs even when a unit test failed: whether the app can be packaged and started is another question.
       - name: Build
         id: build
+        if: ${{ !cancelled() }}
+        run: npm run build
+
+      - name: Package the disk images (Apple silicon and Intel, ad-hoc signed)
+        id: package
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npx electron-builder --mac --publish never
+        env:
+          # never pick up a certificate from the keychain; the explicit
+          # ad-hoc identity `-` in electron-builder.yml is not affected by this
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          # electron-builder skips ALL signing on pull_request events (GITHUB_BASE_REF set), which
+          # would make the signature check below fail on PR runs. Safe to force: the signature is
+          # ad-hoc, no certificate or secret is involved.
+          CSC_FOR_PULL_REQUEST: 'true'
+
+      # Each image is opened, its app copied out, checked (version, architecture, ad-hoc signature over the
+      # whole bundle, Info.plist); the Apple silicon one is started once, must draw the park, and is closed.
+      # `spctl` is printed for information only: an ad-hoc signed, not notarized app is expected to be
+      # rejected by Gatekeeper.
+      - name: Check the images, start the app once
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        run: node scripts/check-dmg.mjs release/*.dmg --shots artifacts/screenshots/macos
+
+      # for a trial on a real Mac (docs/MACOS.md), also when the check above failed: then it is worth a look
+      - name: Upload the images (for a trial only)
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-trial-dmg
+          path: release/*.dmg
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots-macos
+          path: artifacts/screenshots/
+          if-no-files-found: ignore
+
+  macos-e2e:
+    name: macOS — E2E tests
+    # By hand only (Actions → CI → Run workflow): the same tests as on Linux and Windows, but one
+    # after the other on one machine, which takes long.
+    if: ${{ inputs.macos == true }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Make sure the Electron binary is installed
+        run: node node_modules/electron/install.js
+
+      - name: Build
         run: npm run build
 
       # Diagnostics in the log (it is the one thing that always comes back from this runner):
@@ -266,40 +333,4 @@ jobs:
         with:
           name: playwright-test-results-macos
           path: test-results/
-          if-no-files-found: ignore
-
-      # Runs even when E2E failed (only the build is needed): an ad-hoc signed arm64 .app (no
-      # dmg/zip), then started in isolation
-      # (smoke-packaged.mjs).
-      - name: Package an ad-hoc signed .app (arm64, dir target)
-        id: package
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: npx electron-builder --mac dir --arm64 --publish never
-        env:
-          # never pick up a certificate from the keychain; the explicit
-          # ad-hoc identity `-` in electron-builder.yml is not affected by this
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-          # electron-builder skips ALL signing on pull_request events (GITHUB_BASE_REF set), which
-          # would make the signature check below fail on PR runs. Safe to force: the signature is
-          # ad-hoc, no certificate or secret is involved.
-          CSC_FOR_PULL_REQUEST: 'true'
-
-      # Assertions: an ad-hoc signature over the whole bundle (sealed resources, Info.plist bound,
-      # the app's identifier), `codesign --verify --deep --strict`, then the app starts and its UI
-      # mounts (smoke-packaged.mjs). `spctl` is printed for information only: an ad-hoc signed,
-      # not notarized app is expected to be rejected by Gatekeeper.
-      - name: Verify the signature and smoke-test the packaged app
-        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
-        run: |
-          set -euo pipefail
-          APP="$(ls -d release/mac*/*.app | head -n 1)"
-          node scripts/verify-mac-app.mjs "$APP"
-          node scripts/smoke-packaged.mjs "$APP" --seconds 15 --demo --shot artifacts/screenshots/macos/app.png
-
-      - name: Upload screenshots
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: screenshots-macos
-          path: artifacts/screenshots/
           if-no-files-found: ignore

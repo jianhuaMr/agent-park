@@ -123,7 +123,7 @@ export interface UiState {
 
 /** One-shot camera commands for the office canvas (consumed by nonce). */
 export interface ViewCommand {
-  kind: 'focus' | 'reset';
+  kind: 'focus' | 'reset' | 'in' | 'out';
   id?: AgentId;
   nonce: number;
 }

@@ -36,6 +36,8 @@ export interface OfficeApiMockOptions {
   cliFound?: boolean;
   /** (WP12) the staff record cannot be read: `readOnly` directory, every edit refused ('staff:unavailable') */
   staffReadOnly?: boolean;
+  /** `process.platform` as the preload would tell it (default: guessed from the browser) */
+  platform?: string;
   /** send `ui:returned` this many minutes after connecting (widget away digest) */
   awayMin?: number;
 }
@@ -80,7 +82,7 @@ function mockSettings(locale: Locale | undefined): Settings {
 export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiMock {
   const appVersion = opts.appVersion ?? '0.1.0';
   let updateStatus: UpdateStatus = { supported: true, state: 'idle', currentVersion: appVersion };
-  const platform = guessPlatform();
+  const platform = opts.platform ?? guessPlatform();
   let settings = opts.settings ?? mockSettings(opts.locale);
   let hooksInstalled = false;
   const cliFound = opts.cliFound ?? true;
@@ -329,6 +331,8 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
     onReturned: (cb) => on('ui:returned', cb),
     onWidgetAnchor: (cb) => on('widget:anchor', cb),
     onStaff: (cb) => on('staff:update', cb),
+    onMenu: (cb) => on('ui:menu', cb),
+    onWindowState: (cb) => on('ui:window', cb),
 
     boardDisplays: async () => MOCK_DISPLAYS.map((d) => ({ ...d, current: boardStatus.display?.id === d.id })),
     setBoard: async (on, displayId, opts) => setBoard(on, displayId, opts),
@@ -393,6 +397,7 @@ export function installOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeAPI
       freeze: p.freeze || !!preset,
       cliFound: p.cliFound,
       staffReadOnly: p.staffReadOnly,
+      platform: p.platform,
       settings,
       awayMin: p.awayMin,
       ...(preset ? { agents: preset, living: false } : {}),

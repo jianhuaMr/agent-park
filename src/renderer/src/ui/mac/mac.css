@@ -1,0 +1,84 @@
+/*
+ * (v0.1.2) The main window on macOS (installMacWindow puts `is-mac` on the page). The title bar is hidden:
+ * the three traffic lights stand on the canvas in the line of the brand, and what was a title bar is the
+ * empty top edge. Whatever takes clicks is cut out of it. Only what macOS does differently is here.
+ */
+
+/* the lights: 3 buttons from 20 px on (src/main/shell/macWindow.ts TRAFFIC_LIGHTS), and air
+ * behind them, also where a newer system puts them further apart */
+html.is-mac {
+  --mac-lights: 92px;
+}
+html.is-mac.is-fullscreen {
+  --mac-lights: var(--sp-3);
+}
+html.is-mac .ao-corner {
+  left: var(--mac-lights);
+  max-width: calc(100% - 148px - var(--mac-lights));
+  transition: left var(--dur) var(--ease);
+}
+html.is-mac .ao-app.is-docked .ao-corner {
+  max-width: calc(100% - var(--side-w) - 158px - var(--mac-lights));
+}
+/* canvas.css drops the words at 1240 px, where the lights take the room they need */
+@media (min-width: 1241px) and (max-width: 1320px) {
+  html.is-mac .ao-app.is-docked .ao-count:not(.st-waiting, .st-demo) > .ao-count-label {
+    display: none;
+  }
+}
+@media (min-width: 1041px) and (max-width: 1120px) {
+  html.is-mac .ao-app.is-docked .ao-brand-name {
+    display: none;
+  }
+  html.is-mac .ao-app.is-docked .ao-brand {
+    padding-right: 7px;
+  }
+}
+/* the narrowest window beside a panel: every number stays in sight, the amber one without its words */
+@media (max-width: 959px) {
+  html.is-mac .ao-app.is-docked .ao-count.st-waiting > .ao-count-label {
+    display: none;
+  }
+}
+
+/* ------------------------------------------------------------------ what moves the window */
+.ao-drag-strip {
+  position: fixed;
+  inset: 0 0 auto;
+  height: 24px;
+  pointer-events: none;
+  -webkit-app-region: drag;
+}
+html.is-mac .ao-brand {
+  -webkit-app-region: drag;
+}
+html.is-mac :is(.ao-signal, .ao-counts, .ao-actions, .ao-side, .ao-follow-chip, .ao-card, .ao-toasts, .ao-modal, .ao-onb-card) {
+  -webkit-app-region: no-drag;
+}
+/* a full screen is not moved, and its top edge belongs to the menu bar */
+html.is-mac.is-fullscreen :is(.ao-drag-strip, .ao-brand) {
+  -webkit-app-region: no-drag;
+}
+
+/* ------------------------------------------------------------------ material */
+/* what floats is a little more see-through than elsewhere, and what is under it a little softer */
+html.is-mac :is(.ao-float, .ao-office-controls, .ao-photo-open) {
+  background: color-mix(in srgb, var(--surface) 68%, transparent);
+  -webkit-backdrop-filter: blur(14px) saturate(1.25);
+  backdrop-filter: blur(14px) saturate(1.25);
+}
+
+/* ------------------------------------------------------------------ hand and keyboard */
+/* buttons keep the arrow, and the page does not swing as a whole when it cannot scroll further */
+html.is-mac button {
+  cursor: default;
+}
+html.is-mac,
+html.is-mac body {
+  overscroll-behavior: none;
+}
+/* the ring in the colour the system is set to; as weak as the one in theme.css, so what draws its own still does */
+:where(html.is-mac) :where(:focus-visible) {
+  outline: 3px auto -webkit-focus-ring-color;
+  outline-offset: 0;
+}

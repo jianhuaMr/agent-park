@@ -9,6 +9,7 @@
 | [WIDGET.md](WIDGET.md)、[BOARD.md](BOARD.md) | 窗口和交互的规则有效；画面以 PARK.md 为准 |
 | [RELEASING.md](RELEASING.md) | 有效。版本、CHANGELOG、内测发布 |
 | [AGENTS.md](AGENTS.md)、[APPROVALS.md](APPROVALS.md) | 有效。怎么改代码、哪些 PR 要人工批准 |
+| [MACOS.md](MACOS.md) | 有效。macOS 上做了什么、怎么打开试用包、真机上要看什么 |
 | [SOAK.md](SOAK.md) | 有效。长时间运行检查 |
 | [DESIGN.md](DESIGN.md) | 分家前的总体设计。进程、数据、安全部分有效；像素画面、开工和发布部分不适用 |
 | [OFFICE.md](OFFICE.md) | 分家前的像素办公室设计。交付物、同事身份部分有效；空间和画面只用于画不出公园时的后备画面 |

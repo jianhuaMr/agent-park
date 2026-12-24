@@ -7,6 +7,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Place } from '@shared/types';
 import { createSceneEngine } from '../../engine/scene';
 import { useDrawnPlace, useT } from '../hooks';
+import { isMac } from '../lib/platform';
 import type { BodyProps } from './body';
 import { FoldedChip } from './forms';
 import { PARK_PLACES } from './model';
@@ -38,7 +39,7 @@ export function OfficeBody(p: BodyProps): React.JSX.Element {
     [handlers, near]
   );
   const canvasRef = useWidgetEngine({ ...p, handlers: own }, place, (common) => {
-    const made = createSceneEngine(place, { ...common, onFailed: giveUpPark });
+    const made = createSceneEngine(place, { ...common, touchpad: isMac(window.office.platform), onFailed: giveUpPark });
     setShown(made.place);
     setTurns(turnable(made.engine));
     return made.engine;

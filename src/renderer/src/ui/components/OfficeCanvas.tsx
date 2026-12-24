@@ -17,6 +17,7 @@ import { watchDevicePixelRatio } from '../lib/dpr';
 import { openAgentDelivery } from '../lib/deliveries';
 import { exposeForE2E } from '../lib/e2e';
 import { useMeView } from '../lib/me';
+import { isMac } from '../lib/platform';
 import { linkParkMemory, type KeptPhoto as KeptPhotoShown } from '../lib/parkMemoryLink';
 import { photoName } from '../lib/photoCard';
 import { GroupPhoto } from './GroupPhoto';
@@ -99,6 +100,7 @@ export function OfficeCanvas(): React.JSX.Element {
         sound: initial.current.sound,
         reducedMotion: initial.current.reducedMotion,
         leaveMinutes: initial.current.leaveMinutes,
+        touchpad: isMac(window.office.platform),
         onFailed: () => {
           giveUpPark();
           toastNoPark();
@@ -186,6 +188,7 @@ export function OfficeCanvas(): React.JSX.Element {
     if (!engine || !viewCommand) return;
     if (viewCommand.kind === 'focus' && viewCommand.id) engine.focus(viewCommand.id);
     else if (viewCommand.kind === 'reset') engine.resetView();
+    else if (viewCommand.kind !== 'focus') zoomBy(viewCommand.kind === 'in' ? 1 : -1);
   }, [viewCommand]);
 
   // multiply the scale the engine actually uses (also right after an 'auto' fit); the engine
