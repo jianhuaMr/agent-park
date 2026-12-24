@@ -16,7 +16,7 @@ export const MAX_STROLLERS = 2;
 export const STROLL_V = 0.95;
 export const LEISURE_V = 1.1;
 /** from one who sets out to the next: while the pointer was over the picture a moment ago, and else (ms) */
-export const QUIET_MS: readonly [number, number] = [20_000, 40_000];
+export const QUIET_MS: readonly [number, number] = [23_000, 40_000];
 export const QUIET_ALONE_MS: readonly [number, number] = [60_000, 120_000];
 
 /** how long nobody sets out after somebody did; `u`: 0 … 1, another one each time; `attended`: somebody watches closely */

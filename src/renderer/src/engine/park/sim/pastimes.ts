@@ -27,13 +27,15 @@ export const ALONE = ['music', 'book', 'mug', 'stretch', 'sky', 'flowers', 'ston
 export const TOGETHER = ['chat', 'coffee', 'picnic', 'chess'] as const;
 export type Alone = (typeof ALONE)[number];
 export type Together = (typeof TOGETHER)[number];
-/** `treat`: somebody brings me a coffee (care.ts) */
-export type Thing = Alone | Together | 'treat';
+/** `treat`: somebody brings me a coffee (care.ts); `errand`: something of the island leads them for a moment (chains.ts), which also says when it is over */
+export type Thing = Alone | Together | 'treat' | 'errand';
+/** what they do there is said by somebody else */
+const led = (what: Thing): boolean => what === 'treat' || what === 'errand';
 const shared = (what: Thing): what is Together => (TOGETHER as readonly string[]).includes(what);
 
 /** nothing takes less or more than this once they are there (ms) */
 export const LASTS_MS: readonly [number, number] = [45_000, 150_000];
-const SPAN: Readonly<Record<Exclude<Thing, 'stroll' | 'treat'>, readonly [number, number]>> = {
+const SPAN: Readonly<Record<Exclude<Thing, 'stroll' | 'treat' | 'errand'>, readonly [number, number]>> = {
   music: [60_000, 150_000], book: [70_000, 150_000], mug: [45_000, 90_000], stretch: [45_000, 70_000], sky: [60_000, 140_000], flowers: [45_000, 75_000],
   stones: [45_000, 80_000], feed: [45_000, 85_000], photos: [45_000, 75_000], sapling: [45_000, 70_000], chat: [45_000, 110_000], coffee: [70_000, 140_000], picnic: [75_000, 150_000], chess: [90_000, 150_000]
 };
@@ -138,6 +140,8 @@ export interface Ground {
   readonly cups: Cups;
   /** there are photos on the line */
   readonly photos: boolean;
+  /** the ducks had something from them: one may come ashore for more */
+  fed(a: Actor, d: Doing): void;
   /** the seats where somebody's things are, by id */
   kept(): readonly string[];
   /** beside the young tree; null: there is none yet */
@@ -185,7 +189,7 @@ export class Pastimes {
   /** by themselves: whoever wants something of them may have it */
   static alone(a: Actor): boolean {
     const d = Pastimes.of(a);
-    return d !== null && d.group === null && d.what !== 'treat';
+    return d !== null && d.group === null && !led(d.what);
   }
   /** what they do costs no more pictures than work does */
   rests(a: Actor): boolean {
@@ -230,7 +234,7 @@ export class Pastimes {
     return lerp(SPAN[what], this.rnd() * (this.h.attended(this.now) ? Math.min(1, n / FEW) : 1));
   }
   private doing(what: Thing, group: Group | null): Doing {
-    const span = what === 'stroll' || what === 'treat' ? 0 : this.takes(what);
+    const span = what === 'stroll' || what === 'treat' || what === 'errand' ? 0 : this.takes(what);
     return { what, span, till: Infinity, pose: 'stand', since: this.h.t, next: this.h.t, n: 0, quick: 0, eased: false, home: false, look: null, group, cup: null, food: 'sandwich', eats: 0, full: 0, aside: 0, away: null, wait: 0, body: null };
   }
   /** off to do this at `spot`; null: right where they are */
@@ -258,7 +262,7 @@ export class Pastimes {
   }
   private begins(a: Actor, d: Doing): void {
     // (the others are not there any more: that was all)
-    d.till = d.group || d.what === 'treat' ? Infinity : this.now + (shared(d.what) ? 0 : d.span);
+    d.till = d.group || led(d.what) ? Infinity : this.now + (shared(d.what) ? 0 : d.span);
     d.next = this.h.t;
     d.pose = a.spot?.seat === 'stand' ? 'stand' : d.cup ? 'mug' : 'rest';
   }
@@ -267,7 +271,7 @@ export class Pastimes {
     this.last = now;
   }
   /** a pose, for so long (s); `quick`: for so long every picture counts */
-  private act(d: Doing, pose: PoseName, s: number, quick = 0): void {
+  act(d: Doing, pose: PoseName, s: number, quick = 0): void {
     d.pose = pose;
     d.since = this.h.t;
     d.next = this.h.t + s;
@@ -349,9 +353,10 @@ export class Pastimes {
       }
       if (a.settled) d.eased = true;
       this.stepAside(a, d, dt);
-      if (!d.group && d.what !== 'treat') this.solo(a, d, now);
+      if (!d.group && !led(d.what)) this.solo(a, d, now);
+      else if (d.what === 'errand' && now >= d.till) this.leave(a);
     }
-    this.throws.step(t, this.g.nature);
+    this.throws.step(t, this.g.nature, this.g.ducks);
     for (const [k, b] of this.boards) {
       const played = this.groups.some((g) => g.what === 'chess' && g.k === k);
       if (b.off === null && !played && (now >= b.till || !this.tableFree(k, []))) b.off = t;
@@ -520,7 +525,7 @@ export class Pastimes {
         if (d.pose === 'toss') return this.act(d, 'stand', over ? 0.8 : 6 + 6 * this.rnd());
         if (over) break;
         if (d.n++ === 0) return this.act(d, 'stand', 1.4);
-        if (this.throws.stone({ x: a.x, z: a.z, yaw: a.yaw, scale: a.scale }, t, (this.rnd() - 0.5) * 0.5, 1 + Math.floor(this.rnd() * 3), this.g.ducks.list)) this.act(d, 'toss', ONCE.toss, ONCE.toss);
+        if (this.throws.stone({ x: a.x, z: a.z, yaw: a.yaw, scale: a.scale }, t, (this.rnd() - 0.5) * 0.5, 2 + Math.floor(this.rnd() * 3), this.g.ducks.list)) this.act(d, 'toss', ONCE.toss, ONCE.toss);
         else d.next = t + 1.5;
         return;
       case 'feed': {
@@ -529,6 +534,8 @@ export class Pastimes {
         if (d.n++ === 0) return this.act(d, 'stand', 1);
         const [x, z] = this.throws.feed({ x: a.x, z: a.z, yaw: a.yaw, scale: a.scale }, t, (this.rnd() - 0.5) * 0.3);
         this.g.ducks.feed(x, z, t + MOMENT.toss, t + 14);
+        // they know now that there is something to eat here
+        if (d.n > 2) this.g.fed(a, d);
         return this.act(d, 'toss', ONCE.toss, ONCE.toss);
       }
       default:

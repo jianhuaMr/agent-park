@@ -11,8 +11,8 @@ const FAST = 3.4;
 const HOPS: readonly { far: number; high: number }[] = [{ far: 0.62, high: 0.16 }, { far: 0.46, high: 0.1 }, { far: 0.3, high: 0.05 }];
 /** a hop is slower than the throw */
 const SLOWS = 0.72;
-/** no stone comes down this near to a duck (m) */
-const DUCK = 0.5;
+/** no stone comes down this near to a duck (m): from a little further away they only get out of the way (ducks.ts, shy) */
+const DUCK = 0.42;
 const CRUMBS_S = 0.55;
 const CRUMBS_LIFE = 5;
 const G = 9.8;
@@ -55,7 +55,7 @@ export class Throws {
     return [a.x + (x * c + z * s) * a.scale, y * a.scale, a.z + (z * c - x * s) * a.scale];
   }
 
-  /** a stone, thrown with the pose that began at `t`; `n`: how many hops at most. False: a duck is in the way, or there is no water */
+  /** a stone, thrown with the pose that began at `t`; `n`: how often it touches the water, at most, and at least twice. False: a duck is in the way, or there is too little water */
   stone(a: Thrower, t: number, aim: number, n: number, ducks: readonly { x: number; z: number }[]): boolean {
     const [hx, hy, hz] = Throws.hand(a);
     const dir = a.yaw + aim;
@@ -64,13 +64,13 @@ export class Throws {
     let far = 0.6;
     while (far < 2.4 && !inPond(hx + s * far, hz + c * far, 0.8)) far += 0.1;
     const at: Pt[] = [[hx + s * far, hz + c * far]];
-    for (const h of HOPS.slice(0, n)) {
+    for (const h of HOPS.slice(0, n - 1)) {
       far += h.far;
       const p: Pt = [hx + s * far, hz + c * far];
       if (!inPond(...p, 0.86)) break;
       at.push(p);
     }
-    if (!inPond(...at[0]!, 0.86) || at.some((p) => ducks.some((d) => Math.hypot(d.x - p[0], d.z - p[1]) < DUCK))) return false;
+    if (!inPond(...at[0]!, 0.86) || at.length < 2 || at.some((p) => ducks.some((d) => Math.hypot(d.x - p[0], d.z - p[1]) < DUCK))) return false;
     const legs: Leg[] = [];
     let from = t + MOMENT.toss;
     let [x0, y0, z0] = [hx, hy, hz];
@@ -96,7 +96,7 @@ export class Throws {
     return to;
   }
 
-  step(t: number, nature: Nature): void {
+  step(t: number, nature: Nature, ducks: { shy(x: number, z: number, t: number): void }): void {
     for (let i = this.stones.length - 1; i >= 0; i--) {
       const s = this.stones[i]!;
       while (s.done < s.legs.length && t >= s.legs[s.done]!.till) {
@@ -104,6 +104,7 @@ export class Throws {
         const last = s.done === s.legs.length - 1;
         // where it sinks there are two rings
         nature.wave(l.x1, l.z1, t, last ? 2 : 1, 0.62 - s.done * 0.08);
+        ducks.shy(l.x1, l.z1, t);
         s.done++;
       }
       if (s.done >= s.legs.length) this.stones.splice(i, 1);

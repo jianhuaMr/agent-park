@@ -11,6 +11,7 @@ import { clamp, turn } from '../render/math';
 import { ARCH, BANK, DROP, edge, GATE, LIDS, PILE, POND, TO_VIEWER, type ParkMap, type Perch, type Pt, type Spot } from '../world/map';
 import { KEEP, type PathFinder } from '../world/path';
 import { Care, HUFF_S, type MySeat } from './care';
+import { Chains } from './chains';
 import { Cups } from './cups';
 import { FolderPile } from './deliveries';
 import { Ducks, pondLap } from './ducks';
@@ -176,6 +177,7 @@ export class Plays {
   readonly gestures = new Gestures();
   readonly pastimes: Pastimes;
   readonly care: Care;
+  readonly chains: Chains;
   readonly reunions: Reunions;
   /** they walk by somebody who sleeps */
   private readonly hushed = new Set<Actor>();
@@ -246,11 +248,13 @@ export class Plays {
       stroll: (a: Actor) => this.stroll(a),
       mySeat: () => this.mySeat(),
       viewer: () => this.viewer,
+      fed: (a: Actor, d: Doing) => this.chains.fed(a, d),
       kept: () => this.kept
     };
     this.pastimes = new Pastimes(h, ground);
     // who comes to me may stand where others come with a request: they are gone in a moment
     this.care = new Care(h, { ...ground, clearOf: (x, z, but, r) => this.clearOf(x, z, but, r) }, this.pastimes, this.gestures, this.cups);
+    this.chains = new Chains(h, ground, this.pastimes, this.gestures);
     this.reunions = new Reunions(h, ground, this.pastimes, this.gestures);
   }
 
@@ -508,7 +512,8 @@ export class Plays {
         if (s < (p.kind === 'huff' ? HUFF_S : DUST_S)) break;
         a.play = null;
         if (a.leaving) this.h.exit(a);
-        else this.h.head(a);
+        // at the pond they have found something to look at
+        else if (p.kind === 'huff' || !this.stories || !this.chains.down(a)) this.h.head(a);
         break;
       case 'catch':
         if (s < (p.part ? UNFOLD_S : CATCH_S + 0.4)) break;
@@ -663,6 +668,7 @@ export class Plays {
         const may = this.photo === null && this.h.watching;
         this.reunions.tick(now, may);
         this.pastimes.tick(dt, now, may);
+        this.chains.tick(now, may && this.pastimes.wide);
         this.care.tick(now, may);
         if (may && this.hello !== null) this.care.welcome(this.hello, now);
       }
@@ -686,12 +692,22 @@ export class Plays {
   /** their own last call failed (a lead shows the trouble of a helper only where the helper is not seen) */
   private readonly smokes = (a: Actor | undefined): boolean => a !== undefined && a.level === 'error' && !a.leaving && (!this.park || a.who === a.snap);
 
+  /** something small goes on among the things of the park */
+  get small(): 'work' | 'slow' | null {
+    return this.chains.small ? 'work' : this.chains.tiny ? 'slow' : null;
+  }
+  /** one thing may lead to another now (chains.ts) */
+  private get stories(): boolean {
+    return !this.calm && !this.photo && this.pastimes.wide;
+  }
+
   /** the pointer's or the records' moments are over: everybody and everything where it belongs, at once */
   finish(): void {
     this.planes.length = 0;
     this.look = null;
     this.replies.length = 0;
     this.ownTime(false);
+    this.chains.clear();
     this.hushed.clear();
     this.nature.clear();
     this.ducks.reset();
@@ -717,7 +733,7 @@ export class Plays {
     if (this.smoke.busyWithout((id) => this.smokes(this.h.actors.get(id)))) return true;
     if (!this.park) return false;
     const t = this.h.t;
-    if (this.held || this.look || this.planes.length || this.nature.busy || this.ducks.busy || this.picnic.busy(t) || this.pile.busyWithout(this.asked) || this.flags.missing || this.hello !== null || this.gestures.busy || this.cups.busy || this.pastimes.busy || this.care.busy) return true;
+    if (this.held || this.look || this.planes.length || this.nature.busy || this.ducks.busy || this.picnic.busy(t) || this.pile.busyWithout(this.asked) || this.flags.missing || this.hello !== null || this.gestures.busy || this.cups.busy || this.pastimes.busy || this.care.busy || this.chains.busy) return true;
     for (const f of this.flags.sets.values()) if (f.pop >= 0 && t - f.pop < POP_S) return true;
     return false;
   }
@@ -889,6 +905,7 @@ export class Plays {
   }
   /** nobody does anything of their own accord any more; `walk`: they go back to their places on foot */
   private ownTime(walk: boolean): void {
+    this.chains.quiet();
     this.pastimes.clear(walk);
     this.care.clear();
     this.reunions.clear();
@@ -1141,7 +1158,11 @@ export class Plays {
     const t = this.h.t;
     switch (kind) {
       case 'tree':
-        return this.nature.tree(index, t);
+        if (!this.nature.tree(index, t)) return false;
+        if (this.stories) this.chains.tree(index);
+        return true;
+      case 'birds':
+        return this.chains.touch(index);
       case 'pond': {
         const [px, pz] = onPond(x, z, 0.86);
         this.nature.wave(px, pz, t);
@@ -1407,6 +1428,7 @@ export class Plays {
     }
     this.pastimes.shift(ms);
     this.care.shift(ms);
+    this.chains.shift(ms);
     this.reunions.shift(ms);
   }
   get taking(): boolean {
@@ -1437,6 +1459,7 @@ export class Plays {
     this.picnic.draw(t, l);
     this.nature.draw(t, l);
     this.pastimes.draw(t, l);
+    this.chains.draw(l);
     this.cups.draw(t, l);
     for (const p of this.planes) {
       const u = this.locate(p);
@@ -1469,6 +1492,7 @@ export class Plays {
     if (this.pile.top) put('folders', 0, PILE.x, PILE.y + 0.08, PILE.z, 0.3);
     // where I can sit down, while I can be sent somewhere
     if (this.ready()) this.h.map.perches.forEach((p, i) => p.balls.forEach((b) => put('perch', i, b[0], b[1], b[2], b[3])));
+    this.chains.touches((i, x, y, z, r) => put('birds', i, x, y, z, r));
     more?.(put);
     this.ducks.list.forEach((d, i) => put('duck', i, d.x, d.y + 0.17, d.z, 0.32));
     LIDS.forEach((l, k) => put('basket', k, l.x + Math.sin(l.yaw) * 0.14, 0.16, l.z + Math.cos(l.yaw) * 0.14, 0.34));

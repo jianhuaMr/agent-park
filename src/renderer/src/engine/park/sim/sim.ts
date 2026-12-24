@@ -1017,7 +1017,9 @@ export class ParkSim implements Stage, Host {
   /** how much moves in place: rest costs no frames, and a request nobody answers for long only a few */
   life(now: number): 'work' | 'slow' | 'none' {
     if (this.asleep) return 'none';
-    let life: 'slow' | 'none' = 'none';
+    const { small } = this.plays;
+    if (small === 'work') return small;
+    let life: 'slow' | 'none' = small ?? 'none';
     for (const a of this.actors.values()) {
       if (a.play?.kind === 'photo') continue;
       if (a.level === 'working' || a.play?.kind === 'picnic' || (a.play?.kind === 'pastime' && a.spot !== null) || (needsMe(a.level) && now - a.since < LONG_WAIT_MS && !this.plays.sits(a, now))) return 'work';
