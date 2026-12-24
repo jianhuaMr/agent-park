@@ -3,7 +3,7 @@
  * down what it is given: who and what is in a picture, and what is made while the island moves.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { addPhoto, applyNotes, type MemoryNote, type ParkMemory } from '../../../../../src/shared/parkMemory';
+import { addPhoto, applyNotes, emptyParkMemory, type MemoryNote, type ParkMemory } from '../../../../../src/shared/parkMemory';
 import type { AgentSnapshot } from '../../../../../src/shared/types';
 import type { StaffDirectory, StaffInfo } from '../../../../../src/shared/staff';
 import type { Drawable } from '../../../../../src/renderer/src/engine/park/render/gpu';
@@ -1151,6 +1151,21 @@ describe('what the island remembers (V012 G)', () => {
     expect(told.at(-1)!.some((n) => n.kind === 'came' && n.staffId === 'p-y')).toBe(true);
     await dom.advance(20_000);
     expect(told.length).toBe(before + 1);
+  });
+  it('emptied: what was not told yet is not told either, and who is here came today', async () => {
+    const p = park({ memory: memory() });
+    const told: MemoryNote[] = [];
+    p.e.on('remembered', (notes) => void told.push(...notes));
+    p.e.setAgents([at('x'), at('y')]);
+    await p.run(3);
+    p.e.setAgents([at('x')]);
+    await p.run(1);
+    expect(told).toEqual([]);
+    p.e.setOptions({ memory: emptyParkMemory() });
+    const from = now();
+    await p.run(20);
+    expect(told.filter((n) => n.kind === 'came')).toEqual([{ kind: 'came', staffId: 'p-x', at: expect.any(Number) as number, with: [] }]);
+    expect(told.every((n) => n.at >= from)).toBe(true);
   });
   it('coming back with nothing new to be seen, it asks for no picture; and telling makes none', async () => {
     const m = memory();
