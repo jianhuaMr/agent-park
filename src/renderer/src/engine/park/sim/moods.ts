@@ -19,7 +19,8 @@ export function moodAfter(was: State, is: State): Mood | null {
   if (was.status === is.status) return null;
   const over = is.status === 'done' || is.status === 'idle';
   if (was.status === 'working' && over && is.statusSince - was.statusSince >= LONG_WORK_MS) return 'stretch';
-  if (was.status === 'error' && (over || is.status === 'working')) return 'relief';
+  // not when it is only idle: then somebody stopped it, and nothing was put right (docs/STATE-TABLE.md)
+  if (was.status === 'error' && (is.status === 'done' || is.status === 'working')) return 'relief';
   return null;
 }
 /** the folder they just put down was hard work */

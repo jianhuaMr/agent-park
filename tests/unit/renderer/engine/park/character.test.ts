@@ -45,7 +45,9 @@ describe('a feeling comes from something real', () => {
     for (const s of ['waiting', 'error', 'working'] as const) expect(moodAfter(at('working'), at(s, 10 * LONG_WORK_MS))).toBeNull();
   });
   it('relief: only out of an error', () => {
-    for (const s of ['working', 'done', 'idle'] as const) expect(moodAfter(at('error'), at(s, 5))).toBe('relief');
+    for (const s of ['working', 'done'] as const) expect(moodAfter(at('error'), at(s, 5))).toBe('relief');
+    // idle right after an error: it was stopped on the way, nothing is put right (docs/STATE-TABLE.md, `interrupt`)
+    expect(moodAfter(at('error'), at('idle', 5))).toBeNull();
     expect(moodAfter(at('error'), at('error', 5))).toBeNull();
     expect(moodAfter(at('error'), at('waiting', 5))).toBeNull();
     expect(moodAfter(at('waiting'), at('working', 5))).toBeNull();
