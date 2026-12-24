@@ -12,9 +12,16 @@ describe('the windows on macOS', () => {
     const pill = Number(/\.ao-brand \{[^}]*height: (\d+)px/.exec(css('canvas.css'))![1]);
     const top = Number(/--sp-3: (\d+)px/.exec(css('theme.css'))![1]);
     expect(TRAFFIC_LIGHTS.y + 14 / 2).toBe(top + pill / 2);
-    // three lights, 20 px from one to the next, end before the brand begins
-    const from = Number(/--mac-lights: (\d+)px/.exec(css('mac/mac.css'))![1]);
-    expect(from).toBeGreaterThan(TRAFFIC_LIGHTS.x + 2 * 20 + 14);
+    // three lights end before the brand begins. They are 20 px from one to the next; newer systems take more,
+    // and nobody has measured them here: up to 24 px there is still air
+    const mac = css('mac/mac.css');
+    const from = Number(/--mac-lights: (\d+)px/.exec(mac)![1]);
+    expect(from - (TRAFFIC_LIGHTS.x + 2 * 24 + 14)).toBeGreaterThanOrEqual(8);
+    // the brand stands so much further to the right than elsewhere: the words go that much earlier
+    const more = from - top;
+    const elsewhere = [...css('canvas.css').matchAll(/@media \(max-width: (1\d{3})px\)/g)].map((m) => Number(m[1]));
+    const here = [...mac.matchAll(/@media \(min-width: (\d+)px\) and \(max-width: (\d+)px\)/g)].map((m) => [Number(m[1]), Number(m[2])]);
+    expect(here).toEqual(elsewhere.map((w) => [w + 1, w + more]));
   });
 
   it('changes nothing elsewhere', () => {

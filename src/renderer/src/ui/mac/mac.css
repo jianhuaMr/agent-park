@@ -4,9 +4,10 @@
  * empty top edge. Whatever takes clicks is cut out of it. Only what macOS does differently is here.
  */
 
-/* the lights: 3 buttons from 20 px on (src/main/shell/macWindow.ts TRAFFIC_LIGHTS), and air behind them */
+/* the lights: 3 buttons from 20 px on (src/main/shell/macWindow.ts TRAFFIC_LIGHTS), and air
+ * behind them, also where a newer system puts them further apart */
 html.is-mac {
-  --mac-lights: 84px;
+  --mac-lights: 92px;
 }
 html.is-mac.is-fullscreen {
   --mac-lights: var(--sp-3);
@@ -20,17 +21,23 @@ html.is-mac .ao-app.is-docked .ao-corner {
   max-width: calc(100% - var(--side-w) - 158px - var(--mac-lights));
 }
 /* canvas.css drops the words at 1240 px, where the lights take the room they need */
-@media (min-width: 1241px) and (max-width: 1312px) {
+@media (min-width: 1241px) and (max-width: 1320px) {
   html.is-mac .ao-app.is-docked .ao-count:not(.st-waiting, .st-demo) > .ao-count-label {
     display: none;
   }
 }
-@media (min-width: 1041px) and (max-width: 1112px) {
+@media (min-width: 1041px) and (max-width: 1120px) {
   html.is-mac .ao-app.is-docked .ao-brand-name {
     display: none;
   }
   html.is-mac .ao-app.is-docked .ao-brand {
     padding-right: 7px;
+  }
+}
+/* the narrowest window beside a panel: every number stays in sight, the amber one without its words */
+@media (max-width: 959px) {
+  html.is-mac .ao-app.is-docked .ao-count.st-waiting > .ao-count-label {
+    display: none;
   }
 }
 
