@@ -12,7 +12,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
-import { BASE_SETTINGS, SCREENSHOT_DIR, expect, launchApp, tempRoot, test, waitForLog, waitForUi, type LaunchedApp } from './helpers';
+import { BASE_SETTINGS, SCREENSHOT_DIR, expect, hearsItsWindow, launchApp, mainLogs, softwareGl, tempRoot, test, waitForLog, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
 let app: LaunchedApp | undefined;
 
@@ -29,12 +29,12 @@ async function crashWindow(a: LaunchedApp, id: number): Promise<void> {
   await a.electronApp.evaluate(({ BrowserWindow }, winId) => BrowserWindow.fromId(winId)?.webContents.forcefullyCrashRenderer(), id);
 }
 
-async function windowIdOf(a: LaunchedApp, page: string): Promise<number> {
-  const id = await a.electronApp.evaluate(
-    ({ BrowserWindow }, p) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes(p))?.id ?? -1,
-    page
-  );
-  expect(id).toBeGreaterThan(0);
+async function windowIdOf(a: LaunchedApp, page: 'index.html' | 'widget.html'): Promise<number> {
+  let id = -1;
+  // a window that has just been opened, or whose page is being loaded again, has no address yet
+  await expect
+    .poll(async () => (id = await a.electronApp.evaluate(({ BrowserWindow }, p) => BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.webContents.getURL().includes(p))?.id ?? -1, page)), { message: `a window with ${page}` })
+    .toBeGreaterThan(0);
   return id;
 }
 
@@ -94,7 +94,11 @@ async function inWindow<T>(a: LaunchedApp, id: number, script: string): Promise<
 
 /** a screenshot of a window taken by the main process (its Page may be marked crashed) */
 async function captureWindow(a: LaunchedApp, id: number, name: string): Promise<void> {
-  const b64 = await a.electronApp.evaluate(async ({ BrowserWindow }, winId) => (await BrowserWindow.fromId(winId)!.webContents.capturePage()).toPNG().toString('base64'), id);
+  // a page that has just been loaded has no picture yet ("UnknownVizError"); a window that stays without one fails here
+  let b64 = '';
+  await expect
+    .poll(async () => (b64 = await a.electronApp.evaluate(async ({ BrowserWindow }, winId) => (await BrowserWindow.fromId(winId)!.webContents.capturePage().catch(() => null))?.toPNG().toString('base64') ?? '', id)).length, { timeout: 10_000, message: `a picture of the window (${name})` })
+    .toBeGreaterThan(0);
   mkdirSync(join(SCREENSHOT_DIR, 'resilience'), { recursive: true });
   writeFileSync(join(SCREENSHOT_DIR, 'resilience', `${name}.png`), Buffer.from(b64, 'base64'));
 }
@@ -170,22 +174,35 @@ test('a crashed widget page reloads by itself; repeated crashes show the compact
 
 test('a widget page stuck in a loop (no input, so never "unresponsive") is restarted by the heartbeat watchdog', async () => {
   // beats every 300 ms; the main process gives up after 1.2 s without one (the real ones: 5 s, 30 s)
-  app = await launchApp({ env: { ...FAST_RECOVERY, AGENT_OFFICE_E2E_HEARTBEAT_MS: '300' }, settings: { widget: { enabled: true } as never } });
+  app = await launchApp({ env: { ...FAST_RECOVERY, AGENT_OFFICE_E2E_HEARTBEAT_MS: '300' } });
   const page = await app.mainWindow();
   await waitForUi(page);
+  // the widget alone, as with the park put away: one process paints for all windows, and without a graphics card
+  // the widget would wait for pictures of the main window that take longer than its four beats
+  await hearsItsWindow(page);
+  await app.electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('index.html'))!.hide());
+  await expect.poll(() => page.evaluate(() => (globalThis as unknown as { document: { hidden: boolean } }).document.hidden)).toBe(true);
+  await page.evaluate(() => (globalThis as unknown as OfficeWindow).office.updateSettings({ widget: { enabled: true } as never }));
   await waitForLog(app, /widget opened at/);
   const id = await windowIdOf(app, 'widget.html');
   await expect.poll(() => inWindow(app!, id, 'window.__aoReady === true'), { timeout: 20_000 }).toBe(true);
+  // Without a graphics card the first picture of the widget is one piece of work of 1.1 to 3.9 s while its programs
+  // are built (measured; 60 ms of it are the page's own). That is longer than the four beats here, so such a start
+  // is cut off, rightly; the next one finds the programs built and takes 0.2 s.
+  const cutOff = (readFileSync(logFile(app), 'utf8').match(/renderer\.hung/g) ?? []).length;
+  if (!softwareGl().length) expect(cutOff).toBe(0);
+  const [from, printed] = [readFileSync(logFile(app), 'utf8').length, (await mainLogs(app)).length];
+  const since = (): string => readFileSync(logFile(app!), 'utf8').slice(from);
   // a healthy page beating on time is left alone
   await new Promise((r) => setTimeout(r, 3_000));
-  expect(readFileSync(logFile(app), 'utf8')).not.toMatch(/renderer\.hung/);
+  expect(since()).not.toMatch(/renderer\.hung/);
   // the page hangs; nothing is clicked or typed
   await inWindow(app, id, 'setTimeout(() => { for (;;) {} }, 50), true');
-  await waitForLog(app, /widget window: no heartbeat for 1200 ms; restarting its page/);
-  await waitForLog(app, /widget window: page gone .*; reloading in 200 ms \(attempt 1\)/);
+  for (const said of [/widget window: no heartbeat for 1200 ms; restarting its page/, new RegExp(`widget window: page gone .*; reloading in 200 ms \\(attempt ${cutOff + 1}\\)`)])
+    await expect.poll(async () => (await mainLogs(app!)).slice(printed).some((l) => said.test(l)), { timeout: 10_000, message: String(said) }).toBe(true);
   await expect.poll(() => inWindow(app!, id, 'window.__aoReady === true'), { timeout: 20_000 }).toBe(true);
   expect(await urlOf(app, id)).toContain('widget.html');
-  expect(readFileSync(logFile(app), 'utf8')).toMatch(/error renderer\.hung widget no heartbeat for 1 s: restarting its page/);
+  expect(since()).toMatch(/error renderer\.hung widget no heartbeat for 1 s: restarting its page/);
 });
 
 test('a render error shows the panel with "重试"; the widget goes on; only the error type is logged', async () => {

@@ -2,25 +2,12 @@
  * The window put away and taken out again, made larger and smaller, and the switch for less motion, while
  * the park is busy (docs/tasks/V011.md D9, E1, E11, E17).
  *
- * Here the page learns from its window whether it is on view, as without Playwright (`hearsItsWindow`):
+ * Here the page learns from its window whether it is on view, as without Playwright (helpers.ts `hearsItsWindow`):
  * the other tests tell it themselves (helpers.ts `setPageHidden`).
  */
 import type { Page } from '@playwright/test';
 import { atRest, backHome, CANVAS, drag, expectNothingPainted, expectPicture, groundPoint, openPark, turnAway, viewOf, type EngineLike, type Point } from './hand';
-import { agentsOf, collectPageErrors, expect, personOf, personPoint, sceneState, setWindowSize, test, type LaunchedApp } from './helpers';
-
-/**
- * Playwright tells Chromium that every page it is attached to has the focus, and such a page is on view
- * whatever its window does. Only the session that said so can take it back, and that one is Playwright's own:
- * there is no public way to it. Should it move in another version, the tests here stop at `outOfSight`.
- */
-async function hearsItsWindow(page: Page): Promise<void> {
-  interface Impl {
-    delegate: { _mainFrameSession: { _client: { send(method: string, params: object): Promise<unknown> } } };
-  }
-  const { _connection } = page as unknown as { _connection: { toImpl(o: unknown): Impl } };
-  await _connection.toImpl(page).delegate._mainFrameSession._client.send('Emulation.setFocusEmulationEnabled', { enabled: false });
-}
+import { agentsOf, collectPageErrors, expect, hearsItsWindow, personOf, personPoint, sceneState, setWindowSize, test, type LaunchedApp } from './helpers';
 
 type Way = 'hidden' | 'minimised';
 /** it is the window manager that minimises, and the virtual screen of a Linux machine in the cloud has none */

@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import {
   agentsOf,
-  closeRosterDrawer,
+  closePanel,
   collectPageErrors,
   expect,
   FIXTURES,
@@ -75,11 +75,35 @@ async function waitForRestingFigure(page: Page): Promise<void> {
   await expect.poll(async () => (await personOf(page, 'demo-sleepy'))?.spot ?? null, { timeout: 30_000 }).not.toBeNull();
 }
 
-/** where a click meets demo-sleepy, read again each time: the drawer changes the picture's size */
+/** where a click meets demo-sleepy, read again each time: the panel changes the picture's size, and until the island rests they go on under the pointer */
 async function sleepyPoint(page: Page): Promise<{ x: number; y: number }> {
+  await atRest(page);
   let at: { x: number; y: number } | null = null;
   await expect.poll(async () => (at = await personPoint(page, 'demo-sleepy')), { timeout: 15_000 }).not.toBeNull();
   return at!;
+}
+
+interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+/** The card of this person is up, beside them and not over them, wherever the camera stands (docs/tasks/V012.md C1). */
+async function expectCardBeside(page: Page, id: string): Promise<void> {
+  const card = page.getByTestId('name-card');
+  await expect(card).toHaveAttribute('data-agent-id', id);
+  await expect(card).toHaveClass(/is-placed/);
+  await atRest(page);
+  await expect
+    .poll(async () => {
+      const them = await page.evaluate((who) => (globalThis as unknown as { __aoEngine: { agentScreenRect(id: string): Box | null } }).__aoEngine.agentScreenRect(who), id);
+      const [at, over] = [await page.getByTestId('office-canvas').boundingBox(), await card.boundingBox()];
+      if (!them || !at || !over) return 'no place';
+      const x = at.x + them.x;
+      return over.x >= x + them.width ? 'right' : over.x + over.width <= x ? 'left' : `over them: ${JSON.stringify({ x, them, over })}`;
+    })
+    .toMatch(/^(right|left)$/);
 }
 
 /** Everybody is inside the picture (as the app opens: all of the park fitted to the window). */
@@ -120,14 +144,15 @@ test('the park: fitted, selection both ways, hover, follow, zoom, reduced motion
   expect(await allInPicture(page)).toBe(true);
   await shot(page, `engine-${size.width}x${size.height}.png`);
 
-  // list → engine (below 1100px the list is a drawer over the canvas: closed again before the canvas part)
+  // list → engine, and the card comes up in the park
   const list = await showRoster(page);
   const row = (id: string) => list.locator(`[data-agent-id="${id}"]`);
   await row('demo-coder').click();
   await expect.poll(async () => (await sceneState(page))?.selected).toBe('demo-coder');
-  await closeRosterDrawer(page);
+  await expectCardBeside(page, 'demo-coder');
+  await closePanel(page);
 
-  // picture → list (who rests does not walk around; a narrow window opens the drawer on the row)
+  // picture → card, and the list (who rests does not walk around)
   const sleepy = await sleepyPoint(page);
   await page.mouse.move(sleepy.x, sleepy.y);
   await expect.poll(async () => (await sceneState(page))?.hovered).toBe('demo-sleepy');
@@ -136,10 +161,13 @@ test('the park: fitted, selection both ways, hover, follow, zoom, reduced motion
   const delivered = await deliveryOf();
   expect(delivered).toBeDefined();
   await page.mouse.click(sleepy.x, sleepy.y);
-  await expect(row('demo-sleepy')).toHaveAttribute('aria-selected', 'true');
   await expect.poll(async () => (await sceneState(page))?.selected).toBe('demo-sleepy');
+  await expectCardBeside(page, 'demo-sleepy');
   await expect(page.getByTestId('delivery-card')).toHaveCount(0);
-  await closeRosterDrawer(page);
+  await expect(page.getByTestId('side-panel'), 'the panel comes only when it is asked for').toHaveCount(0);
+  await showRoster(page);
+  await expect(row('demo-sleepy')).toHaveAttribute('aria-pressed', 'true');
+  await closePanel(page);
 
   // double-click → activate → the camera follows the agent; the delivery is still unseen
   const target = await sleepyPoint(page);
@@ -157,6 +185,7 @@ test('the park: fitted, selection both ways, hover, follow, zoom, reduced motion
   // empty space → deselect
   await page.mouse.click(canvas.x + 4, canvas.y + canvas.height - 4);
   await expect.poll(async () => (await sceneState(page))?.selected).toBeNull();
+  await expect(page.getByTestId('name-card')).toHaveCount(0);
 
   // +/− change the zoom by a fifth, the wheel by an eighth for 100 px, a notch; then back to the main view
   const z0 = (await sceneState(page))!.zoom;
@@ -281,42 +310,65 @@ test('a quiet park paints nothing, a change is painted at once, walking keeps to
   expect(pageErrors).toEqual([]);
 });
 
-test('narrow window (a small display): the roster is a drawer; a click on a person opens it, a double-click follows them', async () => {
+test('a small window: the panel stands beside the park, below 900 px over it; a click on a person brings their card, a double-click follows them', async () => {
   test.setTimeout(120_000);
   app = await launchApp({ settings: { demoMode: 'on' } });
   const page = await app.mainWindow();
   const pageErrors = collectPageErrors(page);
   await waitForUi(page);
-  await setWindowSize(app, page, 960, 600); // the minimum window size: below the 1100px side-panel breakpoint
+  const panel = page.getByTestId('side-panel');
+  const canvas = async (): Promise<Box> => (await page.getByTestId('office-canvas').boundingBox())!;
+
+  // the smallest window a person can make: closed until asked for, then the canvas makes room for it
+  const small = await setWindowSize(app, page, 960, 600);
+  await expect(page.getByTestId('app')).not.toHaveClass(/is-narrow/);
+  await expect(panel).toHaveCount(0);
+  await expect(page.getByTestId('open-people')).toHaveAttribute('aria-pressed', 'false');
+  expect(await canvas()).toEqual({ x: 0, y: 0, ...small });
+  await showRoster(page);
+  await expect(page.getByTestId('open-people')).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(async () => (await canvas()).width).toBeLessThan(small.width);
+  const [at, beside] = [await canvas(), (await panel.boundingBox())!];
+  expect(at.x + at.width).toBeLessThanOrEqual(beside.x + 1);
+  await closePanel(page);
+  await expect.poll(async () => (await canvas()).width).toBe(small.width);
+
+  // smaller still (the window itself does not go there: docs/tasks/V012.md A7 keeps its least size)
+  await app.electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('index.html'))?.setMinimumSize(400, 400));
+  const narrow = await setWindowSize(app, page, 860, 600);
   await expect(page.getByTestId('app')).toHaveClass(/is-narrow/);
-  await expect(page.getByTestId('side-panel')).toHaveCount(0);
-  await expect(page.getByTestId('toggle-panel')).toHaveAttribute('aria-pressed', 'false');
+  await expect(panel).toHaveCount(0);
 
   await expect.poll(async () => (await sceneState(page))?.people.length ?? 0, { timeout: 20_000 }).toBeGreaterThanOrEqual(6);
   await waitForRestingFigure(page);
-  const drawer = page.locator('.ao-panel.is-drawer');
 
-  // a click on a person selects them and opens the drawer on their row and detail
+  // a click on a person selects them: their card, and their details from there, over the park
   const sleepy = await sleepyPoint(page);
   await page.mouse.click(sleepy.x, sleepy.y);
   await expect.poll(async () => (await sceneState(page))?.selected).toBe('demo-sleepy');
-  await expect(drawer).toBeVisible();
-  await expect(drawer.getByTestId('agent-list').locator('[data-agent-id="demo-sleepy"]')).toHaveAttribute('aria-selected', 'true');
-  await expect(drawer.getByTestId('agent-detail')).toBeVisible();
-  await shot(page, 'engine-960x600-drawer.png');
+  await expectCardBeside(page, 'demo-sleepy');
+  await expect(panel).toHaveCount(0);
+  await page.getByTestId('card-detail').click();
+  await expect(page.getByTestId('agent-detail')).toBeVisible();
+  expect((await canvas()).width, 'the park keeps its width').toBe(narrow.width);
+  await shot(page, 'engine-860x600-detail.png');
 
-  // a double-click on a person follows them: the drawer does not open over the canvas in between
-  await closeRosterDrawer(page);
+  // a double-click on a person follows them: no panel opens over the canvas in between
+  await closePanel(page);
   const target = await sleepyPoint(page);
   await page.mouse.dblclick(target.x, target.y);
   await expect.poll(async () => (await sceneState(page))?.followId).toBe('demo-sleepy');
   await expect(page.locator('.ao-follow-chip')).toBeVisible();
   await page.waitForTimeout(1000);
-  await expect(drawer).toHaveCount(0);
+  await expect(panel).toHaveCount(0);
 
-  // the top bar's toggle opens the whole roster
+  // the button at the top right opens the whole roster; who is chosen there is not left under it
   const list = await showRoster(page);
-  await expect.poll(() => list.locator('li.ao-row').count()).toBeGreaterThanOrEqual(5);
+  await expect.poll(() => list.locator('.ao-person').count()).toBeGreaterThanOrEqual(5);
+  expect((await canvas()).width).toBe(narrow.width);
+  await list.locator('[data-agent-id="demo-coder"]').click();
+  await expect(panel).toHaveCount(0);
+  await expect(page.getByTestId('name-card')).toHaveAttribute('data-agent-id', 'demo-coder');
 
   expect(pageErrors).toEqual([]);
 });

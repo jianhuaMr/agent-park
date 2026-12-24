@@ -72,6 +72,8 @@ const SIGN_S = 0.35;
 /** nobody watches any more: after so long (s) everybody stops where they are, and after so long nothing moves at all */
 const HALT_S = 1.6;
 export const REST_S = 2.8;
+/** … nor after this long by the clock: at rest hardly any sim time passes */
+const REST_MS = 3000;
 /** the pointer moved over the picture within this time: somebody watches closely */
 export const ATTENDED_MS = 30_000;
 
@@ -329,9 +331,11 @@ export class ParkSim implements Stage, Host {
       this.attendedAt -= back;
       this.toldAt -= back;
       this.recall.shift(back);
+      if (this.watchedAt !== null) this.watchedAt -= back;
       for (const a of this.actors.values()) a.since -= back;
     }
     this.now = now;
+    this.watchedAt ??= now;
   }
 
   /**
@@ -1282,6 +1286,8 @@ export class ParkSim implements Stage, Host {
   watching = true;
   /** since when that is so (sim time) */
   private watchAt = 0;
+  /** … and since when by the clock (epoch ms); null: not known yet */
+  private watchedAt: number | null = null;
   /** when the pointer last moved over the picture (epoch ms) */
   private attendedAt = -Infinity;
   /** which model a board is: as wide as its name, and on a table lower than on the lawn */
@@ -1310,6 +1316,7 @@ export class ParkSim implements Stage, Host {
     if (on === this.watching) return;
     this.watching = on;
     this.watchAt = this.t;
+    this.watchedAt = this.now || null;
   }
   attend(now: number, yaw?: number): void {
     this.attendedAt = now;
@@ -1325,7 +1332,7 @@ export class ParkSim implements Stage, Host {
   }
   /** … and then nothing moves, and no time passes, until somebody watches again. Nobody is left in the air for it */
   private get asleep(): boolean {
-    if (this.watching || this.t - this.watchAt < REST_S) return false;
+    if (this.watching || (this.t - this.watchAt < REST_S && this.now - (this.watchedAt ?? this.now) < REST_MS)) return false;
     for (const a of this.actors.values()) if (a.air) return false;
     return true;
   }

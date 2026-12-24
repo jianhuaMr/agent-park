@@ -5,8 +5,8 @@
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { atRest, backHome, drag, expectNothingPainted, groundPoint, openPark } from './hand';
-import { collectPageErrors, expect, personOf, sceneState, tempRoot, test } from './helpers';
+import { atRest, backHome, drag, expectNothingPainted, groundPoint, openPark, sizeArrived } from './hand';
+import { collectPageErrors, expect, personOf, sceneState, setWindowSize, tempRoot, test } from './helpers';
 import { notWired } from './wired';
 
 /** width and height a PNG says it has */
@@ -130,7 +130,11 @@ test('everybody comes to the tree, at most sixteen, and goes back to their own p
   const why = notWired('gathering');
   test.info().skip(why !== '', why);
   test.setTimeout(180_000);
-  const { page } = await openPark({ demo: true });
+  const { app, page } = await openPark({ demo: true });
+  // the park is as wide as its window now (docs/tasks/V012.md A1): in a wide one these few are as close as it goes already
+  await setWindowSize(app, page, 960, 640);
+  await sizeArrived(page);
+  await atRest(page);
   const WHO = 'demo-sleepy';
   await expect.poll(async () => (await personOf(page, WHO))?.spot ?? null, { timeout: 40_000 }).not.toBeNull();
   const seats = async (): Promise<Record<string, string | null>> => Object.fromEntries((await sceneState(page))!.people.map((p) => [p.id, p.spot]));

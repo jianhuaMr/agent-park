@@ -1,6 +1,6 @@
 /**
- * (v0.3.0) All day without clicking: the empty office is one quiet line at the top (no card),
- * 【今天】 lists what happened, a finished turn does not notify by default, a certain wait
+ * (v0.3.0) All day without clicking: the empty park says nothing about it,
+ * the 动态 page lists what happened, a finished turn does not notify by default, a certain wait
  * notifies once, and do-not-disturb holds notifications and ends with one summary.
  * Synthetic transcripts and hook requests, temp dirs only. Notifications are read from the
  * E2E record (`__aoNotified`): a build under test shows none (src/main/shell/osNotification.ts).
@@ -9,7 +9,7 @@ import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import type { FeedItem } from '../../src/shared/types';
-import { HTTP_HOOKS, agentsOf, collectPageErrors, expect, launchApp, openPanelIfDrawer, postJson, test, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
+import { HTTP_HOOKS, agentsOf, collectPageErrors, expect, launchApp, postJson, showFeed, showRoster, test, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
 let app: LaunchedApp | undefined;
 
@@ -65,36 +65,32 @@ async function certainWait(url: string, sessionId: string, cwd: string): Promise
   for (const body of events) expect((await postJson(url, body)).status).toBe(200);
 }
 
-test('empty office: one quiet line at the top, no card, nothing to click; 【今天】 is empty', async () => {
+test('empty park: no number, no words over it, no panel; the pages of the panel are empty', async () => {
   app = await launchApp();
   const page = await app.mainWindow();
   const pageErrors = collectPageErrors(page);
   await waitForUi(page);
-  const strip = page.getByTestId('empty-office');
-  await expect(strip).toBeVisible();
-  await expect(strip).toHaveText('现在没有人在工作，你开工后这里就能看见');
-  await expect(strip).toHaveClass(/ao-empty-strip/);
-  await expect(page.locator('.ao-empty-card')).toHaveCount(0);
-  await expect(strip.locator('button, a')).toHaveCount(0);
-  // a line near the top edge, not a layer over the office
-  const office = await page.getByTestId('office').boundingBox();
-  const box = await strip.boundingBox();
-  expect(office && box).toBeTruthy();
-  expect(box!.height).toBeLessThan(40);
-  expect(Math.abs(box!.y - office!.y)).toBeLessThan(20);
-  const g = (el: unknown): string =>
-    (globalThis as unknown as { getComputedStyle(e: unknown): { pointerEvents: string } }).getComputedStyle(el).pointerEvents;
-  expect(await strip.evaluate(g)).toBe('none');
-  await openPanelIfDrawer(page);
+  // docs/tasks/V012.md A2, A5: a number that is zero is not there, and the park is not commented on
+  await expect(page.locator('[data-testid^="counter-"]')).toHaveCount(0);
+  await expect(page.getByTestId('toasts')).toBeEmpty();
+  await expect(page.getByTestId('name-card')).toHaveCount(0);
+  await expect(page.getByTestId('side-panel')).toHaveCount(0);
+  // the whole window is the park
+  expect(await page.getByTestId('office-canvas').boundingBox()).toEqual({ x: 0, y: 0, ...(await page.evaluate(() => {
+    const g = globalThis as unknown as { innerWidth: number; innerHeight: number };
+    return { width: g.innerWidth, height: g.innerHeight };
+  })) });
+  await showRoster(page);
   const panel = page.getByTestId('side-panel');
-  await expect(panel.locator('.ao-panel-title')).toHaveText('同事');
+  await expect(panel.getByTestId('side-tab-people')).toHaveText('同事');
   await expect(panel.getByRole('searchbox', { name: '搜索同事、项目或动作', exact: true })).toHaveAttribute('placeholder', '搜索同事、项目或动作');
+  await panel.getByTestId('side-tab-feed').click();
   await expect(page.getByTestId('today-empty')).toBeVisible();
   if (SHOTS) await page.screenshot({ path: join(SHOTS, 'empty-office.png') });
   expect(pageErrors).toEqual([]);
 });
 
-test('a finished turn does not notify by default (it does when switched on); 【今天】 lists the handover', async () => {
+test('a finished turn does not notify by default (it does when switched on); 动态 lists the handover', async () => {
   test.setTimeout(90_000);
   app = await launchApp();
   const page = await app.mainWindow();
@@ -134,8 +130,8 @@ test('a finished turn does not notify by default (it does when switched on); 【
   await expect.poll(async () => (await agentsOf(page)).find((a) => a.id === session)?.status, { timeout: 10_000 }).not.toBe('working');
   expect(await notified(app)).toEqual([]);
 
-  // 【今天】 (nobody selected) names the handover
-  await openPanelIfDrawer(page);
+  // the 动态 page names the handover
+  await showFeed(page);
   const rows = page.getByTestId('today-rows');
   await expect(rows).toContainText('你交代给');
   if (SHOTS) await page.screenshot({ path: join(SHOTS, 'today.png') });
