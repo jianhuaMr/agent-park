@@ -217,7 +217,6 @@ export class ParkEngine implements OfficeEngine {
   private readonly rate = new Pace();
   /** whether the last picture was one of a movement */
   private flowing = false;
-  readonly always: boolean;
 
   private agents: AgentSnapshot[] = [];
   private readonly staff = new Map<string, StaffInfo>();
@@ -303,7 +302,6 @@ export class ParkEngine implements OfficeEngine {
     this.focusMode = opts.focusMode ?? false;
     this.maxFps = opts.maxFps;
     this.scaleOpt = opts.scale ?? 'auto';
-    this.always = opts.tagsAlways === true;
     this.now = opts.now ?? (() => Date.now());
     const map = this.widget ? WIDGET_MAP : PARK_MAP;
     this.sim = new ParkSim(map, opts.seed ?? 1);
@@ -1019,7 +1017,8 @@ export class ParkEngine implements OfficeEngine {
       const fps = this.pace(now);
       const due = fps > 0 && (!this.held || performance.now() - this.paintedAt > 1000 / fps - 4);
       // some words count the minutes
-      const older = minute !== this.paintedMinute && this.tags.speaking;
+      // … and some have their time: the timer for it is late, or was lost while the window was away
+      const older = (minute !== this.paintedMinute && this.tags.speaking) || this.tags.next <= now;
       this.drew = this.lively() || ((this.asked || due || older) && !this.early(ts));
       if (this.drew) {
         this.paint();
@@ -1278,6 +1277,7 @@ export class ParkEngine implements OfficeEngine {
     const d = v.dpr * (this.widget && typeof this.scaleOpt === 'number' && this.scaleOpt >= 3 ? 1.2 : 1);
     this.gliding = this.tags.step(this.flowBy, d, this.news, rest || this.reduced, rest);
     this.tags.draw();
+    this.remind(this.tags.next);
     if (this.softLeft > 0) {
       const u = this.softLeft / SHARPEN;
       c.globalAlpha = u * u * (3 - 2 * u);
@@ -1294,6 +1294,30 @@ export class ParkEngine implements OfficeEngine {
       this.warmed = true;
       whenIdle(() => this.warm());
     }
+  }
+  /**
+   * What is written changes at `at` (epoch ms) without anything else happening: a name under the pointer
+   * comes or goes, a word about a change has had its time. One picture then, and none until then.
+   */
+  private remind(at: number): void {
+    if (at === this.remindAt) return;
+    this.remindAt = at;
+    if (this.reminder) clearTimeout(this.reminder);
+    this.reminder = null;
+    if (at === Infinity) return;
+    this.reminder = setTimeout(() => {
+      this.reminder = null;
+      // a clock that stands (a test's, a picture's) has not come there: the same time is not asked for again
+      if (this.destroyed || this.now() < at) return;
+      this.remindAt = Infinity;
+      this.wake();
+    }, Math.max(0, at - this.now()) + 1);
+  }
+  private reminder: ReturnType<typeof setTimeout> | null = null;
+  private remindAt = Infinity;
+  /** all stand for the photo: nothing is written on the boards, as on the photo itself */
+  get posing(): boolean {
+    return this.former !== null;
   }
   /** the words as they are on their way: painted before the first gesture, and new ones as they come */
   private *refine(): Chore {
@@ -1807,6 +1831,7 @@ export class ParkEngine implements OfficeEngine {
     later.moves(this, false);
     if (this.raf) cancelAnimationFrame(this.raf);
     if (this.timer) clearTimeout(this.timer);
+    if (this.reminder) clearTimeout(this.reminder);
     for (const off of this.offs) off();
     this.canvas.style.cursor = '';
     this.handlers.clear();

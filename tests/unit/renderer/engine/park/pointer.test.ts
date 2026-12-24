@@ -626,9 +626,9 @@ describe('the pointer', () => {
     return n;
   }
 
-  it('rests where the words of somebody come to hang only after the island stands: they are told then, and stay under it', async () => {
+  it('rests where the mark of somebody hangs once the island stands: they are told then, and stay under it', async () => {
     const p = await full();
-    let [came, late] = [0, 0];
+    let late = 0;
     let first: string | null | undefined;
     let last = 0;
     const n = await rests(
@@ -640,15 +640,13 @@ describe('the pointer', () => {
       },
       (q, name) => {
         expect(right(p, q), name).toBe(true);
-        if (first !== under(p, q)) came++;
         late = Math.max(late, last);
         // nobody comes, goes and comes again
         expect(p.told.filter((id) => id !== null).length, name).toBeLessThan(3);
       }
     );
     expect(n).toBeGreaterThan(12);
-    // or this test says nothing: some words came under the pointer only then
-    expect(came).toBeGreaterThan(1);
+    // a mark is over its head as soon as the island stands: no words come to hang there later (v0.1.2, B1)
     expect(late).toBeLessThan(0.7);
   });
 
