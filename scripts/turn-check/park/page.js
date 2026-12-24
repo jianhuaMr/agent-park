@@ -99,16 +99,22 @@
   /**
    * How much of each face the picture shows: the same moment painted with and without that person, in the
    * round of the head, read before anything is written over the picture. Shares, 1 = all of it to be seen.
-   * `hip`: where a pose keeps the height of the hips.
+   * `hip`: where a pose keeps the height of the hips. `out`: the share that lies outside of the picture, which
+   * is not to be seen either. `trunk`: one that the picture leaves out, and that hides all the same
    */
   const over = document.createElement('canvas');
-  const faces = (who, hip) => {
+  const faces = (who, hip, trunk) => {
     const g = e().gpu.canvas;
     const [w, h, k] = [g.width, g.height, e().view.scale];
     const at = who.map((a) => {
       const [x, y] = e().orbit.toScreen(a.x, a.y + (a.pose[hip] + 0.675) * a.scale, a.z);
       const [rx, ry] = [0.25 * a.scale * k, 0.24 * a.scale * k];
-      return { a, x0: Math.round(x - rx), y0: Math.round(y - ry), w: Math.max(2, Math.round(2 * rx)), h: Math.max(2, Math.round(2 * ry)) };
+      let bole = null;
+      if (trunk && e().orbit.near(trunk.x, trunk.z) > e().orbit.near(a.x, a.z)) {
+        const [tx, low] = e().orbit.toScreen(trunk.x, 0, trunk.z);
+        bole = { x: tx, r: trunk.r * k, low, high: e().orbit.toScreen(trunk.x, trunk.top, trunk.z)[1] };
+      }
+      return { a, bole, x0: Math.round(x - rx), y0: Math.round(y - ry), w: Math.max(2, Math.round(2 * rx)), h: Math.max(2, Math.round(2 * ry)) };
     });
     over.width = w;
     over.height = h;
@@ -125,19 +131,38 @@
       c.drawImage(g, q.x0, q.y0, q.w, q.h, q.x0, q.y0, q.w, q.h);
       q.a.y = y;
       const [a, b] = [all[i], read(q)];
-      let [n, on] = [0, 0];
+      let [n, on, out] = [0, 0, 0];
       for (let v = 0, o = 0; v < q.h; v++) for (let u = 0; u < q.w; u++, o += 4) {
         const [du, dv] = [((u + 0.5) / q.w) * 2 - 1, ((v + 0.5) / q.h) * 2 - 1];
         if (du * du + dv * dv > 1) continue;
         n++;
-        // what is outside of the picture is not to be seen either
         const [X, Y] = [q.x0 + u, q.y0 + v];
-        if (X >= 0 && Y >= 0 && X < w && Y < h && Math.max(Math.abs(a[o] - b[o]), Math.abs(a[o + 1] - b[o + 1]), Math.abs(a[o + 2] - b[o + 2]), Math.abs(a[o + 3] - b[o + 3])) > 2) on++;
+        if (X < 0 || Y < 0 || X >= w || Y >= h) out++;
+        else if (q.bole && Math.abs(X - q.bole.x) < q.bole.r && Y > q.bole.high && Y < q.bole.low) continue;
+        else if (Math.max(Math.abs(a[o] - b[o]), Math.abs(a[o + 1] - b[o + 1]), Math.abs(a[o + 2] - b[o + 2]), Math.abs(a[o + 3] - b[o + 3])) > 2) on++;
       }
-      return { id: q.a.id, seen: on / n };
+      return { id: q.a.id, seen: on / n, out: out / n };
     });
     paint();
     return out;
+  };
+  /**
+   * The same with only the people, the ground and the trunk of the big tree in the picture: the rule for new
+   * places asks who is behind somebody else or that trunk. Leaves give way by themselves, and that takes them a
+   * moment. A trunk is of one piece with its leaves, so it is put back as a post
+   */
+  const among = (who, hip, trunk) => {
+    const g = e().gpu;
+    const had = g.crowns.map((d) => d.mesh);
+    g.crowns.forEach((d) => (d.mesh = nothing(d.mesh)));
+    g.keptOf.scale = 0;
+    try {
+      return without(() => true, () => faces(who, hip, trunk));
+    } finally {
+      g.crowns.forEach((d, i) => (d.mesh = had[i]));
+      g.keptOf.scale = 0;
+      paint();
+    }
   };
   /** a place on somebody's body the hand can press: nothing else is there, not even their own bubble */
   const body = (id) => {
@@ -213,7 +238,7 @@
     const [b, k, r] = [box(), dpr(), (e().tags.heads?.[0]?.w ?? 0) / 2];
     return list.map((t) => ({ box: { x: b.x + t.b.x / k, y: b.y + t.b.y / k, w: t.b.w / k, h: t.b.h / k }, brief: t.brief, head: { x: b.x + (t.ex.at + r) / k, y: b.y + (t.ey.at + r) / k, r: r / k }, id: t.a.id, says: t.say && t.talk.at > 0.05 ? t.text : '', level: t.level, name: t.call.at > 0.05 || (t.say && t.talk.at > 0.05) ? t.a.snap.displayName : '', away: t.away || t.edge.at > 0.05, strong: t.edge.at}));
   };
-  window.__park = { e, tags, sim, box, to, ground, props, actors, plain, me, pixels, changed, paint, without, drawn, person, faces, body, crown, nothing, spy, taps, around, view, heard: [] };
+  window.__park = { e, tags, sim, box, to, ground, props, actors, plain, me, pixels, changed, paint, without, drawn, person, faces, among, body, crown, nothing, spy, taps, around, view, heard: [] };
   // what the engine tells the page, from now on
   if (typeof e().on === 'function') for (const n of ['select', 'follow', 'activate', 'openDelivery', 'openStaff', 'view', 'hover', 'pointerOverContent', 'gathered']) e().on(n, (v) => window.__park.heard.push([n, v]));
 })();

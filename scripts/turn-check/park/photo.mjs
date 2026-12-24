@@ -8,6 +8,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { longestWait, max, owed, tug } from '../motion.mjs';
 import { need, Park } from './park.mjs';
+import { least, other, standing, verdict } from './stands.mjs';
 import { SEATED } from './steps.mjs';
 
 /** @typedef {import('../lib.mjs').Pt} Pt */
@@ -175,71 +176,56 @@ piece('photo.faces', async ({ open, say, map }) => {
 const PLACES = "Object.fromEntries(__park.actors().filter((a) => a.play?.kind === 'photo').map((a) => [a.id, (a.play.spot ?? a.goal)?.x.toFixed(2) + ' ' + (a.play.spot ?? a.goal)?.z.toFixed(2)]))";
 /** … and where they really are */
 const WHERE = "Object.fromEntries(__park.actors().filter((a) => a.play?.kind === 'photo').map((a) => [a.id, [a.x, a.z]]))";
-/** who is in one of the two groups only @param {object} a @param {object} b */
-const away = (a, b) => Object.keys({ ...a, ...b }).filter((id) => !(id in a && id in b)).length;
-/** who has another place @param {Record<string, string>} a @param {Record<string, string>} b */
-const other = (a, b) => Object.keys(a).filter((id) => id in b && a[id] !== b[id]).length;
-/** who has moved, by more than 5 cm @param {Record<string, Two>} a @param {Record<string, Two>} b @typedef {[x: number, z: number]} Two */
-const strayed = (a, b) => Object.entries(a).filter(([id, [x, z]]) => b[id] && Math.hypot(b[id][0] - x, b[id][1] - z) > 0.05).length;
 
 /**
  * The same faces from the places where they stand, once all of them have turned to where the camera is now. The
  * product decides about new places in the picture in which the island has come to rest, for a group that looks
  * here; on the screen they still look to where the camera was, and an arm or the hair of somebody turned
- * otherwise hides another part. Within one moment they are turned, painted and turned back: nothing goes on
- * @param {number} hip
+ * otherwise hides another part, and a crown that has not given way yet all of them. Within one moment they are
+ * turned, painted and turned back: nothing goes on
+ * @param {number} hip @param {{ x: number, z: number, r: number, top: number }} tree its trunk
  */
-const TURNED = (hip) => `(() => { const who = __park.actors().filter((a) => a.play?.kind === 'photo'), to = __park.e().getPose().yaw + Math.PI / 4, was = who.map((a) => a.yaw); for (const a of who) a.yaw = to; try { return __park.faces(who, ${hip}); } finally { who.forEach((a, i) => (a.yaw = was[i])); __park.paint(); } })()`;
+const TURNED = (hip, tree) => `(() => { const who = __park.actors().filter((a) => a.play?.kind === 'photo'), to = __park.e().getPose().yaw + Math.PI / 4, was = who.map((a) => a.yaw); for (const a of who) a.yaw = to; try { return __park.among(who, ${hip}, ${JSON.stringify(tree)}); } finally { who.forEach((a, i) => (a.yaw = was[i])); __park.paint(); } })()`;
 /** the engine says that all of them stand and look here: it tells the page with this, and the shutter opens */
 const STAND = "__park.heard.findLast(([n]) => n === 'gathered')?.[1] === true";
 /** how far each of them looks past the viewer, body, shoulders and head, degrees @param {{ torsoY: number, headY: number }} P */
 const PAST = (P) => `(() => { const to = __park.e().getPose().yaw + Math.PI / 4; return __park.actors().filter((a) => a.play?.kind === 'photo').map((a) => { const d = a.yaw + a.pose[${P.torsoY}] + a.pose[${P.headY}] - to; return Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) * 180 / Math.PI; }); })()`;
-/** a face that shows less than that may be read either way: the product goes by the round of an average head, this rig by the pixels */
-const CLEAR = 0.6;
 /** degrees from above, for the turns in which nobody hides anybody */
 const STEEP = 60;
 
 piece('photo.steady', async ({ open, say, map, log }) => {
-  const { P } = await map();
+  const { P, TREE } = await map();
+  // as thick as the bark (art/scenery.ts), up to its first limbs
+  const tree = { x: TREE.x, z: TREE.z, r: 0.33, top: 2.6 };
   const s = await open({ query: '&empty=1', fresh: true });
   await s.many(15);
   await s.skip(25_000);
   await gather(s);
   await s.stage.rest(1500);
-  let [bad, turns, hid, clear] = [0, 0, 0, 0];
+  let bad = 0;
+  /** turns by more than 60 degrees, and what they prove (stands.mjs) */
+  const wide = { all: 0, going: 0, staying: 0 };
   /** @type {string[]} */
   const notes = [];
-  /** @param {number} n @param {string} what */
-  const count = (n, what) => void (n && ((bad += n), notes.push(`${n} ${what}`)));
-  /** @typedef {{ id: string, seen: number }[]} Faces @param {Faces} f */
-  const least = (f) => Math.min(...f.map((q) => q.seen));
-  const hidden = (/** @type {Faces} */ f) => f.filter((q) => q.seen < 0.5).length;
-  const told = (/** @type {Faces} */ f) => `the least seen face ${(least(f) * 100).toFixed(1)}%, ${hidden(f)} hidden`;
+  const told = (/** @type {import('./stands.mjs').Face[]} */ f) => `the least seen face ${(least(f) * 100).toFixed(1)}%`;
   /** the group on the screen, faces and where they look */
-  const look = async () => {
-    const faces = /** @type {Faces} */ (await s.eval(FACES(P.hipY)));
-    const past = /** @type {number[]} */ (await s.eval(PAST(P)));
-    return { faces, past: past.filter((d) => d > 20).length, most: Math.max(...past) };
-  };
+  const look = async () => ({ faces: /** @type {import('./stands.mjs').Face[]} */ (await s.eval(FACES(P.hipY))), past: /** @type {number[]} */ (await s.eval(PAST(P))) });
   /** a hand turns the island and lets go, and the group is left alone for a while */
   const turn = async () => {
     const from = await s.stage.empty(0.06, 0.9);
     // the old places are read in the very first picture that stands, before anybody can have left them
     await s.eval(`void (window.__rest = { was: null, moved: false, faces: null })`);
-    await s.watch(`(() => { const R = __rest, y = __park.e().getPose().yaw, on = ${PLACES}; const goes = R.was !== null && Math.abs(y - R.was) > 1e-6; R.was = y; if (goes) R.moved = true; else if (R.moved && !R.faces && !__park.e().orbit.around.busy) { const w = __probe.S.watch; __probe.S.watch = null; R.faces = ${TURNED(P.hipY)}; __probe.S.watch = w; } return { on, goes, done: !!R.faces }; })()`);
+    await s.watch(`(() => { const R = __rest, y = __park.e().getPose().yaw, on = ${PLACES}; const goes = R.was !== null && Math.abs(y - R.was) > 1e-6; R.was = y; if (goes) R.moved = true; else if (R.moved && !R.faces && !__park.e().orbit.around.busy) { const w = __probe.S.watch; __probe.S.watch = null; R.faces = ${TURNED(P.hipY, tree)}; __probe.S.watch = w; } return { on, goes, done: !!R.faces }; })()`);
     const a = await s.stage.play({ hz: 60, ms: 4200, hands: [{ down: 20, up: 1500, path: (ms) => ({ x: from.x + 560 * (0.5 - Math.cos((Math.PI * Math.min(ms, 1400)) / 1400) / 2), y: from.y }) }] });
     await s.watch(null);
     const turned = Math.abs(/** @type {Row} */ (a[a.length - 1]).yaw - /** @type {Row} */ (a[0]).yaw);
     const stood = a.findIndex((r) => r.w.done);
     need(stood > 0, 'the view never comes to rest');
-    const before = /** @type {Faces} */ (await s.eval('__rest.faces'));
+    const there = await s.eval('__rest.faces');
     const first = /** @type {Row} */ (a[0]).w.on;
-    count(max(a.slice(0, stood).map((r) => other(first, r.w.on))), 'on the way');
     // whether they went to other places or only turned: the next look is at a group that is done
     const took = await s.until(STAND, 12);
-    count(took > 12 ? 1 : 0, 'time they never stand and look here');
-    const now = await s.eval(PLACES);
-    const after = other(first, now);
+    const then = took > 12 ? null : await s.eval(PLACES);
     const one = await look();
     // from then on they stay as they are: whoever looks for the right moment has a group that keeps still
     const at = await s.eval(WHERE);
@@ -247,25 +233,23 @@ piece('photo.steady', async ({ open, say, map, log }) => {
     const still = (await s.stage.play({ hz: 30, ms: 6000 })).map((r) => r.w);
     await s.watch(null);
     const two = await look();
+    const way = a.map((r) => r.w.on);
+    const found = standing({ first, way: way.slice(0, stood), set: way.slice(stood), there, then, at, still, looks: [one, two] });
     const view = await s.view();
-    log(`  photo.steady: turned ${turned.toFixed(0)}, from ${view.pitch.toFixed(0)} degrees above; where they stood ${told(before)}; ${after} of ${Object.keys(first).length} took new places; done ${took.toFixed(1)} s later, then ${told(one.faces)}, ${one.most.toFixed(0)} degrees past the viewer; 6 s later ${told(two.faces)}, ${two.most.toFixed(0)} degrees`);
-    if (turned > 60) turns++;
-    if (hidden(before)) hid++;
-    else if (least(before) > CLEAR) clear += turned > 60 ? 1 : 0, count(after, 'at rest, although every face is to be seen');
-    else if (after) notes.push(`${after} at rest with a face just at the half, not judged`);
-    // nobody hides anybody by going away: all of them stay in the picture
-    count(Math.max(max(a.map((r) => away(first, r.w.on))), away(first, now), max(still.map((w) => away(at, w)))), 'left the photo, or came to it');
-    count(max(still.map((w) => strayed(at, w))), 'did not stay where they stood');
-    count(Math.max(hidden(one.faces), hidden(two.faces)), 'faces hidden once they are done');
-    count(Math.max(one.past, two.past), 'look past the viewer');
+    log(`  photo.steady: turned ${turned.toFixed(0)}, from ${view.pitch.toFixed(0)} degrees above; where they stood ${told(there)} (${verdict(there)}); ${then ? other(first, then) : 'nobody knows how many'} of ${Object.keys(first).length} took new places; done ${took.toFixed(1)} s later, then ${told(one.faces)}, ${max(one.past).toFixed(0)} degrees past the viewer; 6 s later ${told(two.faces)}, ${max(two.past).toFixed(0)} degrees`);
+    for (const [n, what] of found.bad) (bad += n), notes.push(`${n} ${what}`);
+    if (turned <= 60) return;
+    wide.all++;
+    if (found.proves) wide[found.proves]++;
   };
-  for (let k = 0; k < 8 && !(turns >= 3 && hid); k++) await turn();
+  // (once something is wrong, enough was seen)
+  for (let k = 0; k < 8 && !(wide.all >= 3 && (wide.going || bad)); k++) await turn();
   // from further above nobody hides anybody, however far the island turns: there nobody has a reason to go
-  await rest(s, (await s.view()).yaw, STEEP);
-  for (let k = 0; k < 4 && clear < 2; k++) await turn();
+  if (!bad) await rest(s, (await s.view()).yaw, STEEP);
+  for (let k = 0; k < 4 && !wide.staying && !bad; k++) await turn();
   // what was seen to go wrong went wrong; that nothing did says something only where it could have
-  const lacks = bad ? [] : [hid ? '' : 'no face was ever hidden where they stood', clear ? '' : 'after no wide turn all faces were clearly to be seen'].filter(Boolean);
-  say('photo.steady', bad, lacks.length ? Math.min(turns, 2) : turns, `${notes.join(', ') || `${turns} turns`}; after ${hid} a face was hidden where they stood, after ${clear} wide ones none${lacks.length ? `: ${lacks.join(', ')}, so nothing proves that this is seen` : ''}`);
+  const lacks = bad ? [] : [wide.going ? '' : 'no face was ever clearly hidden where they stood', wide.staying ? '' : 'after no wide turn all faces were clearly to be seen'].filter(Boolean);
+  say('photo.steady', bad, lacks.length ? Math.min(wide.all, 2) : wide.all, `${notes.join(', ') || `${wide.all} turns`}; after ${wide.going} a face was hidden where they stood, after ${wide.staying} none, after ${wide.all - wide.going - wide.staying} one was too close to the half to say${lacks.length ? `: ${lacks.join(', ')}, so nothing proves that this is seen` : ''}`);
 });
 
 piece('photo.pitch', async ({ open, say }) => {
