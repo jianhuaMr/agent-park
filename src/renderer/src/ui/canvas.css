@@ -197,6 +197,11 @@
 .ao-toast-main {
   padding: 8px 4px 8px 10px;
 }
+/* the ring lies inside the note, and is as round as it */
+.ao-toast-main:focus-visible {
+  outline-offset: -3px;
+  border-radius: 11px;
+}
 .ao-toast.is-folded .ao-toast-main {
   padding-left: 12px;
 }
@@ -984,13 +989,8 @@ button.ao-act-btn:focus-visible {
   gap: var(--sp-2);
 }
 
-/* who the camera goes along with: at the top in the middle, or under the numbers where these reach that far */
-@media (max-width: 1240px) {
-  .ao-follow-chip {
-    top: 58px;
-  }
-}
-.ao-app.is-docked .ao-follow-chip {
+/* who the camera goes along with: in the middle, under the numbers, which reach that far when there are many */
+.ao-follow-chip {
   top: 58px;
 }
 .ao-app.is-narrow.has-side .ao-follow-chip {
