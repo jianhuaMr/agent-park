@@ -49,6 +49,7 @@
 - 打开了“减少动态效果”时，转岛没有惯性，视角直接切换，也没有飞机、小鸟、挥手和散步。
 - 合影最多 16 人，帮手不进来。“今天完成 N 件”只算交出了文件的事；没有或者数不到时，这一行不写。更新后的第一天可能少算。
 - 顺不顺滑只在很少几种显卡和屏幕上量过。
+- 窗口开得很大（例如 2560×1400）时，刚开始转岛或者按快门的那一下，画面偶尔会慢一拍。
 - 从 v0.1.0 更新：下载新的安装包，直接运行。公园开着时，安装程序会先问一句，点“确定”就关掉它再装。设置、名字和精准模式都保留。
 - 只有 Windows 10 / 11（64 位）的安装包，仍然没有代码签名。Windows 可能提示“Windows 已保护你的电脑”：点“更多信息”，再点“仍要运行”。
 
@@ -412,7 +413,55 @@
   - 为什么：没有会话的同事点开的是档案，镜头不跟；鼠标碰不到“我”。原文说得太宽。
 - `f4bac3b` [Docs] PARK: the camera does not turn for the group photo, the people face it
   - 为什么：大家按镜头现在的方向站位，镜头只靠过去，原文写反了。
-- （本提交）[Docs] CHANGELOG: only somebody with a session is followed, and the commits of the texts
+- `51248da` [Docs] CHANGELOG: only somebody with a session is followed, and the commits of the texts
+  - 为什么：“双击一个人就跟着他”对没有会话的同事不成立。
+- `c80149f` [Test] Board mode: the three one-screen tests run on a computer with two screens as well
+  - 为什么：双屏的电脑上，这三个测试以前整个跳过。
+- `6cf4502` [Test] The widget's handle: what the window does counts from the press on, not from before it
+  - 为什么：真鼠标不在窗口上，系统会先说“鼠标离开了”，再轮到测试的按下。
+- `248075d` [Park] In the photo a deliberate move aside and a chosen size stay, however early the hand comes
+  - 为什么：合影开头 0.7 秒里特意做的拖动和放大，松手后被撤销。
+- `e402ed5` [Park] The photo is painted in stripes beside the picture of the window, and its card is made without the graphics card
+  - 为什么：按快门时画布改成照片大小再改回来，屏幕停 33 毫秒。
+- `7b73840` [Park] The finished photo comes up without holding the screen
+  - 为什么：照片出来时整张大图要解压，屏幕停 50 毫秒。
+- `6c0609b` [Park] A photo of which the graphics card gave back nothing is no photo
+  - 为什么：显卡中途出错时，会显示一张空白照片。
+- `42cd7bd` [Test] Turn check: a picture that the graphics card keeps from the screen counts as late
+  - 为什么：页面准时画完、显卡却没送上屏幕的停顿，原来读不到。
+- `034274d` [Test] Merge the group photo of the join branch, so that the new ruler and the product stand together
+- `7497ebf` [Park] The page tells the photo worker no word that is not on the card
+  - 为什么：结束的信号被当成印在卡片上的一个词。
+- `4f6efea` [Test] The window put away, resized and with less motion while the park is busy
+  - 为什么：窗口藏起来时一张不画，原来只在假装藏起来的页面里查过。
+- `38ca3ad` [Test] Turn check: two frames right behind each other are matched by their beginning and their end
+  - 为什么：两帧紧挨着跑完时，后一帧会配到前一帧上。
+- `b971949` [Docs] Merge the texts of v0.1.1
+- `cd8dd61` [Test] Turn check: a record with a hole in it is told as such, and nothing is read from it
+  - 为什么：浏览器的记录会丢掉一段，丢了的那段被读成停顿。
+- `6f12d83` [Test] Turn check: a scene that breaks off after a good first page does not pass
+  - 为什么：量三页取最差，后面一页中断时，凭第一页就算通过。
+- `599253d` [Test] Turn check: held() also counts a card hold-up that the rows call a loss although the screen lost nothing
+  - 为什么：屏幕没有丢画，行里却读成停顿，这种误报没有算进自测。
+- `5ff4212` [Test] Turn check: photo.steady looks at the faces once the group has turned to the viewer
+  - 为什么：产品按大家转过来以后的样子判断，这一行看的却是转身之前。
+- `fbf15d4` [Test] Turn check: the spoilt version with the image encoded on the thread reaches the new photo worker
+  - 为什么：照片改在后台线程里做以后，坏样本变得和好的一样。
+- `9a3eddd` [Park] A size chosen on the way to the group stays when the hand then moves the picture aside
+  - 为什么：镜头还在飞时选的大小，用右键一拖就没有了。
+- `241b528` [Test] Merge the finished turn check rows
+- `d745a19` [Test] Merge the window tests and the texts of v0.1.1
+- `dedf24d` [Test] The window test that moves the widget by its lawn pulls with a pen
+  - 为什么：真鼠标不在小窗口上时，系统先说“鼠标离开了”，拖动没有开始。
+- `ce68a9f` [Park] A part of the photo goes to the graphics card only when it has time to spare beside a moving island
+  - 为什么：窗口很大时，照片的一条挤进来，正在转的画面就晚到。
+- `158a97b` [Park] The photo's worker starts with the first part and ends when the island rests
+  - 为什么：开和关后台线程，正好落在按快门和照片弹出的时候。
+- `85ce8a8` [Test] Turn check: photo.steady watches the group on, and a wait already read stays when a later record has a hole
+  - 为什么：转身以后又有人被挡住、整群搬家，原来也算通过。
+- `2305598` [Park] Merge the photo that leaves the graphics card its time
+- `3ada2bf` [Test] Merge the last corrections of the turn check
+- （本提交）[Docs] CHANGELOG: the last commits of v0.1.1, and what a very large window does
 
 ## v0.1.0 — 2026-12-22
 
