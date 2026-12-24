@@ -529,12 +529,7 @@ export class ParkSim implements Stage, Host {
       const id = this.preferZone(project);
       const k = id === undefined ? -1 : this.map.zones.findIndex((z) => z.id === id);
       if (k >= 0) return k;
-      const was = this.formerly.get(project);
-      if (was !== undefined || !this.recall.memory) return was;
-      // new here: to the table one of them is used to
-      const own = members.find((m) => m.project === project && m.sits && m.active && m.liked !== null)?.liked;
-      const at = own ? this.map.zones.findIndex((z) => z.seats.some((s) => s.id === own)) : -1;
-      return at >= 0 ? at : undefined;
+      return this.formerly.get(project);
     };
     const plan = seating(this.claims, members, now, { zones: this.zoneSeats, prefer: liking, blocked: (id) => used.has(id) || this.onFeet(this.seatOf.get(id)!), spare });
     for (const [key, c] of this.claims) if (!plan.claims.has(key) && c.zone >= 0) this.formerly.set(key, c.zone);

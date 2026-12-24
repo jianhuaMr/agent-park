@@ -120,7 +120,8 @@ describe('the young tree', () => {
 });
 
 describe('their own seat', () => {
-  const m = memory({ 's-a': { seat: 'round12', seatDays: 9 }, 's-b': { seat: 'near2', seatDays: 2 } });
+  const used = { 's-a': { seat: 'round12', seatDays: 9 }, 's-b': { seat: 'near2', seatDays: 2 } };
+  const m = memory(used, { projects: Object.fromEntries([['a', 'round1'], ['b', 'long'], ['p', 'round1']].map(([key, zone]) => [projectMemoryKey(key!), { zone: zone!, last: NOW }])) });
   it('they sit there again, whoever comes first', () => {
     for (const order of [['a', 'b'], ['b', 'a']]) {
       const w = new World([]);
@@ -152,6 +153,25 @@ describe('their own seat', () => {
     w.sim.remember(memory({ 's-a': { seat: 'far1', seatDays: 9 } }, { projects: { [projectMemoryKey('p')]: { zone: 'round1', last: NOW } } }));
     w.set([at('a')]);
     expect(w.a('a').home?.id.startsWith('round1')).toBe(true);
+  });
+  it('a new project sits where there is room for all of it, wherever one of them was used to sit', () => {
+    const w = new World([]);
+    w.sim.remember(memory(used));
+    w.set(names(7).map((id, i) => at(id, { staffId: i ? id : 's-a' })));
+    const homes = names(7).map((id) => w.a(id).home!.id);
+    expect(homes.every((id) => tables.some((s) => s.id === id)), homes.join()).toBe(true);
+    expect(new Set(homes.map((id) => PARK_MAP.zones.findIndex((z) => z.seats.some((s) => s.id === id)))).size).toBe(1);
+  });
+  it('a project that has grown does not go back to a table that is too small for it', () => {
+    const w = new World([]);
+    w.sim.remember(m);
+    w.set(names(7).map((id) => at(id)));
+    expect(names(7).filter((id) => w.a(id).home!.id.startsWith('round1'))).toEqual([]);
+    // (as many as have room there do)
+    const v = new World([]);
+    v.sim.remember(m);
+    v.set(names(4).map((id) => at(id)));
+    expect(names(4).every((id) => v.a(id).home!.id.startsWith('round1'))).toBe(true);
   });
   it('somebody else sits there only when no other seat is free', () => {
     const id = new World([at('x')]).a('x').home!.id;
