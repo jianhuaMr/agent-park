@@ -207,8 +207,8 @@ export interface Stage {
    * second screen: a stroll now and then, as in v0.1.1, so that it rests most of the time.
    */
   leisure(on: boolean): void;
-  /** the pointer moved over the picture (epoch ms): for a while people change what they do more often */
-  attend(now: number): void;
+  /** the pointer moved over the picture (epoch ms): for a while people change what they do more often. `yaw`: the way to whoever looks (as in `gather`) */
+  attend(now: number, yaw?: number): void;
   /** the user is back after a long time away: one or two who are free look up and wave towards `yaw` (as in `gather`) */
   welcome(yaw: number): void;
   /** the pointer rests on somebody: if they are free they look up towards `yaw` for a moment; false: they do not */

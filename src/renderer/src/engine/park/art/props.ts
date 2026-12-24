@@ -288,11 +288,13 @@ function sign(m: Mesher, col: string): void {
   m.outline = 1;
 }
 
+/** what is in a cup */
+export const COFFEE = '#b08a70';
 /** as the ones on the tables, with something in it */
 function cup(m: Mesher, col: string): void {
   m.tube([{ y: 0, rx: 0.042 }, { y: 0.095, rx: 0.046 }], col, { n: 12, edge: 0.7 });
   m.outline = 0;
-  m.tube([{ y: 0.0955, rx: 0.038 }, { y: 0.096, rx: 0.038 }], '#b08a70', { n: 12 });
+  m.tube([{ y: 0.0955, rx: 0.038 }, { y: 0.096, rx: 0.038 }], COFFEE, { n: 12 });
   m.outline = 1;
 }
 

@@ -175,8 +175,8 @@ export class Plays {
   sapling: Spot | null = null;
   /** I am back after a long time, and look at them from there; null: no */
   private hello: number | null = null;
-  /** the way to whoever looks at the picture */
-  private viewer = TO_VIEWER;
+  /** the way to whoever looks at the picture, as far as it is known */
+  viewer = TO_VIEWER;
   /** only people who need the user move, no moment is played */
   private calm = false;
   /** me: at my place, on my way, or standing where I was sent */
@@ -233,7 +233,8 @@ export class Plays {
       clearOf: (x: number, z: number, but: Actor | null, r: number) => this.clearOf(x, z, but, r) && ![...this.ring, ...h.map.ask].some((s) => Math.hypot(s.x - x, s.z - z) < 0.6),
       taken: (s: Spot, but: Actor) => this.taken(s, but),
       stroll: (a: Actor) => this.stroll(a),
-      mySeat: () => this.mySeat()
+      mySeat: () => this.mySeat(),
+      viewer: () => this.viewer
     };
     this.pastimes = new Pastimes(h, ground);
     // who comes to me may stand where others come with a request: they are gone in a moment
@@ -836,13 +837,15 @@ export class Plays {
     // in the next step: what time it is now is known only then
     if (this.park) this.hello = yaw;
   }
-  /** I sit on a bench or under the tree: there somebody can sit down beside me */
+  /** I sit on a bench, under the tree or on a blanket: there somebody can sit down beside me. (Not at my own place: around it people work) */
   private mySeat(): MySeat | null {
     const me = this.ready();
     const perch = this.myPerch;
-    if (!me || !perch || (perch.kind !== 'bench' && perch.kind !== 'ring') || this.meAt !== 'stand' || me.play || !this.mySpot || me.spot !== this.mySpot || me.spot.seat !== 'bench') return null;
+    if (!me || !perch || perch.kind === 'seat' || this.meAt !== 'stand' || me.play || !this.mySpot || me.spot !== this.mySpot || me.spot.seat === 'stand') return null;
     const { x, z } = me.spot;
-    return { me, spot: me.spot, since: this.stoodAt, beside: perch.seats.filter((s) => Math.hypot(s.x - x, s.z - z) > 0.62 && Math.hypot(s.x - x, s.z - z) < 1.1) };
+    // on a blanket they sit in a ring, a little further apart
+    const far = perch.kind === 'blanket' ? 1.25 : 1.1;
+    return { me, spot: me.spot, since: this.stoodAt, beside: perch.seats.filter((s) => Math.hypot(s.x - x, s.z - z) > 0.62 && Math.hypot(s.x - x, s.z - z) < far) };
   }
   /** nobody does anything of their own accord any more; `walk`: they go back to their places on foot */
   private ownTime(walk: boolean): void {
@@ -1077,7 +1080,7 @@ export class Plays {
     a.air = null;
     // whatever waits for them on the ground goes on; else they pat their clothes first
     if (a.play) this.h.head(a);
-    else a.play = play(!this.calm && this.care.fedUp(a, this.now) ? 'huff' : 'dust', this.h.t);
+    else a.play = play(!this.calm && this.care.fedUp(a) ? 'huff' : 'dust', this.h.t);
   }
   /** `yaw`: the way to whoever looks */
   drop(yaw = TO_VIEWER): void {

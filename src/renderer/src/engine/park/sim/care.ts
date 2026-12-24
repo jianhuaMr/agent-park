@@ -9,9 +9,9 @@ import { hash01 } from '../../core/rng';
 import { turn } from '../render/math';
 import type { Spot } from '../world/map';
 import { characterOf } from './character';
-import { CUP_S, type Cup, type Cups } from './cups';
+import { CUP_S, type Cup, type Cups, type Place } from './cups';
 import type { Gestures, Point } from './gestures';
-import { MAX_STROLLERS } from './life';
+import { LEISURE_V, MAX_STROLLERS } from './life';
 import type { Host } from './plays';
 import { Pastimes, type Doing } from './pastimes';
 import type { Actor } from './sim';
@@ -23,8 +23,14 @@ export const TREAT_EVERY_MS = 10 * 60_000;
 /** they stay beside me for this long (ms), and are not the shy ones */
 const STAY_MS: readonly [number, number] = [45_000, 75_000];
 const SOCIABLE = 0.4;
-/** they stand so far in front of me with it, and so far to my side: hand to hand (m) */
-const OFFER_AT: readonly (readonly [number, number])[] = [[0.72, -0.25], [0.82, -0.25], [0.95, -0.2]];
+/**
+ * They stand so far in front of me with it, and so far to my side: hand to hand (m). Never right before me, so
+ * that my face and the cup are to be seen; beside me when I sit on a blanket, where nobody walks
+ */
+const OFFER_AT: readonly (readonly [number, number])[] = [[0.62, 0.55], [0.72, 0.55], [0.85, 0.5]];
+const OFFER_ON_BLANKET: readonly (readonly [number, number])[] = [[-0.11, 0.76], [-0.2, 0.85], [0, 0.9]];
+/** in the picture they are at least so far to the side of me (m), or behind me */
+const CLEAR = 0.42;
 /** a duck is pointed out to me by somebody this near (m), and not again before that (ms) */
 export const POINT_NEAR = 3.5;
 export const POINT_EVERY_MS = 2 * 60_000;
@@ -38,8 +44,11 @@ export const HUFF_S = 2;
 /** the pointer rests on somebody: they look up for so long (s), and the same one not again before that (ms) */
 const NOTICE_S = 1.7;
 export const NOTICE_EVERY_MS = 20_000;
-/** the top of a bench: there I leave my cup when I get up (m) */
+/** the top of a bench, and a blanket: there I leave my cup when I get up (m) */
 const BENCH_Y = 0.43;
+const BLANKET_Y = 0.035;
+/** the way there would lead through somebody who walks: another look after this long (s) */
+const LOOK_AGAIN_S = 0.5;
 /** further than this nobody looks over their shoulder (rad) */
 const BACK = 1.4;
 
@@ -59,6 +68,8 @@ export interface CareGround {
   taken(s: Spot, but: Actor): boolean;
   clearOf(x: number, z: number, but: Actor | null, r: number): boolean;
   mySeat(): MySeat | null;
+  /** the way to whoever looks at the picture (yaw) */
+  viewer(): number;
   readonly ducks: { readonly list: readonly { x: number; z: number }[] };
 }
 
@@ -66,6 +77,7 @@ export class Care {
   /** who is on the way to me or beside me, with what, and where I sat */
   private guest: { a: Actor; d: Doing; mine: Cup; theirs: Cup; at: Spot; seat: Spot } | null = null;
   private treated = -Infinity;
+  private retry = 0;
   private pointed = -Infinity;
   private greeted = -Infinity;
   private readonly noticed = new WeakMap<Actor, number>();
@@ -82,9 +94,9 @@ export class Care {
     this.lifts.set(a, [...(this.lifts.get(a) ?? []).filter((t) => now - t < LIFTS_MS), now]);
   }
   /** they are down again: was that once too often? */
-  fedUp(a: Actor, now: number): boolean {
-    const l = (this.lifts.get(a) ?? []).filter((t) => now - t < LIFTS_MS);
-    if (l.length < LIFTS) return false;
+  fedUp(a: Actor): boolean {
+    // counted from lift to lift, however long the last one took
+    if ((this.lifts.get(a)?.length ?? 0) < LIFTS) return false;
     this.lifts.delete(a);
     return true;
   }
@@ -167,24 +179,50 @@ export class Care {
     return g !== null && (c === g.mine || c === g.theirs);
   }
 
-  private look(seat: MySeat, now: number): void {
-    if (now - this.treated < TREAT_EVERY_MS || now - seat.since < TREAT_AFTER_MS + TREAT_LATER_MS * hash01(this.h.seed + 0xc0ff, Math.floor(seat.since / 1000)) || this.pastimes.walkers >= MAX_STROLLERS) return;
-    const { me, spot } = seat;
-    const beside = seat.beside.find((s) => !this.g.taken(s, me));
-    if (!beside) return;
+  /**
+   * Where they stand to hand it to me, and where they sit down afterwards: a little to my side, on the one of
+   * their place when that can be, so that they do not walk across me; never between me and whoever looks
+   */
+  private offer({ me, spot }: MySeat, free: readonly Spot[]): { at: readonly [number, number]; beside: Spot } | null {
     const [s, c] = [Math.sin(spot.yaw), Math.cos(spot.yaw)];
-    const at = OFFER_AT.map(([far, side]) => [spot.x + s * far + c * side, spot.z + c * far - s * side] as const).find(([x, z]) => this.h.paths.isOpen(x, z) && this.g.clearOf(x, z, me, 0.4));
-    if (!at) return;
+    const v = this.g.viewer();
+    const list = [1, -1].flatMap((over) =>
+      free.flatMap((beside) => {
+        const k = over * (Math.sign((beside.x - spot.x) * c - (beside.z - spot.z) * s) || 1);
+        return (spot.seat === 'ground' ? OFFER_ON_BLANKET : OFFER_AT).map(([far, by]) => ({ beside, x: s * far + c * by * k, z: c * far - s * by * k }));
+      })
+    );
+    /** how far beside me they are in the picture; behind me nobody hides me */
+    const seen = ({ x, z }: Point): number => (x * Math.sin(v) + z * Math.cos(v) < 0 ? CLEAR : Math.min(CLEAR, Math.abs(x * Math.cos(v) - z * Math.sin(v))));
+    const q = list.filter(({ x, z }) => this.h.paths.isOpen(spot.x + x, spot.z + z) && this.g.clearOf(spot.x + x, spot.z + z, me, 0.4)).sort((p, o) => seen(o) - seen(p))[0];
+    return q ? { at: [spot.x + q.x, spot.z + q.z], beside: q.beside } : null;
+  }
+  private look(seat: MySeat, now: number): void {
+    if (this.h.t < this.retry || now - this.treated < TREAT_EVERY_MS || now - seat.since < TREAT_AFTER_MS + TREAT_LATER_MS * hash01(this.h.seed + 0xc0ff, Math.floor(seat.since / 1000)) || this.pastimes.walkers >= MAX_STROLLERS) return;
+    const { me, spot } = seat;
+    const found = this.offer(seat, seat.beside.filter((s) => !this.g.taken(s, me)));
+    if (!found) return;
+    const { at, beside } = found;
     const social = (a: Actor): number => characterOf(a.snap.staffId ?? a.id).social;
     const a = [...this.h.actors.values()]
       .filter((o) => this.g.ready(o) && !o.play && o.spot !== null && o.spot === o.goal && social(o) >= SOCIABLE)
       .sort((p, q) => Math.hypot(p.x - me.x, p.z - me.z) - social(p) * 6 - Math.hypot(q.x - me.x, q.z - me.z) + social(q) * 6)[0];
     if (!a) return;
+    const to: Spot = { id: 'offer', x: at[0], z: at[1], yaw: Math.atan2(spot.x - at[0], spot.z - at[1]), seat: 'stand' };
+    if (this.h.meets(a, to, LEISURE_V)) {
+      this.retry = this.h.t + LOOK_AGAIN_S;
+      return;
+    }
     this.treated = now;
-    const d = this.pastimes.go(a, 'treat', { id: 'offer', x: at[0], z: at[1], yaw: Math.atan2(spot.x - at[0], spot.z - at[1]), seat: 'stand' });
+    const d = this.pastimes.go(a, 'treat', to);
     const [mine, theirs] = [this.cups.give(a, 'right', this.h.t), this.cups.give(a, 'left', this.h.t)];
     d.cup = theirs;
     this.guest = { a, d, mine, theirs, at: spot, seat: beside };
+  }
+  /** where my cup is left. On a blanket beside me: I may still sit there, with something to eat in the hand */
+  private down({ x, z, yaw, seat }: Spot): Place {
+    if (seat !== 'ground') return { x, y: BENCH_Y, z };
+    return { x: x + Math.sin(yaw) * 0.3 - Math.cos(yaw) * 0.32, y: BLANKET_Y, z: z + Math.cos(yaw) * 0.3 + Math.sin(yaw) * 0.32 };
   }
   private bring(now: number): void {
     const g = this.guest!;
@@ -199,7 +237,7 @@ export class Care {
     const gone = !seat || seat.spot !== g.at;
     if (d.home) return;
     // I got up: my cup stays where I sat
-    if (gone && 'a' in g.mine.at && g.mine.at.a.kind === 'me') this.cups.move(g.mine, { x: g.at.x, y: BENCH_Y, z: g.at.z }, t);
+    if (gone && 'a' in g.mine.at && g.mine.at.a.kind === 'me') this.cups.move(g.mine, this.down(g.at), t);
     if (!Pastimes.there(a)) {
       // I am off before they are there
       if (gone && d.n === 0) this.pastimes.leave(a);
@@ -208,9 +246,11 @@ export class Care {
     if (gone && d.till > now + 1500) d.till = now + 1500;
     if (now >= d.till) {
       // they take both cups along
-      const mine = g.mine.at;
+      const [mine, theirs] = [g.mine.at, g.theirs.at];
       if (!('a' in mine) || mine.a !== a) {
-        this.cups.move(g.mine, { a, hand: 'left' }, t);
+        // one in each hand: theirs has to be out of the left one first
+        if ('a' in theirs && theirs.hand === 'left') this.cups.move(g.theirs, { a, hand: 'right' }, t);
+        else this.cups.move(g.mine, { a, hand: 'left' }, t);
         d.quick = t + CUP_S;
         d.till = now + CUP_S * 1000 + 100;
       } else this.pastimes.leave(a);

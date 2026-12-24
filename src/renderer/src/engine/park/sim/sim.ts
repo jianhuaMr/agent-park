@@ -1274,8 +1274,9 @@ export class ParkSim implements Stage, Host {
     this.watching = on;
     this.watchAt = this.t;
   }
-  attend(now: number): void {
+  attend(now: number, yaw?: number): void {
     this.attendedAt = now;
+    if (yaw !== undefined) this.plays.viewer = yaw;
   }
   /** the pointer was over the picture a moment ago: people find something else to do more often */
   attended(now: number): boolean {

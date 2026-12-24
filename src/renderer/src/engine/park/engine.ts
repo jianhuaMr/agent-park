@@ -1721,7 +1721,7 @@ export class ParkEngine implements OfficeEngine {
     this.listen<PointerEvent>(el, 'pointermove', (e) => {
       this.pointer = { clientX: e.clientX, clientY: e.clientY };
       // somebody watches closely (no picture is made for it)
-      this.sim.attend(this.now());
+      this.sim.attend(this.now(), this.viewer);
       this.movedOn = performance.now();
       const g = this.down;
       if (g && g.id === e.pointerId) {
