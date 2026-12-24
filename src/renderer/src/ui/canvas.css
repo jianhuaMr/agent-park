@@ -821,7 +821,7 @@ button.ao-act-btn:focus-visible {
 .ao-now-main {
   margin-top: var(--sp-3);
 }
-.ao-now > .ao-card-sec {
+.ao-dsec.ao-now > .ao-card-sec {
   margin-top: var(--sp-3);
 }
 .ao-matter-title {
@@ -884,12 +884,17 @@ button.ao-act-btn:focus-visible {
   top: calc(100% + 6px);
   right: -58px;
   width: 280px;
-  max-height: min(70vh, 520px);
+  /* all of it where the window is tall enough; never past the end of the panel */
+  max-height: calc(100vh - 84px);
   overflow-y: auto;
   padding: var(--sp-3);
   border: 1px solid var(--border);
   border-radius: 10px;
-  background: var(--surface);
+  /* a shade at the lower edge while there is more below: the first layer goes along with what is scrolled and covers it at the end */
+  background:
+    linear-gradient(to top, var(--surface) 40%, transparent) bottom / 100% 44px no-repeat local,
+    linear-gradient(to top, rgba(92, 72, 48, 0.16), transparent) bottom / 100% 16px no-repeat scroll,
+    var(--surface);
   box-shadow: var(--shadow-pop);
   z-index: 10;
 }
@@ -940,11 +945,65 @@ button.ao-act-btn:focus-visible {
   margin: var(--sp-2) 0 0;
 }
 
+/* the menu is narrower than a page: two numbers to a line, each beside its word */
+.ao-menu :is(.ao-token-grid, .ao-counter-grid) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px 14px;
+}
+.ao-menu .ao-token-cell {
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.ao-menu .ao-token-cell b {
+  color: var(--text-2);
+  font-size: 13px;
+}
+.ao-menu .ao-counter-grid {
+  margin-top: 6px;
+}
+.ao-menu .ao-counter-cell {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+.ao-menu .ao-counter-cell b {
+  grid-column: auto;
+}
+
+/* … and the panel of a narrow window begins lower down */
+.ao-app.is-narrow .ao-menu {
+  max-height: calc(100vh - 130px);
+}
+
 /* settings: asked once more before the park forgets */
 .ao-confirm-row {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
+}
+
+/* who the camera goes along with: at the top in the middle, or under the numbers where these reach that far */
+@media (max-width: 1240px) {
+  .ao-follow-chip {
+    top: 58px;
+  }
+}
+.ao-app.is-docked .ao-follow-chip {
+  top: 58px;
+}
+.ao-app.is-narrow.has-side .ao-follow-chip {
+  top: auto;
+  bottom: var(--sp-3);
+  left: calc((100% - var(--side-over)) / 2 - var(--sp-3));
+  max-width: calc(100% - var(--side-over) - 200px);
+}
+.ao-follow-chip > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* a narrow window: the numbers keep their dots and drop their words */
