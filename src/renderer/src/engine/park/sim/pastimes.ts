@@ -9,10 +9,10 @@
  * somebody is drawn to it (`drawn`), where it is (`begin`), and what they do there (`solo` or `beat`).
  */
 import { hash01 } from '../../core/rng';
-import { MOMENT, ONCE, type Food, type PoseName } from '../art/person';
+import { HAND_AT, MOMENT, ONCE, type Food, type PoseName } from '../art/person';
 import { turn } from '../render/math';
 import { BLANKETS, POND, ROUND, type Pt, type Spot } from '../world/map';
-import { BESIDE, FLOWER_SPOTS, meeting, MEETINGS, onlooker, PHOTO_SPOTS, SKY, WATER_SPOTS } from '../world/places';
+import { BESIDE, FLOWER_SPOTS, HANDS_APART, meeting, MEETINGS, onlooker, PHOTO_SPOTS, SKY, WATER_SPOTS } from '../world/places';
 import { characterOf } from './character';
 import { Cups, type Cup } from './cups';
 import type { Ducks } from './ducks';
@@ -57,6 +57,9 @@ const ASIDE = 0.22;
 const ASIDE_V = 0.32;
 /** the way would lead through somebody who walks: another look after this long (s) */
 const LOOK_AGAIN_S = 0.4;
+/** hand against hand: to the side of straight at each other, both the same way, so that the right hands meet (rad); they turn to it for so long first (s) */
+const HANDS = Math.atan2(-HAND_AT.highFive[0], HAND_AT.highFive[2]);
+const HANDS_S = 0.6;
 const FOODS: readonly Food[] = ['sandwich', 'apple', 'riceBall', 'cookie', 'melon'];
 
 export interface Group {
@@ -83,6 +86,8 @@ export interface Group {
   /** I stand near them since then (epoch ms; -Infinity: never did), and whether I still do */
   met: number;
   near: boolean;
+  /** they have not seen each other for long: first of all hand against hand; how far that is (0: not begun, 3: done) */
+  hands: number;
 }
 
 export interface Doing {
@@ -113,6 +118,8 @@ export interface Doing {
   away: Point | null;
   /** not off home before this, somebody comes by (sim time) */
   wait: number;
+  /** the way they face for a moment; null: as the place has it */
+  body: number | null;
 }
 
 /** what the pastimes need besides the park itself */
@@ -131,6 +138,8 @@ export interface Ground {
   readonly cups: Cups;
   /** there are photos on the line */
   readonly photos: boolean;
+  /** the seats where somebody's things are, by id */
+  kept(): readonly string[];
   /** beside the young tree; null: there is none yet */
   readonly sapling: Spot | null;
 }
@@ -222,7 +231,7 @@ export class Pastimes {
   }
   private doing(what: Thing, group: Group | null): Doing {
     const span = what === 'stroll' || what === 'treat' ? 0 : this.takes(what);
-    return { what, span, till: Infinity, pose: 'stand', since: this.h.t, next: this.h.t, n: 0, quick: 0, eased: false, home: false, look: null, group, cup: null, food: 'sandwich', eats: 0, full: 0, aside: 0, away: null, wait: 0 };
+    return { what, span, till: Infinity, pose: 'stand', since: this.h.t, next: this.h.t, n: 0, quick: 0, eased: false, home: false, look: null, group, cup: null, food: 'sandwich', eats: 0, full: 0, aside: 0, away: null, wait: 0, body: null };
   }
   /** off to do this at `spot`; null: right where they are */
   go(a: Actor, what: Thing, spot: Spot | null, group: Group | null = null): Doing {
@@ -588,7 +597,7 @@ export class Pastimes {
     } else {
       const places = what === 'chess' ? [0, 3] : [0, 1, 2];
       const order = ROUND.map((c, i) => {
-        const owned = [...this.h.actors.values()].some((o) => this.h.own(o)?.id.startsWith(`round${i}`));
+        const owned = [...this.h.actors.values()].some((o) => this.h.own(o)?.id.startsWith(`round${i}`)) || this.g.kept().some((id) => id.startsWith(`round${i}`));
         // rather where nobody has a place of their own, and to a board that is still there
         return { i, d: near(c.x, c.z) + (owned ? 20 : 0) - (what === 'chess' && this.boards.has(i) ? 30 : 0) + (what === 'coffee' && this.boards.has(i) ? 10 : 0) };
       }).sort((p, q) => p.d - q.d);
@@ -601,10 +610,28 @@ export class Pastimes {
     if (!who.length) return false;
     who.unshift(a);
     const g: Group = {
-      what, k, who, seats: new Map(who.map((o, i) => [o, seats[i]!])), waits: [...who], born: this.now, begun: NaN, till: Infinity, turn: 0, next: this.h.t, n: 0, watcher: null, after: null, met: -Infinity, near: false
+      what, k, who, seats: new Map(who.map((o, i) => [o, seats[i]!])), waits: [...who], born: this.now, begun: NaN, till: Infinity, turn: 0, next: this.h.t, n: 0, watcher: null, after: null, met: -Infinity, near: false, hands: 3
     };
     this.groups.push(g);
     this.did(who, what);
+    this.send(g);
+    return true;
+  }
+  /** two who have not seen each other for long: they meet on the lawn. False: not now */
+  reunite(a: Actor, b: Actor): boolean {
+    const near = ([x, z]: Pt): number => Math.hypot(x - a.x, z - a.z) + Math.hypot(x - b.x, z - b.z) * 0.5;
+    const i = MEETINGS.map((_, k) => k).sort((p, q) => near(MEETINGS[p]!) - near(MEETINGS[q]!)).find((k) => meeting(k, HANDS_APART).every((s) => this.free(s, a, 0.55) && !this.near(s.x, s.z, 1.2, null)));
+    if (i === undefined) return false;
+    const [p, q] = meeting(i, HANDS_APART);
+    const far = (o: Actor, s: Spot): number => Math.hypot(o.x - s.x, o.z - s.z);
+    const [mine, theirs] = far(a, p) + far(b, q) <= far(a, q) + far(b, p) ? [p, q] : [q, p];
+    // the friend goes first: they come up to who is back
+    const who = [b, a];
+    const g: Group = {
+      what: 'chat', k: i, who, seats: new Map([[a, mine], [b, theirs]]), waits: [b, a], born: this.now, begun: NaN, till: Infinity, turn: 0, next: this.h.t, n: 0, watcher: null, after: null, met: -Infinity, near: false, hands: 0
+    };
+    this.groups.push(g);
+    this.did(who, 'chat');
     this.send(g);
     return true;
   }
@@ -627,7 +654,7 @@ export class Pastimes {
     const t = this.h.t;
     for (const a of [...g.who, ...(g.watcher ? [g.watcher] : [])]) {
       const waits = g.waits.includes(a);
-      if (waits ? this.g.ready(a) && !a.play : Pastimes.of(a)?.group === g) continue;
+      if (waits ? this.g.ready(a) && (!a.play || Pastimes.alone(a)) : Pastimes.of(a)?.group === g) continue;
       // something came up for one of them
       if (waits) g.waits.splice(g.waits.indexOf(a), 1);
       if (a === g.watcher) g.watcher = null;
@@ -680,6 +707,7 @@ export class Pastimes {
       const d = Pastimes.of(a);
       if (!d || d.group !== g) continue;
       d.group = null;
+      d.body = null;
       d.n = 0;
       d.till = now + 400 + 1300 * i++;
       d.look = g.after?.a ?? null;
@@ -716,6 +744,7 @@ export class Pastimes {
       }
     }
     if (t < g.next) return;
+    if (g.hands < 3) return this.meetHands(g);
     if (g.what === 'chess') {
       const [mover, other] = [Pastimes.of(who[g.turn % 2]!)!, Pastimes.of(who[(g.turn + 1) % 2]!)!];
       if (mover.pose !== 'chessMove') {
@@ -752,6 +781,19 @@ export class Pastimes {
       }
     }
     g.next = t + 4 + this.rnd() * 5;
+  }
+  /** they turn to each other, and hand meets hand */
+  private meetHands(g: Group): void {
+    for (const a of g.who) {
+      const d = Pastimes.of(a)!;
+      const o = g.who.find((q) => q !== a)!;
+      d.body = g.hands < 2 ? Math.atan2(o.x - a.x, o.z - a.z) + HANDS : null;
+      if (g.hands === 0) this.act(d, 'stand', HANDS_S, HANDS_S);
+      else if (g.hands === 1) this.act(d, 'highFive', ONCE.highFive, ONCE.highFive);
+      else this.act(d, 'listen', 0, 0.3);
+    }
+    g.next = this.h.t + (g.hands === 0 ? HANDS_S : g.hands === 1 ? ONCE.highFive : 0.2);
+    g.hands++;
   }
   /** something for each of them out of the basket, never the same for two */
   private serve(g: Group): void {

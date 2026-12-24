@@ -3,6 +3,8 @@ import type { AgentSnapshot } from '../../../../../src/shared/types';
 import { P } from '../../../../../src/renderer/src/engine/park/art/person';
 import type { Actor } from '../../../../../src/renderer/src/engine/park/sim/sim';
 import type { FolderPile } from '../../../../../src/renderer/src/engine/park/sim/deliveries';
+import { applyNotes, type MemoryNote } from '../../../../../src/shared/parkMemory';
+import { usedMemory } from '../../../../../src/renderer/src/mock/fakeMemory';
 import { staffIdOfResident } from '../../../../../src/renderer/src/engine/sim/presence';
 import { edge, GATE, PARK_MAP, POND } from '../../../../../src/renderer/src/engine/park/world/map';
 import { agent, delivered, dist, failed, idle, NOW, steps, waiting, World, type Patch } from './people';
@@ -16,6 +18,8 @@ export interface Chaos {
   calm?: boolean;
   /** reduced motion: everybody where they belong after every step */
   reduced?: boolean;
+  /** the island has been in use for a while, and remembers more all the time */
+  remembers?: boolean;
   /** things that happen in a second, about */
   wild?: number;
 }
@@ -31,7 +35,7 @@ export interface Report {
 const FASTEST = 2.35;
 const maybe = { status: 'waiting', waiting: { reason: 'unknown', certain: false } } as Patch;
 
-export function chaos({ people: n, seconds, hz, seed, calm = false, reduced = false, wild = 1 }: Chaos): Report {
+export function chaos({ people: n, seconds, hz, seed, calm = false, reduced = false, remembers = false, wild = 1 }: Chaos): Report {
   let s = seed * 7919 + 13;
   const R = (): number => {
     s = (s + 0x6d2b79f5) | 0;
@@ -55,6 +59,10 @@ export function chaos({ people: n, seconds, hz, seed, calm = false, reduced = fa
   let next = 0;
   let photoTill = 0;
   let hand: [number, number, number, number] | null = null;
+
+  let memory = remembers ? usedMemory(40, NOW, Array.from({ length: 6 }, (_, i) => ({ staffId: `s${i}`, project: i < 3 ? 'p' : 'q' })), { staffId: 's5', days: 20 }) : null;
+  const told: MemoryNote[] = [];
+  if (memory) sim.remember(memory);
 
   // ---------------------------------------------------------------- what happens
   const state = (): Patch =>
@@ -170,6 +178,18 @@ export function chaos({ people: n, seconds, hz, seed, calm = false, reduced = fa
       hand = null;
       photoTill = w.now + 3000 + R() * 25000;
       return 'on';
+    },
+    // it comes back with what was told, is emptied, or cannot be read
+    memory: () => {
+      // (in the first moment everybody goes back to their seat at once)
+      if (!memory || w.now - NOW < 2000) return;
+      told.length = 0;
+      sim.notes(told);
+      memory = applyNotes(memory, told, w.now);
+      const r = R();
+      if (r < 0.1) sim.remember(null);
+      sim.remember(r < 0.2 ? (memory = usedMemory(Math.floor(R() * 60), w.now, [...sim.actors.values()].map((a) => ({ staffId: staffIdOfResident(a.id) ?? a.snap.staffId ?? a.id, project: 'p' })))) : memory);
+      return `${told.length}`;
     },
     turn: () => {
       if (!photoTill) return;

@@ -10,7 +10,7 @@ import { hash01, hashString } from '../../core/rng';
 import { newPose, P, poseAt, type Pose, type PoseName, type SeatKind } from '../art/person';
 import { residentId, staffIdOfResident } from '../../sim/presence';
 import { clamp, turn } from '../render/math';
-import { BLANKETS, FADES, GLADE, GLADES, SIGN_UP, TO_VIEWER, type ParkMap, type Pt, type Spot } from '../world/map';
+import { BLANKETS, FADES, GLADE, GLADES, SAPLING_SPOT, SIGN_UP, TO_VIEWER, type ParkMap, type Pt, type Spot } from '../world/map';
 import { PathFinder, WAYS_A_STEP } from '../world/path';
 import { Feet } from './feet';
 import { bend, face, halted, lengthen, pace, TIPTOE, until } from './gait';
@@ -19,8 +19,9 @@ import type { Flight } from './lift';
 import { meet } from './meet';
 import { moodAfter, type Mood } from './moods';
 import { Plays, type Host, type Play } from './plays';
-import { hungPhotos, type MemoryNote, type ParkMemory } from '../../../../../shared/parkMemory';
+import type { MemoryNote, ParkMemory, PhotoMemory } from '../../../../../shared/parkMemory';
 import { PropList } from './props';
+import { Recall, type Known } from './recall';
 import type { Prop, Sign, Stage, Touch, TouchKind } from './stage';
 import { seating, ZONE_HOLD_MS, type Claim, type Member } from './zones';
 
@@ -30,6 +31,10 @@ export const IDLE_LEAVES_MS = 20_000;
 const TEAM_HOLD_MS = 15_000;
 /** people who show up this soon after the start were here before: no walk in from the gate */
 const OPENING_MS = 4000;
+/** what the island remembers may come so long after the start (ms): nobody has settled in yet */
+const RECALL_MS = 1500;
+/** who is here is written down this often (ms) */
+const TELL_MS = 1000;
 /** a request open for longer than this no longer needs a lively picture */
 const LONG_WAIT_MS = 120_000;
 /** people come in through the gate one after the other, this far apart (s) */
@@ -200,6 +205,11 @@ export class ParkSim implements Stage, Host {
   folded: RosterEntry[] = [];
   readonly paths: PathFinder;
   private readonly plays: Plays;
+  private readonly recall: Recall;
+  /** who is here was written down then (epoch ms) */
+  private toldAt = -Infinity;
+  /** the user has done something here already */
+  private hands = false;
   private readonly liked = new Map<Habit, Spot[]>();
   private readonly everyLeisure: Spot[];
   private readonly lawnUsed = new Map<AgentId, number>();
@@ -217,10 +227,10 @@ export class ParkSim implements Stage, Host {
   private readonly boards = new Map<string, Board>();
   private readonly boardList = new PropList();
   private readonly signPool: Sign[] = [];
-  /** the place a project had the last time, by its key: the id of a `Zone` (the island remembers; nothing yet) */
-  preferZone: (project: string) => string | undefined = () => undefined;
-  /** whether somebody is here for the first time: they look around for longer under the arch (the island remembers; nobody yet) */
-  newcomer: (id: AgentId, staffId: string | null | undefined) => boolean = () => false;
+  /** the place a project had the last time, by its key: the id of a `Zone` (the island remembers: recall.ts) */
+  preferZone: (project: string) => string | undefined = (project) => this.recall.zoneOf(project);
+  /** whether somebody is here for the first time: they look around for longer under the arch (the island remembers) */
+  newcomer: (id: AgentId, staffId: string | null | undefined) => boolean = (_, staffId) => this.recall.newcomer(staffId);
   /** nobody comes through the gate before this sim time */
   private gateAt = 0;
   /** where people stand for a while besides the places of the map (while planning) */
@@ -257,6 +267,7 @@ export class ParkSim implements Stage, Host {
     this.zoneSeats = map.zones.map((z) => z.seats.map((q) => q.id));
     for (const z of map.zones) for (const q of z.seats) this.seatOf.set(q.id, q);
     this.early = map.kind === 'park';
+    this.recall = new Recall([...this.seatOf.values()].filter((s) => s.seat === 'table'), map.kind === 'park');
   }
 
   /** `ready`: the agents are known (the staff list can come first) */
@@ -315,6 +326,8 @@ export class ParkSim implements Stage, Host {
       for (const t of this.teamOf.values()) t.until -= back;
       for (const c of this.claims.values()) if (c.emptyAt !== null) c.emptyAt -= back;
       this.attendedAt -= back;
+      this.toldAt -= back;
+      this.recall.shift(back);
       for (const a of this.actors.values()) a.since -= back;
     }
     this.now = now;
@@ -499,6 +512,8 @@ export class ParkSim implements Stage, Host {
       const s = this.desks.get(staffIdOfResident(r.id) ?? r.id);
       if (s) spare.add(s.id);
     }
+    // where somebody's things are, whether they are here or not
+    for (const id of this.recall.kept) spare.add(id);
     const members: Member[] = [];
     for (const { a, e } of people) {
       const key = ParkSim.deskKey(a);
@@ -513,7 +528,13 @@ export class ParkSim implements Stage, Host {
     const liking = (project: string): number | undefined => {
       const id = this.preferZone(project);
       const k = id === undefined ? -1 : this.map.zones.findIndex((z) => z.id === id);
-      return k >= 0 ? k : this.formerly.get(project);
+      if (k >= 0) return k;
+      const was = this.formerly.get(project);
+      if (was !== undefined || !this.recall.memory) return was;
+      // new here: to the table one of them is used to
+      const own = members.find((m) => m.project === project && m.sits && m.active && m.liked !== null)?.liked;
+      const at = own ? this.map.zones.findIndex((z) => z.seats.some((s) => s.id === own)) : -1;
+      return at >= 0 ? at : undefined;
     };
     const plan = seating(this.claims, members, now, { zones: this.zoneSeats, prefer: liking, blocked: (id) => used.has(id) || this.onFeet(this.seatOf.get(id)!), spare });
     for (const [key, c] of this.claims) if (!plan.claims.has(key) && c.zone >= 0) this.formerly.set(key, c.zone);
@@ -781,6 +802,8 @@ export class ParkSim implements Stage, Host {
     poseAt(next.pose, 'stand', 'stand', this.t, 0, next.k);
     this.gateAt = this.t + GATE_S;
     this.plays.arrive(next, this.newcomer(next.id, personOf(next)));
+    const friends = next.kind === 'me' ? null : this.recall.missed(personOf(next), this.now);
+    if (friends) this.plays.reunions.add(next, friends, this.now);
   }
   /** they may be somebody who is inside, and it will be known in a moment: they do not come in before that */
   private unknown(a: Actor): boolean {
@@ -952,6 +975,7 @@ export class ParkSim implements Stage, Host {
   /** everyone where they belong, at once (reduced motion, after a long pause) */
   settle(): void {
     this.plays.finish();
+    this.recall.still();
     this.repost(true);
     for (let round = 0; round < 3; round++) {
       let again = false;
@@ -986,7 +1010,7 @@ export class ParkSim implements Stage, Host {
   /** whether somebody walks or changes pose right now */
   get moving(): boolean {
     if (this.asleep) return false;
-    if (this.colleagues || this.plays.busy || this.posting) return true;
+    if (this.colleagues || this.plays.busy || this.posting || this.recall.busy(this.t)) return true;
     for (const a of this.actors.values()) if (a.way.length || a.seek || a.outside || (!a.settled && !this.plays.eased(a)) || a.air || a.wash > 0 || a.waveTill > this.t || (a.play && !this.plays.rests(a))) return true;
     return false;
   }
@@ -1021,6 +1045,7 @@ export class ParkSim implements Stage, Host {
     this.repost();
     this.admit();
     this.plays.tick(dt, now, calm);
+    this.tell(now);
     this.ways();
     const out = this.map.exit?.outside;
     for (const a of this.actors.values()) {
@@ -1068,7 +1093,6 @@ export class ParkSim implements Stage, Host {
         }
         const was = a.yaw;
         face(a, want, dt);
-        a.phase = a.feet.walk(a, a.phase, went, turn(was, a.yaw), want, top, a.v, dt);
         name = this.plays.walkPose(a);
         a.phase = a.feet.walk(a, a.phase, went, turn(was, a.yaw), want, top, a.v, dt, name === 'tiptoe' ? TIPTOE : 1);
         seat = 'stand';
@@ -1188,18 +1212,21 @@ export class ParkSim implements Stage, Host {
     this.plays.props(out);
     const l = this.boardList;
     l.begin(out);
+    this.recall.draw(this.t, l);
     // the board turns to whoever looks, as the flags do
     for (const b of this.boards.values()) l.put('sign', b.x, b.y, b.z, TO_VIEWER, 0, 0, b.scale, b.off !== null ? clamp((this.t - b.off) / SIGN_S, 0, 1) : clamp(1 - (this.t - b.at) / SIGN_S, 0, 1));
   }
   touches(out: Touch[]): void {
-    this.plays.touches(out);
+    this.plays.touches(out, (put) => this.recall.touches((i, x, y, z, r) => put('photo', i, x, y, z, r)));
   }
   /** the user is already playing: from now on people walk instead of being there */
   private touched(): void {
+    this.hands = true;
     if (this.openedAt !== null) this.seeded = true;
   }
   touch(kind: TouchKind, index: number, x: number, z: number): boolean {
     this.touched();
+    if (kind === 'photo') return this.recall.touch(index);
     return this.plays.touch(kind, index, x, z);
   }
   lookMe(x: number, z: number): boolean {
@@ -1303,12 +1330,63 @@ export class ParkSim implements Stage, Host {
   notice(id: AgentId, yaw: number): boolean {
     return this.plays.notice(id, yaw);
   }
-  remember(memory: ParkMemory | null): void {
-    this.memory = memory;
-    this.plays.photos = memory !== null && hungPhotos(memory).length > 0;
+  remember(memory: ParkMemory | null): boolean {
+    const { recall } = this;
+    const first = recall.memory === null && memory !== null;
+    const other = recall.set(memory, this.now, this.t);
+    this.memory = recall.memory;
+    this.plays.photos = recall.photos.length > 0;
+    this.plays.sapling = recall.sapling ? SAPLING_SPOT : null;
+    this.plays.kept = recall.kept;
+    if (!recall.memory) return other;
+    // everybody goes back to the seat they had, unless they have found one here meanwhile
+    const early = first && !this.hands && this.openedAt !== null && this.now - this.openedAt <= RECALL_MS;
+    if (early) this.desks.clear();
+    for (const id of Object.keys(recall.memory.people)) {
+      const seat = recall.seatOf(id);
+      if (seat && !this.desks.has(id)) this.desks.set(id, seat);
+    }
+    if (early) this.reseat();
+    return other || early;
   }
-  notes(_out: MemoryNote[]): void {}
+  /** the photos on the line, the newest first: they hang at PHOTO_LINE (art/scenery.ts) */
+  get photos(): readonly PhotoMemory[] {
+    return this.recall.photos;
+  }
+  /** the island remembers a moment after it opened: they sit where they sat the last time, as if it had been known from the beginning */
+  private reseat(): void {
+    this.claims.clear();
+    this.formerly.clear();
+    this.under.clear();
+    for (const a of this.actors.values()) if (a.kind === 'agent') a.home = null;
+    const { seeded } = this;
+    this.seeded = false;
+    this.plan(this.now);
+    this.seeded = seeded;
+  }
+  private readonly known: Known[] = [];
+  /** once a second: who is here, for the memory */
+  private tell(now: number): void {
+    if (!this.recall.memory || now - this.toldAt < TELL_MS) return;
+    this.toldAt = now;
+    this.known.length = 0;
+    for (const a of this.actors.values()) {
+      const staffId = personOf(a);
+      if (!staffId || a.kind === 'me' || a.outside || a.leaving) continue;
+      const zone = a.kind === 'agent' && !a.helper && a.snap.project.name ? this.claims.get(a.snap.project.key)?.zone : undefined;
+      this.known.push({
+        staffId,
+        seat: a.spot !== null && a.spot === a.home && a.spot.seat === 'table' ? a.spot.id : null,
+        project: zone === undefined ? null : a.snap.project.key,
+        zone: zone === undefined ? null : (this.map.zones[zone]?.id ?? null)
+      });
+    }
+    this.recall.tell(this.known, now);
+  }
+  notes(out: MemoryNote[]): void {
+    this.recall.notes(out);
+  }
   takePhotoId(): string | null {
-    return null;
+    return this.recall.take();
   }
 }

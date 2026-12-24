@@ -1,7 +1,7 @@
 /** What free people do of their own accord: how often, where, with whom, and that a state always comes first. */
 import { describe, expect, it } from 'vitest';
 import { PathFinder } from '../../../../../src/renderer/src/engine/park/world/path';
-import { BLANKETS, edge, GLADE, GLADES, PARK_MAP, PATH, PATH2, POND, ROUND, toLine } from '../../../../../src/renderer/src/engine/park/world/map';
+import { BLANKETS, edge, GLADE, GLADES, PARK_MAP, PATH, PATH2, POND, ROUND, SAPLING_SPOT, toLine } from '../../../../../src/renderer/src/engine/park/world/map';
 import { FLOWER_SPOTS, meeting, MEETINGS, onlooker, PHOTO_SPOTS, SKY, WATER_SPOTS } from '../../../../../src/renderer/src/engine/park/world/places';
 import { ALONE, BOARD_MS, LASTS_MS, Pastimes, TOGETHER, type Group, type Thing } from '../../../../../src/renderer/src/engine/park/sim/pastimes';
 import type { Actor } from '../../../../../src/renderer/src/engine/park/sim/sim';
@@ -31,7 +31,7 @@ const group = (w: World): Group => own(w).groups.find((g) => !Number.isNaN(g.beg
 describe('the places', () => {
   const paths = new PathFinder(PARK_MAP);
   const seats = [...PARK_MAP.leisure, ...PARK_MAP.zones.flatMap((z) => z.seats)];
-  const spots = [...SKY, ...FLOWER_SPOTS, ...WATER_SPOTS, ...PHOTO_SPOTS, ...ROUND.map((_, k) => onlooker(k)), ...MEETINGS.flatMap((_, i) => meeting(i))];
+  const spots = [SAPLING_SPOT, ...SKY, ...FLOWER_SPOTS, ...WATER_SPOTS, ...PHOTO_SPOTS, ...ROUND.map((_, k) => onlooker(k)), ...MEETINGS.flatMap((_, i) => meeting(i))];
   it('lie on open ground, on the island, off the main paths and the patches of the projects, clear of every seat', () => {
     for (const s of spots) {
       expect(paths.isOpen(s.x, s.z), s.id).toBe(true);

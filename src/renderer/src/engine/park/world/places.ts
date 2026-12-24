@@ -25,9 +25,11 @@ export const MEETINGS: readonly Pt[] = [[0.35, 4.3], [-3.0, 3.3], [7.4, 4.75], [
 /** … how far each is from it, side by side as the front view has it, and how much both turn to whoever looks */
 const APART = 0.46;
 const OPEN = 0.42;
-export function meeting(i: number): [Spot, Spot] {
+/** … and for two whose hands meet (art/person.ts, HAND_AT.highFive) */
+export const HANDS_APART = 0.35;
+export function meeting(i: number, apart = APART): [Spot, Spot] {
   const [x, z] = MEETINGS[i]!;
-  const d = APART * Math.SQRT1_2;
+  const d = apart * Math.SQRT1_2;
   const right = (3 * Math.PI) / 4;
   return [at(`meet${i}a`, x - d, z + d, right - OPEN), at(`meet${i}b`, x + d, z - d, right - Math.PI + OPEN)];
 }

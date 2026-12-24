@@ -23,6 +23,7 @@ import { Pastimes, type Doing } from './pastimes';
 import { hiddenFaces, PHOTO_MAX, photoSpots, stepAside, type Shape } from './photo';
 import { detour, planeAt, planeSeconds, type PlaneAt } from './plane';
 import { crownOf, Nature, onPond, Picnic, pop, PropList, Smoke, SMOKE_SLOW_MS } from './props';
+import { Reunions } from './reunion';
 import type { Actor } from './sim';
 import type { Prop, Touch, TouchKind } from './stage';
 
@@ -175,11 +176,14 @@ export class Plays {
   readonly gestures = new Gestures();
   readonly pastimes: Pastimes;
   readonly care: Care;
+  readonly reunions: Reunions;
   /** they walk by somebody who sleeps */
   private readonly hushed = new Set<Actor>();
   /** there are photos on the line; and where somebody crouches to look after the young tree (null: there is none) */
   photos = false;
   sapling: Spot | null = null;
+  /** the seats where somebody's things are, by id */
+  kept: readonly string[] = [];
   /** I am back after a long time, and look at them from there; null: no */
   private hello: number | null = null;
   /** the way to whoever looks at the picture, as far as it is known */
@@ -241,11 +245,13 @@ export class Plays {
       taken: (s: Spot, but: Actor) => this.taken(s, but),
       stroll: (a: Actor) => this.stroll(a),
       mySeat: () => this.mySeat(),
-      viewer: () => this.viewer
+      viewer: () => this.viewer,
+      kept: () => this.kept
     };
     this.pastimes = new Pastimes(h, ground);
     // who comes to me may stand where others come with a request: they are gone in a moment
     this.care = new Care(h, { ...ground, clearOf: (x, z, but, r) => this.clearOf(x, z, but, r) }, this.pastimes, this.gestures, this.cups);
+    this.reunions = new Reunions(h, ground, this.pastimes, this.gestures);
   }
 
   // ------------------------------------------------------------------ people
@@ -346,6 +352,7 @@ export class Plays {
   }
   /** they are gone from the park */
   forget(a: Actor): void {
+    this.reunions.drop(a);
     this.hushed.delete(a);
     if (this.held?.a === a) this.held = null;
     if (this.courier === a) this.courier = null;
@@ -654,6 +661,7 @@ export class Plays {
       this.hush();
       if (!calm) {
         const may = this.photo === null && this.h.watching;
+        this.reunions.tick(now, may);
         this.pastimes.tick(dt, now, may);
         this.care.tick(now, may);
         if (may && this.hello !== null) this.care.welcome(this.hello, now);
@@ -831,7 +839,7 @@ export class Plays {
     if (!a.spot || a.waveTill > this.h.t || (a.kind === 'me' && this.look)) return null;
     const g = this.gestures.of(a, this.h.t);
     if (g) return g.body ?? a.spot.yaw;
-    return a.play?.kind === 'pastime' ? a.spot.yaw : null;
+    return a.play?.kind === 'pastime' ? (a.play.doing!.body ?? a.spot.yaw) : null;
   }
   /** since when they do what is played only once (s; `ONCE`, art/person.ts); null: nothing like that */
   since(a: Actor): number | null {
@@ -883,6 +891,7 @@ export class Plays {
   private ownTime(walk: boolean): void {
     this.pastimes.clear(walk);
     this.care.clear();
+    this.reunions.clear();
     this.gestures.clear();
     this.cups.clear();
   }
@@ -1153,7 +1162,7 @@ export class Plays {
       case 'perch':
         return this.sit(index, x, z);
       default:
-        // v0.1.2: not made yet
+        // (a photo: sim.ts; the others are not made yet)
         return false;
     }
   }
@@ -1398,6 +1407,7 @@ export class Plays {
     }
     this.pastimes.shift(ms);
     this.care.shift(ms);
+    this.reunions.shift(ms);
   }
   get taking(): boolean {
     return this.photo !== null;
@@ -1446,7 +1456,8 @@ export class Plays {
     }
   }
 
-  touches(out: Touch[]): void {
+  /** `more`: what else can be touched */
+  touches(out: Touch[], more?: (put: (kind: TouchKind, index: number, x: number, y: number, z: number, r: number) => void) => void): void {
     if (!this.park) return;
     let n = 0;
     const put = (kind: TouchKind, index: number, x: number, y: number, z: number, r: number): void => {
@@ -1458,6 +1469,7 @@ export class Plays {
     if (this.pile.top) put('folders', 0, PILE.x, PILE.y + 0.08, PILE.z, 0.3);
     // where I can sit down, while I can be sent somewhere
     if (this.ready()) this.h.map.perches.forEach((p, i) => p.balls.forEach((b) => put('perch', i, b[0], b[1], b[2], b[3])));
+    more?.(put);
     this.ducks.list.forEach((d, i) => put('duck', i, d.x, d.y + 0.17, d.z, 0.32));
     LIDS.forEach((l, k) => put('basket', k, l.x + Math.sin(l.yaw) * 0.14, 0.16, l.z + Math.cos(l.yaw) * 0.14, 0.34));
     put('pond', 0, POND.x, 0, POND.z, 1.8);
