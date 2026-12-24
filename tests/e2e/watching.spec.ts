@@ -81,8 +81,8 @@ test('what happens while nobody watches is simply so: somebody who came sits at 
   const p = (await personOf(page, s.id))!;
   expect(p).toMatchObject({ level: 'working', walking: false, spot: p.home });
   expect(p.home).not.toBeNull();
-  // shown once, and then nothing
-  await page.waitForTimeout(3_000);
+  // shown once, with the word about it: that stands for three seconds and goes softly (V012 B3); and then nothing
+  await page.waitForTimeout(4_500);
   const before = await paints(page);
   await page.waitForTimeout(4_000);
   expect(await paints(page)).toBe(before);
