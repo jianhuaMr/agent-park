@@ -614,7 +614,10 @@ export class ParkEngine implements OfficeEngine {
   /** what the island remembers, for the main park alone. True: something looks different */
   private remember(memory: ParkMemory | null | undefined): boolean {
     if (memory === undefined || !this.watched || this.destroyed) return false;
-    const other = this.sim.remember(memory);
+    // it was emptied: what has not been told yet belongs to the old one
+    if (this.sim.memory?.days.length && memory && !memory.days.length) this.fresh.length = 0;
+    // (it may be there before anybody is: the sim does not know the time yet)
+    const other = this.sim.remember(memory, this.now());
     const hung = new Set(this.sim.photos.map((p) => p.id));
     for (const [id, mesh] of this.photoGpu) {
       if (hung.has(id)) continue;

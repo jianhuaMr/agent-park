@@ -120,16 +120,13 @@ export class Recall {
   }
   private learn(memory: ParkMemory | null, now: number, t: number): void {
     const first = this.memory === null;
-    // it was emptied: everybody who is here comes in anew
-    if (memory && !memory.days.length) this.here.clear();
+    // it was emptied: everybody who is here comes in anew, sits down anew, and nothing from before is told
+    if (this.memory?.days.length && memory && !memory.days.length) this.anew();
     this.memory = this.park ? memory : null;
     this.photos = this.memory ? hungPhotos(this.memory) : [];
     if (!this.memory) {
       this.things.clear();
-      this.here.clear();
-      this.sits.clear();
-      this.places.clear();
-      this.list = [];
+      this.anew();
       this.photo = null;
       return;
     }
@@ -153,6 +150,13 @@ export class Recall {
       const kind = keepsakeOf(id);
       put(`keep ${id}`, kind, 0, keepsakeAt(this.seats.get(seat)!, kind), seat);
     }
+  }
+
+  private anew(): void {
+    this.here.clear();
+    this.sits.clear();
+    this.places.clear();
+    this.list = [];
   }
 
   // ------------------------------------------------------------------ asking

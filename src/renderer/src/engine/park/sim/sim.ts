@@ -1328,10 +1328,10 @@ export class ParkSim implements Stage, Host {
   notice(id: AgentId, yaw: number): boolean {
     return this.plays.notice(id, yaw);
   }
-  remember(memory: ParkMemory | null): boolean {
+  remember(memory: ParkMemory | null, now = this.now): boolean {
     const { recall } = this;
     const first = recall.memory === null && memory !== null;
-    const other = recall.set(memory, this.now, this.t);
+    const other = recall.set(memory, now, this.t);
     this.memory = recall.memory;
     this.plays.photos = recall.photos.length > 0;
     this.plays.sapling = recall.sapling ? SAPLING_SPOT : null;

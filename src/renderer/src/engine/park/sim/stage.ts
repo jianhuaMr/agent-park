@@ -214,7 +214,7 @@ export interface Stage {
   /** the pointer rests on somebody: if they are free they look up towards `yaw` for a moment; false: they do not */
   notice(id: AgentId, yaw: number): boolean;
   /** what the island remembers, whenever it changed; null: nothing. True: something in the park looks different now */
-  remember(memory: ParkMemory | null): boolean;
+  remember(memory: ParkMemory | null, now?: number): boolean;
   /** what is new to remember since the last call, appended to `out` */
   notes(out: MemoryNote[]): void;
   /** the photo of the line that was touched last (`touch('photo', index)`): its id in the memory, once */

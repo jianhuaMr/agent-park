@@ -5,6 +5,8 @@ import { usedMemory } from '../../../../../src/renderer/src/mock/fakeMemory';
 import { PHOTO_LINE } from '../../../../../src/renderer/src/engine/park/art/scenery';
 import { bytesOf, KEEP_MS, keepsakeAt, keepsakeOf, Recall, SAPLING_DAYS, SEAT_AFTER_MS, SEAT_DAYS, SEAT_MOVED_MS, SEEN_EVERY_MS, type Keepsake, type Known } from '../../../../../src/renderer/src/engine/park/sim/recall';
 import { PARK_MAP, ROUND, SAPLING, TABLE, WIDGET_MAP, type Spot } from '../../../../../src/renderer/src/engine/park/world/map';
+import { ParkSim } from '../../../../../src/renderer/src/engine/park/sim/sim';
+import type { Prop } from '../../../../../src/renderer/src/engine/park/sim/stage';
 import { agent, dist, idle, NOW, World } from './people';
 
 const DAY = 86_400_000;
@@ -201,6 +203,17 @@ describe('something of their own beside the seat', () => {
     expect(has({ seatDays: 30, seat: 'nowhere' })).toBe(0);
     expect(has({})).toBe(0);
   });
+  it('the memory may be there before anybody is: what is long past is not shown then either', () => {
+    const s = new ParkSim(PARK_MAP, 1);
+    const kept = (): number => {
+      const out: Prop[] = [];
+      s.props(out);
+      return out.filter((p) => p.kind.startsWith('keep')).length;
+    };
+    const m = memory({ a: { seat: 'far1', seatDays: 30, last: NOW - KEEP_MS - DAY }, b: { seat: 'far2', seatDays: 30 } });
+    s.remember(m, NOW);
+    expect(kept()).toBe(1);
+  });
   it('one seat, one thing: of whoever sat there on more days', () => {
     const w = new World([]);
     w.sim.remember(memory({ a: { seat: 'far1', seatDays: 6 }, b: { seat: 'far1', seatDays: 8 } }));
@@ -270,6 +283,28 @@ describe('what is told', () => {
     now += DAY;
     sit(2000);
     expect(told(r).filter((n) => n.kind === 'seat')).toHaveLength(1);
+  });
+  it('emptied while they sit there: they came anew, their seat and table are noted anew the same day, and nothing of before is', () => {
+    const r = one(memory({}, { days: ['2026-06-09'] }));
+    let now = NOW;
+    const sit = (n: number, ids = ['a']): void => {
+      for (let i = 0; i < n; i++) r.tell(ids.map((id) => known(id, { seat: 'far1', project: '/x', zone: 'long' })), (now += 1000));
+    };
+    sit(SEAT_AFTER_MS / 1000 + 5);
+    const kinds = told(r).map((n) => n.kind);
+    expect(new Set(kinds)).toEqual(new Set(['came', 'seat', 'zone']));
+    // (somebody comes, and it is not told before the page empties it all)
+    sit(1, ['a', 'b']);
+    r.set(emptyParkMemory(), now, 0);
+    r.tell([known('a', { seat: 'far1', project: '/x', zone: 'long' })], (now += 1000));
+    const then = told(r);
+    expect(then.filter((n) => n.kind === 'came')).toEqual([{ kind: 'came', staffId: 'a', at: now, with: [] }]);
+    sit(SEAT_AFTER_MS / 1000 + 5);
+    expect([...then, ...told(r)].map((n) => n.kind).filter((k) => k !== 'seen').sort()).toEqual(['came', 'seat', 'zone']);
+    // the same empty one again is no news
+    r.set(emptyParkMemory(), now, 0);
+    sit(5);
+    expect(told(r)).toEqual([]);
   });
   it('an hour of help at another table does not take the place away where their things are', () => {
     const r = one(memory({ a: { seat: 'far1', seatDays: SEAT_DAYS } }));
