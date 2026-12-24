@@ -17,7 +17,7 @@
  *   --demo          starts past the welcome page, in Chinese, with the demo people
  *   --park          the main window must really draw the park (exit code 3 when it does not)
  *   --shot          a picture of the main window's page
- *   --desktop-shot  a picture of the whole screen, window frame and all (Windows only)
+ *   --desktop-shot  a picture of the whole screen, window frame and all (Windows and macOS)
  *
  *   --user-data     use this data folder, as it is, and leave it there (the upgrade check: the
  *                   files one version wrote, opened by the next); not together with --demo
@@ -229,10 +229,16 @@ async function cdpEvaluate(wsUrl, expression) {
 }
 
 /**
- * The whole screen as a PNG, through the .NET that every Windows has.
+ * The whole screen as a PNG, through the .NET that every Windows has, or macOS's own tool (without the
+ * right to record the screen that one shows only the desktop and the menu bar).
  * @param {string} file
  */
 function captureScreen(file) {
+  if (process.platform === 'darwin') {
+    const res = spawnSync('screencapture', ['-x', resolve(file)], { encoding: 'utf8', timeout: 60_000 });
+    if (res.status !== 0) throw new Error(res.stderr || res.error?.message || `code ${res.status}`);
+    return;
+  }
   const out = resolve(file).replace(/'/g, "''");
   const ps = [
     'Add-Type -AssemblyName System.Windows.Forms, System.Drawing',
@@ -393,7 +399,7 @@ export async function smoke({ app, seconds, demo, park, shot, desktopShot, userD
       log(`picture of the window's page: ${shot}`);
     }
     if (desktopShot && running()) {
-      if (process.platform === 'win32') {
+      if (process.platform === 'win32' || process.platform === 'darwin') {
         mkdirSync(dirname(resolve(desktopShot)), { recursive: true });
         // only an extra picture: a locked desktop must not fail the check
         try {
@@ -402,7 +408,7 @@ export async function smoke({ app, seconds, demo, park, shot, desktopShot, userD
         } catch (err) {
           log(`the screen could not be captured: ${err instanceof Error ? err.message : String(err)}`);
         }
-      } else log('--desktop-shot is for Windows only: skipped');
+      } else log('--desktop-shot is for Windows and macOS only: skipped');
     }
     if (!running()) throw new Error(`the app ${exited()} before ${seconds} s`);
     log(`still running after ${Math.round((Date.now() - started) / 1000)} s`);

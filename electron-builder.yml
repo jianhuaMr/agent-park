@@ -57,14 +57,17 @@ mac:
     NSDownloadsFolderUsageDescription: *folderUsage
     NSRemovableVolumesUsageDescription: *folderUsage
     NSNetworkVolumesUsageDescription: *folderUsage
+  # One image for each kind of Mac, not a universal one: that would hold Electron twice, so everybody
+  # would download and keep about double. No zip: only an updater needs one, and the app has none.
   target:
     - target: dmg
       arch: [arm64, x64]
-    - target: zip
-      arch: [arm64, x64]
-  artifactName: ${name}-${version}-mac-${arch}.${ext}
+# (scripts/check-dmg.mjs reads the name)
 dmg:
-  artifactName: ${name}-${version}-${arch}.${ext}
+  artifactName: Agent-Park-${version}-mac-${arch}.${ext}
+  title: ${productName} ${version}
+  # no blockmap: that is for updates too
+  writeUpdateInfo: false
 win:
   icon: resources/icon.ico
   target:
