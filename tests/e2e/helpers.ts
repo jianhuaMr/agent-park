@@ -706,8 +706,8 @@ export async function personOf(page: Page, id: string, which: SceneWindow = 'mai
  * A point of the page where a click meets this person (not their words, nor somebody or something in
  * front, nor a button over the canvas). Null: not on the picture, or covered.
  */
-export function personPoint(page: Page, id: string): Promise<{ x: number; y: number } | null> {
-  return page.evaluate((who) => {
+export function personPoint(page: Page, id: string, which: 'main' | 'board' = 'main'): Promise<{ x: number; y: number } | null> {
+  return page.evaluate(([who, w]) => {
     interface Box {
       x: number;
       y: number;
@@ -717,26 +717,29 @@ export function personPoint(page: Page, id: string): Promise<{ x: number; y: num
     interface El {
       getBoundingClientRect(): Box;
     }
+    interface Engine {
+      agentScreenRect(id: string): Box | null;
+      pick(x: number, y: number): { kind: string; id?: string; bubble?: boolean } | null;
+    }
     const g = globalThis as unknown as {
-      __aoEngine?: {
-        agentScreenRect(id: string): Box | null;
-        pick(x: number, y: number): { kind: string; id?: string; bubble?: boolean } | null;
-      };
+      __aoEngine?: Engine;
+      __aoBoardEngine?: Engine;
       document: { querySelector(s: string): El | null; elementFromPoint(x: number, y: number): El | null };
     };
-    const canvas = g.document.querySelector('[data-testid="office-canvas"]');
-    const box = g.__aoEngine?.agentScreenRect(who);
-    if (!g.__aoEngine || !box || !canvas) return null;
+    const canvas = g.document.querySelector(w === 'board' ? '[data-testid="board"] > canvas' : '[data-testid="office-canvas"]');
+    const engine = w === 'board' ? g.__aoBoardEngine : g.__aoEngine;
+    const box = engine?.agentScreenRect(who);
+    if (!engine || !box || !canvas) return null;
     const at = canvas.getBoundingClientRect();
     for (const [fx, fy] of [[0.5, 0.6], [0.5, 0.4], [0.5, 0.8], [0.3, 0.6], [0.7, 0.6], [0.3, 0.3], [0.7, 0.3], [0.5, 0.15]] as const) {
       const x = at.x + box.x + box.width * fx;
       const y = at.y + box.y + box.height * fy;
       if (g.document.elementFromPoint(x, y) !== canvas) continue;
-      const hit = g.__aoEngine.pick(x, y);
+      const hit = engine.pick(x, y);
       if (hit?.kind === 'person' && hit.id === who && !hit.bubble) return { x, y };
     }
     return null;
-  }, id);
+  }, [id, which] as const);
 }
 
 /** It is 11 in the morning for this page: people without a session are in the park by day only. */

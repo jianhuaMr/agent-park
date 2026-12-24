@@ -2,9 +2,12 @@
  * Board mode (副屏模式, docs/BOARD.md):
  *  - turned on for an explicit display (here the only one) it opens a frameless, unfocused window
  *    over that display's work area; the main window keeps its bounds; the park is drawn; the
- *    read-only strip shows its three groups; nothing on the page is focusable
+ *    strip shows its three groups; there is nothing to click but the park itself
+ *  - (v0.1.2) the mouse does on it what it does in the main window: names, the card, turning, zooming,
+ *    back to the front; also while the window does not have the focus. No window goes anywhere for it
+ *  - (v0.1.2) what the card and a delivery open, the main window opens
  *  - Esc leaves and persists `board.enabled: false`; the tray item toggles it
- *  - clicks and wheel turns on the board acknowledge nothing
+ *  - choosing people and wheel turns on the board acknowledge nothing
  *  - demo people are marked as demo on their rows and by a badge on the board
  *  - its display going away destroys the window and waits (still enabled); the display coming
  *    back (a new id, same name and size) brings it back and saves the new id
@@ -13,7 +16,8 @@
  */
 import type { ElectronApplication, Page } from '@playwright/test';
 import type { BoardStatus, Settings } from '../../src/shared/types';
-import { agentsOf, collectPageErrors, expect, launchApp, sceneState, test, waitForLog, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
+import { atRest, drag, groundPoint, viewOf } from './hand';
+import { agentsOf, collectPageErrors, expect, hideMainWindow, launchApp, personOf, personPoint, sceneState, test, waitForLog, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
 let app: LaunchedApp | undefined;
 
@@ -172,9 +176,16 @@ test('explicit display: frameless, unfocused, over the work area; the park; stri
     await expect(row).toHaveAttribute('data-demo', 'true');
     await expect(row.getByTestId('board-row-demo')).toHaveText('演示');
   }
-  // read-only: nothing to click or tab to, the canvas takes no pointer input
-  expect(await board.locator('button, a, input, select, textarea, [tabindex]').count()).toBe(0);
-  expect(await board.locator('canvas').first().evaluate((c) => (globalThis as unknown as { getComputedStyle(e: unknown): { pointerEvents: string } }).getComputedStyle(c).pointerEvents)).toBe('none');
+  // (v0.1.2) nothing to click or tab to but the park itself, and the pointer over it can be seen
+  expect(await board.locator('button, a, input, select, textarea, [tabindex]:not(canvas)').count()).toBe(0);
+  const canvasStyle = await board
+    .locator('canvas')
+    .first()
+    .evaluate((c) => {
+      const s = (globalThis as unknown as { getComputedStyle(e: unknown): { pointerEvents: string; cursor: string } }).getComputedStyle(c);
+      return { pointerEvents: s.pointerEvents, cursor: s.cursor };
+    });
+  expect(canvasStyle).toEqual({ pointerEvents: 'auto', cursor: 'auto' });
 
   await boardThrottling(false);
   await expect.poll(() => boardThrottling(null)).toBe(true);
@@ -196,7 +207,8 @@ test('explicit display: frameless, unfocused, over the work area; the park; stri
   expect(errors).toEqual([]);
 });
 
-test('the tray item toggles it; clicks on the board acknowledge nothing', async () => {
+test('the tray item toggles it; choosing people on the board acknowledges nothing', async () => {
+  test.setTimeout(120_000);
   app = await launchApp({ settings: { demoMode: 'on' } });
   const electronApp = app.electronApp;
   const main = await app.mainWindow();
@@ -213,19 +225,27 @@ test('the tray item toggles it; clicks on the board acknowledge nothing', async 
   expect(board.isClosed()).toBe(true);
   await expect.poll(async () => (await settingsOf(main)).board?.enabled).toBe(true);
 
-  // demo agents with a delivery: clicking all over the board (and scrolling) does not mark them seen
+  // demo agents with a delivery: choosing them on the board (and scrolling) does not mark them seen
   await expect.poll(async () => (await agentsOf(main)).filter((a) => a.delivery).length, { timeout: 20_000 }).toBeGreaterThan(0);
   const delivered = (await agentsOf(main)).filter((a) => a.delivery).map((a) => [a.id, a.delivery!.at] as const);
-  const size = await again.evaluate(() => {
-    const g = globalThis as unknown as { innerWidth: number; innerHeight: number };
-    return { w: g.innerWidth, h: g.innerHeight };
-  });
-  for (let y = 0.1; y < 1; y += 0.2) {
-    for (let x = 0.1; x < 1; x += 0.2) {
-      await again.mouse.click(Math.round(size.w * x), Math.round(size.h * y));
-      await again.mouse.dblclick(Math.round(size.w * x), Math.round(size.h * y));
-    }
-  }
+  await expect(again.getByTestId('board')).toHaveAttribute('data-place', 'park');
+  // whoever of them can be reached first: the others may stand behind somebody
+  let who: string | null = null;
+  let at: { x: number; y: number } | null = null;
+  await expect
+    .poll(
+      async () => {
+        for (const [id] of delivered) {
+          const p = await personOf(again, id, 'board');
+          if (p?.spot && !p.walking && (at = await personPoint(again, id, 'board'))) return (who = id);
+        }
+        return null;
+      },
+      { timeout: 30_000, message: 'somebody with a delivery sits where the pointer can reach them' }
+    )
+    .not.toBeNull();
+  await again.mouse.click(at!.x, at!.y);
+  await expect(again.getByTestId('name-card')).toHaveAttribute('data-agent-id', who!);
   await again.mouse.wheel(0, -400);
   await again.waitForTimeout(500);
   const after = new Map((await agentsOf(main)).map((a) => [a.id, a]));
@@ -239,6 +259,93 @@ test('the tray item toggles it; clicks on the board acknowledge nothing', async 
   await electronApp.evaluate(() => (globalThis as unknown as MainGlobals).__aoTrayAction!('toggleBoard'));
   await expect.poll(() => boardWindowCount(electronApp)).toBe(0);
   await expect.poll(async () => (await settingsOf(main)).board?.enabled).toBe(false);
+});
+
+test('the mouse on the board: names, the card, its details in the main window, turning, zooming, back; no window moves', async () => {
+  test.setTimeout(240_000);
+  app = await launchApp({ settings: { demoMode: 'on' } });
+  const electronApp = app.electronApp;
+  const main = await app.mainWindow();
+  await waitForUi(main);
+  const primary = await primaryDisplay(electronApp);
+  await main.evaluate((id) => (globalThis as unknown as OfficeWindow).office.setBoard!(true, id), primary.id);
+  const board = await boardPage(electronApp);
+  const errors = collectPageErrors(board);
+  await expect(board.getByTestId('board')).toHaveAttribute('data-place', 'park');
+  const stood = { main: await mainBounds(electronApp), board: (await boardWindow(electronApp))!.bounds };
+
+  // somebody who sits: they are where the pointer goes
+  const sitting = async (): Promise<string | null> => {
+    for (const p of (await sceneState(board, 'board'))!.people) if (p.kind === 'agent' && p.spot && !p.walking && (await personPoint(board, p.id, 'board'))) return p.id;
+    return null;
+  };
+  await expect.poll(sitting, { timeout: 30_000 }).not.toBeNull();
+  const who = (await sitting())!;
+  const at = (await personPoint(board, who, 'board'))!;
+  // a move that comes from the main process, as on macOS before the first click (shell/boardPointer.ts):
+  // it names them without the window having the focus
+  expect((await boardWindow(electronApp))!.focused).toBe(false);
+  await electronApp.evaluate(({ BrowserWindow }, p) => {
+    const w = BrowserWindow.getAllWindows().find((b) => !b.isDestroyed() && b.webContents.getURL().includes('board.html'))!;
+    w.webContents.sendInputEvent({ type: 'mouseMove', x: Math.round(p.x), y: Math.round(p.y) });
+  }, at);
+  await expect.poll(async () => (await sceneState(board, 'board'))!.hovered).toBe(who);
+  expect((await boardWindow(electronApp))!.focused).toBe(false);
+
+  // the card, on the board alone
+  await board.mouse.click(at.x, at.y);
+  const card = board.getByTestId('name-card');
+  await expect(card).toHaveAttribute('data-agent-id', who);
+  await expect(card).toHaveClass(/is-placed/);
+  await expect(main.getByTestId('name-card')).toHaveCount(0);
+
+  // its details open where there is room for them
+  await board.getByTestId('card-detail').click();
+  await expect(main.getByTestId('agent-detail')).toBeVisible();
+  await expect.poll(async () => (await sceneState(main))!.selected).toBe(who);
+  expect(await mainBounds(electronApp)).toEqual(stood.main);
+  expect((await boardWindow(electronApp))!.bounds).toEqual(stood.board);
+  expect((await main.evaluate(() => (globalThis as unknown as OfficeWindow).office.boardStatus!())).phase).toBe('shown');
+
+  // a click on nobody puts the card away
+  const ground = await groundPoint(board, 'board');
+  await board.mouse.click(ground.x, ground.y);
+  await expect(card).toHaveCount(0);
+
+  // the island is turned, made larger, and goes back (one park at a time: without a graphics card two are slow)
+  await hideMainWindow(app, main);
+  const front = await atRest(board, 'board');
+  await drag(board, await groundPoint(board, 'board'), 220, 0);
+  const turned = await atRest(board, 'board');
+  expect(Math.abs(turned.yaw - front.yaw)).toBeGreaterThan(10);
+  await board.mouse.wheel(0, -300);
+  await expect.poll(async () => (await viewOf(board, 'board')).scale).not.toBe('auto');
+  await atRest(board, 'board');
+  const free = await groundPoint(board, 'board');
+  await board.mouse.dblclick(free.x, free.y);
+  await expect.poll(async () => (await viewOf(board, 'board')).home, { timeout: 20_000 }).toBe(true);
+
+  // the pointer that rests goes, and is there again with the next move
+  await expect(board.getByTestId('board')).toHaveClass(/is-resting/, { timeout: 15_000 });
+  await board.mouse.move(free.x + 30, free.y);
+  await expect(board.getByTestId('board')).not.toHaveClass(/is-resting/);
+  expect(errors).toEqual([]);
+});
+
+test('a delivery clicked on the board opens in the main window, and has been seen then', async () => {
+  app = await launchApp({ settings: { demoMode: 'on' } });
+  const electronApp = app.electronApp;
+  const main = await app.mainWindow();
+  await waitForUi(main);
+  const primary = await primaryDisplay(electronApp);
+  await main.evaluate((id) => (globalThis as unknown as OfficeWindow).office.setBoard!(true, id), primary.id);
+  const board = await boardPage(electronApp);
+  await expect.poll(async () => (await agentsOf(main)).some((a) => a.delivery), { timeout: 20_000 }).toBe(true);
+  const { id, at } = (await agentsOf(main)).filter((a) => a.delivery).map((a) => ({ id: a.id, at: a.delivery!.at }))[0]!;
+  // what the folder on my table and the word over somebody's head say when they are clicked
+  await board.evaluate((who) => (globalThis as unknown as { __aoBoardEngine: { emit(event: string, id: string): void } }).__aoBoardEngine.emit('openDelivery', who), id);
+  await expect(main.getByTestId('delivery-card')).toBeVisible();
+  await expect.poll(async () => (await agentsOf(main)).find((a) => a.id === id)?.delivery?.at ?? null).not.toBe(at);
 });
 
 test('display lost: window destroyed, waiting, still on; back with a new id: shown again, new id saved; main moved off it', async () => {
