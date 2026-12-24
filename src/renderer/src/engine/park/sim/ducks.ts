@@ -15,6 +15,7 @@ export const TAP_S = 2.5;
 /** it does not follow for longer than this, whatever I do */
 const FOLLOW_S = 45;
 const BEHIND = 0.75;
+const DIPS_S = 2.4;
 
 /** where a duck gets out of the water and back in, and the dry place next to it */
 const EDGE: Pt = [POND.x + 1.45, POND.z + 0.35];
@@ -38,6 +39,9 @@ interface Duck {
   seek: boolean;
   phase: number;
   look: number;
+  /** somebody feeds them: they stay there until then, and dip the head at that time (sim time) */
+  till: number;
+  dip: number;
 }
 
 /** a round on dry land around the pond, from the shore place to the shore place; `r0` = how far from the middle; it gives way to people's places there */
@@ -56,16 +60,19 @@ export function pondLap(map: ParkMap, paths: PathFinder, r0: number): Pt[] {
 }
 
 export class Ducks {
-  readonly list: Duck[] = ROUNDS.map(() => ({ mode: 'round', x: 0, y: 0, z: 0, yaw: 0, roll: 0, tx: 0, tz: 0, at: 0, taps: [], way: [], seek: false, phase: 0, look: 0 }));
+  readonly list: Duck[] = ROUNDS.map(() => ({ mode: 'round', x: 0, y: 0, z: 0, yaw: 0, roll: 0, tx: 0, tz: 0, at: 0, taps: [], way: [], seek: false, phase: 0, look: 0, till: 0, dip: -Infinity }));
   /** the clock of the rounds: stands still while everything is to be calm */
   private t = 0;
   private lapWay: Pt[] | null = null;
+  /** the time of the last step */
+  private at = 0;
 
   constructor(private readonly map: ParkMap, private readonly paths: PathFinder) {
     for (let i = 0; i < this.list.length; i++) this.round(i);
   }
   get busy(): boolean {
-    for (const d of this.list) if (d.mode !== 'round') return true;
+    // while they are fed they stay where they are: nothing goes anywhere
+    for (const d of this.list) if (d.mode !== 'round' && !(d.mode === 'stay' && d.till > this.at)) return true;
     return false;
   }
   /** one of them is on land */
@@ -94,7 +101,21 @@ export class Ducks {
       // side by side, not into each other
       const side = i ? -0.26 : 0.26;
       [d.tx, d.tz] = onPond(x + side * Math.SQRT1_2, z - side * Math.SQRT1_2, 0.8);
+      d.till = 0;
       this.set(d, 'swim', t);
+    });
+  }
+  /** crumbs come down there at `t`: who is on the water comes, eats, and stays near until `till` */
+  feed(x: number, z: number, t: number, till: number): void {
+    this.list.forEach((d, i) => {
+      if (d.mode !== 'round' && d.mode !== 'swim' && d.mode !== 'stay' && d.mode !== 'back') return;
+      const side = i ? -0.24 : 0.24;
+      const [tx, tz] = onPond(x + side * Math.SQRT1_2, z - side * Math.SQRT1_2, 0.8);
+      d.till = till;
+      d.dip = t + 0.7 + i * 0.45;
+      if (d.mode === 'stay' && Math.hypot(tx - d.x, tz - d.z) < 0.45) return;
+      [d.tx, d.tz] = [tx, tz];
+      if (d.mode !== 'swim') this.set(d, 'swim', this.at);
     });
   }
   /** a touch on duck `i`; true: that was the third quick one, and it is on its way out */
@@ -131,6 +152,7 @@ export class Ducks {
       d.taps = [];
       d.way = [];
       d.seek = false;
+      d.till = 0;
       this.round(i);
     });
   }
@@ -158,6 +180,7 @@ export class Ducks {
 
   /** `lead`: me, while I walk the lap; null: I am not here */
   step(dt: number, t: number, calm: boolean, lead: { x: number; z: number } | null): void {
+    this.at = t;
     if (!calm) this.t += dt;
     for (let i = 0; i < this.list.length; i++) {
       const d = this.list[i]!;
@@ -173,7 +196,7 @@ export class Ducks {
           if (this.go(d, d.tx, d.tz, SWIM, dt)) this.set(d, 'stay', t);
           break;
         case 'stay':
-          if (s > 2.6) this.set(d, 'back', t);
+          if (s > 2.6 && t >= d.till) this.set(d, 'back', t);
           break;
         case 'back': {
           const u = this.t * 0.11 + ROUNDS[i]!.k;
@@ -260,11 +283,16 @@ export class Ducks {
       }
     }
   }
+  /** the bill goes down to the crumbs, three times */
+  private dips(d: Duck): number {
+    const s = this.at - d.dip;
+    return s < 0 || s > DIPS_S ? 0 : 0.34 * Math.abs(Math.sin((s / DIPS_S) * Math.PI * 3));
+  }
   draw(out: PropList): void {
     for (let i = 0; i < this.list.length; i++) {
       const d = this.list[i]!;
       const land = d.mode === 'out' || d.mode === 'wait' || d.mode === 'follow' || d.mode === 'lap' || d.mode === 'home' || d.mode === 'in';
-      out.put(land ? 'duckWalk' : 'duck', d.x, d.y, d.z, d.yaw, 0, d.roll, ROUNDS[i]!.s);
+      out.put(land ? 'duckWalk' : 'duck', d.x, d.y, d.z, d.yaw, d.mode === 'stay' || d.mode === 'swim' ? this.dips(d) : 0, d.roll, ROUNDS[i]!.s);
     }
   }
 }

@@ -1,0 +1,420 @@
+/** What free people do of their own accord: how often, where, with whom, and that a state always comes first. */
+import { describe, expect, it } from 'vitest';
+import { PathFinder } from '../../../../../src/renderer/src/engine/park/world/path';
+import { BLANKETS, edge, GLADE, GLADES, PARK_MAP, PATH, PATH2, POND, ROUND, toLine } from '../../../../../src/renderer/src/engine/park/world/map';
+import { FLOWER_SPOTS, meeting, MEETINGS, onlooker, PHOTO_SPOTS, SKY, WATER_SPOTS } from '../../../../../src/renderer/src/engine/park/world/places';
+import { ALONE, BOARD_MS, LASTS_MS, Pastimes, TOGETHER, type Group, type Thing } from '../../../../../src/renderer/src/engine/park/sim/pastimes';
+import type { Actor } from '../../../../../src/renderer/src/engine/park/sim/sim';
+import type { Plays } from '../../../../../src/renderer/src/engine/park/sim/plays';
+import { P } from '../../../../../src/renderer/src/engine/park/art/person';
+import { agent, dist, failed, idle, Leisure, waiting, World } from './people';
+
+const names = (n: number): string[] => Array.from({ length: n }, (_, i) => `p${i}`);
+const plays = (w: World): Plays => (w.sim as unknown as { plays: Plays }).plays;
+const own = (w: World): Pastimes => plays(w).pastimes;
+const all = (w: World): Actor[] => [...w.sim.actors.values()];
+/** a park in which nothing but this is ever begun, somebody looks on closely, and everybody has arrived */
+function only(what: Thing, n = 8, seed = 1): World {
+  const w = new World([], true, names(n), seed);
+  w.sim.settle();
+  own(w).only = what;
+  return w;
+}
+/** … until somebody (or all of a group) is there */
+function begun(w: World, what: Thing, max = 200): Actor[] {
+  const at = (): Actor[] => all(w).filter((a) => Pastimes.there(a)?.what === what && (!Pastimes.of(a)!.group || Pastimes.of(a)!.group!.begun > 0));
+  w.until(() => at().length > 0, max);
+  return at();
+}
+const group = (w: World): Group => own(w).groups.find((g) => !Number.isNaN(g.begun))!;
+
+describe('the places', () => {
+  const paths = new PathFinder(PARK_MAP);
+  const seats = [...PARK_MAP.leisure, ...PARK_MAP.zones.flatMap((z) => z.seats)];
+  const spots = [...SKY, ...FLOWER_SPOTS, ...WATER_SPOTS, ...PHOTO_SPOTS, ...ROUND.map((_, k) => onlooker(k)), ...MEETINGS.flatMap((_, i) => meeting(i))];
+  it('lie on open ground, on the island, off the main paths and the patches of the projects, clear of every seat', () => {
+    for (const s of spots) {
+      expect(paths.isOpen(s.x, s.z), s.id).toBe(true);
+      expect(edge(PARK_MAP, s.x, s.z), s.id).toBeLessThan(0.96);
+      expect(toLine(PATH, s.x, s.z), s.id).toBeGreaterThan(0.6);
+      expect(toLine(PATH2, s.x, s.z), s.id).toBeGreaterThan(0.6);
+      for (const g of GLADES) expect(Math.hypot(g[0] - s.x, g[1] - s.z), s.id).toBeGreaterThan(GLADE);
+      for (const q of seats) expect(dist(q, s), `${s.id} ${q.id}`).toBeGreaterThan(0.45);
+    }
+    expect(new Set(spots.map((s) => s.id)).size).toBe(spots.length);
+  });
+  it('lying down there is room for the head and the feet, off the blankets', () => {
+    for (const s of SKY) for (const d of [-0.9, -0.45, 0.6]) {
+      const [x, z] = [s.x + Math.sin(s.yaw) * d, s.z + Math.cos(s.yaw) * d];
+      expect(paths.isOpen(x, z), `${s.id} ${d}`).toBe(true);
+      for (const b of BLANKETS) expect(Math.hypot(b.x - x, b.z - z)).toBeGreaterThan(b.r * 0.9);
+    }
+  });
+  it('two who stand and talk are an arm apart and face each other, open to whoever looks', () => {
+    MEETINGS.forEach((_, i) => {
+      const [a, b] = meeting(i);
+      expect(dist(a, b)).toBeCloseTo(0.92, 2);
+      const to = Math.atan2(b.x - a.x, b.z - a.z);
+      expect(Math.cos(a.yaw - to)).toBeGreaterThan(0.85);
+      expect(Math.cos(b.yaw - to - Math.PI)).toBeGreaterThan(0.85);
+    });
+  });
+  it('at the water they look over it', () => {
+    for (const s of WATER_SPOTS) expect(Math.cos(s.yaw - Math.atan2(POND.x - s.x, POND.z - s.z))).toBeGreaterThan(0.99);
+  });
+});
+
+describe('ten minutes and more in the park', () => {
+  const kinds = new Map<string, number>();
+  it.each([[6, 1], [10, 2], [15, 3]])('%i free people: two at most are on their way, nothing takes too short or too long, and nobody stands in somebody else', (n, seed) => {
+    const w = new World([], true, names(n), seed);
+    w.sim.settle();
+    const l = new Leisure();
+    const since = new Map<Actor, { d: object; at: number }>();
+    let [steps, moving, k] = [0, 0, 0];
+    w.run(1200, () => {
+      if (k++ % 20 === 0) w.sim.attend(w.now);
+      l.step(w);
+      steps++;
+      if (w.sim.moving) moving++;
+      const under = all(w).filter((a) => a.play?.kind === 'stroll' || (a.play?.kind === 'pastime' && a.v > 0));
+      expect(under.length).toBeLessThanOrEqual(2);
+      for (const a of all(w)) {
+        const d = Pastimes.there(a);
+        const was = since.get(a);
+        if (was && was.d !== d) {
+          since.delete(a);
+          // over: it took as long as it should (a friend who had to go may end it sooner, but here nobody has to)
+          const took = w.now - was.at;
+          expect(took, `${(was.d as { what: string }).what} ${took}`).toBeGreaterThanOrEqual(40_000);
+          expect(took, `${(was.d as { what: string }).what} ${took}`).toBeLessThanOrEqual(LASTS_MS[1] + 60_000);
+        }
+        if (d && !since.has(a)) since.set(a, { d, at: w.now });
+        if (d && a.spot && k % 10 === 0) for (const b of all(w)) if (b !== a && b.spot) expect(dist(a, b), `${a.spot.id} ${b.spot.id}`).toBeGreaterThan(0.45);
+      }
+    }, 1 / 20);
+    for (const b of l.begun) kinds.set(b.what, (kinds.get(b.what) ?? 0) + 1);
+    const mean = l.gaps.reduce((s, g) => s + g, 0) / l.gaps.length;
+    expect(mean).toBeGreaterThanOrEqual(20_000);
+    expect(mean).toBeLessThanOrEqual(40_000);
+    // most of the time nobody and nothing goes anywhere
+    expect(moving / steps).toBeLessThan(0.5);
+  }, 120_000);
+  it('there is a bit of everything, and no one thing outdoes the rest', () => {
+    const n = [...kinds.values()].reduce((s, k) => s + k, 0);
+    expect(n).toBeGreaterThan(70);
+    // (there are no photos on the line and no young tree in this park)
+    for (const what of [...ALONE.filter((q) => q !== 'photos' && q !== 'sapling'), ...TOGETHER]) expect(kinds.get(what) ?? 0, what).toBeGreaterThan(0);
+    for (const [what, k] of kinds) expect(k / n, what).toBeLessThan(0.2);
+  });
+});
+
+describe('a state comes first', () => {
+  const free = (n: number): World => {
+    const w = new World(names(n).map((id) => agent(id, { ...idle, staffId: id })), true);
+    w.sim.settle();
+    return w;
+  };
+  it.each([...ALONE.filter((q) => q !== 'photos' && q !== 'sapling'), ...TOGETHER])('%s is dropped at once when work begins, and within 25 s they are at it', (what) => {
+    const w = free(7);
+    own(w).only = what;
+    let a!: Actor;
+    if (what === 'stroll') {
+      w.until(() => all(w).some((q) => q.play?.kind === 'stroll'), 120);
+      a = all(w).find((q) => q.play?.kind === 'stroll')!;
+      w.run(3);
+    } else a = begun(w, what)[0]!;
+    w.now_(a.id, {});
+    expect(a.play).toBeNull();
+    expect(w.until(() => a.spot !== null && a.spot === a.home, 40)).toBeLessThan(25);
+    w.run(1);
+    expect(a.pose[P.mug]).toBeLessThan(0.05);
+  });
+  it('everybody at once is called to work, wherever they are: all of them sit there within 40 s', () => {
+    const w = free(10);
+    w.run(150, () => w.sim.attend(w.now));
+    expect(all(w).filter((a) => a.play?.kind === 'pastime').length).toBeGreaterThan(4);
+    w.set(names(10).map((id) => agent(id, { statusSince: w.now, staffId: id })));
+    expect(all(w).some((a) => a.play)).toBe(false);
+    w.run(0.1);
+    expect(own(w).groups).toHaveLength(0);
+    expect(w.until(() => all(w).every((a) => a.kind === 'me' || a.spot === a.home), 60)).toBeLessThan(40);
+  });
+  it('a question or an error is no reason to finish the coffee either', () => {
+    for (const patch of [waiting, failed]) {
+      const w = free(6);
+      own(w).only = 'coffee';
+      const a = begun(w, 'coffee')[0]!;
+      w.now_(a.id, patch);
+      expect(a.play).toBeNull();
+      w.until(() => a.spot !== null && a.spot === a.goal, 40);
+    }
+  });
+  it('one of two has to go: the other one looks after them for a moment and goes home', () => {
+    for (const what of TOGETHER) {
+      const w = free(2);
+      own(w).only = what;
+      const [a, b] = begun(w, what) as [Actor, Actor];
+      expect(b, what).toBeDefined();
+      w.now_(a.id, {});
+      w.run(0.2);
+      expect(own(w).groups).toHaveLength(0);
+      own(w).only = 'music';
+      expect(Pastimes.of(b)?.look, what).toBe(a);
+      // the table is theirs no longer
+      expect(w.until(() => b.play?.kind !== 'pastime' || Pastimes.of(b)!.what !== what, 40)).toBeLessThan(25);
+      expect(b.spot).toBe(b.goal);
+    }
+  });
+  it('somebody whose place is at that table comes to work: they get up', () => {
+    const w = new World(names(5).map((id) => agent(id, { ...idle, staffId: id })), true);
+    w.sim.settle();
+    own(w).only = 'chess';
+    const [a] = begun(w, 'chess') as [Actor];
+    const table = a.spot!.id.slice(0, 6);
+    // a project of its own gets the free table
+    w.set([...names(5).map((id) => agent(id, { ...idle, staffId: id })), ...['x', 'y', 'z'].map((id) => agent(id, { project: { key: 'q', cwd: '/q', name: 'q' } }))]);
+    w.run(40);
+    const at = ['x', 'y', 'z'].map((id) => w.a(id).spot!.id);
+    for (const p of all(w)) if (Pastimes.there(p)?.what === 'chess') expect(at.some((s) => s.startsWith(p.spot!.id.slice(0, 6)))).toBe(false);
+    expect(table).toMatch(/^round/);
+  });
+});
+
+describe('nothing of it', () => {
+  it('with less motion, or while nobody watches', () => {
+    for (const quiet of [(w: World) => (w.calm = true), (w: World) => w.sim.live(false)]) {
+      const w = new World([], true, names(9));
+      w.sim.settle();
+      quiet(w);
+      w.run(300, () => expect(all(w).some((a) => a.play)).toBe(false), 0.1);
+      expect(w.sim.moving).toBe(false);
+      expect(w.sim.life(w.now)).toBe('none');
+    }
+  });
+  it('less motion from now on: everybody goes home and the park stands still', () => {
+    const w = new World([], true, names(9));
+    w.run(120, () => w.sim.attend(w.now));
+    expect(all(w).some((a) => a.play)).toBe(true);
+    w.calm = true;
+    w.run(0.1);
+    expect(all(w).some((a) => a.play)).toBe(false);
+    w.run(30);
+    for (const a of all(w)) expect(a.spot).toBe(a.goal);
+    expect(w.sim.life(w.now)).toBe('none');
+    expect(w.props('cup')).toHaveLength(0);
+  });
+  it('the window goes behind another one: they stay as they are, and no picture is needed', () => {
+    const w = new World([], true, names(9));
+    w.run(120, () => w.sim.attend(w.now));
+    w.sim.live(false);
+    w.run(4);
+    expect(w.sim.moving).toBe(false);
+    expect(w.sim.life(w.now)).toBe('none');
+    const at = all(w).map((a) => [a.x, a.z]);
+    w.run(200, undefined, 0.1);
+    expect(all(w).map((a) => [a.x, a.z])).toEqual(at);
+    w.sim.live(true);
+    w.run(60);
+    for (const a of all(w)) expect(Number.isFinite(a.x)).toBe(true);
+  });
+});
+
+describe('how much it costs', () => {
+  it('sitting, standing and talking is worth as many pictures as work, not more', () => {
+    for (const what of ['music', 'book', 'mug', 'flowers', 'chat', 'coffee', 'chess'] as const) {
+      const w = only(what, 7, 3);
+      const [a] = begun(w, what, 300) as [Actor];
+      let [n, still] = [0, 0];
+      w.run(35, () => {
+        if (Pastimes.there(a)?.what !== what) return;
+        // (the others may walk)
+        if (all(w).some((q) => q.v > 0 || !q.spot)) return;
+        n++;
+        if (!w.sim.moving) still++;
+        expect(w.sim.life(w.now)).toBe('work');
+      });
+      if (n > 90) expect(still / n, what).toBeGreaterThan(what === 'coffee' ? 0.6 : 0.75);
+    }
+  });
+});
+
+describe('together', () => {
+  it('chess: a board stands on the table, one thinks and moves, then the other', () => {
+    const w = only('chess', 4);
+    begun(w, 'chess');
+    const g = group(w);
+    expect(w.props('board').length).toBeGreaterThan(0);
+    const moved: string[] = [];
+    let was: string | null = null;
+    w.run(60, () => {
+      const now = g.who.find((a) => Pastimes.of(a)?.pose === 'chessMove')?.id ?? null;
+      if (now && now !== was) moved.push(now);
+      was = now;
+    });
+    expect(moved.length).toBeGreaterThan(2);
+    for (let i = 1; i < moved.length; i++) expect(moved[i]).not.toBe(moved[i - 1]);
+  });
+  it('the board stays for three minutes after them, and somebody plays on; then it goes', () => {
+    const w = only('chess', 2);
+    begun(w, 'chess');
+    const g = group(w);
+    w.until(() => !own(w).groups.includes(g), 200);
+    own(w).only = 'music';
+    const s = w.until(() => w.props('board').length === 0, 300);
+    expect(s).toBeGreaterThan(BOARD_MS / 1000 - 1);
+    expect(s).toBeLessThan(BOARD_MS / 1000 + 2);
+    // … and with people who would like to, it is that same table again
+    const v = only('chess', 2);
+    begun(v, 'chess');
+    const first = group(v);
+    v.until(() => !own(v).groups.includes(first), 200);
+    v.until(() => own(v).groups.length > 0, 170);
+    expect(own(v).groups[0]!.k).toBe(first.k);
+    expect(v.props('board')).toHaveLength(1);
+  });
+  it('now and then a third one looks on', () => {
+    let seen = 0;
+    for (const seed of [1, 2, 3]) {
+      const w = only('chess', 5, seed);
+      w.run(500, () => {
+        const g = own(w).groups.find((q) => q.watcher?.spot);
+        if (!g) return;
+        seen++;
+        expect(g.watcher!.spot!.id).toBe(`onlooker${g.k}`);
+        return true;
+      }, 1 / 15);
+    }
+    expect(seen).toBeGreaterThan(0);
+  });
+  it('coffee: each has one cup, in the hand or on the table, never both and never none', () => {
+    const w = only('coffee', 5);
+    begun(w, 'coffee');
+    const g = group(w);
+    let onTable = 0;
+    w.run(40, () => {
+      if (!own(w).groups.includes(g)) return;
+      const cups = w.props('cup');
+      const inHand = g.who.filter((a) => a.pose[P.mug]! > 0.5).length;
+      onTable += cups.length;
+      expect(cups.length + inHand).toBe(g.who.length);
+    });
+    expect(onTable).toBeGreaterThan(0);
+  });
+  it('picnic: something for each out of the basket, not the same for two, and it goes from the blanket to the hand', () => {
+    const w = only('picnic', 6);
+    begun(w, 'picnic');
+    const g = group(w);
+    w.until(() => w.foods().length === g.who.length, 5);
+    const kinds = g.who.map((a) => Pastimes.of(a)!.food);
+    expect(new Set(kinds).size).toBe(g.who.length);
+    expect(w.foods().map((f) => f.kind).sort()).toEqual([...kinds].sort());
+    w.until(() => w.foods().length === 0, 5);
+    expect(g.who.every((a) => Pastimes.of(a)!.pose === 'eat')).toBe(true);
+    // my touch on the basket: once more something for all of them
+    w.until(() => g.who.every((a) => Pastimes.of(a)!.pose !== 'eat'), 40);
+    w.run(2);
+    expect(w.sim.touch('basket', g.k, 0, 0)).toBe(true);
+    w.run(1.2);
+    expect(w.foods().length).toBe(g.who.length);
+  });
+  it('talk: one speaks and the others listen, taking turns', () => {
+    const w = only('chat', 6);
+    begun(w, 'chat');
+    const g = group(w);
+    const spoke = new Set<string>();
+    w.run(30, () => {
+      if (!own(w).groups.includes(g)) return;
+      const s = g.who.filter((a) => Pastimes.of(a)!.pose === 'talk');
+      expect(s.length).toBeLessThanOrEqual(1);
+      if (s[0]) spoke.add(s[0].id);
+    });
+    expect(spoke.size).toBe(2);
+  });
+  it('talk: I come up to them, they look at me and make room, and that not again within a minute', () => {
+    const w = only('chat', 6);
+    let g!: Group;
+    w.until(() => (g = own(w).groups.find((q) => q.k >= 0 && !Number.isNaN(q.begun))!) !== undefined, 400);
+    own(w).only = 'music';
+    const [a, b] = g.who as [Actor, Actor];
+    w.run(2);
+    const apart = dist(a, b);
+    const mid = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+    expect(w.sim.walkMe(mid.x + 0.7, mid.z + 0.7)).toBe(true);
+    w.until(() => g.near, 40);
+    expect(Pastimes.of(a)!.look).toBe(w.me);
+    expect(Pastimes.of(b)!.look).toBe(w.me);
+    w.run(1.5);
+    expect(dist(a, b)).toBeGreaterThan(apart + 0.35);
+    const met = g.met;
+    w.sim.walkMe(mid.x + 4, mid.z - 1);
+    w.run(4);
+    w.sim.walkMe(mid.x + 0.7, mid.z + 0.7);
+    w.run(8);
+    if (own(w).groups.includes(g)) expect(g.met).toBe(met);
+  });
+});
+
+describe('alone', () => {
+  it('a stone skips over the water and leaves rings; it never comes down on a duck', () => {
+    const w = only('stones', 6);
+    begun(w, 'stones');
+    let seen = 0;
+    w.run(40, () => {
+      for (const s of w.props('stone')) {
+        seen++;
+        if (s.y < 0.05) for (const d of plays(w).ducks.list) expect(Math.hypot(d.x - s.x, d.z - s.z)).toBeGreaterThan(0.2);
+      }
+    });
+    expect(seen).toBeGreaterThan(0);
+  });
+  it('crumbs: the ducks come to them, and go on when there is nothing more', () => {
+    const w = only('feed', 3);
+    begun(w, 'feed');
+    w.until(() => w.props('crumbs').some((c) => c.y < 0.02), 20);
+    const c = w.props('crumbs')[0]!;
+    w.run(6);
+    for (const d of plays(w).ducks.list) expect(Math.hypot(d.x - c.x, d.z - c.z)).toBeLessThan(1.2);
+    own(w).only = 'music';
+    w.until(() => plays(w).ducks.list.every((d) => d.mode === 'round'), 200);
+  });
+  it('the photos and the young tree only when there are any', () => {
+    const w = only('photos', 3);
+    w.run(120);
+    expect(all(w).some((a) => a.play)).toBe(false);
+    plays(w).photos = true;
+    expect(begun(w, 'photos')[0]!.spot!.id).toMatch(/^photos/);
+    own(w).only = 'sapling';
+    const v = only('sapling', 3);
+    v.run(60);
+    expect(all(v).some((a) => a.play)).toBe(false);
+    plays(v).sapling = { id: 'sapling', x: 0.35, z: 4.3, yaw: 0, seat: 'stand' };
+    const [a] = begun(v, 'sapling') as [Actor];
+    v.run(2);
+    expect(a.spot!.id).toBe('sapling');
+    expect(Pastimes.of(a)!.pose).toBe('crouch');
+  });
+  it('lying on the grass: down over sitting, and up the same way', () => {
+    const w = only('sky', 3);
+    const [a] = begun(w, 'sky') as [Actor];
+    const seen: string[] = [];
+    w.until(() => {
+      const p = Pastimes.there(a)?.pose;
+      if (p && seen.at(-1) !== p) seen.push(p);
+      return !Pastimes.there(a);
+    }, 200);
+    expect(seen.slice(-3)).toEqual(['sitBack', 'sky', 'sitBack']);
+  });
+});
+
+it('a clock that jumps back does not leave them where they are for ever', () => {
+  const w = new World([], true, names(8));
+  w.run(90, () => w.sim.attend(w.now));
+  w.now -= 3 * 3_600_000;
+  const l = new Leisure();
+  w.run(400, () => {
+    w.sim.attend(w.now);
+    l.step(w);
+  }, 1 / 15);
+  expect(l.begun.length).toBeGreaterThan(4);
+});

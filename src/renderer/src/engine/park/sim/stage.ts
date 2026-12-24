@@ -34,16 +34,16 @@ export type PropKind =
   | 'stone' // a pebble that skips over the pond
   | 'boat' // a paper boat
   | 'frog'
-  | 'squirrel' // pitch = how far it sits up, roll = its tail
+  | 'squirrel' // tint = what it does: SQUIRREL.run or SQUIRREL.sit (art/props.ts)
   | 'acorn'
-  | 'butterfly' // roll = how far the wings are open
+  | 'butterfly' // tint = its colour and how far the wings are open: butterflyTint(colour, open) (art/props.ts)
   | 'board' // a chess board with its pieces
   | 'worn' // a patch of pressed grass, flat on the ground: fade says how faint
   | 'trail' // a short stretch of a trodden path, flat on the ground, along +z
   | 'keepBooks' | 'keepCushion' | 'keepFlask' | 'keepPlant' | 'keepHat' | 'keepToy' // what somebody leaves at their place
   | 'sapling' // tint = how far it has grown, 0 … 5
   | 'duckling' // swimming
-  | 'door'; // the small door in the big tree, open by `pitch` (the closed one is part of the tree)
+  | 'door'; // the small door in the big tree, at TREE_DOOR: tint = how far it is open, doorTint(open) (the closed one is part of the tree)
 
 export interface Prop {
   kind: PropKind;
@@ -156,9 +156,9 @@ export interface Stage {
   /**
    * Let go. They keep the speed of that moment and land on the nearest free ground of the island; from
    * the middle of the water, or from beyond the edge, they glide there first. No fixed time: about
-   * 0.4 s on open ground.
+   * 0.4 s on open ground. `yaw`: the way to whoever looks at the picture (as in `gather`).
    */
-  drop(): void;
+  drop(yaw?: number): void;
 
   /**
    * A live moment of the record, by the record's own kind (engine/api.ts OfficeBeat); false: not played.

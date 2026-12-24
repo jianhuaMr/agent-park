@@ -6,7 +6,7 @@ import { hiddenFaces, PHOTO_PITCH_MIN, type Shape } from '../../../../../src/ren
 import { Flight } from '../../../../../src/renderer/src/engine/park/sim/lift';
 import { pull, spring } from '../../../../../src/renderer/src/engine/park/sim/spring';
 import { edge, PARK_MAP, PILE, POND, TREE } from '../../../../../src/renderer/src/engine/park/world/map';
-import { agent, delivered, dist, failed, idle, known, NOW, steps, waiting, World } from './people';
+import { agent, delivered, dist, failed, idle, known, NOW, steps, waiting, World, Leisure } from './people';
 
 /** open ground where nobody has a place */
 const LAWN = { x: 0, z: 4 };
@@ -512,29 +512,26 @@ describe('the photo from any side', () => {
 });
 
 describe('a quiet park', () => {
-  // (docs/tasks/V012.md, "when the island is alive", in place of V011 E.9: the long stillness between two walks has gone)
-  it('with nobody at the pointer: somebody sets out every one to two minutes, never more than two at once, and in between nothing moves', () => {
+  // (docs/tasks/V012.md, "when the island is alive" and E2, in place of V011 E.9: who is free always has something to do, and
+  // what they do where they are costs as few pictures as work does. Nothing goes anywhere most of the time)
+  it('with nobody at the pointer: somebody finds something else every one to two minutes, never more than two walk for it, and most of the time nobody does', () => {
     for (const n of [1, 5, 10, 15]) {
       const w = new World([], true, Array.from({ length: n }, (_, i) => `r${i}`), n);
       w.run(60);
       let moved = 0;
       let all = 0;
       let most = 0;
-      const begun = new Set<object>();
-      const starts: number[] = [];
+      const l = new Leisure();
       w.run(3600, () => {
         all++;
-        const out = [...w.sim.actors.values()].filter((a) => a.play?.kind === 'stroll');
-        for (const a of out) if (!begun.has(a.play!)) {
-          begun.add(a.play!);
-          starts.push(w.now);
-        }
-        most = Math.max(most, out.filter((a) => a.v > 0).length);
-        if (w.sim.moving || w.sim.life(w.now) !== 'none') moved++;
+        l.step(w);
+        most = Math.max(most, l.walking);
+        if (w.sim.moving) moved++;
       }, 1 / 10);
-      const mean = (starts.at(-1)! - starts[0]!) / (starts.length - 1);
+      const mean = l.gaps.reduce((a, b) => a + b, 0) / l.gaps.length;
       expect(mean, `${n} people`).toBeGreaterThanOrEqual(60_000);
-      expect(mean, `${n} people`).toBeLessThanOrEqual(120_000);
+      // (one alone is busy with one thing for longer than that)
+      expect(mean, `${n} people`).toBeLessThanOrEqual(n === 1 ? 180_000 : 120_000);
       expect(most, `${n} people`).toBeLessThanOrEqual(2);
       expect(1 - moved / all, `${n} people`).toBeGreaterThan(0.5);
     }

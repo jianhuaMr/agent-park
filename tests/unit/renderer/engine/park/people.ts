@@ -90,10 +90,36 @@ export class World {
     this.sim.props(out);
     return out.filter((p) => !kind || p.kind === kind).map((p) => ({ ...p }));
   }
+  /** what lies on the blankets out of a basket, whatever it is */
+  foods(): Prop[] {
+    return this.props().filter((p) => ['sandwich', 'apple', 'riceBall', 'cookie', 'melon'].includes(p.kind));
+  }
   touches(): Touch[] {
     const out: Touch[] = [];
     this.sim.touches(out);
     return out;
+  }
+}
+/** what people do of their own accord, step by step: when somebody (or some of them together) found something else to do, what it was, and how many were under way for it */
+export class Leisure {
+  readonly begun: { what: string; at: number; who: string }[] = [];
+  walking = 0;
+  private readonly seen = new WeakSet<object>();
+  step(w: World): void {
+    this.walking = 0;
+    for (const a of w.sim.actors.values()) {
+      const p = a.play;
+      if (p?.kind !== 'stroll' && p?.kind !== 'pastime') continue;
+      if (a.v > 0) this.walking++;
+      const together = p.doing?.group;
+      const it = together ?? p;
+      if (!this.seen.has(it) && !this.seen.has(p)) this.begun.push({ what: p.doing?.what ?? 'stroll', at: w.now, who: a.id });
+      this.seen.add(it).add(p);
+    }
+  }
+  /** ms from one to the next */
+  get gaps(): number[] {
+    return this.begun.slice(1).map((b, i) => b.at - this.begun[i]!.at);
   }
 }
 export const dist = (a: { x: number; z: number }, b: { x: number; z: number }): number => Math.hypot(a.x - b.x, a.z - b.z);

@@ -748,18 +748,18 @@ describe('the same person', () => {
     w.run(1);
     w.sim.touch('basket', 0, 0, 0);
     w.run(1.5);
-    const bread = w.props('sandwich').length;
+    const bread = w.foods().length;
     expect(bread).toBeGreaterThan(0);
     expect(w.a('s1').spot).toBeNull();
     w.set([]);
     const a = w.a(residentId('st'));
     expect(a.play?.kind).toBe('picnic');
     w.until(() => {
-      if (!a.spot) expect(w.props('sandwich').length).toBe(bread);
+      if (!a.spot) expect(w.foods().length).toBe(bread);
       return a.spot !== null;
     }, 30);
     w.run(1);
-    expect(w.props('sandwich').length).toBe(bread - 1);
+    expect(w.foods().length).toBe(bread - 1);
   });
 });
 

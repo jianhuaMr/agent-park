@@ -7,7 +7,7 @@ import { Orbit, outlineOf } from '../../../../../src/renderer/src/engine/park/vi
 import { edge, DROP, GATE, LIDS, PARK_MAP, PILE, POND, WIDGET_MAP } from '../../../../../src/renderer/src/engine/park/world/map';
 import { FLAG_SCALE } from '../../../../../src/renderer/src/engine/park/sim/flags';
 import { PathFinder } from '../../../../../src/renderer/src/engine/park/world/path';
-import { agent, delivered, dist, failed, idle, known, NOW, steps, waiting, World } from './people';
+import { agent, delivered, dist, failed, idle, known, NOW, steps, waiting, World, Leisure } from './people';
 
 const paths = new PathFinder(PARK_MAP);
 const paper = (w: World, id: string): boolean => w.a(id).pose[P.paper]! > 0.5;
@@ -667,7 +667,7 @@ describe('touching things', () => {
     expect(w.sim.touch('basket', 2, 0, 0)).toBe(false);
     w.run(1.5);
     expect(w.props('lid')[2]!.pitch).toBeLessThan(-1.5);
-    expect(w.props('sandwich').length).toBe(2);
+    expect(w.foods().length).toBe(2);
     const guests = [...w.sim.actors.values()].filter((a) => a.play?.kind === 'picnic');
     expect(guests.length).toBe(2);
     expect(guests).not.toContain(w.a('busy'));
@@ -676,8 +676,11 @@ describe('touching things', () => {
     for (const a of w.sim.actors.values()) if (a.free && !guests.includes(a)) expect(dist(a, LIDS[2]!)).toBeGreaterThan(d - 0.01);
     w.until(() => guests.every((g) => g.spot?.id.startsWith('team2')));
     w.run(1);
-    expect(w.props('sandwich').length).toBe(0);
-    expect(guests[0]!.pose[P.food]).toBeGreaterThan(0.5);
+    expect(w.foods().length).toBe(0);
+    // one of the five things a basket gives, and not the same for both
+    const eats = guests.map((g) => [P.food, P.apple, P.riceBall, P.cookie, P.melon].findIndex((i) => g.pose[i]! > 0.5));
+    expect(eats).not.toContain(-1);
+    expect(eats[0]).not.toBe(eats[1]);
     expect(w.sim.life(w.now)).toBe('work');
     w.run(45);
     for (const g of guests) expect(g.spot).toBe(g.goal);
@@ -688,9 +691,9 @@ describe('touching things', () => {
     const w = new World([agent('a')]);
     w.sim.touch('basket', 0, 0, 0);
     w.run(2);
-    expect(w.props('sandwich').length).toBe(2);
+    expect(w.foods().length).toBe(2);
     w.run(7);
-    expect(w.props('sandwich').length).toBe(0);
+    expect(w.foods().length).toBe(0);
     expect(w.sim.moving).toBe(false);
     const v = new World([agent('a', idle)]);
     v.run(1);
@@ -713,21 +716,21 @@ describe('habits', () => {
     expect(w.a('s9').habit).toBe(h);
     expect(new Set([...idlers(40).sim.actors.values()].filter((a) => a.kind !== 'me').map((a) => a.habit)).size).toBe(5);
   });
-  it('strolls: two at most, and most of the time the idle park is still', () => {
+  // (docs/tasks/V012.md, E2: a stroll is one of many things now, and who is free has something to do most of the time)
+  it('strolls and the rest: two at most walk for it, and most of the time nobody does', () => {
     const w = idlers(9);
     let still = 0;
     let n = 0;
-    let strolled = 0;
+    const l = new Leisure();
     const who = new Set<string>();
     w.run(600, () => {
-      const s = [...w.sim.actors.values()].filter((a) => a.play?.kind === 'stroll');
-      expect(s.length).toBeLessThanOrEqual(2);
-      for (const a of s) who.add(a.id);
-      strolled += Math.min(1, s.length);
+      l.step(w);
+      expect(l.walking).toBeLessThanOrEqual(2);
+      for (const a of w.sim.actors.values()) if (a.play) who.add(a.id);
       n++;
-      if (!w.sim.moving && w.sim.life(w.now) === 'none') still++;
+      if (!w.sim.moving) still++;
     });
-    expect(strolled).toBeGreaterThan(0);
+    expect(l.begun.length).toBeGreaterThan(3);
     expect(who.size).toBeGreaterThan(3);
     expect(still / n).toBeGreaterThan(0.5);
   });

@@ -6,15 +6,20 @@
 import type { AgentId } from '../../../../../shared/types';
 import { needsMe } from '../../../../../shared/attention';
 import { hash01, hashString } from '../../core/rng';
-import { P, type PoseName, type SeatKind } from '../art/person';
+import { eatOf, ONCE, P, type Food, type Pose, type PoseName, type SeatKind } from '../art/person';
 import { clamp, turn } from '../render/math';
 import { ARCH, BANK, DROP, edge, GATE, LIDS, PILE, POND, TO_VIEWER, type ParkMap, type Perch, type Pt, type Spot } from '../world/map';
 import { KEEP, type PathFinder } from '../world/path';
+import { Care, HUFF_S, type MySeat } from './care';
+import { Cups } from './cups';
 import { FolderPile } from './deliveries';
 import { Ducks, pondLap } from './ducks';
 import { FLAG_SCALE, FlagRows, POP_S } from './flags';
-import { habitPose, MAX_STROLLERS, pauseMs, quietMs, strollPoints } from './life';
+import { Gestures } from './gestures';
+import { habitPose, strollPoints } from './life';
 import { Flight } from './lift';
+import { earned, MOOD_S, type Mood } from './moods';
+import { Pastimes, type Doing } from './pastimes';
 import { hiddenFaces, PHOTO_MAX, photoSpots, stepAside, type Shape } from './photo';
 import { detour, planeAt, planeSeconds, type PlaneAt } from './plane';
 import { crownOf, Nature, onPond, Picnic, pop, PropList, Smoke, SMOKE_SLOW_MS } from './props';
@@ -52,6 +57,8 @@ const PUT_S = 1.1;
 /** … and the folder leaves the hands in the middle of it */
 const PUT_AT = 0.6;
 const EAT_MS = 14_000;
+/** what a basket gives, one after the other */
+const FOODS: readonly Food[] = ['sandwich', 'melon', 'riceBall', 'apple', 'cookie'];
 /** so many can wait beside me, as many as at my table; the others raise a hand at their seat */
 const RING = 8;
 /** more planes than this are not in the air at once: the others' work simply begins */
@@ -65,7 +72,7 @@ const RIM = 0.96;
 const PHOTO_POSES = ['photoA', 'photoC', 'photoB', 'photoD', 'photoB', 'photoA', 'photoD', 'photoC'] as const;
 
 export interface Play {
-  kind: 'dust' | 'catch' | 'deliver' | 'picnic' | 'stroll' | 'photo' | 'lap' | 'arrive' | 'leave' | 'scoot';
+  kind: 'dust' | 'catch' | 'deliver' | 'picnic' | 'stroll' | 'photo' | 'lap' | 'arrive' | 'leave' | 'scoot' | 'pastime' | 'huff';
   /** where it takes them; null: right where they are */
   spot: Spot | null;
   /** sim time the current part began */
@@ -80,11 +87,15 @@ export interface Play {
   pose: PoseName | null;
   /** how long its timed part takes (s) */
   span: number;
+  /** pastime: all about it (pastimes.ts) */
+  doing: Doing | null;
+  /** picnic: what they eat */
+  food?: Food;
 }
 /** how high the hips are on each kind of seat (art/person.ts) */
 const HIPS: Readonly<Record<SeatKind, number>> = { stand: 0.6, bench: 0.52, table: 0.52, ground: 0.13 };
 const shapeOf = (a: Actor): Shape => ({ x: a.x, z: a.z, hip: a.pose[P.hipY]!, scale: a.scale });
-const play = (kind: Play['kind'], at: number, more: Partial<Play> = {}): Play => ({ kind, spot: null, at, part: 0, until: 0, pts: [], k: 0, pose: null, span: 0, ...more });
+const play = (kind: Play['kind'], at: number, more: Partial<Play> = {}): Play => ({ kind, spot: null, at, part: 0, until: 0, pts: [], k: 0, pose: null, span: 0, doing: null, ...more });
 
 interface Plane {
   a: Actor;
@@ -153,8 +164,17 @@ export class Plays {
   private readonly planes: Plane[] = [];
   private courier: Actor | null = null;
   private photo: { who: Actor[]; yaw: number } | null = null;
-  /** when the last stroll began (epoch ms) */
-  private lastStroll = -Infinity;
+  readonly cups = new Cups();
+  readonly gestures = new Gestures();
+  readonly pastimes: Pastimes;
+  readonly care: Care;
+  /** there are photos on the line; and where somebody crouches to look after the young tree (null: there is none) */
+  photos = false;
+  sapling: Spot | null = null;
+  /** I am back after a long time, and look at them from there; null: no */
+  private hello: number | null = null;
+  /** the way to whoever looks at the picture */
+  private viewer = TO_VIEWER;
   /** only people who need the user move, no moment is played */
   private calm = false;
   /** me: at my place, on my way, or standing where I was sent */
@@ -168,8 +188,6 @@ export class Plays {
   private readonly replies: { a: Actor; at: number; x: number; z: number }[] = [];
   /** the time of the last step (epoch ms) */
   private now = 0;
-  /** strolls so far */
-  private strolls = 0;
   /** places around me while I stand somewhere */
   ring: Spot[] = [];
   private stoodAt = 0;
@@ -195,6 +213,29 @@ export class Plays {
     this.flags = new FlagRows(h.map);
     this.nature = new Nature(h.map, h.seed);
     this.ducks = new Ducks(h.map, h.paths);
+    const self = this;
+    const ground = {
+      nature: this.nature,
+      ducks: this.ducks,
+      picnic: this.picnic,
+      cups: this.cups,
+      get photos() {
+        return self.photos;
+      },
+      get sapling() {
+        return self.sapling;
+      },
+      idle: (a: Actor) => this.idle(a),
+      naps: (a: Actor) => this.naps(a),
+      ready: (a: Actor) => this.idle(a) && !a.air && a.waveTill <= h.t && !this.naps(a) && !this.gestures.has(a),
+      clearOf: (x: number, z: number, but: Actor | null, r: number) => this.clearOf(x, z, but, r) && ![...this.ring, ...h.map.ask].some((s) => Math.hypot(s.x - x, s.z - z) < 0.6),
+      taken: (s: Spot, but: Actor) => this.taken(s, but),
+      stroll: (a: Actor) => this.stroll(a),
+      mySeat: () => this.mySeat()
+    };
+    this.pastimes = new Pastimes(h, ground);
+    // who comes to me may stand where others come with a request: they are gone in a moment
+    this.care = new Care(h, { ...ground, clearOf: (x, z, but, r) => this.clearOf(x, z, but, r) }, this.pastimes, this.gestures, this.cups);
   }
 
   // ------------------------------------------------------------------ people
@@ -203,12 +244,16 @@ export class Plays {
   frozen(a: Actor): boolean {
     const k = a.play?.kind;
     if (k === 'leave' && (a.play!.part === 0 || a.play!.part === 2)) return true;
-    return a.air !== null || k === 'dust' || k === 'catch' || a.waveTill > this.h.t || this.h.halting;
+    return a.air !== null || k === 'dust' || k === 'huff' || k === 'catch' || a.waveTill > this.h.t || this.h.halting;
   }
   /** what they play costs no pictures */
   rests(a: Actor): boolean {
     const p = a.play;
-    return p?.kind === 'photo' || p?.kind === 'picnic' || (p?.kind === 'scoot' && p.part === 1);
+    return p?.kind === 'photo' || p?.kind === 'picnic' || (p?.kind === 'scoot' && p.part === 1) || this.pastimes.rests(a);
+  }
+  /** they sit or stand where they play it: what they do there is small, and costs no more pictures than work */
+  eased(a: Actor): boolean {
+    return this.pastimes.eased(a) && !this.gestures.has(a) && a.waveTill <= this.h.t;
   }
   /** the state changed: does what they do still go with it? `used` = places the states need */
   fits(a: Actor, used: ReadonlySet<string>): boolean {
@@ -219,6 +264,8 @@ export class Plays {
         return a.free;
       case 'picnic':
         return a.kind === 'me' || (this.idle(a) && !used.has(p.spot!.id));
+      case 'pastime':
+        return this.idle(a) && !(p.spot && !p.doing!.home && used.has(p.spot.id));
       case 'arrive':
         // who waits for the user does not stop to look around
         return a.level !== 'waiting';
@@ -234,6 +281,10 @@ export class Plays {
   }
   private reads(a: Actor): boolean {
     return !a.leaving && (a.level === 'working' || a.level === 'unconfirmed');
+  }
+  /** … and nobody else counts on them: whoever wants something of them may have it */
+  private light(a: Actor): boolean {
+    return !a.play || a.play.kind === 'stroll' || Pastimes.alone(a);
   }
   /** nothing to do for a while already, not in a team, not resting, and here */
   idle(a: Actor): boolean {
@@ -286,6 +337,7 @@ export class Plays {
   forget(a: Actor): void {
     if (this.held?.a === a) this.held = null;
     if (this.courier === a) this.courier = null;
+    this.gestures.drop(a);
     if (this.photo) this.photo.who = this.photo.who.filter((o) => o !== a);
   }
   /** the session ended or the person went home */
@@ -312,10 +364,16 @@ export class Plays {
     return out;
   }
 
+  /** … and where people spend a while for their own pleasure: nobody else goes there for that, but a state may need it */
+  soft(): { x: number; z: number }[] {
+    return this.pastimes.places();
+  }
+
   speed(a: Actor): number {
     if (a.play?.kind === 'photo') return 2.3;
     if (a.kind === 'me') return a.play?.kind === 'lap' ? 1.35 : this.meAt === 'walk' ? 2.1 : 1.35;
     if (a.play?.kind === 'stroll') return 0.95;
+    if (a.play?.kind === 'pastime') return 1.1;
     if (a.play?.kind === 'deliver') return 1.6;
     return a.level === 'waiting' ? 1.7 : 1.35;
   }
@@ -329,17 +387,21 @@ export class Plays {
     if (a.air) return this.held?.a === a ? 'lifted' : 'land';
     const p = a.play;
     if (p?.kind === 'dust') return 'dust';
+    if (p?.kind === 'huff') return 'akimbo';
     if (p?.kind === 'catch') return p.part ? 'unfold' : 'catch';
     if (p?.kind === 'leave') return p.part === 0 ? 'waveBig' : 'stand';
     if (a.waveTill > this.h.t) return 'wave';
+    const g = this.gestures.of(a, this.h.t);
+    if (g?.pose) return g.pose;
     if (p?.kind === 'scoot') return p.part === 1 ? habitPose(a.habit, a.spot?.seat ?? 'bench') : 'scoot';
     // nobody watches: whoever was on the way stands
     if (this.h.halting && !a.spot) return 'stand';
     if (p?.kind === 'photo') return p.pose;
-    if (p?.kind === 'deliver') return p.part ? 'putDown' : 'carry';
+    if (p?.kind === 'deliver') return p.part === 2 ? 'cheer' : p.part ? 'putDown' : 'carry';
     if (p?.kind === 'picnic') return 'eat';
+    if (p?.kind === 'pastime') return a.spot && p.part ? p.doing!.pose : 'stand';
     if (p) return 'stand';
-    if (a.kind === 'me') return this.meAt === 'stand' && a.spot === this.mySpot && a.spot?.seat !== 'stand' ? 'sitBack' : null;
+    if (a.kind === 'me') return this.meAt === 'stand' && a.spot === this.mySpot && a.spot?.seat !== 'stand' ? (this.care.cup ? 'mug' : 'sitBack') : null;
     // the task is still in the air: they wait for it, no laptop is open yet
     if (a.level === 'working' && this.planes.some((q) => q.a === a)) return 'rest';
     if (this.sits(a, now)) return 'waitSit';
@@ -359,7 +421,8 @@ export class Plays {
     if (p) {
       p.part = 1;
       p.at = t;
-      if (p.kind === 'picnic') {
+      if (p.kind === 'pastime') this.pastimes.arrived(a, p);
+      else if (p.kind === 'picnic') {
         p.until = now + EAT_MS;
         this.picnic.take(p.k, a.id, t + 0.25);
       } else if (p.kind === 'stroll' && a.spot === a.goal) a.play = null;
@@ -385,6 +448,7 @@ export class Plays {
         }
         this.again = false;
         this.h.replan();
+        if (this.myTurn && !this.myPerch && !this.calm && this.h.watching) this.care.atWater(a, now);
       } else if (this.meAt !== 'seat') {
         this.meAt = 'seat';
         this.ring = [];
@@ -400,7 +464,8 @@ export class Plays {
     const s = this.h.t - p.at;
     switch (p.kind) {
       case 'dust':
-        if (s < DUST_S) break;
+      case 'huff':
+        if (s < (p.kind === 'huff' ? HUFF_S : DUST_S)) break;
         a.play = null;
         if (a.leaving) this.h.exit(a);
         else this.h.head(a);
@@ -413,8 +478,16 @@ export class Plays {
         break;
       case 'deliver':
         if (!p.part) break;
-        if (s >= PUT_AT && !this.pile.has(a.id)) this.handOver(a);
-        if (s < PUT_S) break;
+        if (p.part === 1) {
+          if (s >= PUT_AT && !this.pile.has(a.id)) this.handOver(a);
+          if (s < PUT_S) break;
+          // it was a long piece of work
+          if (earned(a.snap)) {
+            p.part = 2;
+            p.at = this.h.t;
+            break;
+          }
+        } else if (s < ONCE.cheer) break;
         this.end(a);
         this.h.head(a);
         break;
@@ -441,6 +514,7 @@ export class Plays {
       case 'photo':
       case 'lap':
       case 'scoot':
+      case 'pastime':
         break;
     }
   }
@@ -480,7 +554,7 @@ export class Plays {
     }
     this.greets.set(a, { x: to.x, z: to.z });
     // who is free and near enough to see it waves back; I never act anything out, and who sleeps sleeps
-    if (to.kind !== 'me' && Math.hypot(to.x - a.x, to.z - a.z) < BYE_NEAR && this.idle(to) && (!to.play || to.play.kind === 'stroll') && !this.naps(to)) this.replies.push({ a: to, at: this.h.t + REPLY_S, x: a.x, z: a.z });
+    if (to.kind !== 'me' && Math.hypot(to.x - a.x, to.z - a.z) < BYE_NEAR && this.idle(to) && this.waves(to) && !this.naps(to)) this.replies.push({ a: to, at: this.h.t + REPLY_S, x: a.x, z: a.z });
     return true;
   }
   /** at the way out: they stop for a last look back; false: they are through */
@@ -490,6 +564,12 @@ export class Plays {
     p.part = 2;
     p.at = this.h.t;
     return true;
+  }
+  /** nothing keeps them from lifting a hand */
+  private waves(a: Actor): boolean {
+    if (!a.play || a.play.kind === 'stroll') return true;
+    const d = Pastimes.there(a);
+    return d !== null && Pastimes.alone(a) && d.pose !== 'sky' && d.pose !== 'crouch' && d.pose !== 'toss';
   }
   private naps(a: Actor): boolean {
     return a.free && !a.play && a.spot !== null && habitPose(a.habit, a.spot.seat) === 'nap';
@@ -501,7 +581,7 @@ export class Plays {
       if (t < r.at) continue;
       this.replies.splice(i, 1);
       const a = r.a;
-      if (!this.idle(a) || a.air || (a.play && a.play.kind !== 'stroll') || this.h.actors.get(a.id) !== a) continue;
+      if (!this.idle(a) || a.air || !this.waves(a) || this.h.actors.get(a.id) !== a) continue;
       this.greets.set(a, r);
       a.waveTill = t + WAVE_S;
       a.settled = false;
@@ -517,7 +597,7 @@ export class Plays {
   }
   /** they still bend over the table, but the folder is out of their hands */
   empty(a: Actor): boolean {
-    return a.play?.kind === 'deliver' && a.play.part === 1 && this.pile.has(a.id);
+    return a.play?.kind === 'deliver' && a.play.part >= 1 && this.pile.has(a.id);
   }
 
   // ------------------------------------------------------------------ time
@@ -536,10 +616,19 @@ export class Plays {
       this.meTick(now);
       this.answer();
       this.slide(dt);
+      this.gestures.step(t, (a, g) => (g.mood ? !needsMe(a.level) && !a.leaving : a.kind === 'me' || this.idle(a)));
       this.free(now, calm);
+      if (!calm) {
+        const may = this.photo === null && this.h.watching;
+        this.pastimes.tick(dt, now, may);
+        this.care.tick(now, may);
+        if (may && this.hello !== null) this.care.welcome(this.hello, now);
+      }
+      this.hello = null;
+      this.cups.step(t, (c) => this.care.has(c) || Pastimes.of(c.owner)?.cup === c);
       this.picnic.step(t, (k, id) => {
-        const p = this.h.actors.get(id)?.play;
-        return p?.kind === 'picnic' && p.k === k;
+        const a = this.h.actors.get(id);
+        return (a?.play?.kind === 'picnic' && a.play.k === k) || (a !== undefined && this.pastimes.guest(a, k));
       });
       this.nature.step(t);
       const me = this.h.myself();
@@ -560,6 +649,7 @@ export class Plays {
     this.planes.length = 0;
     this.look = null;
     this.replies.length = 0;
+    this.ownTime(false);
     this.nature.clear();
     this.ducks.reset();
     this.picnic.still(this.h.t);
@@ -584,49 +674,40 @@ export class Plays {
     if (this.smoke.busyWithout((id) => this.smokes(this.h.actors.get(id)))) return true;
     if (!this.park) return false;
     const t = this.h.t;
-    if (this.held || this.look || this.planes.length || this.nature.busy || this.ducks.busy || this.picnic.busy(t) || this.pile.busyWithout(this.asked) || this.flags.missing) return true;
+    if (this.held || this.look || this.planes.length || this.nature.busy || this.ducks.busy || this.picnic.busy(t) || this.pile.busyWithout(this.asked) || this.flags.missing || this.hello !== null || this.gestures.busy || this.cups.busy || this.pastimes.busy || this.care.busy) return true;
     for (const f of this.flags.sets.values()) if (f.pop >= 0 && t - f.pop < POP_S) return true;
     return false;
   }
 
-  /**
-   * Habits: now and then somebody takes a stroll; I am greeted when I walk by. Nobody begins anything while
-   * nobody watches. While the pointer is over the picture they set out more often
-   */
+  /** I am greeted when I walk by. With less motion nobody does anything of their own accord (else: pastimes.ts) */
   private free(now: number, calm: boolean): void {
-    const me = this.h.myself();
-    const t = this.h.t;
-    const walks = !calm && me !== null && me.way.length > 0 && me.play?.kind !== 'photo';
-    let n = 0;
-    let next: Actor | null = null;
-    for (const a of this.h.actors.values()) {
-      if (a.play?.kind === 'stroll') {
-        if (calm) {
-          a.play = null;
-          this.h.head(a);
-        } else n++;
+    if (calm) {
+      for (const a of this.h.actors.values()) {
+        if (a.play?.kind !== 'stroll') continue;
+        a.play = null;
+        this.h.head(a);
       }
-      if (walks && this.h.watching && this.idle(a) && now - a.waved >= WAVE_AGAIN_MS && !a.air && (!a.play || a.play.kind === 'stroll') && Math.hypot(a.x - me.x, a.z - me.z) < WAVE_NEAR && !this.naps(a)) {
-        a.waved = now;
-        a.waveTill = t + WAVE_S;
-        a.settled = false;
-        this.greets.delete(a);
-      }
-      if (!a.free || a.play || a.spot === null || a.spot !== a.goal || a.air) {
-        if (!a.play) a.strollAt = 0;
-        continue;
-      }
-      if (!a.strollAt) a.strollAt = now + pauseMs(a.habit, a.k, a.rounds);
-      if (now >= a.strollAt && (!next || a.strollAt < next.strollAt)) next = a;
+      this.ownTime(true);
+      return;
     }
-    if (!next || calm || this.photo || !this.h.watching || n >= MAX_STROLLERS) return;
-    if (now - this.lastStroll < quietMs(hash01(this.h.seed + 0x57a11, this.strolls), this.h.attended(now))) return;
-    this.lastStroll = now;
-    this.strolls++;
-    next.rounds++;
-    next.strollAt = 0;
-    next.play = play('stroll', t, { pts: strollPoints(next.habit, next.k, next.rounds, [next.x, next.z]) });
-    this.nextPoint(next, next.play);
+    const me = this.h.myself();
+    const walks = me !== null && me.way.length > 0 && me.play?.kind !== 'photo';
+    if (!walks || !this.h.watching) return;
+    for (const a of this.h.actors.values()) {
+      if (!this.idle(a) || now - a.waved < WAVE_AGAIN_MS || a.air || !this.waves(a) || Math.hypot(a.x - me.x, a.z - me.z) >= WAVE_NEAR || this.naps(a)) continue;
+      a.waved = now;
+      a.waveTill = this.h.t + WAVE_S;
+      a.settled = false;
+      this.greets.delete(a);
+    }
+  }
+  /** off for a walk with a few stops */
+  private stroll(a: Actor): boolean {
+    a.rounds++;
+    a.strollAt = 0;
+    a.play = play('stroll', this.h.t, { pts: strollPoints(a.habit, a.k, a.rounds, [a.x, a.z]) });
+    this.nextPoint(a, a.play);
+    return true;
   }
   private nextPoint(a: Actor, p: Play): void {
     const q = p.pts.shift();
@@ -656,7 +737,7 @@ export class Plays {
   /** nobody is there or on the way there, and nothing is put down there */
   private clearOf(x: number, z: number, but: Actor | null, r: number): boolean {
     const near = (s: { x: number; z: number } | null): boolean => s !== null && Math.hypot(s.x - x, s.z - z) < r;
-    if (near(DROP) || this.inFlags(x, z)) return false;
+    if (near(DROP) || this.inFlags(x, z) || this.pastimes.near(x, z, r, but)) return false;
     for (const o of this.h.actors.values()) {
       if (o === but || o.leaving) continue;
       // also not on the places somebody comes back to
@@ -688,9 +769,79 @@ export class Plays {
       const to = this.greets.get(a) ?? { x: 0, z: 0 };
       return turn(a.yaw, Math.atan2(to.x - a.x, to.z - a.z));
     }
-    const q = this.look;
-    if (!q || a.kind !== 'me' || Math.hypot(q.x - a.x, q.z - a.z) < 0.25) return null;
-    return turn(a.yaw, Math.atan2(q.x - a.x, q.z - a.z));
+    const q = a.kind === 'me' ? this.look : null;
+    if (q) return Math.hypot(q.x - a.x, q.z - a.z) < 0.25 ? null : turn(a.yaw, Math.atan2(q.x - a.x, q.z - a.z));
+    const g = this.gestures.of(a, this.h.t);
+    if (g) return g.look === null ? null : turn(a.yaw, typeof g.look === 'number' ? g.look : Math.atan2(g.look.x - a.x, g.look.z - a.z));
+    return this.pastimes.gaze(a);
+  }
+  /** how far the head goes up or down for that; null: as the pose has it */
+  tilt(a: Actor): number | null {
+    if (a.kind !== 'me' || !this.look) {
+      const g = this.gestures.of(a, this.h.t);
+      if (g) return g.tilt;
+      if (a.play?.kind === 'pastime') return null;
+    }
+    return -0.1;
+  }
+  /** the way the body faces, when what they do says so; null: as ever */
+  body(a: Actor): number | null {
+    if (a.play?.kind === 'huff') return this.viewer;
+    if (!a.spot || a.waveTill > this.h.t || (a.kind === 'me' && this.look)) return null;
+    const g = this.gestures.of(a, this.h.t);
+    if (g) return g.body ?? a.spot.yaw;
+    return a.play?.kind === 'pastime' ? a.spot.yaw : null;
+  }
+  /** since when they do what is played only once (s; `ONCE`, art/person.ts); null: nothing like that */
+  since(a: Actor): number | null {
+    const t = this.h.t;
+    const g = this.gestures.of(a, t);
+    if (g?.pose) return t - g.at;
+    if (a.play?.kind === 'scoot' || (a.play?.kind === 'deliver' && a.play.part === 2)) return t - a.play.at;
+    const d = Pastimes.there(a);
+    return d ? t - d.since : null;
+  }
+  /** what they have in their hands besides what the pose gives them */
+  adjust(a: Actor, want: Pose, name: PoseName): void {
+    this.cups.hold(a, want, name === 'walk');
+    if (name === 'eat') eatOf(want, a.play?.food ?? a.play?.doing?.food ?? 'sandwich');
+    // a feeling at work: the laptop stays open meanwhile
+    const g = this.gestures.of(a, this.h.t);
+    if (g?.mood && this.reads(a) && a.spot!.seat !== 'stand') want[P.laptop] = 1;
+  }
+  /** they lie down or get up: no faster than somebody does that */
+  slow(a: Actor): boolean {
+    const d = Pastimes.there(a);
+    return d !== null && d.quick > this.h.t && d.pose !== 'toss' && !a.air;
+  }
+  /** a feeling something real gave them: right where they are, unless something else is on */
+  feel(a: Actor, mood: Mood): void {
+    if (!this.park || this.calm || !this.h.watching || this.photo || !a.spot || a.play || a.air || needsMe(a.level)) return;
+    this.gestures.give(a, this.h.t, MOOD_S[mood], { pose: mood, mood: true });
+    a.settled = false;
+  }
+  notice(id: AgentId, yaw: number): boolean {
+    const a = this.h.actors.get(id);
+    return a !== undefined && this.park && !this.calm && !this.photo && this.h.watching && this.care.notice(a, yaw, this.now);
+  }
+  welcome(yaw: number): void {
+    // in the next step: what time it is now is known only then
+    if (this.park) this.hello = yaw;
+  }
+  /** I sit on a bench or under the tree: there somebody can sit down beside me */
+  private mySeat(): MySeat | null {
+    const me = this.ready();
+    const perch = this.myPerch;
+    if (!me || !perch || (perch.kind !== 'bench' && perch.kind !== 'ring') || this.meAt !== 'stand' || me.play || !this.mySpot || me.spot !== this.mySpot || me.spot.seat !== 'bench') return null;
+    const { x, z } = me.spot;
+    return { me, spot: me.spot, since: this.stoodAt, beside: perch.seats.filter((s) => Math.hypot(s.x - x, s.z - z) > 0.62 && Math.hypot(s.x - x, s.z - z) < 1.1) };
+  }
+  /** nobody does anything of their own accord any more; `walk`: they go back to their places on foot */
+  private ownTime(walk: boolean): void {
+    this.pastimes.clear(walk);
+    this.care.clear();
+    this.gestures.clear();
+    this.cups.clear();
   }
   walkMe(x: number, z: number): boolean {
     const me = this.ready();
@@ -764,7 +915,7 @@ export class Plays {
       if (o === me || o.leaving) continue;
       for (const q of [o.spot, o.to, o.goal, this.h.own(o), o.play?.spot]) if (q && Math.hypot(q.x - s.x, q.z - s.z) < ELBOWS) return true;
     }
-    return false;
+    return this.pastimes.near(s.x, s.z, ELBOWS, me);
   }
   private seatOn(perch: Perch, x: number, z: number, me: Actor): Spot | null {
     const near = (a: Spot, b: Spot): number => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z);
@@ -800,6 +951,7 @@ export class Plays {
       }
       if (p.part < 2 && !(between && mine!.k === p.k)) {
         p.part = 2;
+        p.at = this.h.t;
         p.pts = [[a.spot.x, a.spot.z]];
       }
       if (p.part === 1) continue;
@@ -882,6 +1034,7 @@ export class Plays {
     const a = this.h.actors.get(id);
     if (!a || a.kind === 'me' || a.leaving || a.outside || !this.park || this.photo) return false;
     if (this.held) this.drop();
+    this.care.lifted(a, this.now);
     this.end(a);
     a.waveTill = 0;
     a.way = [];
@@ -916,9 +1069,11 @@ export class Plays {
     a.air = null;
     // whatever waits for them on the ground goes on; else they pat their clothes first
     if (a.play) this.h.head(a);
-    else a.play = play('dust', this.h.t);
+    else a.play = play(!this.calm && this.care.fedUp(a, this.now) ? 'huff' : 'dust', this.h.t);
   }
-  drop(): void {
+  /** `yaw`: the way to whoever looks */
+  drop(yaw = TO_VIEWER): void {
+    this.viewer = yaw;
     const a = this.held?.a;
     this.held = null;
     if (!a?.air) return;
@@ -999,19 +1154,22 @@ export class Plays {
   private openBasket(k: number): boolean {
     const seats = this.h.map.teams[k];
     if (!seats || this.picnic.isOpen(k)) return false;
+    if (this.pastimes.basket(k)) return true;
     const used = new Set<string>();
     // also the places somebody comes back to: the lead of this blanket may stand beside me with a request
     for (const a of this.h.actors.values()) for (const s of [this.h.own(a), a.goal, a.to]) if (s) used.add(s.id);
-    const feet = this.feet();
+    const feet = [...this.feet(), ...this.soft()];
     const free = [0, 2, 1, 4, 3, 5].map((i) => seats[i]!).filter((s) => s && !used.has(s.id) && !feet.some((q) => Math.hypot(q.x - s.x, q.z - s.z) < 0.5));
     const at = LIDS[k]!;
     const near: { a: Actor; d: number }[] = [];
     if (!this.photo)
       for (const a of this.h.actors.values())
-        if (this.idle(a) && !a.air && (!a.play || a.play.kind === 'stroll')) near.push({ a, d: Math.hypot(a.x - at.x, a.z - at.z) });
+        if (this.idle(a) && !a.air && this.light(a)) near.push({ a, d: Math.hypot(a.x - at.x, a.z - at.z) });
     near.sort((p, q) => p.d - q.d);
     const guests = near.slice(0, Math.min(2, free.length));
-    const bread = (s: Spot, guest: AgentId | null): { x: number; z: number; guest: AgentId | null } => ({ x: s.x + Math.sin(s.yaw) * 0.4, z: s.z + Math.cos(s.yaw) * 0.4, guest });
+    // never the same for two
+    let n = Math.floor(this.h.t) % FOODS.length;
+    const bread = (s: Spot, guest: AgentId | null): { x: number; z: number; guest: AgentId | null; food: Food } => ({ x: s.x + Math.sin(s.yaw) * 0.4, z: s.z + Math.cos(s.yaw) * 0.4, guest, food: FOODS[n++ % FOODS.length]! });
     // I sit on this blanket: one is for me
     const me = this.h.myself();
     const mine = me && !me.play && this.meAt === 'stand' && this.myPerch?.kind === 'blanket' && this.myPerch.k === k && this.mySpot && me.spot === this.mySpot ? this.mySpot : null;
@@ -1020,11 +1178,11 @@ export class Plays {
     this.picnic.start(k, this.h.t, places);
     guests.forEach((g, i) => {
       g.a.waveTill = 0;
-      g.a.play = play('picnic', this.h.t, { spot: free[i]!, k });
+      g.a.play = play('picnic', this.h.t, { spot: free[i]!, k, food: places[i]!.food });
       this.h.head(g.a);
     });
     if (mine) {
-      me!.play = play('picnic', this.h.t, { spot: mine, k, part: 1, until: this.now + EAT_MS });
+      me!.play = play('picnic', this.h.t, { spot: mine, k, part: 1, until: this.now + EAT_MS, food: places[places.length - 1]!.food });
       me!.settled = false;
       this.picnic.take(k, me!.id, this.h.t + 1.05 + guests.length * 0.16);
       // that was something I did: I stay
@@ -1054,7 +1212,7 @@ export class Plays {
     const t = this.h.t;
     const left = p.at + p.dur - t;
     const a = p.a;
-    if (!p.caught && !a.outside && left <= CATCH_S + (a.way.length ? HALT_S : 0) && this.reads(a) && !a.air && (!a.play || a.play.kind === 'stroll' || a.play.kind === 'picnic' || a.play.kind === 'arrive') && this.h.actors.get(a.id) === a) {
+    if (!p.caught && !a.outside && left <= CATCH_S + (a.way.length ? HALT_S : 0) && this.reads(a) && !a.air && (!a.play || a.play.kind === 'stroll' || a.play.kind === 'picnic' || a.play.kind === 'arrive' || a.play.kind === 'pastime') && this.h.actors.get(a.id) === a) {
       p.caught = true;
       a.play = play('catch', t);
       a.settled = false;
@@ -1083,7 +1241,7 @@ export class Plays {
     if (this.courier || this.photo) return;
     const f = this.pile.next((id) => {
       const a = this.h.actors.get(id);
-      return !a || a.leaving || (!this.asked(id) && !a.play && !a.outside && !a.air);
+      return !a || a.leaving || (!this.asked(id) && !a.play && !a.outside && !a.air && !this.gestures.has(a));
     });
     if (!f) return;
     const a = this.h.actors.get(f.id);
@@ -1102,6 +1260,7 @@ export class Plays {
     if (!this.park) return;
     if (!on) {
       const who = this.photo?.who ?? [];
+      if (this.photo) this.pastimes.pause(this.now);
       this.photo = null;
       for (const a of who) {
         a.play = null;
@@ -1149,6 +1308,7 @@ export class Plays {
   /** who is in it: up to 16, and no helpers. Whatever they were doing ends */
   private assemble(people: readonly Actor[]): void {
     this.drop();
+    this.ownTime(true);
     this.planes.length = 0;
     const who = people.filter((a) => !a.leaving && !a.outside && !a.helper).slice(0, PHOTO_MAX);
     who.sort((a, b) => Number(b.kind === 'me') - Number(a.kind === 'me'));
@@ -1186,7 +1346,6 @@ export class Plays {
   }
   /** the clock was set back by `ms`: what was to happen in a minute still happens in a minute */
   shift(ms: number): void {
-    this.lastStroll -= ms;
     this.stoodAt -= ms;
     this.pile.shift(ms);
     for (const a of this.h.actors.values()) {
@@ -1194,6 +1353,8 @@ export class Plays {
       if (a.strollAt) a.strollAt -= ms;
       if (a.play?.kind === 'picnic') a.play.until -= ms;
     }
+    this.pastimes.shift(ms);
+    this.care.shift(ms);
   }
   get taking(): boolean {
     return this.photo !== null;
@@ -1222,6 +1383,8 @@ export class Plays {
     this.ducks.draw(l);
     this.picnic.draw(t, l);
     this.nature.draw(t, l);
+    this.pastimes.draw(t, l);
+    this.cups.draw(t, l);
     for (const p of this.planes) {
       const u = this.locate(p);
       l.put('plane', this.fly.x, this.fly.y, this.fly.z, this.fly.yaw, this.fly.pitch, this.fly.roll, p.turned ? 1 : Math.min(1, 0.5 + u * 5), !p.caught && u > 0.86 ? (u - 0.86) / 0.14 : 0, p.tint);
