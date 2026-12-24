@@ -3,6 +3,21 @@
 每个版本的改动。格式：给使用者看的说明在前，“开发记录”列出每个提交和原因。
 分家之前的历史见 Agent Office 的 CHANGELOG（本仓库 git 历史中也保留着）。
 
+## v0.1.2 — 2026-12-24
+
+还在开发中。整个窗口变成一张画布，功能悬浮在边缘；岛上的人有自己的事做，东西之间有来有往，日子久了岛上留下痕迹。范围和规矩见 `docs/tasks/V012.md`。
+
+### 开发记录
+
+- `0fb266e` [Docs] v0.1.2: where v0.1.1 stopped, what is left, what holds for the next round
+- `7ba2e7b` [Docs] v0.1.2: the window as one canvas, what is decided so far
+- `d4d8ecc` [Docs] v0.1.2: the main view changes in this version
+- `ca1c3e9` [Docs] v0.1.2: what free people do, when they leave, and when the park may stay alive
+- `4b33ccb` [Docs] v0.1.2: the side panel is to be defined anew; two proposals dropped
+- `53fb309` [Docs] v0.1.2: the widget's heartbeat test fails twice in the cloud; to be looked into
+- `447aede` [Docs] v0.1.2: the side panel's layout is decided; the main view stays as it is
+  - 为什么：范围已经够大，主视角这一版不动。
+
 ## v0.1.1 — 2026-12-24
 
 公园变成一座可以转着看的小岛。岛上的人和东西会回应你的鼠标，你交代的事、做到哪一步、交了什么，都看得见过程。
