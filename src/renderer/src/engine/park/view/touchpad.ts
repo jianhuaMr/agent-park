@@ -61,7 +61,7 @@ export class WheelReader {
   }
 }
 
-/** no event for so long while the fingers move: they rest, or they have left without a push; ms */
-export const LIFTED_MS = 60;
+/** no event for so long: the fingers rest, or they have left without a push (with one the roll begins at once); ms */
+export const STOPPED_MS = 60;
 /** the small island in the widget: px of a swipe for half a turn. It is much smaller than the way of the fingers */
 export const SMALL_ACROSS = 640;

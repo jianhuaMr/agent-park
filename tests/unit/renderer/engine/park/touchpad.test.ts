@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ParkEngine } from '../../../../../src/renderer/src/engine/park/engine';
-import { LIFTED_MS, WheelReader, type WheelKind, type WheelLook } from '../../../../../src/renderer/src/engine/park/view/touchpad';
+import { STOPPED_MS, WheelReader, type WheelKind, type WheelLook } from '../../../../../src/renderer/src/engine/park/view/touchpad';
 import { fakeCanvas, installFakeDom, type FakeLoop } from '../fakeDom';
 
 vi.mock('../../../../../src/renderer/src/engine/park/render/gpu', () => ({
@@ -107,11 +107,19 @@ class Park {
   }
   /** the same way with a hand of the mouse */
   async drag(dx: number, dy: number, n: number): Promise<void> {
+    this.hand = [700, 400];
     this.send('pointerdown', { buttons: 1 });
+    await this.pullOn(dx, dy, n);
+  }
+  private hand: [number, number] = [700, 400];
+  /** … and further in the same press */
+  async pullOn(dx: number, dy: number, n: number): Promise<void> {
+    const [x, y] = this.hand;
     for (let i = 1; i <= n; i++) {
-      this.send('pointermove', { buttons: 1, clientX: 700 + dx * i, clientY: 400 + dy * i });
+      this.send('pointermove', { buttons: 1, clientX: x + dx * i, clientY: y + dy * i });
       await this.run(1000 / 60);
     }
+    this.hand = [x + dx * n, y + dy * n];
   }
   get yaw(): number {
     return this.e.getYaw();
@@ -173,10 +181,76 @@ describe('two fingers on the island', () => {
     const p = new Park();
     await p.run(500);
     await p.swipe(2, 0, 10);
-    await p.run(LIFTED_MS + 40);
+    await p.run(STOPPED_MS + 40);
     const left = p.yaw;
     await p.run(5000);
     expect(Math.abs(p.yaw - left)).toBeLessThan(0.05);
+  });
+
+  it('stop, and it stops with them, just as under a mouse that is held: however fast they came', async () => {
+    const stop = (move: 'swipe' | 'drag') => async (p: Park): Promise<{ yaw: number; pitch: number; ms: number }> => {
+      await p[move](25, 10, 12);
+      // still on the pad, still pressed: no event comes from either
+      let ms = 0;
+      for (let last = NaN; last !== p.yaw; ms += 1000 / 60) {
+        last = p.yaw;
+        await p.run(1000 / 60);
+      }
+      const { yaw, pitch } = p.e.getPose();
+      await p.run(3000);
+      expect(p.yaw).toBeCloseTo(yaw, 6);
+      return { yaw, pitch, ms };
+    };
+    const [fingers, mouse] = [await alone(stop('swipe')), await alone(stop('drag'))];
+    expect(Math.abs(mouse.yaw)).toBeGreaterThan(0.3);
+    expect(fingers.yaw).toBeCloseTo(mouse.yaw, 4);
+    expect(fingers.pitch).toBeCloseTo(mouse.pitch, 4);
+    expect(Math.abs(fingers.ms - mouse.ms)).toBeLessThan(40);
+  });
+
+  it('go on after a stop, before the island stands and after: nothing of the way is lost', async () => {
+    for (const pause of [STOPPED_MS + 40, 1500]) {
+      const way = (move: 'swipe' | 'drag') => async (p: Park): Promise<number> => {
+        await p[move](14, 0, 10);
+        await p.run(pause);
+        if (move === 'swipe') await p.swipe(14, 0, 10);
+        else await p.pullOn(14, 0, 10);
+        await p.run(3000);
+        return p.yaw;
+      };
+      expect(await alone(way('swipe'))).toBeCloseTo(await alone(way('drag')), 4);
+    }
+  });
+
+  it('take the island back from a button that was pressed while they rested', async () => {
+    const p = new Park();
+    await p.run(500);
+    await p.swipe(25, 0, 12);
+    await p.run(STOPPED_MS + 40);
+    p.e.resetView();
+    await p.run(100);
+    const yaw = p.yaw;
+    // further the way they came; the button's way goes back to the front
+    await p.swipe(25, 0, 12);
+    await p.run(3000);
+    expect(yaw).toBeLessThan(0);
+    expect(p.yaw).toBeLessThan(yaw - 0.2);
+  });
+
+  it('leave nothing running once the island stands, nor in a window that was hidden on the way', async () => {
+    const p = new Park();
+    await p.run(500);
+    for (const hide of [false, true]) {
+      await p.swipe(25, 0, 12);
+      if (hide) p.e.setPaused(true);
+      await p.run(5000);
+      const set = vi.spyOn(globalThis, 'setTimeout');
+      await p.run(2000);
+      // the look at the clock once a second is all there is
+      expect(set.mock.calls.filter(([, ms]) => ms === STOPPED_MS)).toHaveLength(0);
+      set.mockRestore();
+      if (hide) p.e.setPaused(false);
+    }
   });
 
   it('stop where a press of the mouse takes over', async () => {
@@ -208,7 +282,7 @@ describe('two fingers on the island', () => {
     const p = new Park({ reducedMotion: true });
     await p.run(500);
     await p.swipe(20, 0, 10);
-    await p.run(LIFTED_MS + 60);
+    await p.run(STOPPED_MS + 60);
     const left = p.yaw;
     await p.run(1000);
     expect(p.yaw).toBeCloseTo(left, 6);
@@ -255,5 +329,28 @@ describe('the small island of the widget', () => {
     const rest = p.yaw;
     await p.run(500);
     expect(p.yaw).toBe(rest);
+  });
+
+  it('turns with two fingers up and down as with the wheel, never leans, and does not jump between the two', async () => {
+    const play = async (touchpad: boolean, dx: number, dy: number): Promise<{ yaw: number; pitch: number }> => {
+      const p = new Park({ widget: true, touchpad });
+      await p.run(500);
+      const from = p.e.getPose();
+      await p.swipe(dx, dy, 20);
+      await p.run(4000);
+      const to = p.e.getPose();
+      p.e.destroy();
+      return { yaw: to.yaw - from.yaw, pitch: to.pitch - from.pitch };
+    };
+    for (const dy of [16, -16]) {
+      const [fingers, wheel] = [await play(true, 0, dy), await play(false, 0, dy)];
+      expect(Math.sign(fingers.yaw)).toBe(Math.sign(wheel.yaw));
+      expect(Math.abs(fingers.yaw)).toBeGreaterThan(0.5);
+      expect(fingers.pitch).toBe(0);
+      // a hand that means sideways is never quite straight
+      const [straight, crooked] = [await play(true, 16, 0), await play(true, 16, dy / 4)];
+      expect(crooked.yaw).toBeCloseTo(straight.yaw, 6);
+      expect(crooked.pitch).toBe(0);
+    }
   });
 });
