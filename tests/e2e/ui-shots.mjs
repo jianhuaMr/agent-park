@@ -26,17 +26,38 @@ const outDir = resolve(root, v.out ?? 'artifacts/screenshots/v020/ui');
 
 /** @typedef {import('@playwright/test').Page} Page */
 
+/** the page of everybody in the panel @param {Page} page */
+async function openRoster(page) {
+  if (!(await page.getByTestId('agent-list').isVisible())) await page.getByTestId('open-people').click();
+  await page.getByTestId('agent-list').waitFor();
+}
+
+/** their line, their card, 详情 @param {Page} page @param {string} agentId */
+async function openDetail(page, agentId) {
+  await openRoster(page);
+  await page.locator(`[data-testid="agent-list"] [data-agent-id="${agentId}"]`).click();
+  await page.locator('.ao-card.is-placed').waitFor();
+  await page.getByTestId('card-detail').press('Enter');
+  await page.getByTestId('agent-detail').waitFor();
+}
+
+/** @param {Page} page */
+async function openTeam(page) {
+  await openRoster(page);
+  await page.getByTestId('open-team').click();
+}
+
 /** @param {Page} page @param {string} agentId */
 async function openDeliveryOf(page, agentId) {
-  // a click on the person selects; the detail panel's 查看成果 opens the card (OFFICE.md §2.5)
-  await page.locator(`[data-testid="agent-list"] [data-agent-id="${agentId}"]`).click();
+  // the details' own button opens what was handed in (docs/tasks/V012.md C2)
+  await openDetail(page, agentId);
   await page.getByTestId('detail-delivery-open').click();
   await page.getByTestId('delivery-card').waitFor();
 }
 
 /** @param {Page} page @param {string} name */
 async function openProfile(page, name) {
-  await page.getByTestId('open-team').click();
+  await openTeam(page);
   await page.getByTestId('team').waitFor();
   await page.locator('[data-testid="team-person"]', { hasText: name }).first().click();
   await page.getByTestId('profile').waitFor();
@@ -96,7 +117,7 @@ const SHOTS = [
     'team',
     '',
     async (p) => {
-      await p.getByTestId('open-team').click();
+      await openTeam(p);
       await p.getByTestId('team').waitFor();
     }
   ],
@@ -106,7 +127,7 @@ const SHOTS = [
     async (p) => {
       // a conversation from the Downloads folder works in the temporary project group
       await p.evaluate(() => window.office.simulation.arrive('整理一下下载的报价单', '/home/demo/Downloads'));
-      await p.getByTestId('open-team').click();
+      await openTeam(p);
       const dept = p.locator('[data-testid="team-dept-open"]').last();
       for (let i = 0; i < 50 && (await p.getByTestId('team-dept-open').count()) < 5; i++) await p.waitForTimeout(200);
       await dept.click();
@@ -117,7 +138,7 @@ const SHOTS = [
     'department',
     '',
     async (p) => {
-      await p.getByTestId('open-team').click();
+      await openTeam(p);
       await p.getByTestId('team-dept-open').first().click();
       await p.getByTestId('department').waitFor();
     }
@@ -127,7 +148,7 @@ const SHOTS = [
     'staffReadOnly=1',
     async (p) => {
       // the staff record cannot be read: a line on top, department settings closed
-      await p.getByTestId('open-team').click();
+      await openTeam(p);
       await p.getByTestId('staff-readonly').waitFor();
     }
   ],
@@ -136,8 +157,9 @@ const SHOTS = [
     'detail-readonly',
     'staffReadOnly=1',
     async (p) => {
-      // the rename pencil in the detail header is closed too
-      await p.locator('[data-testid="agent-list"] [data-agent-id="sess-noon"]').click();
+      // 改名 under 更多 is closed too
+      await openDetail(p, 'sess-noon');
+      await p.getByTestId('detail-more').click();
       await p.getByTestId('detail-rename').and(p.locator(':disabled')).waitFor();
       await p.getByTestId('detail-rename').hover({ force: true });
     }
@@ -146,8 +168,8 @@ const SHOTS = [
     'detail-delivery',
     '',
     async (p) => {
-      // selected only: the delivery is still unseen, 查看成果 opens it
-      await p.locator('[data-testid="agent-list"] [data-agent-id="sess-noon"]').click();
+      // selected only: the delivery is still unseen, 打开交付 opens it
+      await openDetail(p, 'sess-noon');
       await p.getByTestId('detail-delivery').waitFor();
     }
   ]
