@@ -54,6 +54,23 @@
 - `b92d774` [Park] Seat projects together, add the way out, places to sit and the rest when nobody watches
 - `886d62a` [Park] Merge the park's order: projects together, a way in and a way out, places to sit, rest when nobody watches
   - 为什么（以上第一轮）：界面、人头上的字、模型与姿势、公园秩序、记忆五个部分各自在独立的工作目录里做，做完逐个并入；合并提交里解决了它们之间的冲突。
+- `b252e32` [Park] macOS: hide the title bar, put the traffic lights on the canvas, tell the page about full screen
+- `222689d` [Park] macOS: an app icon on Apple's grid, and a menu bar icon that shows when somebody waits
+- `1d3d0e4` [Park] macOS: the whole menu bar, a Dock menu, and a Dock number for who waits only
+- `b7d0a73` [Park] macOS: a click in Notification Center still finds its person hours later
+- `eaba930` [Park] Board: a tablet used as a display comes first, and on macOS it stays when the Space changes
+- `9f781aa` [Park] macOS: two fingers on a touchpad turn the island, a pinch zooms, a double tap goes to the main view
+- `4ede853` [Park] macOS: two disk images, opened, checked and started by CI on every change
+- `b2f95ce` [Docs] v0.1.2: what moves to the next version
+- `4853363` [Docs] macOS: what was adapted, how to open the trial build, and what to look at on a real Mac
+- `11a3cdd` [Test] The number on the Dock is counted in dock.ts: the rule about one shared selector looks there
+- `d255cc0` [Park] macOS: the island stands under fingers that stop, and the small one only turns, up and down as well
+- `e1b5e9b` [Docs] v0.1.2: a candidate for the next version, people who walk over to another project
+- `9cba6c4` [Park] macOS: more room for the traffic lights, and every number in sight in the narrowest window beside a panel
+- `724ac92` [Park] Tray and notifications: commas and brackets instead of the middle dot
+- `5e2377f` [Docs] macOS: name the four things that are written but wait for a Mac in the next version
+- `d9b5b5d` [Park] Merge the macOS work into v0.1.2
+  - 为什么（以上）：把推到下一个版本的内容写进任务书；macOS 上按系统的规矩来（隐藏标题栏和红绿灯、完整的菜单栏、程序坞菜单和角标、菜单栏图标、通知、触控板、平板副屏、挂件面板窗口、两个试用磁盘映像和对应的检查）。托盘和通知里的中间点换成逗号和括号，Windows 上相同。macOS 上的效果都还没有在真机上验证，见 `docs/MACOS.md`。
 
 ## v0.1.1 — 2026-12-24
 
