@@ -6,7 +6,7 @@ import { Tags, type TagsHost } from '../../../../../src/renderer/src/engine/park
 import { fineness, tipOf } from '../../../../../src/renderer/src/engine/park/render/labels';
 import { crownMeshes, LINE_POLE, sceneryMesh } from '../../../../../src/renderer/src/engine/park/art/scenery';
 import { PARK_MAP, WIDGET_MAP } from '../../../../../src/renderer/src/engine/park/world/map';
-import { HOVER_MS, LINGER_MS, WORD_MS } from '../../../../../src/renderer/src/engine/park/view/words';
+import { HOVER_MS, LINGER_MS, NEWS_MS, WORD_MS } from '../../../../../src/renderer/src/engine/park/view/words';
 import type { Sign } from '../../../../../src/renderer/src/engine/park/sim/stage';
 import { buildCast } from '../../../../../src/renderer/src/mock/scenario';
 import { agent, delivered, failed, NOW, spread, waiting, World, type Patch } from './people';
@@ -211,32 +211,49 @@ describe('names and bubbles', () => {
     expect((list as unknown as { a: { kind: string }; named: boolean }[]).filter((t) => t.named).map((t) => t.a.kind)).toEqual(['me']);
   });
 
-  it('come under the pointer with a name and one line: over no mark, and as good as never over a face', () => {
-    const { speak, list, world, host, tags, orbit } = shown();
-    const people = list.filter((t) => t.a.kind !== 'me');
-    expect(people.length).toBeGreaterThan(8);
-    const marks = speak.filter((t) => t.say && t.brief) as unknown as (Shown & { m: Box })[];
+  it('come under the pointer with a name and one line, whoever it is on: hardly ever over a face', () => {
     const share = (b: Box, q: Box): number => {
       const [w, h] = [Math.min(b.x + b.w, q.x + q.w) - Math.max(b.x, q.x), Math.min(b.y + b.h, q.y + q.h) - Math.max(b.y, q.y)];
       return w > 0 && h > 0 ? (w * h) / (q.w * q.h) : 0;
     };
-    const hidden: string[] = [];
-    for (const t of people) {
-      host.hovered = t.a.id as never;
-      orbit.step(0);
-      tags.step(0, 1, true, true, true);
-      world.now += 200;
-      tags.step(0, 1, true, true, true);
-      expect(speak.filter((q) => q.say && !q.brief), t.a.id).toEqual([t]);
-      expect(t.name, t.a.id).toBe(world.a(t.a.id).snap.displayName);
-      // over its own head, and the tail reaches it
-      expect(t.b.y + t.b.h, t.name).toBeLessThanOrEqual(t.p.y);
-      expect(t.p.y - t.b.y - t.b.h, t.name).toBeLessThan(50);
-      for (const o of marks) if (o !== t) expect(share(t.b, o.m), `${t.name} over the mark of ${o.a.id}`).toBe(0);
-      for (const o of list) if (o !== t && share(t.b, { x: o.p.x, y: o.p.y, w: o.p.w, h: o.p.h * 0.5 }) > 0.1 && !hidden.includes(t.name)) hidden.push(t.name);
+    let [asked, hidden, coats] = [0, 0, 0];
+    for (const yaw of [0, 0.6, 1.2, 1.8, 2.4, 3, 3.6, 4.2, 4.8, 5.4]) {
+      const { speak, list, world, host, tags, orbit } = shown(yaw);
+      const people = list.filter((t) => t.a.kind !== 'me');
+      expect(people.length).toBeGreaterThan(8);
+      const marks = speak.filter((t) => t.say && t.brief) as unknown as (Shown & { m: Box })[];
+      const chin = 0.6 * orbit.view.scale;
+      for (const t of people) {
+        host.hovered = t.a.id as never;
+        orbit.step(0);
+        tags.step(0, 1, true, true, true);
+        world.now += 200;
+        tags.step(0, 1, true, true, true);
+        const at = `${t.name} from ${yaw}`;
+        expect(speak.filter((q) => q.say && !q.brief), at).toEqual([t]);
+        expect(t.name, at).toBe(world.a(t.a.id).snap.displayName);
+        // over its own head, and the tail reaches it; or below its own face, where there is no room for that
+        if (t.b.y > t.p.y) {
+          coats++;
+          expect(t.b.y, at).toBeGreaterThanOrEqual(t.p.y + chin);
+          expect(t.b.y, at).toBeLessThan(t.p.y + t.p.h);
+        } else {
+          expect(t.b.y + t.b.h, at).toBeLessThanOrEqual(t.p.y);
+          expect(t.p.y - t.b.y - t.b.h, at).toBeLessThan(75);
+          for (const o of marks) if (o !== t) expect(share(t.b, o.m), `${at} over the mark of ${o.a.id}`).toBe(0);
+        }
+        for (const o of marks) if (o !== t && o.level === 'waiting') expect(share(t.b, o.m), `${at} over who waits`).toBe(0);
+        asked++;
+        const over = list.some((o) => o !== t && share(t.b, { x: o.p.x + o.p.w * 0.14, y: o.p.y, w: o.p.w * 0.72, h: chin }) > 0.15);
+        if (over) hidden++;
+        // from the front nobody's face is behind the name of somebody else
+        if (yaw === 0) expect(over, at).toBe(false);
+      }
     }
-    // where two sit side by side under the marks of two others there is no other place: once among all of them
-    expect(hidden.length, hidden.join()).toBeLessThanOrEqual(1);
+    // where five heads are in one line there is no better place: three times in 120
+    expect(hidden, `${hidden} of ${asked}`).toBeLessThanOrEqual(asked * 0.03);
+    // the place below the face is for the few
+    expect(coats).toBeLessThan(asked * 0.25);
   });
 
   it('of whoever waits now stay over them when the island is pulled from where it stood, as words or as their mark', () => {
@@ -693,6 +710,26 @@ describe('over a head in the park (v0.1.2, B)', () => {
     world.now_('p6', waiting);
     look(1 / 60, true);
     expect(over(tags).filter((t) => t.word).map((t) => t.a.id).sort()).toEqual(['p3', 'p4', 'p5', 'p6']);
+  });
+
+  it('is no word about what the records say of earlier: after the start they are read bit by bit', () => {
+    const { tags, look, world } = scene();
+    const read = (id: string, patch: Patch, ago: number): Over => {
+      world.now_(id, { ...patch, statusSince: world.now - ago });
+      look(1 / 60, true);
+      return of(tags, id);
+    };
+    // failed an hour ago, and it is only read now: the mark, and nothing new
+    const a = read('person a', failed, 3_600_000);
+    expect([a.say, a.brief, a.word, a.level]).toEqual([true, true, '', 'error']);
+    // finished yesterday, by the time of the delivery and not of the status
+    expect(read('person b', delivered(world.now - 86_400_000), 0).say).toBe(false);
+    expect(tags.next).toBe(Infinity);
+    // a moment ago, told a little late: news
+    expect(read('person c', failed, NEWS_MS / 2).word).toBe('Error');
+    expect(read('person b', delivered(world.now - 1000), 1000).word).toBe('');
+    // (they were finished before as well; now they begin again)
+    expect(read('person b', { status: 'working' }, 500).word).toBe('Started');
   });
 
   it('is a name and one line 150 ms after the pointer came to rest on somebody, and until 0.3 s after it left', () => {

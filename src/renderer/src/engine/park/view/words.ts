@@ -15,6 +15,8 @@ export const LINGER_MS = 300;
 /** a word about a change is there for so long, and so many of them at a time */
 export const WORD_MS = 3000;
 export const WORDS = 4;
+/** a change is worth a word while it is so new by the record itself: what is read later, or was missed, is only its mark */
+export const NEWS_MS = 20_000;
 /** one line under a name: 14 CJK characters, 28 Latin ones */
 export const LINE_UNITS = 28;
 /** a name under the pointer */

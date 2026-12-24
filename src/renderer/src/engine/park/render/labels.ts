@@ -67,14 +67,22 @@ const clampTail = (v: number, max: number): number => Math.max(0, Math.min(max, 
 
 const GLYPH: Partial<Record<AttentionLevel, string>> = { waiting: '!', maybeWaiting: '?', error: '×', unconfirmed: '?' };
 
+/** in the park a name has a line of its own above what is said: such a bubble is narrow, and hides less of whoever sits beside */
+const stacked = (name: string, text: string, small: boolean): boolean => !small && name !== '' && text !== '';
+/** from one line to the next, of the letters' height */
+const LEADING = 1.32;
+
 export function measureBubble(ctx: CanvasRenderingContext2D, name: string, text: string, level: AttentionLevel, d: number, small = false): { w: number; h: number } {
   const s = (small ? 11 : 12.5) * d;
   ctx.font = `700 ${s}px ${FONT}`;
-  let w = name ? ctx.measureText(name).width + (text ? 6 * d : 0) : 0;
+  const two = stacked(name, text, small);
+  let w = name ? ctx.measureText(name).width + (text && !two ? 6 * d : 0) : 0;
   ctx.font = `500 ${s}px ${FONT}`;
-  w += text ? ctx.measureText(text).width : 0;
+  const line = text ? ctx.measureText(text).width : 0;
   const mark = GLYPH[level] || level === 'delivered' ? s * 1.35 + 5 * d : 0;
-  return { w: w + mark + 18 * d, h: s + 13 * d };
+  // the mark is beside the name
+  w = two ? Math.max(mark + w, line) : mark + w + line;
+  return { w: w + 18 * d, h: s * (two ? 1 + LEADING : 1) + 13 * d };
 }
 
 /** only the sign of a state, as a round mark (the widget, where a bubble would cover a face) */
@@ -150,13 +158,16 @@ export function drawSpeech(ctx: CanvasRenderingContext2D, b: LabelBox, name: str
   ctx.fill();
   ctx.stroke();
   let x = b.x + 9 * d;
-  const my = b.y + b.h / 2 + 0.5 * d;
+  const two = stacked(name, text, small);
+  // the middle of the first line, or of the only one
+  const mid = b.y + b.h / 2 - (two ? (s * LEADING) / 2 : 0);
+  const my = mid + 0.5 * d;
   ctx.textBaseline = 'middle';
   const g = GLYPH[level];
   const r = (s * 1.35) / 2;
   if (g) {
     ctx.beginPath();
-    ctx.arc(x + r, b.y + b.h / 2, r, 0, 7);
+    ctx.arc(x + r, mid, r, 0, 7);
     ctx.fillStyle = level === 'waiting' ? INK : LEGEND_COLOR[key];
     ctx.fill();
     ctx.lineWidth = 1.1 * d;
@@ -170,13 +181,13 @@ export function drawSpeech(ctx: CanvasRenderingContext2D, b: LabelBox, name: str
     ctx.fillStyle = LEGEND_COLOR.delivered;
     ctx.lineWidth = 1.1 * d;
     ctx.beginPath();
-    ctx.rect(x + r * 0.35, b.y + b.h / 2 - r * 0.85, r * 1.3, r * 1.7);
+    ctx.rect(x + r * 0.35, mid - r * 0.85, r * 1.3, r * 1.7);
     ctx.fill();
     ctx.stroke();
     ctx.beginPath();
     for (const q of [-0.3, 0.25]) {
-      ctx.moveTo(x + r * 0.65, b.y + b.h / 2 + r * q);
-      ctx.lineTo(x + r * 1.35, b.y + b.h / 2 + r * q);
+      ctx.moveTo(x + r * 0.65, mid + r * q);
+      ctx.lineTo(x + r * 1.35, mid + r * q);
     }
     ctx.stroke();
     x += r * 2 + 5 * d;
@@ -190,7 +201,8 @@ export function drawSpeech(ctx: CanvasRenderingContext2D, b: LabelBox, name: str
   }
   if (text) {
     ctx.font = `500 ${s}px ${FONT}`;
-    ctx.fillText(text, x, my);
+    if (two) ctx.fillText(text, b.x + 9 * d, my + s * LEADING);
+    else ctx.fillText(text, x, my);
   }
 }
 

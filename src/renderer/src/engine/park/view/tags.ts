@@ -14,7 +14,7 @@
  * nothing is drawn over them; hung up high they come down to their heads before their words go. Names
  * come and go softly, and none of them changes its mind twice within a moment.
  */
-import { needsMe } from '../../../../../shared/attention';
+import { levelSince, needsMe } from '../../../../../shared/attention';
 import type { AttentionLevel } from '../../../../../shared/attention';
 import { statusLabel } from '../../../../../shared/tools';
 import type { AgentId, Locale } from '../../../../../shared/types';
@@ -31,10 +31,12 @@ import type { Sign } from '../sim/stage';
 import { Spring } from './feel';
 import { drawHead, headBox } from './heads';
 import type { Orbit } from './orbit';
-import { changeWord, hoverLine, HOVER_MS, LINGER_MS, marked, NAME_UNITS, WORD_MS, WORDS, wordRank } from './words';
+import { changeWord, hoverLine, HOVER_MS, LINGER_MS, marked, NAME_UNITS, NEWS_MS, WORD_MS, WORDS, wordRank } from './words';
 
 /** the middle of a face above the hip */
 export const FACE = 0.675;
+/** a face ends so far below the top of the head, on the picture */
+const CHIN = 0.6;
 /** the top of the drawn head above the point HEAD_TOP foreshortens to: a head is round from every angle */
 const ROUND_TOP = (HEAD_TOP - FACE) * 0.829;
 /** while something moves: seconds between two looks at who says what, and whose name is there */
@@ -488,8 +490,9 @@ export class Tags {
       const from = t.was;
       t.was = a.level;
       if (!leads.has(t) || a.leaving || now - t.wordAt >= WORD_MS) t.word = '';
-      // what was so when the park opened, or when they came in, is no news
-      if (from !== null && from !== a.level && !this.fresh && leads.has(t) && !a.leaving) {
+      // what was so when the park opened, or when they came in, is no news; nor is what the records say of
+      // earlier, as they are read bit by bit after the start
+      if (from !== null && from !== a.level && !this.fresh && leads.has(t) && !a.leaving && now - levelSince(a.level, a.who) <= NEWS_MS) {
         t.word = changeWord(from, a.level, a.who, locale);
         t.wordAt = now;
       }
@@ -752,7 +755,9 @@ export class Tags {
         if (stays) [b.x, b.y] = [hung.x, hung.y];
         const edge = b.y < this.highest(t);
         b.y = Math.max(4 * d, b.y);
-        const free = stays || (!edge && this.freePlace(t, b));
+        let free = stays || (!edge && this.freePlace(t, b));
+        // who is pointed at always gets a name: among many heads it may be on their own coat
+        if (!stays && t === this.card && (!free || this.hiding > HIDES)) free = this.onCoat(t, b, free) || free;
         if (free) {
           if (!stays) boxes.push(b);
           const y = b.y + h;
@@ -764,7 +769,7 @@ export class Tags {
         }
         t.tight = !free;
       }
-      t.high = Math.max(0, this.over(t) - b.y);
+      t.high = t === this.card && b.y > t.p.y ? this.over(t) - b.y : Math.max(0, this.over(t) - b.y);
       t.dx.go(widget ? -w / 2 : b.x - mid);
       // only its sign is there: nobody sees the way it goes
       if (t.form.at === 1) t.dx.set(t.dx.goal);
@@ -875,7 +880,43 @@ export class Tags {
     }
     b.x = px;
     b.y = py;
+    this.hiding = face;
     return best < Infinity;
+  }
+  /** how much of a face the place found last hides */
+  private hiding = 0;
+  /** moves `b` below the face of its own person, if that hides less of the others than the place it has (`had`: it has one) */
+  private onCoat(t: Tag, b: LabelBox, had: boolean): boolean {
+    const { d, boxes } = this;
+    const { w: width, h: height, view } = this.host.orbit;
+    let best = had ? this.hiding : Infinity;
+    const [mid, top] = [t.p.x + t.p.w / 2, t.p.y + CHIN * view.scale + 2 * d];
+    let to: readonly [number, number] | null = null;
+    for (let row = 0; row < 6; row++) {
+      const y = top + row * 6 * d;
+      if (y + b.h > height - 4 * d) break;
+      for (const col of COLS) {
+        const x = clamp(mid - b.w / 2 + col * b.w, 4 * d, Math.max(4 * d, width - b.w - 6 * d));
+        const at = { x, y, w: b.w, h: b.h };
+        // over no mark if that can be; never over my name, or over the one of somebody who waits
+        const over = boxes.filter((q) => meets(at, q, 2 * d));
+        if (over.some((q) => !this.speak.some((o) => o.s === q && this.rank(o) > 0))) continue;
+        let hides = 0.02 * row + 0.05 * Math.abs(col) + 0.3 * over.length;
+        for (const o of this.list) {
+          if (o === t || o.a.leaving) continue;
+          const q = o.p;
+          const h = CHIN * view.scale;
+          const [ox, oy] = [Math.min(x + b.w, q.x + q.w) - Math.max(x, q.x), Math.min(y + b.h, q.y + h) - Math.max(y, q.y)];
+          if (ox > 0 && oy > 0) hides += (ox * oy) / (q.w * h);
+        }
+        if (hides >= best) continue;
+        best = hides;
+        to = [x, y];
+      }
+    }
+    if (!to) return false;
+    [b.x, b.y] = to;
+    return true;
   }
 
   // ------------------------------------------------------------------ every picture
