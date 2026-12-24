@@ -322,6 +322,7 @@ export function buildCast({ now, origin = 'cli' }: CastOptions): AgentSnapshot[]
         status: 'error',
         activity: 'none',
         statusSince: ago(3 * m),
+        lastError: "AttributeError: 'DataFrame' object has no attribute 'append'",
         usage: { input: 22_000, output: 6_700, cacheRead: 310_000, cacheWrite: 20_000 },
         counters: { toolCalls: 29, edits: 7, commands: 6, errors: 3, turns: 2 },
         createdAt: ago(41 * m),

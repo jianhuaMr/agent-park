@@ -352,8 +352,20 @@
   z-index: 8;
   animation: ao-side-in 180ms var(--ease);
 }
+/* a narrow window: the panel lies over the park, under the three buttons; what stands at the bottom right stands at its side */
+.ao-app.is-narrow {
+  --side-over: min(360px, calc(100% - var(--sp-3) * 3 - 92px));
+}
 .ao-app.is-narrow .ao-side {
-  width: min(360px, calc(100% - var(--sp-3) * 2));
+  top: 58px;
+  width: var(--side-over);
+}
+.ao-app.is-narrow.has-side .ao-office-corner {
+  right: calc(var(--side-over) + var(--sp-3) * 2);
+}
+.ao-app.is-narrow.has-side .ao-toasts {
+  right: calc(var(--side-over) + var(--sp-3) * 2);
+  width: min(300px, calc(100% - var(--side-over) - var(--sp-3) * 3));
 }
 @keyframes ao-side-in {
   from {
