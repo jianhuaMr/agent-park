@@ -34,7 +34,8 @@ const outline = outlineOf([sceneryMesh(PARK_MAP).verts, ...crownMeshes(PARK_MAP)
 const crowd = spread([agent('person w1', waiting), agent('person w2', waiting), agent('person f', failed), agent('person d1', delivered()), agent('person d2', delivered()), agent('person d3', delivered()), agent('person q', { status: 'waiting', waiting: { reason: 'unknown', certain: false } }), agent('person a'), agent('person b'), agent('person c')]);
 
 /** a table full of people who all have something to say */
-const full = spread([agent('a0', waiting), agent('a1', failed), agent('a2', { status: 'waiting', waiting: { reason: 'unknown', certain: false } }), agent('a3', { status: 'waiting', waiting: { reason: 'unknown', certain: false } }), ...[4, 5, 6, 7, 8].map((i) => agent(`a${i}`, delivered())), ...[0, 1, 2, 3, 4].map((i) => agent(`ac${i}`))]);
+const everybody = [agent('a0', waiting), agent('a1', failed), agent('a2', { status: 'waiting', waiting: { reason: 'unknown', certain: false } }), agent('a3', { status: 'waiting', waiting: { reason: 'unknown', certain: false } }), ...[4, 5, 6, 7, 8].map((i) => agent(`a${i}`, delivered())), ...[0, 1, 2, 3, 4].map((i) => agent(`ac${i}`))];
+const full = spread(everybody);
 
 /**
  * Some of them have just changed: each has a word about it over the head. (The clock of these tests
@@ -552,7 +553,8 @@ describe('names and bubbles', () => {
 
   it('go out here and come again there where the way to the new place is right through other words', () => {
     type Said = { a: { id: string }; say: boolean; talk: { at: number }; form: { at: number }; up: { at: number }; dx: { at: number }; high: number; leaps: boolean };
-    const { orbit, look, tags } = scene(full, 1, STIRRED_FULL);
+    // one project, close together on both sides of the long table: spread over three tables nobody's words are in the way
+    const { orbit, look, tags } = scene(everybody, 1, ['a8', 'a4', 'a5', 'a6']);
     // how much is seen of its words: a sign has none
     const seen = (t: Said): number => t.talk.at * (1 - t.form.at);
     const list = (): Said[] => (tags as unknown as { speak: Said[] }).speak.filter((t) => t.say);
