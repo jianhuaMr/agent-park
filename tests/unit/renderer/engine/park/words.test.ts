@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AttentionLevel } from '../../../../../src/shared/attention';
 import { textUnits } from '../../../../../src/renderer/src/engine/text';
-import { changeWord, hoverLine, LINE_UNITS, marked, signText, wordRank } from '../../../../../src/renderer/src/engine/park/view/words';
+import { changeWord, hoverLine, LINE_UNITS, marked, wordRank } from '../../../../../src/renderer/src/engine/park/view/words';
 import { agent, delivered, failed, waiting } from './people';
 
 const LEVELS: AttentionLevel[] = ['waiting', 'error', 'maybeWaiting', 'delivered', 'unconfirmed', 'working', 'calm', 'offline'];
@@ -76,17 +76,5 @@ describe('the line under a name', () => {
       for (const level of LEVELS)
         for (const more of [long, '一段很长很长的说明文字，为这个测试编出来的，没有尽头，一直写下去'])
           expect(textUnits(hoverLine(level, agent('x', { status: 'waiting', activity: 'writing', lastError: more, waiting: { reason: 'question', certain: true, message: more }, delivery: { at: 0, durationSec: 1, edits: 0, commands: 0, summary: more }, ...tool('writing', more) }), true, locale)), `${level} ${locale}`).toBeLessThanOrEqual(LINE_UNITS);
-  });
-});
-
-describe('the name on a board', () => {
-  it('is 16 characters wide at most, Latin letters half as wide, and ends with … when cut', () => {
-    expect(signText('agent-park')).toBe('agent-park');
-    expect(signText('一二三四五六七八九十一二三四五六')).toBe('一二三四五六七八九十一二三四五六');
-    expect(signText('一二三四五六七八九十一二三四五六七')).toBe('一二三四五六七八九十一二三四五…');
-    const cut = signText('a-folder-with-a-very-long-name-that-goes-on');
-    expect(cut.endsWith('…')).toBe(true);
-    expect(textUnits(cut)).toBeLessThanOrEqual(32);
-    expect(signText('  spaced   out ')).toBe('spaced out');
   });
 });

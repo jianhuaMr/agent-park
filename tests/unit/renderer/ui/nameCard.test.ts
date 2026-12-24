@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentSnapshot } from '@shared/types';
 import { makeFakeAgent } from '../../../../src/renderer/src/mock/fakeAgents';
-import { CARD_GAP, CARD_MARGIN, cardFacts, placeCard } from '../../../../src/renderer/src/ui/lib/nameCard';
+import { CARD_GAP, CARD_MARGIN, cardFacts, faceOf, placeCard, type Shy } from '../../../../src/renderer/src/ui/lib/nameCard';
 
 const NOW = 1_765_000_000_000;
 const agent = (id: string, extra: Partial<AgentSnapshot> = {}): AgentSnapshot => makeFakeAgent({ id, ...extra }, NOW);
@@ -73,7 +73,7 @@ describe('placeCard', () => {
     p.left < who.x + who.width && p.left + card.width > who.x && p.top < who.y + who.height && p.top + card.height > who.y;
 
   it('stands to the right of the person, a gap away, level with the head', () => {
-    expect(placeCard(person(400), card, area)).toEqual({ left: 440 + CARD_GAP, top: 294, side: 'right' });
+    expect(placeCard(person(400), card, area)).toEqual({ left: 440 + CARD_GAP, top: 294, side: 'right', out: 0, along: 0 });
   });
 
   it('goes to the left when the right has no room, and never covers the person', () => {
@@ -100,8 +100,8 @@ describe('placeCard', () => {
   });
 
   it('keeps the side it is on while that side fits, so it does not flip as the island turns', () => {
-    expect(placeCard(person(400), card, area, 'left')?.side).toBe('left');
-    expect(placeCard(person(100), card, area, 'left')?.side).toBe('right');
+    expect(placeCard(person(400), card, area, [], { side: 'left', out: 0, along: 0 })?.side).toBe('left');
+    expect(placeCard(person(100), card, area, [], { side: 'left', out: 0, along: 0 })?.side).toBe('right');
   });
 
   it('is not shown for somebody out of sight, or under the panel', () => {
@@ -110,7 +110,38 @@ describe('placeCard', () => {
     expect(placeCard(person(700), card, { ...area, width: 640 })).toBeNull();
   });
 
-  it('is not shown when neither side has room', () => {
-    expect(placeCard(person(180), card, { ...area, width: 400 })).toBeNull();
+  it('goes under the person, or over their mark, when neither side has room; not shown when nothing has', () => {
+    const narrow = { ...area, width: 400 };
+    const under = placeCard(person(180), card, narrow)!;
+    expect(under).toMatchObject({ side: 'below', top: 370 + CARD_GAP });
+    expect(under.left).toBeGreaterThanOrEqual(CARD_MARGIN);
+    expect(under.left + card.width).toBeLessThanOrEqual(400 - CARD_MARGIN);
+    const over = placeCard(person(180, 480), card, narrow)!;
+    expect(over.side).toBe('above');
+    expect(over.top + card.height).toBeLessThan(480 - 20);
+    expect(placeCard(person(180), card, { ...area, width: 240 })).toBeNull();
+    expect(placeCard(person(180, 100), card, { ...narrow, height: 300 })).toBeNull();
+  });
+
+  it('goes round the faces of the others, and what floats, whenever there is a way', () => {
+    // a row along a table, and one across from it
+    const row = [320, 380, 440, 500, 560].map((x) => person(x, 280 + (x - 320) * 0.4));
+    for (const who of row) {
+      const shy = row.filter((o) => o !== who).map((o) => ({ ...faceOf(o), weight: 1 }));
+      const p = placeCard(who, card, area, shy)!;
+      const at = { x: p.left, y: p.top, width: card.width, height: card.height };
+      for (const s of shy) expect(at.x < s.x + s.width && at.x + at.width > s.x && at.y < s.y + s.height && at.y + at.height > s.y, `${who.x} over ${s.x}`).toBe(false);
+      expect(overlaps(p, who)).toBe(false);
+    }
+    const note = { x: 460, y: 280, width: 300, height: 60, weight: 3 };
+    const p = placeCard(person(400), card, area, [note])!;
+    expect(p.left + card.width <= note.x || p.top >= note.y + note.height || p.top + card.height <= note.y).toBe(true);
+  });
+
+  it('does not hop for a small gain: only when its place got clearly worse', () => {
+    const was = placeCard(person(400), card, area)!;
+    const beside = (share: number): Shy[] => [{ x: was.left + card.width - 30 * share, y: was.top + 20, width: 30, height: 30, weight: 1 }];
+    expect(placeCard(person(400), card, area, beside(0.2), was)).toEqual(was);
+    expect(placeCard(person(400), card, area, beside(1), was)).not.toEqual(was);
   });
 });

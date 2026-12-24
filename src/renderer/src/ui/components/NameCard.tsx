@@ -7,12 +7,30 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import type { AgentSnapshot } from '@shared/types';
 import type { OfficeEngine } from '../../engine/api';
+import { ME_ID } from '../../engine/sim/presence';
 import { formatDuration } from '../../i18n/format';
-import { cardShown, officeActions, useOffice } from '../../store/store';
+import { cardShown, officeActions, officeStore, useOffice } from '../../store/store';
 import { useNow, useT } from '../hooks';
-import { cardFacts, placeCard, type CardSide } from '../lib/nameCard';
+import { cardFacts, faceOf, placeCard, type CardPlace, type Shy } from '../lib/nameCard';
 import { AgentAvatar } from './common';
 import { Icon } from './Icon';
+
+/** what floats over the park: the card goes round it */
+const FLOATS = '.ao-corner > *, .ao-actions, .ao-feed-open, .ao-office-corner > *, .ao-toast, .ao-follow-chip';
+
+/** the other people's faces, and what floats, in the canvas's own px */
+function shyOf(engine: OfficeEngine, id: string, host: DOMRect): Shy[] {
+  const out: Shy[] = [];
+  for (const other of [ME_ID, ...Object.keys(officeStore.getState().agents)]) {
+    const r = other === id ? null : engine.agentScreenRect(other);
+    if (r) out.push({ ...faceOf(r), weight: 1 });
+  }
+  for (const el of document.querySelectorAll(FLOATS)) {
+    const b = el.getBoundingClientRect();
+    if (b.width > 0) out.push({ x: b.left - host.left, y: b.top - host.top, width: b.width, height: b.height, weight: 3 });
+  }
+  return out;
+}
 
 export function NameCard({ engineRef }: { engineRef: RefObject<OfficeEngine | null> }): React.JSX.Element | null {
   const shown = useOffice(cardShown);
@@ -32,20 +50,28 @@ function Card({ agent: a, engineRef }: { agent: AgentSnapshot; engineRef: RefObj
 
   useEffect(() => {
     let raf = 0;
-    let side: CardSide | undefined;
+    let place: CardPlace | null = null;
+    let seen = '';
     let last = '';
     const tick = (): void => {
       raf = requestAnimationFrame(tick);
       const el = box.current;
       const host = el?.parentElement;
       if (!el || !host) return;
-      const person = engineRef.current?.agentScreenRect(a.id) ?? null;
+      const engine = engineRef.current;
+      const person = engine?.agentScreenRect(a.id) ?? null;
       // what the panel covers is not a place for the card
       const panel = document.querySelector<HTMLElement>('.ao-side');
       const hostBox = host.getBoundingClientRect();
-      const free = panel ? Math.min(hostBox.width, panel.getBoundingClientRect().left - hostBox.left) : hostBox.width;
-      const place = person ? placeCard(person, { width: el.offsetWidth, height: el.offsetHeight }, { x: 0, y: 0, width: free, height: hostBox.height }, side) : null;
-      side = place?.side;
+      const free = panel ? Math.min(hostBox.width, panel.offsetLeft - hostBox.left) : hostBox.width;
+      const card = { width: el.offsetWidth, height: el.offsetHeight };
+      const area = { x: 0, y: 0, width: free, height: hostBox.height };
+      const shy = engine && person ? shyOf(engine, a.id, hostBox) : [];
+      // nobody moved and nothing was opened: it stays where it is
+      const now = [person, card, area, ...shy].map((b) => (b ? Object.values(b).map((v: number) => Math.round(v * 2)).join() : '')).join(';');
+      if (now === seen) return;
+      seen = now;
+      place = person ? placeCard(person, card, area, shy, place ?? undefined) : null;
       const next = place ? `${place.left},${place.top},${place.side}` : '';
       if (next === last) return;
       last = next;

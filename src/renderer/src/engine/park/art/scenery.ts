@@ -751,7 +751,9 @@ export function shutMesh(map: ParkMap): MeshData | undefined {
 }
 
 /** the line from the big tree over the long table to a pole: its ends, how far it hangs, and how many flags are on it */
-const LINE_POLE: V3 = [6.4, 2.9, -4.3];
+export const LINE_POLE: V3 = [6.15, 2.9, -4.05];
+/** … and how thick it is */
+export const LINE_POLE_R = 0.06;
 const LINE_TREE: V3 = [TREE.x + 1.2, 3.0, TREE.z + 0.5];
 const LINE_SAG = 0.65;
 const FLAGS = 12;
@@ -940,7 +942,7 @@ function build(map: ParkMap): MeshData {
     gate(m, rnd);
     // bunting from the big tree over the long table to a pole
     const pole = LINE_POLE;
-    m.tube([{ y: 0, rx: 0.06 }, { y: 2.95, rx: 0.045 }].map((r) => ({ ...r, cx: pole[0], cz: pole[2] })), C.white, { n: 9 });
+    m.tube([{ y: 0, rx: LINE_POLE_R }, { y: 2.95, rx: 0.045 }].map((r) => ({ ...r, cx: pole[0], cz: pole[2] })), C.white, { n: 9 });
     m.ball(pole[0], 3.0, pole[2], 0.08, 0.08, 0.08, '#e8b4b4', { nLon: 9, nLat: 7 });
     bunting(m, BIG, [TREE.x, 0, TREE.z]);
     exit(m);

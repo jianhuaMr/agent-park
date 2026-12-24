@@ -37,7 +37,7 @@ export interface Zone {
   id: string;
   /** in the order they are taken */
   seats: Spot[];
-  /** the foot of the project's board, and how large it is there (small on a table) */
+  /** the foot of the project's board: on a table (y > 0) or on the lawn */
   sign: { x: number; y: number; z: number; scale: number };
 }
 /** somewhere I can sit down when it is clicked */
@@ -145,10 +145,8 @@ export const GLADES: readonly Pt[] = [[2.5, -5.5], [5.75, 6.25]];
  */
 const GLADE_SEATS: readonly Pt[] = [[-0.4, -0.55], [0.4, -0.55], [-0.98, 0], [0.98, 0]];
 const GLADE_SIGN: Pt = [0, 0.3];
-/** how high the middle of a project's board is above its foot, at scale 1 */
-export const SIGN_UP = 0.42;
-/** … and how large one is that stands on a table */
-const SIGN_SMALL = 0.62;
+/** a project's board is in the middle of its round table; on the second one a little to the right, clear of the pole of the bunting */
+const SIGN_ASIDE = [0, 0.07] as const;
 /** how far from the shore (as the water's own size counts, 1 = the shore) the lawn still is the bank */
 export const BANK = 1.5;
 
@@ -230,8 +228,8 @@ function build(): ParkMap {
     sign: { x: onGlade(mid, GLADE_SIGN)[0], y: 0, z: onGlade(mid, GLADE_SIGN)[1], scale: 1 }
   });
   const zones: Zone[] = [
-    { id: 'long', seats: [far[1]!, far[3]!, far[0]!, far[2]!, near[1]!, near[3]!, near[0]!, near[2]!, near[4]!], sign: { x: TABLE.x - TABLE.len / 2 + 0.28, y: 0.76, z: TABLE.z, scale: SIGN_SMALL } },
-    ...ROUND.map((c, k): Zone => ({ id: `round${k}`, seats: round.slice(k * 4, k * 4 + 4), sign: { x: c.x + Math.sin(1.78) * 0.38, y: 0.76, z: c.z + Math.cos(1.78) * 0.38, scale: SIGN_SMALL } })),
+    { id: 'long', seats: [far[1]!, far[3]!, far[0]!, far[2]!, near[1]!, near[3]!, near[0]!, near[2]!, near[4]!], sign: { x: TABLE.x - TABLE.len / 2 + 0.12, y: 0.76, z: TABLE.z, scale: 1 } },
+    ...ROUND.map((c, k): Zone => ({ id: `round${k}`, seats: round.slice(k * 4, k * 4 + 4), sign: { x: c.x + SIGN_ASIDE[k]!, y: 0.76, z: c.z - SIGN_ASIDE[k]!, scale: 1 } })),
     ...GLADES.map(glade)
   ];
 

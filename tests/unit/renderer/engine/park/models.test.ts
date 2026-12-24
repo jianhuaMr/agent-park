@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { appearanceFor } from '../../../../../src/renderer/src/engine/core/appearance';
 import { B, eatOf, HAND_AT, MOMENT, newPose, ONCE, P, personMesh, poseAt, setBones, type Food, type PoseName, type SeatKind } from '../../../../../src/renderer/src/engine/park/art/person';
-import { BOARD, butterflyTint, BUTTERFLIES, doorTint, FOLDER_H, propMesh, PROP_TINTS, SAPLING_H, SIGN, SQUIRREL, TRAIL_L } from '../../../../../src/renderer/src/engine/park/art/props';
+import { BOARD, butterflyTint, BUTTERFLIES, doorTint, FOLDER_H, propMesh, PROP_TINTS, SAPLING_H, SIGN, signFace, signTint, SQUIRREL, TRAIL_L } from '../../../../../src/renderer/src/engine/park/art/props';
 import { crownMeshes, DOOR_STEP, PHOTO_LINE, sceneryMesh, shutMesh, TREE_DOOR } from '../../../../../src/renderer/src/engine/park/art/scenery';
 import { handsFree, HELD, MAX_BONES, REACH } from '../../../../../src/renderer/src/engine/park/render/bones';
 import { PHOTO_CARD } from '../../../../../src/renderer/src/engine/park/art/photoCard';
@@ -221,6 +221,8 @@ describe('props', () => {
         else expect(size).toBeGreaterThan(0.15);
         // a young tree outgrows the rule, and stays below the people
         if (kind === 'sapling') expect(size).toBeLessThan(1.2);
+        // the board of a project is as wide as its name
+        else if (kind === 'sign') expect(size).toBeLessThan(1.6);
         else expect(size).toBeLessThan(1.05);
         if (['flag', 'stick', 'folder', 'paper', 'duckWalk', 'sandwich', 'leaf'].includes(kind)) expect(lo[1]).toBeGreaterThan(-0.002);
       });
@@ -279,14 +281,25 @@ describe('props', () => {
     // both wings together, square metres
     for (const a of seen) expect(a).toBeGreaterThan(0.022);
   });
-  it('the sign is as big as its text may be, and stands on what it is put on', () => {
-    const { lo, hi } = box(propMesh('sign', 0));
-    expect(hi[0]! - lo[0]!).toBeCloseTo(SIGN.w, 2);
-    expect(lo[1]).toBeCloseTo(0, 3);
-    expect(hi[1]!).toBeGreaterThanOrEqual(SIGN.y + SIGN.h / 2 - 0.001);
-    expect(hi[1]!).toBeLessThan(SIGN.y + SIGN.h / 2 + 0.02);
-    // the board is the foremost of it but for its two nails: text lies before it
-    expect(hi[2]!).toBeLessThan(0.06);
+  it('the sign has a board as wide as its name needs, that leans back, and stands on what it is put on', () => {
+    const n = SIGN.ems.length;
+    // the narrowest that is wide enough, and the widest for all that are longer
+    expect([0.5, 2.6, 2.7, 8.3, 20].map((em) => signTint(em, false))).toEqual([0, 0, 1, n - 1, n - 1]);
+    expect(signTint(2.7, true)).toBe(n + 1);
+    // eight CJK characters fit on the widest one
+    expect(signFace(signTint(8, false)).room).toBeGreaterThanOrEqual(8 * SIGN.ink);
+    PROP_TINTS.sign.forEach((_, tint) => {
+      const { lo, hi } = box(propMesh('sign', tint));
+      const { w, room, y } = signFace(tint);
+      expect(hi[0]! - lo[0]!).toBeCloseTo(w, 2);
+      expect(w).toBeGreaterThan(room + 0.05);
+      expect(lo[1]).toBeCloseTo(0, 3);
+      const half = (SIGN.h / 2) * Math.cos(SIGN.lean);
+      expect(hi[1]!).toBeGreaterThanOrEqual(y + half - 0.001);
+      expect(hi[1]!).toBeLessThan(y + half + 0.02);
+      expect(y).toBe(tint < n ? SIGN.table : SIGN.lawn);
+      expect(SIGN.ink).toBeLessThan(SIGN.h * 0.8);
+    });
   });
   it('what lies on the ground or on a table lies on it', () => {
     for (const kind of ['cup', 'apple', 'cookie', 'melon', 'crumbs', 'birdSit', 'boat', 'frog', 'squirrel', 'acorn', 'board', 'keepBooks', 'keepCushion', 'keepFlask', 'keepPlant', 'keepHat', 'keepToy', 'duckling', 'door'] as const)

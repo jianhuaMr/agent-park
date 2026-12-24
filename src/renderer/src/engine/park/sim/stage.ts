@@ -26,7 +26,7 @@ export type PropKind =
   | 'duckWalk' // the same duck on land, waddling
   | 'paper' // a sheet on the ground or in the air
   // ---- v0.1.2 (docs/tasks/V012.md). Until its model is made, each of these is drawn as a small stand-in
-  | 'sign' // a small wooden board on a short post: a project's name is written over it (Stage.signs)
+  | 'sign' // a small wooden board: a project's name is written on it (Stage.signs), and is as wide as its tint says
   | 'cup' // a mug, standing or in a hand
   | 'apple' | 'riceBall' | 'cookie' | 'melon' // what a picnic basket gives besides sandwiches
   | 'crumbs' // what is left of a picnic
@@ -77,6 +77,9 @@ export interface Sign {
   y: number;
   z: number;
   text: string;
+  /** which board it is (`signFace` in art/props.ts), and how much of it is not there: 0 = it stands, 1 = gone */
+  tint: number;
+  fade: number;
 }
 export interface Touch {
   kind: TouchKind;

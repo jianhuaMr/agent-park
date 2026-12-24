@@ -2398,6 +2398,31 @@ describe('the group photo', () => {
     expect(p.said).toEqual([]);
   });
 
+  it('the boards of the projects go while all stand for it, softly, and come back after it', async () => {
+    const p = await park();
+    const boards = p.props('sign').map((b) => [b.x, b.y, b.z]);
+    expect(boards.length).toBeGreaterThan(0);
+    // (things that stand upright where a board is, as they are painted)
+    const seen = (): number[] =>
+      (p.e as unknown as { things(): { model: Float32Array; fade?: number }[] })
+        .things()
+        .filter((d) => boards.some((b) => b.every((v, i) => Math.abs(v - d.model[12 + i]!) < 1e-4)))
+        .map((d) => d.fade ?? 0);
+    expect(seen()).toEqual(boards.map(() => 0));
+    p.e.gather(true);
+    await p.run(0.15);
+    expect(seen()).toHaveLength(boards.length);
+    for (const f of seen()) {
+      expect(f).toBeGreaterThan(0);
+      expect(f).toBeLessThan(1);
+    }
+    await p.run(2);
+    expect(seen()).toEqual([]);
+    p.e.gather(false);
+    await p.run(3);
+    expect(seen()).toEqual(boards.map(() => 0));
+  });
+
   it('all of them are in the picture, over the bar with the shutter, as large as that allows', async () => {
     for (const [w, h] of [[1424, 861], [700, 520], [1100, 1300], [2300, 1300]] as const)
       for (const n of [1, 5, 15]) {
