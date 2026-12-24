@@ -15,6 +15,7 @@
  * (v0.3.0) &place=park — the park instead of the pixel office, both scenes · &me=1 my figure ·
  *         &preset=team — six people in four projects: 3 working (one with 3 helpers), 1 waiting
  *         for a permission, 1 idle with a delivery, 1 resting
+ * (v0.1.2) &study=… — close looks at the park's poses and things, one tile each (engine/park/art/study.ts)
  * Exposes `window.__engine`, `window.__playground`; sets `window.__playgroundReady` after the
  * first frame. `preset=crowd` logs the average frame time over 5 s (`window.__perf`).
  */
@@ -26,6 +27,7 @@ import { hashSeed, makeFakeAgent } from './mock/fakeAgents';
 import { FIGURE_SIZE, renderAvatarDataUrl, renderFigure } from './engine';
 import type { FigurePose, OfficeEngine, SceneKind } from './engine/api';
 import { createSceneEngine } from './engine/scene';
+import { bootStudy, parkStudy } from './engine/park/art/study';
 
 interface PerfResult {
   frames: number;
@@ -928,9 +930,16 @@ function boot(): void {
   if (presetParam === 'avatars') return bootAvatars();
   if (presetParam === 'sprites') return bootSprites();
   if (presetParam === 'figures') return bootFigures();
+  if (params.has('study')) {
+    document.body.style.overflow = 'auto';
+    bootStudy(params, root);
+    window.__playgroundReady = true;
+    return;
+  }
   root.append(canvas);
   if (showPanel) root.append(buildPanel());
   preset(presetParam);
+  parkStudy(engine, params);
   const sel = num('select');
   const stepMs = num('step');
   if (sel !== null && engine && agents[sel]) {

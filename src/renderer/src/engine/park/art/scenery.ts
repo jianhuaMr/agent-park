@@ -3,7 +3,7 @@ import { mixHex } from '../../core/palette';
 import { mulberry32 } from '../../core/rng';
 import { AFAR, around, LINE, Mesher, PAINT, VERT, type MeshData } from '../render/mesher';
 import { cross, dot, norm, type V3 } from '../render/math';
-import { BASKET, BENCHES, BLANKETS, edge, GATE, PATH, PATH2, POND, ROUND, TABLE, toLine, TREE, type ParkMap, type Pt, type TreeDef } from '../world/map';
+import { BASKET, BENCHES, BLANKETS, edge, EXIT, GATE, PATH, PATH2, POND, ROUND, TABLE, toLine, TREE, type ParkMap, type Pt, type TreeDef } from '../world/map';
 
 const C = {
   lawn: '#b2c991', lip: '#8fab6e', soil: '#c39c7a', soil2: '#a67f63', sand: '#ece0c8', wood: '#c79f78', wood2: '#a97f5c', dark: '#8a664c',
@@ -436,30 +436,62 @@ const furrow = (a: number, y0: number, y1: number): V3[] =>
     return [Math.sin(a) * r + 0.05 * Math.max(0, (y - 1.1) / 0.9), y, Math.cos(a) * r];
   });
 
+/** on the bark at the little door, in the tree's own space: x to the side, h up from the door's foot, d out of the bark */
+const onBark = (x: number, h: number, d: number): V3 => {
+  const y = 0.25 + h;
+  const a = DOOR + x / 0.4;
+  const r = bark(y) + d;
+  return [Math.sin(a) * r, y, Math.cos(a) * r];
+};
+/** the outline of the door: up the right side, over the arch, down the left: w wide on each side, h high */
+const ARCH = 8;
+const arch = (w: number, h: number): Pt[] => {
+  const up = Array.from({ length: ARCH }, (_, i): Pt => [w, ((h - w) * i) / ARCH]);
+  const over = Array.from({ length: 2 * ARCH + 1 }, (_, i): Pt => [Math.cos((i / (2 * ARCH)) * Math.PI) * w, h - w + Math.sin((i / (2 * ARCH)) * Math.PI) * w]);
+  return [...up, ...over, ...up.map(([x, y]): Pt => [-x, y]).reverse()];
+};
+/** the door itself, inside its frame */
+const DOOR_W = 0.137;
+const DOOR_H = 0.444;
+/**
+ * Where the little door is in the park: the middle of its foot on the bark, the way it looks, and its
+ * size. An open one (props.ts, `door`) is drawn there, with this yaw.
+ */
+export const TREE_DOOR = ((): { x: number; y: number; z: number; yaw: number; w: number; h: number } => {
+  const [x, y, z] = onBark(0, 0, 0);
+  return { x: TREE.x + x, y, z: TREE.z + z, yaw: DOOR, w: DOOR_W * 2, h: DOOR_H };
+})();
+/** a point of the bark at the door (as `onBark`) in the door's own space: the origin at `TREE_DOOR`, +z out of the tree */
+function atDoor(x: number, h: number, d: number): V3 {
+  const [px, py, pz] = onBark(x, h, d);
+  const [ox, oy, oz] = onBark(0, 0, 0);
+  const [s, c] = [Math.sin(DOOR), Math.cos(DOOR)];
+  return [(px - ox) * c - (pz - oz) * s, py - oy, (px - ox) * s + (pz - oz) * c];
+}
+/** the outline of the door in its own space, `d` out of the bark */
+export const doorOutline = (d: number): V3[] => arch(DOOR_W, DOOR_H).map(([x, h]) => atDoor(x, h, d));
+
+/** the door's own surface, as round as the bark, `d` out of it: rows from the foot to the top, each from left to right seen from outside */
+export function doorSkin(d: number): V3[][] {
+  const inner = arch(DOOR_W, DOOR_H);
+  return Array.from({ length: (inner.length - 1) / 2 + 1 }, (_, k) => Array.from({ length: 7 }, (_, i) => atDoor((-1 + i / 3) * inner[k]![0], inner[k]![1], d)));
+}
+/** its knob, in the door's own space */
+export const DOOR_KNOB: V3 = atDoor(0.094, 0.19, 0.026);
+/** the step in front of it is so high above the door's foot */
+export const DOOR_STEP = 0.05;
+
 /** somebody small lives in the big tree: a frame that grows out of the bark, and a door as round as the trunk */
 function littleDoor(): void {
   const m = extra;
-  // x to the side, h up from its foot, d out of the bark
-  const on = (x: number, h: number, d: number): V3 => {
-    const y = 0.25 + h;
-    const a = DOOR + x / 0.4;
-    const r = bark(y) + d;
-    return [Math.sin(a) * r, y, Math.cos(a) * r];
-  };
-  // up the right side, over the arch, down the left: w wide on each side, h high
-  const STEPS = 8;
-  const arch = (w: number, h: number): Pt[] => {
-    const up = Array.from({ length: STEPS }, (_, i): Pt => [w, ((h - w) * i) / STEPS]);
-    const over = Array.from({ length: 2 * STEPS + 1 }, (_, i): Pt => [Math.cos((i / (2 * STEPS)) * Math.PI) * w, h - w + Math.sin((i / (2 * STEPS)) * Math.PI) * w]);
-    return [...up, ...over, ...up.map(([x, y]): Pt => [-x, y]).reverse()];
-  };
+  const on = onBark;
   const row = (w: number, h: number, d: number): V3[] => arch(w, h).map(([x, y]) => on(x, y, d));
   // the frame, from the bark to the door
   m.skin([row(0.192, 0.507, -0.015), row(0.185, 0.5, 0.024), row(0.172, 0.486, 0.034), row(0.148, 0.456, 0.034), row(0.138, 0.445, 0.024), row(0.136, 0.443, 0)], C.wood2);
   m.line(row(0.188, 0.503, 0.012), 1);
   m.line(row(0.138, 0.445, 0.02), 0.9);
   // the door: from side to side, foot to top
-  const inner = arch(0.137, 0.444);
+  const inner = arch(DOOR_W, DOOR_H);
   const half = (inner.length - 1) / 2;
   const across = (k: number): V3[] => Array.from({ length: 7 }, (_, i) => on((-1 + i / 3) * inner[k]![0], inner[k]![1], 0.008));
   m.skin(Array.from({ length: half + 1 }, (_, k) => across(k)), '#9dbdbb');
@@ -573,7 +605,8 @@ function roundTable(m: Mesher, x: number, z: number): void {
         m.tube([{ y: 0.34, rx: 0.215 }, { y: 0.42, rx: 0.215 }], '#c5d6c9', { n: around(0.215), edge: 0.7 });
       });
     }
-    mug(m, 0.05, 0.76, 0.03, '#e8c3c3');
+    // beside the middle, between two places: the middle is for a chess board
+    mug(m, -0.1, 0.76, 0.49, '#e8c3c3');
   });
 }
 
@@ -682,6 +715,33 @@ function gate(m: Mesher, rnd: () => number): void {
   }, -Math.PI / 2);
 }
 
+/**
+ * The way out: what the arch is to the way in, only smaller and plainer. Two short white posts with a
+ * tuft of leaves at the foot, and a paper lantern on an arm of the taller one.
+ */
+function exit(m: Mesher): void {
+  const [low, high] = EXIT.posts;
+  for (const p of EXIT.posts) {
+    m.box(p.x, p.h / 2, p.z, 0.12, p.h, 0.12, C.white, { ink: 1 });
+    m.box(p.x, p.h + 0.012, p.z, 0.16, 0.024, 0.16, C.white, { ink: 0.9 });
+    m.ball(p.x, 0.035, p.z, 0.2, 0.11, 0.18, p === low ? C.leaf2 : C.leaf, round(0.2));
+  }
+  // the arm reaches over the path's edge, the lantern hangs from its end
+  const y = high.h - 0.13;
+  const z = high.z - 0.3;
+  m.box(high.x, y, (high.z + z) / 2 - 0.03, 0.05, 0.045, 0.36, C.white, { ink: 0.9 });
+  m.line([[high.x, y - 0.022, high.z - 0.06], [high.x, y - 0.14, high.z - 0.06 + 0.001], [high.x, y - 0.022, high.z - 0.19]], 0.9);
+  m.line([[high.x, y - 0.022, z], [high.x, y - 0.1, z]], 0.8);
+  m.tube([{ y: y - 0.115, rx: 0.036 }, { y: y - 0.095, rx: 0.03 }].map((r) => ({ ...r, cx: high.x, cz: z })), C.wood2, { n: 9 });
+  m.ball(high.x, y - 0.21, z, 0.095, 0.105, 0.095, '#fbf4e8', round(0.1));
+  m.tube([{ y: y - 0.325, rx: 0.036 }, { y: y - 0.305, rx: 0.03 }].map((r) => ({ ...r, cx: high.x, cz: z })), C.wood2, { n: 9 });
+  for (const k of [-0.05, 0.0, 0.05]) m.line(Array.from({ length: 9 }, (_, i): V3 => {
+    const a = (i / 8) * Math.PI - Math.PI / 2 + Math.PI / 4;
+    const r = 0.097 * Math.sqrt(1 - (k / 0.105) ** 2);
+    return [high.x + Math.sin(a) * r, y - 0.21 + k, z + Math.cos(a) * r];
+  }), 0.6, '#d9c9b4');
+}
+
 /** between the two beams of the gate and the leaves on them: a chink so narrow that its light on the ground is only a row of dots */
 export function shutMesh(map: ParkMap): MeshData | undefined {
   if (map.kind !== 'park') return undefined;
@@ -690,19 +750,37 @@ export function shutMesh(map: ParkMap): MeshData | undefined {
   return m.build();
 }
 
+/** the line from the big tree over the long table to a pole: its ends, how far it hangs, and how many flags are on it */
+const LINE_POLE: V3 = [6.4, 2.9, -4.3];
+const LINE_TREE: V3 = [TREE.x + 1.2, 3.0, TREE.z + 0.5];
+const LINE_SAG = 0.65;
+const FLAGS = 12;
+/** so much of the room each flag has is the flag: a photo fits into what is left */
+const FLAG_PART = 0.38;
+const onLine = (t: number): V3 => [LINE_TREE[0] + (LINE_POLE[0] - LINE_TREE[0]) * t, LINE_TREE[1] + (LINE_POLE[1] - LINE_TREE[1]) * t - LINE_SAG * 4 * t * (1 - t), LINE_TREE[2] + (LINE_POLE[2] - LINE_TREE[2]) * t];
+/**
+ * Where the photos of the line of memories hang (art/photoCard.ts): 0 is nearest the tree, for the
+ * newest. Each is in the middle between two flags, clear of the leaves; the peg holds the line at
+ * (x, y, z), and the card looks along `yaw`.
+ */
+export const PHOTO_LINE: readonly { x: number; y: number; z: number; yaw: number }[] = Array.from({ length: 6 }, (_, i) => {
+  const [x, y, z] = onLine((i + 1 + (1 + FLAG_PART) / 2 + 0.05) / FLAGS);
+  return { x, y, z, yaw: Math.atan2(LINE_TREE[2] - LINE_POLE[2], LINE_POLE[0] - LINE_TREE[0]) };
+});
+
 /** `leaves`: what of it is among them, at `foot`, belongs to the crown */
-function bunting(m: Mesher, a: V3, b: V3, sag: number, n: number, leaves: Balls, foot: V3): void {
-  const at = (t: number): V3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t - sag * 4 * t * (1 - t), a[2] + (b[2] - a[2]) * t];
+function bunting(m: Mesher, leaves: Balls, foot: V3): void {
+  const at = onLine;
   const whose = (p: V3): void => mark(m, within(leaves, [p[0] - foot[0], p[1] - foot[1], p[2] - foot[2]], 1) ? 1 + HANG : 0);
   for (let i = 0; i < 20; i++) {
     whose(at((i + 0.5) / 20));
     m.line([at(i / 20), at((i + 1) / 20)], 1);
   }
   const cols = ['#e8b4b4', '#fbf6ea', '#a9c8d4', '#c9bfdf', '#b7d1b0'];
-  for (let i = 0; i < n; i++) {
-    const p = at((i + 0.3) / n);
-    const q = at((i + 0.8) / n);
-    const t: V3 = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2 - 0.24, (p[2] + q[2]) / 2];
+  for (let i = 0; i < FLAGS; i++) {
+    const p = at((i + 0.05) / FLAGS);
+    const q = at((i + 0.05 + FLAG_PART) / FLAGS);
+    const t: V3 = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2 - 0.26, (p[2] + q[2]) / 2];
     whose(t);
     m.tri(p, q, t, cols[i % 5]!);
     m.tri(q, p, t, cols[i % 5]!);
@@ -861,10 +939,11 @@ function build(map: ParkMap): MeshData {
     for (const b of BENCHES) benchAt(m, b);
     gate(m, rnd);
     // bunting from the big tree over the long table to a pole
-    const pole: V3 = [6.4, 2.9, -4.3];
+    const pole = LINE_POLE;
     m.tube([{ y: 0, rx: 0.06 }, { y: 2.95, rx: 0.045 }].map((r) => ({ ...r, cx: pole[0], cz: pole[2] })), C.white, { n: 9 });
     m.ball(pole[0], 3.0, pole[2], 0.08, 0.08, 0.08, '#e8b4b4', { nLon: 9, nLat: 7 });
-    bunting(m, [TREE.x + 1.2, 3.0, TREE.z + 0.5], pole, 0.65, 17, BIG, [TREE.x, 0, TREE.z]);
+    bunting(m, BIG, [TREE.x, 0, TREE.z]);
+    exit(m);
     for (const [x, z, s, f] of [
       [-4.6, -7.4, 0.9, '#fbf6ee'], [0.4, -7.7, 0.95, undefined], [6.2, -7.5, 1, '#f0c0c6'], [-8.9, 1.2, 0.8, undefined], [-8.6, -5.4, 0.7, undefined], [8.9, -1.5, 0.75, '#fbf6ee'], [7.9, 5.4, 0.7, undefined], [-2.4, 7.9, 0.7, '#cbbfe4']
     ] as const) bush(m, x, z, s, f);

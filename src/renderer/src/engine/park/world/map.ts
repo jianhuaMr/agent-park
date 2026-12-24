@@ -90,6 +90,19 @@ export const BENCHES: readonly { x: number; z: number; yaw: number }[] = [
 export const GATE = { x: -4.95, z: 7.55 };
 /** the sandy path, drawn and kept free */
 export const PATH: readonly Pt[] = [[9.72, 0.55], [6.8, 0.5], [3.4, 0.42], [0.4, 0.25], [-1.6, -0.9], [-2.8, -2.4]];
+/**
+ * (v0.1.2) The way out, where the sandy path leaves the lawn in the east: two short posts, one on each
+ * side of the path, a small lantern on the second. `x`, `z`: the middle between them; `h`: how high the
+ * top of each post is (a bird can sit there).
+ */
+export const EXIT = {
+  x: 9.15,
+  z: 0.55,
+  posts: [
+    { x: 9.15, z: -0.2, h: 0.78 },
+    { x: 9.15, z: 1.3, h: 1.12 }
+  ]
+} as const;
 export const PATH2: readonly Pt[] = [[-0.5, 0.0], [-3.3, 0.35], [-4.35, 2.6], [-4.2, 5.2], [-4.9, 7.4], [-5.2, 8.6]];
 
 export const TO_VIEWER = Math.PI / 4;

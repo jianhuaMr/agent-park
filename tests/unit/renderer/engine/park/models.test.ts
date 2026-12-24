@@ -1,16 +1,17 @@
 /** The park's models: whole from every side, nothing new in the opening view, poses that hold together. */
 import { describe, expect, it } from 'vitest';
 import { appearanceFor } from '../../../../../src/renderer/src/engine/core/appearance';
-import { B, newPose, P, personMesh, poseAt, setBones, type PoseName, type SeatKind } from '../../../../../src/renderer/src/engine/park/art/person';
-import { FOLDER_H, propMesh, PROP_TINTS } from '../../../../../src/renderer/src/engine/park/art/props';
-import { crownMeshes, sceneryMesh, shutMesh } from '../../../../../src/renderer/src/engine/park/art/scenery';
+import { B, eatOf, HAND_AT, MOMENT, newPose, ONCE, P, personMesh, poseAt, setBones, type Food, type PoseName, type SeatKind } from '../../../../../src/renderer/src/engine/park/art/person';
+import { BOARD, butterflyTint, BUTTERFLIES, doorTint, FOLDER_H, propMesh, PROP_TINTS, SAPLING_H, SIGN, SQUIRREL, TRAIL_L } from '../../../../../src/renderer/src/engine/park/art/props';
+import { crownMeshes, DOOR_STEP, PHOTO_LINE, sceneryMesh, shutMesh, TREE_DOOR } from '../../../../../src/renderer/src/engine/park/art/scenery';
 import { handsFree, HELD, MAX_BONES, REACH } from '../../../../../src/renderer/src/engine/park/render/bones';
+import { PHOTO_CARD } from '../../../../../src/renderer/src/engine/park/art/photoCard';
 import { rgb, SUN } from '../../../../../src/renderer/src/engine/park/render/math';
 import { AFAR, LINE, VERT, type MeshData } from '../../../../../src/renderer/src/engine/park/render/mesher';
 import { CORNER, packing, STROKE } from '../../../../../src/renderer/src/engine/park/render/pack';
 import { atOnce } from '../../../../../src/renderer/src/engine/park/later';
 import type { PropKind } from '../../../../../src/renderer/src/engine/park/sim/stage';
-import { BASKET, BLANKETS, LIDS, PARK_MAP, WIDGET_MAP } from '../../../../../src/renderer/src/engine/park/world/map';
+import { BASKET, BLANKETS, edge, EXIT, GATE, LIDS, PARK_MAP, PATH, TREE, WIDGET_MAP } from '../../../../../src/renderer/src/engine/park/world/map';
 
 const KINDS = Object.keys(PROP_TINTS) as PropKind[];
 
@@ -152,6 +153,60 @@ describe('the still park', () => {
   });
 });
 
+/**
+ * Smaller than 0.15 m on purpose, and how small at most: a cup for one hand, a stone to skim, an acorn
+ * a squirrel carries, a frog on a lily pad, a butterfly with its wings closed. All of them are seen from near, where somebody plays.
+ */
+const SMALL: Partial<Record<PropKind, number>> = { cup: 0.09, stone: 0.1, acorn: 0.12, frog: 0.13, butterfly: 0.13 };
+
+describe('what v0.1.2 adds to the still park', () => {
+  it('the way out: two short posts beside the path where it leaves the lawn, lower and plainer than the arch', () => {
+    const end = PATH[0]!;
+    expect(Math.abs(EXIT.z - end[1])).toBeLessThan(0.05);
+    expect(end[0] - EXIT.x).toBeGreaterThan(0.2);
+    expect(end[0] - EXIT.x).toBeLessThan(1);
+    const [a, b] = EXIT.posts;
+    // one on each side, room to walk between them, both on the lawn
+    expect((a.z - EXIT.z) * (b.z - EXIT.z)).toBeLessThan(0);
+    expect(Math.abs(a.z - b.z)).toBeGreaterThan(1.2);
+    for (const p of EXIT.posts) {
+      expect(edge(PARK_MAP, p.x, p.z)).toBeLessThan(0.97);
+      // the arch of the way in is more than two metres
+      expect(p.h).toBeLessThan(1.2);
+      expect(Math.hypot(p.x - GATE.x, p.z - GATE.z)).toBeGreaterThan(10);
+      expect(p.h).toBeGreaterThan(0.6);
+    }
+    // they are in the model: something white-ish stands exactly that high there
+    const { verts: v } = sceneryMesh(PARK_MAP);
+    for (const p of EXIT.posts) {
+      let top = 0;
+      for (let i = 0; i < v.length; i += VERT) if (Math.hypot(v[i]! - p.x, v[i + 2]! - p.z) < 0.09) top = Math.max(top, v[i + 1]!);
+      expect(top).toBeGreaterThan(p.h - 0.01);
+      expect(top).toBeLessThan(p.h + 0.04);
+    }
+  });
+  it('six photos hang on the line between the flags: none touches a flag or its neighbour, none is in the leaves', () => {
+    expect(PHOTO_LINE.length).toBe(6);
+    const { verts: v } = sceneryMesh(PARK_MAP);
+    const half = PHOTO_CARD.w / 2;
+    PHOTO_LINE.forEach((p, i) => {
+      // 0 is the nearest to the tree
+      if (i) expect(Math.hypot(p.x - TREE.x, p.z - TREE.z)).toBeGreaterThan(Math.hypot(PHOTO_LINE[i - 1]!.x - TREE.x, PHOTO_LINE[i - 1]!.z - TREE.z));
+      if (i) expect(Math.hypot(p.x - PHOTO_LINE[i - 1]!.x, p.z - PHOTO_LINE[i - 1]!.z)).toBeGreaterThan(PHOTO_CARD.w + 0.1);
+      expect(Math.hypot(p.x - TREE.x, p.z - TREE.z)).toBeGreaterThan(2.2);
+      // along the card: nothing of the scenery hangs where the card does
+      const [ax, az] = [Math.cos(p.yaw), -Math.sin(p.yaw)];
+      for (let k = 0; k < v.length; k += VERT) {
+        const [dx, dy, dz] = [v[k]! - p.x, v[k + 1]! - p.y, v[k + 2]! - p.z];
+        if (dy > -0.02 || dy < -PHOTO_CARD.h - 0.03) continue;
+        const [along, off] = [dx * ax + dz * az, -dx * az + dz * ax];
+        expect(Math.abs(off) < 0.12 && Math.abs(along) < half + 0.01, `photo ${i}`).toBe(false);
+      }
+      expect(p.y).toBeGreaterThan(2.2);
+    });
+  });
+});
+
 describe('props', () => {
   for (const kind of KINDS)
     it(`${kind}: every colour, whole from all sides, of a sensible size`, () => {
@@ -161,8 +216,12 @@ describe('props', () => {
         if (kind !== 'ripple') expect(hole(d)).toBeLessThan(0.02);
         const { lo, hi } = box(d);
         const size = Math.max(...hi.map((v, k) => v - lo[k]!));
-        expect(size).toBeGreaterThan(0.15);
-        expect(size).toBeLessThan(1.05);
+        // what fits into a hand or sits on a lily pad is as small as it is; nothing is a speck
+        if (kind in SMALL) expect(size).toBeGreaterThan(SMALL[kind]!);
+        else expect(size).toBeGreaterThan(0.15);
+        // a young tree outgrows the rule, and stays below the people
+        if (kind === 'sapling') expect(size).toBeLessThan(1.2);
+        else expect(size).toBeLessThan(1.05);
         if (['flag', 'stick', 'folder', 'paper', 'duckWalk', 'sandwich', 'leaf'].includes(kind)) expect(lo[1]).toBeGreaterThan(-0.002);
       });
     });
@@ -220,6 +279,79 @@ describe('props', () => {
     // both wings together, square metres
     for (const a of seen) expect(a).toBeGreaterThan(0.022);
   });
+  it('the sign is as big as its text may be, and stands on what it is put on', () => {
+    const { lo, hi } = box(propMesh('sign', 0));
+    expect(hi[0]! - lo[0]!).toBeCloseTo(SIGN.w, 2);
+    expect(lo[1]).toBeCloseTo(0, 3);
+    expect(hi[1]!).toBeGreaterThanOrEqual(SIGN.y + SIGN.h / 2 - 0.001);
+    expect(hi[1]!).toBeLessThan(SIGN.y + SIGN.h / 2 + 0.02);
+    // the board is the foremost of it but for its two nails: text lies before it
+    expect(hi[2]!).toBeLessThan(0.06);
+  });
+  it('what lies on the ground or on a table lies on it', () => {
+    for (const kind of ['cup', 'apple', 'cookie', 'melon', 'crumbs', 'birdSit', 'boat', 'frog', 'squirrel', 'acorn', 'board', 'keepBooks', 'keepCushion', 'keepFlask', 'keepPlant', 'keepHat', 'keepToy', 'duckling', 'door'] as const)
+      PROP_TINTS[kind].forEach((_, tint) => {
+        const { lo } = box(propMesh(kind, tint));
+        expect(lo[1], kind).toBeGreaterThan(-0.008);
+        expect(lo[1], kind).toBeLessThan(0.008);
+      });
+    // worn grass and a trail: thin, just over the lawn, and a trail goes on where the last piece ends
+    for (const kind of ['worn', 'trail'] as const) {
+      const { lo, hi } = box(propMesh(kind, 0));
+      expect(lo[1]).toBeGreaterThan(0.003);
+      expect(hi[1]).toBeLessThan(0.012);
+    }
+    const t = box(propMesh('trail', 0));
+    expect([t.lo[2], t.hi[2]]).toEqual([-TRAIL_L / 2, TRAIL_L / 2].map((v) => expect.closeTo(v, 4)));
+    const b = box(propMesh('board', 0));
+    expect(b.hi[0]! - b.lo[0]!).toBeCloseTo(BOARD.w, 3);
+  });
+  it('a sapling grows with its number and never past the last', () => {
+    const top = SAPLING_H.map((_, age) => box(propMesh('sapling', age)).hi[1]!);
+    top.forEach((h, age) => {
+      expect(h, `${age}`).toBeLessThanOrEqual(SAPLING_H[age]! + 0.07);
+      expect(h, `${age}`).toBeGreaterThan(SAPLING_H[age]! - 0.1);
+    });
+    for (let age = 2; age < top.length; age++) expect(top[age]!).toBeGreaterThan(top[age - 1]! + 0.1);
+    expect(PROP_TINTS.sapling.length).toBe(SAPLING_H.length);
+  });
+  it('a squirrel sits up shorter and taller than it runs; a butterfly keeps its colour whatever its wings do', () => {
+    const [run, sit] = [SQUIRREL.run, SQUIRREL.sit].map((t) => box(propMesh('squirrel', t)));
+    expect(sit!.hi[2]! - sit!.lo[2]!).toBeLessThan(run!.hi[2]! - run!.lo[2]! - 0.1);
+    expect(PROP_TINTS.butterfly.length).toBe(BUTTERFLIES * 3);
+    for (let c = 0; c < BUTTERFLIES; c++) {
+      const tints = [0, 0.5, 1].map((open) => butterflyTint(c, open));
+      expect(new Set(tints).size).toBe(3);
+      for (const t of tints) expect(PROP_TINTS.butterfly[t]).toBe(PROP_TINTS.butterfly[c]);
+      // open wings are the widest, closed ones the highest
+      const [shut, , open] = tints.map((t) => box(propMesh('butterfly', t)));
+      expect(open!.hi[0]! - open!.lo[0]!).toBeGreaterThan(shut!.hi[0]! - shut!.lo[0]! + 0.05);
+      expect(shut!.hi[1]!).toBeGreaterThan(open!.hi[1]! + 0.04);
+    }
+  });
+  it('the little door opens step by step, over the closed one of the tree', () => {
+    expect([0, 0.5, 1, 7, -1, Number.NaN].map(doorTint)).toEqual([0, 2, 4, 4, 0, 0]);
+    const reach = PROP_TINTS.door.map((_, t) => box(propMesh('door', t)).hi[2]!);
+    for (let t = 1; t < reach.length; t++) expect(reach[t]!).toBeGreaterThan(reach[t - 1]!);
+    // no wider or higher than the frame, whose foot is on the bark of the big tree
+    const { lo, hi } = box(propMesh('door', 0));
+    expect(hi[1]!).toBeLessThan(TREE_DOOR.h + 0.07);
+    expect(Math.max(-lo[0]!, hi[0]!)).toBeLessThan(TREE_DOOR.w + 0.08);
+    expect(DOOR_STEP).toBeLessThan(0.1);
+    const d = Math.hypot(TREE_DOOR.x - TREE.x, TREE_DOOR.z - TREE.z);
+    expect(d).toBeGreaterThan(0.25);
+    expect(d).toBeLessThan(TREE.bench);
+    // it looks away from the trunk
+    expect(Math.sin(TREE_DOOR.yaw) * (TREE_DOOR.x - TREE.x) + Math.cos(TREE_DOOR.yaw) * (TREE_DOOR.z - TREE.z)).toBeGreaterThan(d * 0.9);
+  });
+  it('no new thing is the amber of "someone waits for you"', () => {
+    for (const kind of KINDS)
+      for (const c of PROP_TINTS[kind]) {
+        const [r, g, b] = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) as [number, number, number];
+        // amber: strong red, middling green, hardly any blue
+        expect(r > 215 && g > 140 && g < 205 && b < 90, `${kind} ${c}`).toBe(false);
+      }
+  });
   it('no flag looks like "someone waits for you" or like an error', () => {
     for (const c of PROP_TINTS.flag) {
       const [r, , b] = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) as [number, number, number];
@@ -251,9 +383,9 @@ describe('what people hold now and then', () => {
   it('is there as soon as a pose shows any of it, however small', () => {
     const b = new Float32Array(16 * MAX_BONES);
     for (const seat of ['stand', 'bench', 'table', 'ground'] as SeatKind[])
-      for (const k of [null, P.mug, P.folder, P.book, P.food]) {
+      for (const k of [null, P.mug, P.folder, P.book, P.food, P.phones, P.apple, P.riceBall, P.cookie, P.melon]) {
         const p = poseAt(newPose(), 'stand', seat, 1, 0, 0.37);
-        for (const q of [P.mug, P.folder, P.book, P.food]) p[q] = 0;
+        for (const q of [P.mug, P.folder, P.book, P.food, P.phones, P.apple, P.riceBall, P.cookie, P.melon]) p[q] = 0;
         if (k !== null) p[k] = 0.04;
         setBones(b, p);
         expect(handsFree(b)).toBe(k === null);
@@ -262,7 +394,9 @@ describe('what people hold now and then', () => {
 });
 
 describe('poses', () => {
-  const NAMES: PoseName[] = ['stand', 'walk', 'lifted', 'land', 'dust', 'wave', 'catch', 'unfold', 'bring', 'ask', 'waitSit', 'carry', 'putDown', 'photoA', 'photoB', 'photoC', 'photoD', 'bookRead', 'eat'];
+  // v0.1.2: what people do among themselves
+  const NEW: PoseName[] = ['music', 'stretch', 'sky', 'crouch', 'point', 'talk', 'listen', 'ponder', 'chessMove', 'offer', 'akimbo', 'tiptoe', 'pluck', 'cheer', 'relief', 'lookUp', 'toss', 'waveBig', 'highFive', 'scoot', 'sitBack'];
+  const NAMES: PoseName[] = ['stand', 'walk', 'lifted', 'land', 'dust', 'wave', 'catch', 'unfold', 'bring', 'ask', 'waitSit', 'carry', 'putDown', 'photoA', 'photoB', 'photoC', 'photoD', 'bookRead', 'eat', ...NEW];
   const SEATS: SeatKind[] = ['stand', 'bench', 'table', 'ground'];
   const bonesOf = (name: PoseName, seat: SeatKind, t: number, ph = 0): Float32Array => {
     const b = new Float32Array(16 * MAX_BONES);
@@ -317,6 +451,98 @@ describe('poses', () => {
     for (const n of things) expect(n.length).toBeGreaterThan(30);
     // no corner belongs to two of them
     expect(new Set(things.flat()).size).toBe(things.reduce((n, t) => n + t.length, 0));
+  });
+  it('every new pose is its own: none of them is another one under a new name', () => {
+    expect(NEW.length).toBe(21);
+    const at = (name: PoseName, seat: SeatKind): number[] => [...poseAt(newPose(), name, seat, 1.3, name in ONCE ? ONCE[name as keyof typeof ONCE] * 0.45 : 1.3, 0.37)];
+    const far = (a: number[], b: number[]): number => Math.max(...a.map((v, i) => Math.abs(v - b[i]!)));
+    // on the seat where each of them belongs (away from a table a chess move is pondering: see the next test)
+    const seat = (name: PoseName): SeatKind => (name === 'sky' ? 'ground' : name === 'chessMove' ? 'table' : name === 'scoot' || name === 'sitBack' ? 'bench' : 'stand');
+    for (const name of NEW) {
+      for (const other of ['stand', 'walk', 'wave', 'ask', ...NEW] as PoseName[]) if (other !== name && !(other === 'chessMove' && seat(name) !== 'table')) expect(far(at(name, seat(name)), at(other, seat(name))), `${name} / ${other}`).toBeGreaterThan(0.04);
+    }
+  });
+  it('what makes no sense on a seat is what does there: nobody plays chess standing or lies on a bench', () => {
+    const same = (a: PoseName, sa: SeatKind, b: PoseName, sb: SeatKind): void => expect([...poseAt(newPose(), a, sa, 1.3, 0.5, 0.37)], `${a} ${sa}`).toEqual([...poseAt(newPose(), b, sb, 1.3, 0.5, 0.37)]);
+    for (const seat of ['stand', 'bench', 'ground'] as const) same('chessMove', seat, 'ponder', seat);
+    same('scoot', 'stand', 'stand', 'stand');
+    same('sitBack', 'stand', 'stand', 'stand');
+    for (const seat of SEATS) {
+      same('sky', seat, 'sky', 'ground');
+      same('crouch', seat, 'crouch', 'stand');
+      same('tiptoe', seat, 'tiptoe', 'stand');
+    }
+  });
+  it('what is done once begins and ends where the person was, and takes about a second', () => {
+    for (const [name, long] of Object.entries(ONCE) as [keyof typeof ONCE, number][]) {
+      expect(long).toBeGreaterThanOrEqual(0.6);
+      expect(long).toBeLessThanOrEqual(1.8);
+      for (const seat of SEATS) {
+        const rest = [...poseAt(newPose(), name, seat, 2, -1, 0.37)];
+        for (const ph of [0, long, long + 5]) {
+          const p = poseAt(newPose(), name, seat, 2, ph, 0.37);
+          rest.forEach((v, i) => expect(Math.abs(p[i]! - v), `${name} ${seat} ${ph} ${i}`).toBeLessThan(1e-6));
+        }
+        // no jump on the way: a sixtieth of a second moves a hand a few centimetres at most, even in a throw
+        let last = poseAt(newPose(), name, seat, 2, 0, 0.37);
+        for (let ph = 1 / 60; ph <= long; ph += 1 / 60) {
+          const p = poseAt(newPose(), name, seat, 2, ph, 0.37);
+          for (const i of [P.hlx, P.hly, P.hlz, P.hrx, P.hry, P.hrz, P.hipY]) expect(Math.abs(p[i]! - last[i]!), `${name} ${seat} ${ph.toFixed(2)}`).toBeLessThan(0.1);
+          last = p;
+        }
+      }
+    }
+    for (const [name, at] of Object.entries(MOMENT) as [keyof typeof MOMENT, number][]) expect(at).toBeLessThan(ONCE[name]);
+  });
+  it('the hand is where the other one, the stone, the leaf or the chess piece is when it matters', () => {
+    for (const [name, at] of Object.entries(MOMENT) as [keyof typeof MOMENT, number][]) {
+      const p = poseAt(newPose(), name, name === 'chessMove' ? 'table' : 'stand', 2, at, 0.37);
+      const to = HAND_AT[name];
+      expect(Math.hypot(p[P.hrx]! - to[0], p[P.hry]! - to[1], p[P.hrz]! - to[2]), name).toBeLessThan(0.03);
+    }
+    const p = poseAt(newPose(), 'offer', 'stand', 2, 0, 0.37);
+    expect(Math.hypot(p[P.hrx]! - HAND_AT.offer[0], p[P.hry]! - HAND_AT.offer[1], p[P.hrz]! - HAND_AT.offer[2])).toBeLessThan(0.03);
+    expect(p[P.mug]).toBe(1);
+  });
+  it('who listens to music wears headphones, and nobody else is given a pair', () => {
+    for (const seat of SEATS) expect(poseAt(newPose(), 'music', seat, 1, 0, 0.3)[P.phones]).toBe(1);
+    for (const name of NAMES) if (name !== 'music') expect(poseAt(newPose(), name, 'stand', 1, 0.4, 0.3)[P.phones], name).toBe(0);
+    // they are on the head: within its reach, above the neck
+    const { verts } = personMesh(appearanceFor(3));
+    const m = bonesOf('music', 'stand', 0.3).subarray(B.thing * 16);
+    let n = 0;
+    for (let i = 0; i < verts.length; i += VERT) {
+      if (verts[i + 14] !== B.thing) continue;
+      const [x, y] = [0, 1].map((k) => m[k]! * verts[i]! + m[4 + k]! * verts[i + 1]! + m[8 + k]! * verts[i + 2]! + m[12 + k]!) as [number, number];
+      if (Math.abs(x) > 300 || y < -40) continue;
+      n++;
+      expect(Math.abs(x)).toBeLessThan(0.45);
+      expect(y).toBeGreaterThan(0.95);
+      expect(y).toBeLessThan(1.75);
+    }
+    expect(n).toBeGreaterThan(60);
+  });
+  it('one food at a time: whichever is eaten is in the hand, the others far away', () => {
+    const { verts } = personMesh(appearanceFor(3));
+    const shown = (food: Food): number[] => {
+      const b = new Float32Array(16 * MAX_BONES);
+      setBones(b, eatOf(poseAt(newPose(), 'eat', 'ground', 0.3, 0, 0.37), food));
+      const m = b.subarray(B.thing * 16);
+      const n: number[] = [];
+      for (let i = 0; i < verts.length; i += VERT) {
+        if (verts[i + 14] !== B.thing) continue;
+        const x = m[0]! * verts[i]! + m[4]! * verts[i + 1]! + m[8]! * verts[i + 2]! + m[12]!;
+        const y = m[1]! * verts[i]! + m[5]! * verts[i + 1]! + m[9]! * verts[i + 2]! + m[13]!;
+        if (Math.abs(x) < 1 && y > 0) n.push(i);
+        else expect(Math.abs(x) > 300 || y < -40).toBe(true);
+      }
+      return n;
+    };
+    const foods = (['sandwich', 'apple', 'riceBall', 'cookie', 'melon'] as const).map(shown);
+    for (const n of foods) expect(n.length).toBeGreaterThan(30);
+    expect(new Set(foods.flat()).size).toBe(foods.reduce((n, t) => n + t.length, 0));
+    const p = eatOf(poseAt(newPose(), 'eat', 'ground', 0.3, 0, 0.37), 'apple');
+    expect([p[P.food], p[P.apple]]).toEqual([0, 1]);
   });
   it('who waits for long sits on the ground, the sheet in the left hand', () => {
     const p = poseAt(newPose(), 'waitSit', 'stand', 1, 0, 0.2);
