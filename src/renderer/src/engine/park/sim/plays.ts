@@ -307,7 +307,7 @@ export class Plays {
   private light(a: Actor): boolean {
     return !a.play || a.play.kind === 'stroll' || Pastimes.alone(a);
   }
-  /** nothing to do for a while already, not in a team, not resting, and here */
+  /** nothing to do for a while already, not in a team, and here */
   idle(a: Actor): boolean {
     return a.free && a.level === 'calm' && !a.leaving && !a.outside;
   }
@@ -450,7 +450,7 @@ export class Plays {
     if (a.level === 'working' && this.planes.some((q) => q.a === a)) return 'rest';
     if (this.sits(a, now)) return 'waitSit';
     if (a.level === 'waiting' && a.spot?.id.startsWith('ask')) return 'ask';
-    if (a.free && a.spot && a.spot === a.goal) return habitPose(a.habit, a.spot.seat);
+    if (a.free && a.spot && a.spot === a.goal) return this.own(a, a.spot.seat);
     if (a.level === 'delivered' && this.pile.has(a.who.id)) return 'rest';
     return null;
   }
@@ -619,8 +619,12 @@ export class Plays {
     const d = Pastimes.there(a);
     return d !== null && Pastimes.alone(a) && d.pose !== 'sky' && d.pose !== 'crouch' && d.pose !== 'toss';
   }
+  /** what a free person does at their place; who has had nothing to do for long naps there, unless they stand */
+  private own(a: Actor, seat: SeatKind): PoseName {
+    return a.snap.status === 'resting' && seat !== 'stand' ? 'nap' : habitPose(a.habit, seat);
+  }
   private naps(a: Actor): boolean {
-    return a.free && !a.play && a.spot !== null && habitPose(a.habit, a.spot.seat) === 'nap';
+    return a.free && !a.play && a.spot !== null && this.own(a, a.spot.seat) === 'nap';
   }
   private answer(): void {
     const t = this.h.t;

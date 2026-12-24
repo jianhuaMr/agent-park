@@ -729,7 +729,8 @@ export class ParkSim implements Stage, Host {
           else if (away(a)) goal = this.take(this.likes(a), used, undefined, true) ?? place;
           else this.replanAt = Math.min(this.replanAt, a.since + IDLE_LEAVES_MS);
         }
-        a.free = a.level === 'calm' && !team0 && e.agent.status !== 'resting' && away(a);
+        // whoever has had nothing to do for long naps between two things; they do not sleep until something comes
+        a.free = a.level === 'calm' && !team0 && (e.agent.status === 'resting' || away(a));
         goals.set(a, goal);
         this.plays.flags.sync(a.id, a.snap, a.level === 'calm' ? null : place, this.t);
         const places = team ? this.map.teams[team.k]!.slice(1) : [];
@@ -778,7 +779,7 @@ export class ParkSim implements Stage, Host {
       a.goal = goal;
       if (a.play && !this.plays.fits(a, used)) this.plays.stop(a);
       // the state has something to say: no more greeting
-      if (!this.plays.idle(a)) a.waveTill = 0;
+      if (!this.plays.idle(a) || a.snap.status === 'resting') a.waveTill = 0;
       this.head(a);
     }
     for (const [a, mood] of moods) this.plays.feel(a, mood);

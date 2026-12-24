@@ -313,7 +313,7 @@ export class Chains {
       return;
     }
     if (l.part === 'on') {
-      if (this.g.naps(a) && this.now >= l.wakes && this.pastimes.walkers < MAX_STROLLERS && !this.g.stroll(a)) l.wakes = this.now + 500;
+      if (this.g.naps(a) && !this.rests(a) && this.now >= l.wakes && this.pastimes.walkers < MAX_STROLLERS && !this.g.stroll(a)) l.wakes = this.now + 500;
       if (l.seen && this.now >= l.next && !this.g.naps(a)) {
         l.next = this.now + 500;
         this.call(l);

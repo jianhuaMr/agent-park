@@ -546,3 +546,16 @@ it('a clock that jumps back does not leave them where they are for ever', () => 
   }, 1 / 15);
   expect(l.begun.length).toBeGreaterThan(4);
 });
+
+describe('who has had nothing to do for long', () => {
+  it('naps between two things, but gets up again and again', () => {
+    const w = new World([], true, []);
+    w.set(names(6).map((id) => agent(id, { status: 'resting', activity: 'none', statusSince: 0 })));
+    w.sim.settle();
+    const up = new Set<string>();
+    w.run(600, () => {
+      for (const a of all(w)) if (Pastimes.there(a) || a.play?.kind === 'stroll') up.add(a.id);
+    });
+    expect(up.size).toBeGreaterThanOrEqual(5);
+  });
+});

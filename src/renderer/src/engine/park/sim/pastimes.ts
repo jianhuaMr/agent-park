@@ -43,6 +43,8 @@ const SPAN: Readonly<Record<Exclude<Thing, 'stroll' | 'treat' | 'errand'>, reado
 const FEW = 4;
 /** back at their place they stay there at least so long before the next thing (ms) */
 export const REST_MS: readonly [number, number] = [6_000, 22_000];
+/** … and for whoever naps then (nothing to do for long) */
+export const NAP_MS: readonly [number, number] = [25_000, 80_000];
 /** the friends are not all there after this long: it begins without them, or not at all (ms) */
 const GATHER_MS = 40_000;
 /** a chess board stays on its table so long for the next two (ms), and goes in this time (s) */
@@ -375,7 +377,7 @@ export class Pastimes {
         continue;
       }
       // (their rest begins now, whether or not it is quiet enough for somebody to set out)
-      if (!a.strollAt) a.strollAt = now + (this.wide ? lerp(REST_MS, hash01(Math.floor(a.k * 1e6), a.rounds * 31 + 7)) : pauseMs(a.habit, a.k, a.rounds));
+      if (!a.strollAt) a.strollAt = now + (this.wide ? lerp(a.snap.status === 'resting' ? NAP_MS : REST_MS, hash01(Math.floor(a.k * 1e6), a.rounds * 31 + 7)) : pauseMs(a.habit, a.k, a.rounds));
       if (now >= a.strollAt && (!next || a.strollAt < next.strollAt) && this.g.idle(a) && a.waveTill <= this.h.t && !this.groups.some((g) => g.waits.includes(a))) next = a;
     }
     if (this.walkers >= MAX_STROLLERS || now < this.retry || now - this.last < quietMs(hash01(this.h.seed + 0x57a11, this.n), this.h.attended(now))) return;
