@@ -77,6 +77,7 @@ export class Care {
   /** who is on the way to me or beside me, with what, and where I sat */
   private guest: { a: Actor; d: Doing; mine: Cup; theirs: Cup; at: Spot; seat: Spot } | null = null;
   private treated = -Infinity;
+  /** another look for somebody who brings it (epoch ms) */
   private retry = 0;
   private pointed = -Infinity;
   private greeted = -Infinity;
@@ -198,7 +199,7 @@ export class Care {
     return q ? { at: [spot.x + q.x, spot.z + q.z], beside: q.beside } : null;
   }
   private look(seat: MySeat, now: number): void {
-    if (this.h.t < this.retry || now - this.treated < TREAT_EVERY_MS || now - seat.since < TREAT_AFTER_MS + TREAT_LATER_MS * hash01(this.h.seed + 0xc0ff, Math.floor(seat.since / 1000)) || this.pastimes.walkers >= MAX_STROLLERS) return;
+    if (now < this.retry || now - this.treated < TREAT_EVERY_MS || now - seat.since < TREAT_AFTER_MS + TREAT_LATER_MS * hash01(this.h.seed + 0xc0ff, Math.floor(seat.since / 1000)) || this.pastimes.walkers >= MAX_STROLLERS) return;
     const { me, spot } = seat;
     const found = this.offer(seat, seat.beside.filter((s) => !this.g.taken(s, me)));
     if (!found) return;
@@ -210,7 +211,7 @@ export class Care {
     if (!a) return;
     const to: Spot = { id: 'offer', x: at[0], z: at[1], yaw: Math.atan2(spot.x - at[0], spot.z - at[1]), seat: 'stand' };
     if (this.h.meets(a, to, LEISURE_V)) {
-      this.retry = this.h.t + LOOK_AGAIN_S;
+      this.retry = now + LOOK_AGAIN_S * 1000;
       return;
     }
     this.treated = now;
@@ -314,6 +315,7 @@ export class Care {
   }
   shift(ms: number): void {
     this.treated -= ms;
+    this.retry -= ms;
     this.pointed -= ms;
     this.greeted -= ms;
     for (const a of this.h.actors.values()) {

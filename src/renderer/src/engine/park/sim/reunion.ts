@@ -30,8 +30,7 @@ interface Back {
   a: Actor;
   /** who was here with them most often, by staff id, the most first */
   friends: readonly string[];
-  /** when they came in: sim time, epoch ms */
-  at: number;
+  /** when they came in, and another look for a friend (epoch ms) */
   since: number;
   greeted: boolean;
   next: number;
@@ -44,7 +43,7 @@ export class Reunions {
 
   add(a: Actor, friends: readonly string[], now: number): void {
     this.drop(a);
-    if (friends.length) this.list.push({ a, friends, at: this.h.t, since: now, greeted: false, next: 0 });
+    if (friends.length) this.list.push({ a, friends, since: now, greeted: false, next: 0 });
   }
   drop(a: Actor): void {
     const i = this.list.findIndex((b) => b.a === a);
@@ -81,7 +80,7 @@ export class Reunions {
         // under the arch they look around: then
         if (a.play?.kind === 'arrive' && !a.play.part) continue;
         b.greeted = true;
-        if (t - b.at > LATEST_S) continue;
+        if (now - b.since > LATEST_S * 1000) continue;
         this.here(b).slice(0, WAVERS).forEach((f, k) => {
           this.gestures.give(f, t + k * AFTER_S, WAVE_S, { pose: 'waveBig', body: f.spot!.seat === 'stand' ? Math.atan2(a.x - f.x, a.z - f.z) : null, look: a, tilt: -0.05 });
           f.settled = false;
@@ -91,15 +90,18 @@ export class Reunions {
         continue;
       }
       // the first time they have nothing to do, at the place where they spend it
-      if (t < b.next || !this.g.idle(a) || !a.spot || !this.g.ready(a) || !this.stands(a)) continue;
-      b.next = t + AGAIN_S;
+      if (now < b.next || !this.g.idle(a) || !a.spot || !this.g.ready(a) || !this.stands(a)) continue;
+      b.next = now + AGAIN_S * 1000;
       if (this.pastimes.walkers > MAX_STROLLERS - 2) continue;
       const f = this.here(b)[0];
       if (f && this.pastimes.reunite(a, f)) this.list.splice(i, 1);
     }
   }
   shift(ms: number): void {
-    for (const b of this.list) b.since -= ms;
+    for (const b of this.list) {
+      b.since -= ms;
+      b.next -= ms;
+    }
   }
   clear(): void {
     // whoever has been greeted by then may still be met

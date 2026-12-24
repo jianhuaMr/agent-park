@@ -167,7 +167,7 @@ export class Pastimes {
   only: Thing | null = null;
   /** false: a stroll now and then is all there is (the second screen) */
   wide = true;
-  /** nobody could begin anything: another look then (sim time) */
+  /** nobody could begin anything: another look then (epoch ms) */
   private retry = 0;
 
   constructor(private readonly h: Host, private readonly g: Ground) {}
@@ -312,6 +312,7 @@ export class Pastimes {
   }
   shift(ms: number): void {
     this.last -= ms;
+    this.retry -= ms;
     for (const g of this.groups) {
       g.born -= ms;
       g.till -= ms;
@@ -377,7 +378,7 @@ export class Pastimes {
       if (!a.strollAt) a.strollAt = now + (this.wide ? lerp(REST_MS, hash01(Math.floor(a.k * 1e6), a.rounds * 31 + 7)) : pauseMs(a.habit, a.k, a.rounds));
       if (now >= a.strollAt && (!next || a.strollAt < next.strollAt) && this.g.idle(a) && a.waveTill <= this.h.t && !this.groups.some((g) => g.waits.includes(a))) next = a;
     }
-    if (this.walkers >= MAX_STROLLERS || this.h.t < this.retry || now - this.last < quietMs(hash01(this.h.seed + 0x57a11, this.n), this.h.attended(now))) return;
+    if (this.walkers >= MAX_STROLLERS || now < this.retry || now - this.last < quietMs(hash01(this.h.seed + 0x57a11, this.n), this.h.attended(now))) return;
     // everybody is busy: who has done the same for long enough goes on to something else right away
     if (!next) {
       let since = now - LASTS_MS[0];
@@ -397,7 +398,7 @@ export class Pastimes {
       const q = likes.splice(i, 1)[0]!;
       if (this.begin(next, q.what)) return;
     }
-    this.retry = this.h.t + LOOK_AGAIN_S;
+    this.retry = now + LOOK_AGAIN_S * 1000;
   }
   /** how much somebody is drawn to something now */
   private drawn(a: Actor, what: Alone | Together): number {
@@ -533,7 +534,7 @@ export class Pastimes {
         if (over) break;
         if (d.n++ === 0) return this.act(d, 'stand', 1);
         const [x, z] = this.throws.feed({ x: a.x, z: a.z, yaw: a.yaw, scale: a.scale }, t, (this.rnd() - 0.5) * 0.3);
-        this.g.ducks.feed(x, z, t + MOMENT.toss, t + 14);
+        this.g.ducks.feed(x, z, t + MOMENT.toss, now + 14_000);
         // they know now that there is something to eat here
         if (d.n > 2) this.g.fed(a, d);
         return this.act(d, 'toss', ONCE.toss, ONCE.toss);

@@ -85,7 +85,7 @@ export interface Play {
   /** sim time the current part began */
   at: number;
   part: number;
-  /** end of the current part: epoch ms (picnic) or sim time (stroll) */
+  /** end of the current part (epoch ms; a picnic, a stop of a stroll) */
   until: number;
   /** stroll: the points still to come */
   pts: Pt[];
@@ -470,7 +470,8 @@ export class Plays {
         p.until = now + EAT_MS;
         this.picnic.take(p.k, a.id, t + 0.25);
       } else if (p.kind === 'stroll' && a.spot === a.goal) a.play = null;
-      else if (p.kind === 'stroll') p.until = t + 1.8 + hash01(Math.floor(a.k * 1e6), p.pts.length + a.rounds) * 1.8;
+      // (by the clock: when nothing else moves the park's own time all but stands still)
+      else if (p.kind === 'stroll') p.until = now + 1800 + hash01(Math.floor(a.k * 1e6), p.pts.length + a.rounds) * 1800;
       else if (p.kind === 'lap') {
         a.play = null;
         this.ducks.release(t);
@@ -542,8 +543,8 @@ export class Plays {
         this.h.head(a);
         break;
       case 'stroll':
-        if (!p.part || this.h.t < p.until) break;
-        if (!this.nextPoint(a, p)) p.until = this.h.t + 0.4;
+        if (!p.part || now < p.until) break;
+        if (!this.nextPoint(a, p)) p.until = now + 400;
         break;
       case 'arrive':
         if (!p.part || s < p.span) break;
@@ -680,7 +681,7 @@ export class Plays {
       });
       this.nature.step(t);
       const me = this.h.myself();
-      this.ducks.step(dt, t, calm, me && !me.leaving && !me.outside && me.play?.kind !== 'photo' && (me.play?.kind === 'lap' || me.way.length) ? me : null);
+      this.ducks.step(dt, t, now, calm, me && !me.leaving && !me.outside && me.play?.kind !== 'photo' && (me.play?.kind === 'lap' || me.way.length) ? me : null);
     }
     for (const a of this.h.actors.values()) {
       if (!this.smokes(a) || a.way.length || !a.spot || a.air || a.play) continue;
@@ -905,7 +906,7 @@ export class Plays {
   }
   /** nobody does anything of their own accord any more; `walk`: they go back to their places on foot */
   private ownTime(walk: boolean): void {
-    this.chains.quiet();
+    this.chains.quiet(this.now);
     this.pastimes.clear(walk);
     this.care.clear();
     this.reunions.clear();
@@ -1424,11 +1425,12 @@ export class Plays {
     for (const a of this.h.actors.values()) {
       a.waved -= ms;
       if (a.strollAt) a.strollAt -= ms;
-      if (a.play?.kind === 'picnic') a.play.until -= ms;
+      if (a.play?.kind === 'picnic' || a.play?.kind === 'stroll') a.play.until -= ms;
     }
     this.pastimes.shift(ms);
     this.care.shift(ms);
     this.chains.shift(ms);
+    this.ducks.shift(ms);
     this.reunions.shift(ms);
   }
   get taking(): boolean {

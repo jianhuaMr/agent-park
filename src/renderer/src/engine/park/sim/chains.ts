@@ -4,6 +4,9 @@
  * pond finds the ducks; one of the ducks comes ashore to ask for more. Each is an answer to the
  * pointer or happens among people who are free, now and then, and never the same way twice; no more
  * than `AT_ONCE` of them go on at a time. (Walking softly past a sleeper: plays.ts. Stones: throws.ts.)
+ *
+ * What only waits is timed by the clock (epoch ms): while nothing moves the park looks at it once a second, and its
+ * own time (`h.t`, s) all but stands still. That one is for what is seen to move.
  */
 import { hash01 } from '../../core/rng';
 import { HAND_AT, MOMENT, ONCE } from '../art/person';
@@ -34,11 +37,17 @@ const COMES_FROM = 11;
 const COMES_S = 13;
 /** nobody took it: it falls off by itself after this long (s) */
 export const LEAF_ON_S = 90;
-/** they stand so far from each other that the hand reaches the hair (art/person.ts, HAND_AT.pluck), and no head is in the other */
-const REACH = Math.hypot(HAND_AT.pluck[0], HAND_AT.pluck[2]) + 0.1;
+/**
+ * They stand this far from each other (m): there is air between the two heads. The arm (art/person.ts, HAND_AT.pluck)
+ * is too short for the top of a head from there, so who has the leaf bows first, for so long (s) and so far (rad)
+ */
+export const REACH = 0.84;
 const REACH_TURN = Math.atan2(-HAND_AT.pluck[0], HAND_AT.pluck[2]);
-/** the hand opens so long after it began to reach (s) */
-const LETS_GO_S = 1.25;
+const BOWS_S = 0.55;
+const BOW = 0.7;
+/** from the hair into the fingers (s), and they open again so long after they took it (s) */
+const PINCH_S = 0.14;
+const LETS_GO_S = 0.8;
 /** the water is this near (m): the wind takes the leaf there */
 export const TO_WATER = 3.4;
 const LIES_S = 3;
@@ -99,14 +108,14 @@ interface Leaf {
   /** who takes it off, and what they were sent for */
   b: Actor | null;
   d: Doing | null;
-  part: 'falls' | 'on' | 'comes' | 'taken' | 'flies' | 'lies' | 'floats';
+  part: 'falls' | 'on' | 'comes' | 'taken' | 'held' | 'flies' | 'lies' | 'floats';
   /** sim time the part began */
   at: number;
-  /** when it came to lie on the head; when they wake up; whether anybody sees it */
-  since: number;
+  /** the part is over (epoch ms): it falls off the head, or is gone from the ground or the water */
+  till: number;
+  /** when they wake up (epoch ms); whether anybody sees it, and another look for a colleague (epoch ms) */
   wakes: number;
   seen: boolean;
-  /** another look for a colleague (sim time) */
   next: number;
   from: Point3;
   to: Point3;
@@ -114,7 +123,7 @@ interface Leaf {
   dur: number;
   k: number;
   tint: number;
-  /** it is gone from here on (sim time) */
+  /** it fades from here on (sim time); Infinity: not yet */
   off: number;
   duck: number;
 }
@@ -130,8 +139,9 @@ interface Bird extends Point3 {
   yaw: number;
   mode: 'comes' | 'sits' | 'pecks' | 'hops' | 'off';
   at: number;
-  /** the next thing it does */
+  /** the end of a movement (sim time), or of a rest (epoch ms) */
   next: number;
+  till: number;
   n: number;
   tint: number;
   k: number;
@@ -140,8 +150,10 @@ interface Crumbs {
   k: number;
   at: number;
   spots: { x: number; z: number; yaw: number; scale: number }[];
-  /** when birds come; Infinity: none do, or they are there */
+  /** when birds come (epoch ms); Infinity: none do, or they are there */
   birds: number;
+  /** so long they lie there (epoch ms); they fade from then on (sim time; Infinity: not yet) */
+  till: number;
   off: number;
 }
 interface Flock {
@@ -149,6 +161,7 @@ interface Flock {
   birds: Bird[];
   /** the crumbs they are after */
   spots: Crumbs['spots'];
+  /** epoch ms */
   till: number;
 }
 /** where a single bird sits down: a bench has two ends */
@@ -162,6 +175,7 @@ interface Perched {
   p: PerchPlace;
   end: number;
   bird: Bird;
+  /** epoch ms */
   till: number;
 }
 
@@ -242,7 +256,7 @@ export class Chains {
     const kind = i === 0 ? 'round' : this.h.map.trees[i - 1]!.kind;
     const w = this.rnd() * 6.28;
     this.leaf = {
-      a, b: null, d: null, part: 'falls', at: t + 0.25, since: 0, wakes: 0, seen: this.rnd() < SEEN, next: 0,
+      a, b: null, d: null, part: 'falls', at: t + 0.25, till: Infinity, wakes: 0, seen: this.rnd() < SEEN, next: 0,
       from: { x: a.x + Math.sin(w) * 0.35, y: Math.max(CROWN_Y, a.y + 1.6), z: a.z + Math.cos(w) * 0.35 }, to: { x: 0, y: 0, z: 0 }, wet: false, dur: FALL_S, k: this.rnd(),
       tint: kind === 'blossom' ? 2 : kind === 'birch' ? 1 : 0, off: Infinity, duck: -1
     };
@@ -255,12 +269,23 @@ export class Chains {
   private head(a: Actor): Held {
     return heldAt(a, 'head', -0.012, 0.0, this.on);
   }
+  /** they stand at their place, and are not in the hand */
+  private here(a: Actor): boolean {
+    return this.h.actors.get(a.id) === a && a.spot !== null && a.air === null;
+  }
+  /** between the fingers of who took it off, and on the way there */
+  private inHand(l: Leaf): Held {
+    const p = heldAt(l.b!, 'right', 0.03, 0.05, this.on);
+    const u = clamp((this.h.t - l.at) / PINCH_S, 0, 1);
+    return { x: l.from.x + (p.x - l.from.x) * u, y: l.from.y + (p.y - l.from.y) * u, z: l.from.z + (p.z - l.from.z) * u, yaw: p.yaw };
+  }
   /** off it goes, from where it is: onto the water if that is near, else to the ground */
   private release(l: Leaf, p: Point3, dry = false): void {
     const t = this.h.t;
     l.from = { x: p.x, y: p.y, z: p.z };
     l.part = 'flies';
     l.at = t;
+    l.off = Infinity;
     const [wx, wz] = onPond(p.x, p.z, 0.74);
     const d = Math.hypot(wx - p.x, wz - p.z);
     l.wet = !dry && d < TO_WATER && shore(p.x, p.z) > 0.74;
@@ -282,15 +307,15 @@ export class Chains {
       this.leaf = null;
       return;
     }
-    // the hand has them, or something needs me: nobody stands there with a leaf in their hair then
-    if (a.air || a.level === 'waiting' || a.level === 'error' || a.leaving || t - l.since > LEAF_ON_S) {
+    // the hand has them, or their state has something to say: nobody works or waits with a leaf in their hair
+    if (a.air || a.level !== 'calm' || a.leaving || this.now >= l.till) {
       this.release(l, this.head(a));
       return;
     }
     if (l.part === 'on') {
-      if (this.g.naps(a) && t >= l.wakes && this.pastimes.walkers < MAX_STROLLERS && !this.g.stroll(a)) l.wakes = t + 0.5;
-      if (l.seen && t >= l.next && !this.g.naps(a)) {
-        l.next = t + 0.5;
+      if (this.g.naps(a) && this.now >= l.wakes && this.pastimes.walkers < MAX_STROLLERS && !this.g.stroll(a)) l.wakes = this.now + 500;
+      if (l.seen && this.now >= l.next && !this.g.naps(a)) {
+        l.next = this.now + 500;
         this.call(l);
       }
       return;
@@ -307,21 +332,21 @@ export class Chains {
     this.wait(a);
     if (Math.hypot(b.x - a.x, b.z - a.z) < 1.8 && !this.gestures.has(a)) this.gestures.give(a, t, 0.8, { look: b, tilt: -0.05 });
     if (!Pastimes.there(b) || Math.abs(turn(b.yaw, b.spot!.yaw)) > 0.12) return;
-    this.gestures.give(b, t, ONCE.pluck, { pose: 'pluck', look: a, tilt: -0.12 });
-    // half to them, half to whoever looks at the picture
-    const v = this.g.viewer();
-    this.gestures.give(a, t, ONCE.pluck + 0.9, { body: v + turn(v, Math.atan2(b.x - a.x, b.z - a.z)) * 0.6, look: b, tilt: -0.05 });
+    this.gestures.give(b, t + BOWS_S, ONCE.pluck, { pose: 'pluck', look: a, tilt: -0.12 });
+    d.look = a;
+    // they turn to them and bow
+    this.gestures.give(a, t, BOWS_S + ONCE.pluck, { body: Math.atan2(b.x - a.x, b.z - a.z), look: b, tilt: BOW });
     a.settled = false;
     b.settled = false;
     l.part = 'taken';
-    l.at = t;
+    l.at = t + BOWS_S;
   }
   /** they stand somewhere for a moment, so that somebody can come up to them */
   private still(a: Actor): boolean {
     return this.g.idle(a) && a.spot !== null && a.spot.seat === 'stand' && a.air === null && (a.play === null || a.play.kind === 'stroll');
   }
   private wait(a: Actor): void {
-    if (a.play?.kind === 'stroll') a.play.until = Math.max(a.play.until, this.h.t + 1.2);
+    if (a.play?.kind === 'stroll') a.play.until = Math.max(a.play.until, this.now + 1200);
     else a.strollAt = Math.max(a.strollAt, this.now + 1500);
   }
   private call(l: Leaf): void {
@@ -361,25 +386,41 @@ export class Chains {
         }
         if (t - l.at < l.dur) break;
         l.part = 'on';
-        l.since = t;
-        l.wakes = t + lerp(WAKE_S, this.rnd());
+        l.till = this.now + LEAF_ON_S * 1000;
+        l.wakes = this.now + lerp(WAKE_S, this.rnd()) * 1000;
         break;
       case 'on':
       case 'comes':
         this.leafOn(l);
         break;
       case 'taken': {
+        // the hand is on its way to the hair, unless one of them is called away
+        const { a } = l;
         const b = l.b!;
-        if (this.h.actors.get(b.id) !== b || !b.spot || b.air || this.gestures.of(b, t)?.pose !== 'pluck' && t - l.at < ONCE.pluck) {
-          this.release(l, t - l.at < MOMENT.pluck ? this.head(l.a) : heldAt(b, 'right', 0.03, 0.05, this.on));
+        const still = this.h.actors.get(a.id) === a && a.level === 'calm' && a.spot !== null && a.air === null;
+        if (!still || !this.here(b) || (t >= l.at && this.gestures.of(b, t)?.pose !== 'pluck')) {
+          this.release(l, this.head(a));
           break;
         }
-        this.wait(l.a);
-        if (t - l.at < LETS_GO_S) break;
-        const p = { ...heldAt(b, 'right', 0.03, 0.05, this.on) };
-        this.release(l, p);
+        this.wait(a);
+        if (t - l.at < MOMENT.pluck) break;
+        l.from = { ...this.head(a) };
+        l.part = 'held';
+        l.at = t;
+        // that was it: they look up again
+        this.gestures.give(a, t, 1.2, { body: Math.atan2(b.x - a.x, b.z - a.z), look: b, tilt: -0.05 });
+        break;
+      }
+      case 'held': {
+        const { a } = l;
+        const b = l.b!;
+        if (this.here(b)) {
+          this.wait(a);
+          if (t - l.at < LETS_GO_S) break;
+        }
+        this.release(l, this.inHand(l));
         // both look after it
-        for (const a of [b, l.a]) if (this.g.idle(a) && a.spot) this.gestures.give(a, t, l.wet ? 1.8 : 1.1, { look: l.to, tilt: 0.12 });
+        for (const o of [b, a]) if (this.here(o) && this.g.idle(o)) this.gestures.give(o, t, l.wet ? 1.8 : 1.1, { look: l.to, tilt: 0.12 });
         break;
       }
       case 'flies':
@@ -387,25 +428,27 @@ export class Chains {
         l.at = t;
         if (!l.wet) {
           l.part = 'lies';
-          l.off = t + LIES_S;
+          l.till = this.now + LIES_S * 1000;
           break;
         }
         l.part = 'floats';
-        l.off = t + FLOATS_S;
+        l.till = this.now + FLOATS_S * 1000;
         this.g.nature.wave(l.to.x, l.to.z, t, 1, 0.42);
-        l.duck = this.g.ducks.visit(l.to.x, l.to.z, t, t + FLOATS_S * 0.6, true);
+        l.duck = this.g.ducks.visit(l.to.x, l.to.z, t, this.now + FLOATS_S * 600, true);
         break;
       case 'floats': {
         // the duck has it
         const d = l.duck < 0 ? null : this.g.ducks.list[l.duck]!;
-        if (l.off > t + 1 && d && t > d.dip + 0.25 && Math.hypot(d.x - l.to.x, d.z - l.to.z) < 0.36) {
+        if (l.off === Infinity && d && t > d.dip + 0.25 && Math.hypot(d.x - l.to.x, d.z - l.to.z) < 0.36) {
           l.off = t;
-          d.till = t + 1.6;
+          d.till = this.now + 1600;
         }
+        if (this.now >= l.till) l.off = Math.min(l.off, t);
         if (t > l.off + (d ? 0.3 : LEAF_FADE_S)) this.leaf = null;
         break;
       }
       case 'lies':
+        if (this.now >= l.till) l.off = Math.min(l.off, t);
         if (t > l.off + LEAF_FADE_S) this.leaf = null;
         break;
     }
@@ -459,7 +502,7 @@ export class Chains {
         const [x, z] = offBasket(k, px + (this.rnd() - 0.5) * 0.3 + j * 0.12, pz + (this.rnd() - 0.5) * 0.3 - j * 0.1);
         return { x, z, yaw: this.rnd() * 6.28, scale: j ? 0.6 : 0.95 };
       }));
-      this.crumbs.push({ k, at: t, spots, birds: this.rnd() < BIRDS_COME ? t + lerp(BIRDS_AFTER_S, this.rnd()) : Infinity, off: t + CRUMBS_S });
+      this.crumbs.push({ k, at: t, spots, birds: this.rnd() < BIRDS_COME ? this.now + lerp(BIRDS_AFTER_S, this.rnd()) * 1000 : Infinity, till: this.now + CRUMBS_S * 1000, off: Infinity });
       list.length = 0;
     });
   }
@@ -472,7 +515,7 @@ export class Chains {
     const far = 3.4;
     return {
       x: to.x, y: to.y, z: to.z, tx: to.x, ty: to.y, tz: to.z, fx: to.x + Math.sin(from) * far, fy: to.y + 2.3, fz: to.z + Math.cos(from) * far,
-      out: from, yaw: from + Math.PI, mode: 'comes', at: t, next: 0, n: 0, tint: this.rnd() < 0.5 ? 0 : 1, k: this.rnd()
+      out: from, yaw: from + Math.PI, mode: 'comes', at: t, next: 0, till: 0, n: 0, tint: this.rnd() < 0.5 ? 0 : 1, k: this.rnd()
     };
   }
   /** off it goes, that way */
@@ -495,17 +538,16 @@ export class Chains {
     for (let i = this.crumbs.length - 1; i >= 0; i--) {
       const c = this.crumbs[i]!;
       const here = this.flock?.k === c.k;
-      if (c.off > t && this.onBlanket(c.k)) c.off = t;
-      if (here) c.off = Math.max(c.off, t);
+      if (c.off === Infinity && !here && (this.now >= c.till || this.onBlanket(c.k))) c.off = t;
       if (t > c.off + FADE_S) {
         this.crumbs.splice(i, 1);
         continue;
       }
-      if (t < c.birds || t >= c.off) continue;
+      if (this.now < c.birds || t >= c.off) continue;
       // not where somebody is about: who reads beside the blanket has the other side of it to themselves
       const spots = c.spots.filter((s) => !this.near(s.x, s.z, SCARED + 0.45));
       if (!may || this.flock || !spots.length || !this.room()) {
-        c.birds = t + 3;
+        c.birds = this.now + 3000;
         continue;
       }
       c.birds = Infinity;
@@ -517,15 +559,15 @@ export class Chains {
         const [x, z] = offBasket(c.k, s.x + Math.sin(w) * 0.17 + (j > 1 ? 0.12 : 0), s.z + Math.cos(w) * 0.17);
         return this.bird({ x, y: 0.031, z }, t + j * 0.35 + this.rnd() * 0.3, dir + (this.rnd() - 0.5) * 0.5);
       });
-      this.flock = { k: c.k, birds, spots, till: t + lerp(BIRDS_STAY_S, this.rnd()) };
-      c.off = this.flock.till + 0.4;
+      this.flock = { k: c.k, birds, spots, till: this.now + lerp(BIRDS_STAY_S, this.rnd()) * 1000 };
+      c.till = this.flock.till + 400;
     }
     const f = this.flock;
     if (!f) return;
     const c = this.crumbs.find((q) => q.k === f.k);
     let by: Actor | null = null;
     for (const b of f.birds) by ??= this.near(b.x, b.z, SCARED);
-    if (by || t > f.till || !c) {
+    if (by || this.now > f.till || !c) {
       this.scare(f, by);
       return;
     }
@@ -538,7 +580,7 @@ export class Chains {
       if (t - b.at >= LAND_S) this.lands(b, 0.3 + this.rnd() * 0.5);
       return;
     }
-    if (t < b.next) return;
+    if (this.resting(b)) return;
     if (b.mode === 'pecks' || b.mode === 'hops') {
       if (b.mode === 'hops') [b.x, b.y, b.z] = [b.tx, b.ty, b.tz];
       this.lands(b, b.n > 0 ? 0.08 + this.rnd() * 0.15 : 0.7 + this.rnd() * 1.7);
@@ -556,7 +598,7 @@ export class Chains {
     const step = Math.min(0.3, Math.max(0, d - 0.13));
     const others = this.flock?.birds.some((o) => o !== b && Math.hypot(o.tx - s.x, o.tz - s.z) < 0.2) ?? false;
     if (step < 0.06 || others) {
-      b.next = t + 0.05;
+      b.till = this.now + 50;
       return;
     }
     b.mode = 'hops';
@@ -569,7 +611,11 @@ export class Chains {
   private lands(b: Bird, rest: number): void {
     b.mode = 'sits';
     b.at = this.h.t;
-    b.next = this.h.t + rest;
+    b.till = this.now + rest * 1000;
+  }
+  /** what it does is not over yet */
+  private resting(b: Bird): boolean {
+    return b.mode === 'sits' ? this.now < b.till : this.h.t < b.next;
   }
 
   /** the ends of a bench somebody sits at, or is about to; null: it is not one */
@@ -604,13 +650,13 @@ export class Chains {
       if (!p) return;
       const end = Math.floor(this.rnd() * p.ends.length);
       const bird = this.bird(p.ends[end]!, t, this.g.viewer() + Math.PI + (this.rnd() - 0.5) * 2);
-      this.lone = { p, end, bird, till: t + lerp(PERCH_STAYS_S, this.rnd()) };
+      this.lone = { p, end, bird, till: this.now + lerp(PERCH_STAYS_S, this.rnd()) * 1000 };
       return;
     }
     const { p, bird: b } = l;
     const sat = this.sat(p);
     const by = p.kind === 'post' ? this.near(b.x, b.z, POST_NEAR) : null;
-    if (t > l.till || by || (sat && sat[0] && sat[1])) {
+    if (this.now > l.till || by || (sat && sat[0] && sat[1])) {
       const from = by ?? BENCHES[p.bench];
       this.lone = null;
       this.fly(b, from ? Math.atan2(b.x - from.x, b.z - from.z) + (this.rnd() - 0.5) : this.rnd() * 6.28, 0);
@@ -634,7 +680,7 @@ export class Chains {
       b.yaw = Math.atan2(to.x - b.x, to.z - b.z);
       return;
     }
-    if (t < b.next) return;
+    if (this.resting(b)) return;
     if (b.mode === 'hops') {
       [b.x, b.y, b.z] = [b.tx, b.ty, b.tz];
       b.yaw = p.yaw + (this.rnd() - 0.5) * 0.8;
@@ -709,7 +755,7 @@ export class Chains {
         f.till = t + lerp(WATCH_S, this.rnd());
         if (this.rnd() < DUCK_COMES) {
           const [x, z] = onPond(a.x, a.z, 0.8);
-          this.g.ducks.visit(x, z, t, f.till + 1.5, false);
+          this.g.ducks.visit(x, z, t, this.now + (f.till - t + 1.5) * 1000, false);
         }
         break;
       }
@@ -789,9 +835,10 @@ export class Chains {
     for (let i = this.away.length - 1; i >= 0; i--) if (this.h.t - this.away[i]!.at > OFF_S) this.away.splice(i, 1);
   }
   /** nothing is played any more: birds that are there fly off, a leaf comes down, all else is over */
-  quiet(): void {
+  quiet(now: number): void {
+    this.now = now;
     const l = this.leaf;
-    if (l && l.part !== 'flies' && l.part !== 'lies' && l.part !== 'floats') this.release(l, l.part === 'falls' ? this.where(l) : l.part === 'taken' ? heldAt(l.b!, 'right', 0.03, 0.05, this.on) : this.head(l.a), true);
+    if (l && l.part !== 'flies' && l.part !== 'lies' && l.part !== 'floats') this.release(l, l.part === 'falls' ? this.where(l) : l.part === 'held' ? this.inHand(l) : this.head(l.a), true);
     this.end();
     this.leaf = l;
     this.leafStep();
@@ -826,6 +873,14 @@ export class Chains {
     this.now -= ms;
     this.begged -= ms;
     if (this.perchAt !== null) this.perchAt -= ms;
+    if (this.leaf) for (const k of ['till', 'wakes', 'next'] as const) this.leaf[k] -= ms;
+    for (const c of this.crumbs) {
+      c.birds -= ms;
+      c.till -= ms;
+    }
+    for (const b of [...(this.flock?.birds ?? []), ...(this.lone ? [this.lone.bird] : [])]) b.till -= ms;
+    if (this.flock) this.flock.till -= ms;
+    if (this.lone) this.lone.till -= ms;
     for (const a of this.h.actors.values()) {
       const at = this.foundAt.get(a);
       if (at !== undefined) this.foundAt.set(a, at - ms);
@@ -834,15 +889,15 @@ export class Chains {
   get busy(): boolean {
     const t = this.h.t;
     const l = this.leaf;
-    if (this.away.length || (l && l.part !== 'on' && !(l.part === 'lies' && t < l.off) && !(l.part === 'floats' && t < l.off))) return true;
+    if (this.away.length || (l && l.part !== 'on' && !((l.part === 'lies' || l.part === 'floats') && l.off === Infinity))) return true;
     for (const c of this.crumbs) if (t >= c.off || t - c.at < FADE_S) return true;
     const flies = (b: Bird): boolean => b.mode === 'comes' || (b.mode === 'hops' && b === this.lone?.bird);
-    return (this.flock?.birds.some(flies) ?? false) || (this.lone !== null && flies(this.lone.bird)) || (this.found !== null && this.found.part < 1) || (this.beg !== null && this.beg.part > 0) || this.crumb !== null;
+    return (this.flock?.birds.some(flies) ?? false) || (this.lone !== null && flies(this.lone.bird)) || (this.found !== null && this.found.part < 1);
   }
 
-  /** a bird pecks or hops, a leaf bobs on the water: no more pictures than work costs */
+  /** birds are at the crumbs, a leaf bobs on the water, a duck begs: no more pictures than work costs */
   get small(): boolean {
-    return (this.flock?.birds.some((b) => b.mode !== 'sits') ?? false) || this.leaf?.part === 'floats';
+    return this.flock !== null || this.leaf?.part === 'floats' || this.beg !== null || this.crumb !== null;
   }
   /** a single bird looks around: that costs hardly any */
   get tiny(): boolean {
@@ -892,11 +947,11 @@ export class Chains {
       if (l.part === 'falls' || l.part === 'flies') {
         const p = this.where(l);
         if (t >= l.at) out.put('leaf', p.x, p.y, p.z, p.yaw, p.pitch, p.roll, 1, 0, l.tint);
-      } else if (l.part === 'on' || l.part === 'comes' || (l.part === 'taken' && t - l.at < MOMENT.pluck)) {
+      } else if (l.part === 'on' || l.part === 'comes' || l.part === 'taken') {
         const p = this.head(l.a);
         out.put('leaf', p.x, p.y, p.z, p.yaw + l.k * 2 - 1 + 0.8, 0, (l.k - 0.5) * 0.3, 1, 0, l.tint);
-      } else if (l.part === 'taken') {
-        const p = heldAt(l.b!, 'right', 0.03, 0.05, this.on);
+      } else if (l.part === 'held') {
+        const p = this.inHand(l);
         out.put('leaf', p.x, p.y, p.z, p.yaw + 0.6, -0.5, 0.2, 1, 0, l.tint);
       } else {
         const wet = l.part === 'floats';
@@ -907,7 +962,7 @@ export class Chains {
     for (const c of this.crumbs) {
       const fade = Math.max(1 - (t - c.at) / FADE_S, clamp((t - c.off) / FADE_S, 0, 1), 0);
       // fewer and fewer while they peck
-      const eaten = this.flock?.k === c.k ? clamp(1 - (this.flock.till - t) / BIRDS_STAY_S[1], 0, 1) : 0;
+      const eaten = this.flock?.k === c.k ? clamp(1 - (this.flock.till - this.now) / 1000 / BIRDS_STAY_S[1], 0, 1) : 0;
       c.spots.forEach((s, i) => (i + 1) / (c.spots.length + 1) > eaten && out.put('crumbs', s.x, 0.031, s.z, s.yaw, 0, 0, s.scale, fade));
     }
     if (this.crumb) out.put('crumbs', this.crumb.x, 0.006, this.crumb.z, 1, 0, 0, 0.8, clamp((t - this.crumb.at - 2.4) / 1, 0, 1));

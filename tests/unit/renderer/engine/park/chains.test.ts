@@ -1,6 +1,6 @@
 /** One thing leads to another (V012 F1 to F5): what it takes, how often, how it ends, and that a state always comes first. */
 import { describe, expect, it } from 'vitest';
-import { ASKS_AGAIN_MS, AT_ONCE, BIRDS_AFTER_S, BIRDS_STAY_S, Chains, CRUMBS_S, FINDS_AGAIN_MS, LEAF_ON_S, PERCH_EVERY_ALONE_MS, PERCH_EVERY_MS, PERCH_PLACES, PERCH_STAYS_S, SCARED, WAKE_S, WATCH_S } from '../../../../../src/renderer/src/engine/park/sim/chains';
+import { ASKS_AGAIN_MS, AT_ONCE, BIRDS_AFTER_S, BIRDS_STAY_S, Chains, CRUMBS_S, FINDS_AGAIN_MS, LEAF_ON_S, PERCH_EVERY_ALONE_MS, PERCH_EVERY_MS, PERCH_PLACES, PERCH_STAYS_S, REACH, SCARED, WAKE_S, WATCH_S } from '../../../../../src/renderer/src/engine/park/sim/chains';
 import type { Ducks } from '../../../../../src/renderer/src/engine/park/sim/ducks';
 import { heldAt } from '../../../../../src/renderer/src/engine/park/sim/hold';
 import { Pastimes, type Thing } from '../../../../../src/renderer/src/engine/park/sim/pastimes';
@@ -11,10 +11,10 @@ import { BENCHES, BLANKETS, LIDS, POND, TREE } from '../../../../../src/renderer
 import { agent, dist, failed, idle, resident, waiting, World } from './people';
 
 interface Inside {
-  leaf: { a: Actor; b: Actor | null; part: string; since: number; wakes: number; seen: boolean; wet: boolean; duck: number; to: { x: number; z: number } } | null;
-  crumbs: { k: number; spots: { x: number; z: number }[]; birds: number }[];
+  leaf: { a: Actor; b: Actor | null; part: string; at: number; till: number; wakes: number; next: number; seen: boolean; wet: boolean; duck: number; to: { x: number; z: number } } | null;
+  crumbs: { k: number; spots: { x: number; z: number }[]; birds: number; till: number }[];
   flock: { k: number; birds: { x: number; y: number; z: number; mode: string }[]; till: number } | null;
-  lone: { p: { kind: string; bench: number }; end: number; bird: { x: number; y: number; z: number; mode: string } } | null;
+  lone: { p: { kind: string; bench: number }; end: number; till: number; bird: { x: number; y: number; z: number; mode: string } } | null;
   found: { a: Actor; part: number } | null;
   beg: { a: Actor; duck: number; part: number } | null;
   away: unknown[];
@@ -72,9 +72,29 @@ describe('a leaf for who naps under the tree (F1)', () => {
     expect(w.props('leaf').some((p) => Math.hypot(p.x - h.x, p.y - h.y, p.z - h.z) < 0.05)).toBe(true);
     w.until(() => leaf(w)!.part === 'taken', 60);
     const b = leaf(w)!.b!;
-    expect(dist(a, b)).toBeLessThan(0.75);
+    // near enough to reach, and the two heads (0.265 from the middle to the skin) never touch, bowed or not
+    expect(dist(a, b)).toBeLessThan(REACH + 0.12);
     expect(a.spot?.seat).toBe('stand');
-    w.until(() => leaf(w)!.part === 'flies', 3);
+    let [bow, near] = [0, Infinity];
+    const p = { x: 0, y: 0, z: 0, yaw: 0 };
+    w.until(() => {
+      bow = Math.max(bow, a.pose[P.headX]! + a.pose[P.torsoX]!);
+      const [m, n] = [a, b].map((o) => ({ ...heldAt(o, 'head', -0.305, 0, p) }));
+      near = Math.min(near, Math.hypot(m!.x - n!.x, m!.y - n!.y, m!.z - n!.z));
+      return leaf(w)!.part === 'held';
+    }, 3);
+    expect(bow).toBeGreaterThan(0.5);
+    expect(near).toBeGreaterThan(0.265 * 2 + 0.05);
+    // it goes from the hair into the hand without a jump
+    let [last, most] = [w.props('leaf')[0]!, 0];
+    let [lx, ly, lz] = [last.x, last.y, last.z];
+    w.until(() => {
+      last = w.props('leaf')[0]!;
+      most = Math.max(most, Math.hypot(last.x - lx, last.y - ly, last.z - lz));
+      [lx, ly, lz] = [last.x, last.y, last.z];
+      return leaf(w)!.part === 'flies';
+    }, 3);
+    expect(most).toBeLessThan(0.2);
     w.until(() => leaf(w) === null, 25);
     // both go home again
     w.until(() => !b.play && !a.play, 60);
@@ -134,7 +154,7 @@ describe('a leaf for who naps under the tree (F1)', () => {
     // … and swims on
     w.until(() => ducks(w).list.every((d) => d.mode === 'round'), 60);
   });
-  it.each([['waiting', waiting], ['an error', failed], ['work', { status: 'working', activity: 'writing' } as const]])('%s comes first: nobody stands there with it, nobody is held up by it', (what, patch) => {
+  it.each([['waiting', waiting], ['an error', failed], ['work', { status: 'working', activity: 'writing' } as const]])('%s comes first: nobody stands there with it, nobody is held up by it', (_, patch) => {
     const w = new World([], true, []);
     w.set(names(9).map((id) => agent(id, idle)));
     w.sim.settle();
@@ -142,7 +162,7 @@ describe('a leaf for who naps under the tree (F1)', () => {
     const a = on(w);
     w.now_(a.id, patch);
     w.until(() => a.spot !== null && a.spot === a.goal, 30);
-    if (what !== 'work') expect(leaf(w)?.part === 'on').toBe(false);
+    expect(leaf(w)?.part).not.toBe('on');
     expect(a.play).toBeNull();
     // the colleague who was on the way goes home when work comes in between
     const v = new World([], true, []);
@@ -157,6 +177,19 @@ describe('a leaf for who naps under the tree (F1)', () => {
     v.run(0.2);
     expect(leaf(v)!.b).toBeNull();
     v.until(() => b.spot !== null && b.spot === b.goal, 30);
+  });
+  it('the hand is already up when work comes: it falls from the hair, and nobody holds it', () => {
+    const w = world();
+    const a = on(w);
+    w.until(() => leaf(w)!.part === 'taken', 60);
+    const b = leaf(w)!.b!;
+    w.now_(a.id, { status: 'working', activity: 'writing' });
+    // (residents have no session: the level is what counts)
+    a.level = 'working';
+    w.run(1 / 30);
+    expect(leaf(w)!.part).toBe('flies');
+    expect(w.props('leaf').some((p) => dist(p, a) < 0.3)).toBe(true);
+    w.until(() => leaf(w) === null && !b.play, 60);
   });
   it('they are lifted, or gone: it falls', () => {
     const w = world();
@@ -190,8 +223,8 @@ describe('crumbs and birds (F2)', () => {
       expect(dist(s, LIDS[k]!)).toBeGreaterThan(0.25);
     }
     expect(w.props('crumbs').length).toBe(spots.length);
-    expect(birds - w.sim.t).toBeGreaterThan(BIRDS_AFTER_S[0] - 0.1);
-    expect(birds - w.sim.t).toBeLessThan(BIRDS_AFTER_S[1]);
+    expect((birds - w.now) / 1000).toBeGreaterThan(BIRDS_AFTER_S[0] - 0.1);
+    expect((birds - w.now) / 1000).toBeLessThan(BIRDS_AFTER_S[1]);
     // nobody comes near while they are there
     for (const a of all(w)) if (a.kind !== 'me') a.strollAt = Infinity;
     w.until(() => c.flock !== null, 40);
@@ -582,6 +615,24 @@ describe('all of it', () => {
     w.run(1);
     expect(c.perchAt! - w.now).toBeLessThan(PERCH_EVERY_ALONE_MS[1]);
     expect(c.perchAt! - w.now).toBeGreaterThan(PERCH_EVERY_MS[0] / 2);
+  });
+  it('nor does it keep the leaf, the crumbs, the birds or a duck waiting for hours', () => {
+    const w = world(9, 3);
+    const c = inside(w);
+    luck(w, 0.3);
+    w.sim.touch('tree', 0, 0, 0);
+    w.until(() => c.leaf!.part === 'on', 5);
+    w.sim.touch('basket', 1, 0, 0);
+    luck(w, 0.8, 0.3, 0.6, 0.1, 0.95, 0.45);
+    w.until(() => c.crumbs.length > 0, 150);
+    ducks(w).list[0]!.till = w.now + 5000;
+    const waits = (): number[] => [...(c.leaf ? [c.leaf.till, c.leaf.wakes, c.leaf.next] : []), ...c.crumbs.flatMap((q) => [q.birds, q.till]), ducks(w).list[0]!.till].filter(Number.isFinite).map((t) => t - w.now);
+    const was = waits();
+    expect(was.length).toBeGreaterThan(2);
+    w.now -= 3 * 3_600_000;
+    w.run(1 / 30);
+    const is = waits();
+    was.forEach((t, i) => expect(Math.abs(is[i]! - t)).toBeLessThan(600));
   });
   it('a bird that sits somewhere costs no more pictures than somebody at rest', () => {
     const w = new World([], true, []);

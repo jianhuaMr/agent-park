@@ -25,6 +25,8 @@ const SHY_S = 14;
 /** one that asks for more stands so far in front of who fed it (m); further than that from the shore place it does not come (m) */
 const ASKS_AT = 0.72;
 const ASKS_NEAR = 3.4;
+/** … it has turned to them after so long (s): from then on it only stands there */
+const ASKS_TURNS_S = 0.8;
 
 /** where a duck gets out of the water and back in, and the dry place next to it */
 const EDGE: Pt = [POND.x + 1.45, POND.z + 0.35];
@@ -48,7 +50,7 @@ interface Duck {
   seek: boolean;
   phase: number;
   look: number;
-  /** somebody feeds them: they stay there until then, and dip the head at that time (sim time) */
+  /** there is something for them: they stay there until then (epoch ms), and dip the head at that time (sim time) */
   till: number;
   dip: number;
   /** so much quicker than ever it swims to where it is going */
@@ -79,15 +81,16 @@ export class Ducks {
   /** the clock of the rounds: stands still while everything is to be calm */
   private t = 0;
   private lapWay: Pt[] | null = null;
-  /** the time of the last step */
+  /** the time of the last step, and the clock then (epoch ms): for waits, as in chains.ts */
   private at = 0;
+  private now = 0;
 
   constructor(private readonly map: ParkMap, private readonly paths: PathFinder) {
     for (let i = 0; i < this.list.length; i++) this.round(i);
   }
   get busy(): boolean {
-    // while they are fed they stay where they are: nothing goes anywhere
-    for (const d of this.list) if (d.mode !== 'round' && !(d.mode === 'stay' && d.till > this.at)) return true;
+    // while they are fed, and while one asks for more, they stay where they are: nothing goes anywhere
+    for (const d of this.list) if (d.mode !== 'round' && !(d.mode === 'stay' && d.till > this.now) && !(d.mode === 'ask' && this.at - d.at > ASKS_TURNS_S)) return true;
     return false;
   }
   /** one of them is on land */
@@ -113,14 +116,14 @@ export class Ducks {
     d.hurry = 1;
   }
 
-  /** the nearest one on the water swims to a point of it and stays until `till`; when it is there it dips its head, if there is something. Its number; -1: none can */
+  /** the nearest one on the water swims to a point of it and stays until `till` (epoch ms); when it is there it dips its head, if there is something. Its number; -1: none can */
   visit(x: number, z: number, t: number, till: number, dips: boolean): number {
     let best = -1;
     let near = Infinity;
     this.list.forEach((d, i) => {
       const l = Math.hypot(d.x - x, d.z - z);
       // who is fed stays with the crumbs
-      if (!this.afloat(d) || (d.mode === 'stay' && d.till > t) || l >= near) return;
+      if (!this.afloat(d) || (d.mode === 'stay' && d.till > this.now) || l >= near) return;
       [best, near] = [i, l];
     });
     const d = this.list[best];
@@ -149,7 +152,7 @@ export class Ducks {
       }
       [d.tx, d.tz] = to;
       // it stays there for a while: one stone is often followed by another
-      d.till = Math.max(d.till, t + SHY_S);
+      d.till = Math.max(d.till, this.now + SHY_S * 1000);
       this.set(d, 'swim', t);
       d.hurry = SHY_FAST;
     }
@@ -198,7 +201,7 @@ export class Ducks {
       this.set(d, 'swim', t);
     });
   }
-  /** crumbs come down there at `t`: who is on the water comes, eats, and stays near until `till` */
+  /** crumbs come down there at `t`: who is on the water comes, eats, and stays near until `till` (epoch ms) */
   feed(x: number, z: number, t: number, till: number): void {
     this.list.forEach((d, i) => {
       if (!this.afloat(d)) return;
@@ -239,6 +242,11 @@ export class Ducks {
     d.seek = true;
     this.set(d, 'home', t);
   }
+  /** the clock was set back */
+  shift(ms: number): void {
+    this.now -= ms;
+    for (const d of this.list) d.till -= ms;
+  }
   /** back on their rounds at once */
   reset(): void {
     this.list.forEach((d, i) => {
@@ -276,8 +284,9 @@ export class Ducks {
   }
 
   /** `lead`: me, while I walk the lap; null: I am not here */
-  step(dt: number, t: number, calm: boolean, lead: { x: number; z: number } | null): void {
+  step(dt: number, t: number, now: number, calm: boolean, lead: { x: number; z: number } | null): void {
     this.at = t;
+    this.now = now;
     if (!calm) this.t += dt;
     for (let i = 0; i < this.list.length; i++) {
       const d = this.list[i]!;
@@ -293,7 +302,7 @@ export class Ducks {
           if (this.go(d, d.tx, d.tz, SWIM * d.hurry, dt)) this.set(d, 'stay', t);
           break;
         case 'stay':
-          if (s > 2.6 && t >= d.till) this.set(d, 'back', t);
+          if (s > 2.6 && now >= d.till) this.set(d, 'back', t);
           break;
         case 'back': {
           const u = this.t * 0.11 + ROUNDS[i]!.k;
