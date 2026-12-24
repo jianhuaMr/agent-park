@@ -1118,7 +1118,8 @@ export class ParkSim implements Stage, Host {
         else if ((name === 'wave' || name === 'waveBig') && seat === 'stand') facing += this.plays.toMe(a);
         else if (a.spot && !frozen) facing = a.spot.yaw;
         else a.w = 0;
-        if (facing !== a.yaw) face(a, facing, dt);
+        // (who still turns when they face the right way comes to rest there all the same)
+        if (facing !== a.yaw || a.w) face(a, facing, dt);
       }
       const still = calm && !needsMe(a.level) && !a.way.length && !frozen && !a.play;
       poseAt(this.want, name, seat, still ? a.k * 10 : this.t, stepped ? a.phase : (this.plays.since(a) ?? a.phase), a.k);

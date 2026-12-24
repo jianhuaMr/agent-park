@@ -151,6 +151,22 @@ describe('one place, one person', () => {
     v.run(1);
     expect(v.a('i').goal).toBe(back);
   });
+  it('a click right beside me when I have almost arrived is over soon: I stand, and nothing moves any more', () => {
+    for (const [x, z] of [[0.3, 4.1], [4, 4.5]] as const) {
+      for (let k = 0; k < 20; k++) {
+        const w = new World([], true, []);
+        w.sim.settle();
+        w.run(1);
+        w.sim.walkMe(x, z);
+        w.until(() => w.me.way.length > 0 && Math.hypot(w.me.x - x, w.me.z - z) < 0.5, 40);
+        w.run(k / 60, undefined, 1 / 60);
+        w.sim.walkMe(w.me.x, w.me.z);
+        w.run(6);
+        expect(w.me.spot, `${x} ${k}`).not.toBeNull();
+        expect(w.sim.moving, `${x} ${k}`).toBe(false);
+      }
+    }
+  });
   it('who waits around me stands on nobody else\'s place', () => {
     for (const [x, z] of [[4.2, -4.3], [-0.6, 1.2], [6.4, -1.2], [-5.2, 4.6]] as const) {
       const w = new World([...many(5).map((a) => agent(a.id, waiting)), ...many(12, 'n')]);
