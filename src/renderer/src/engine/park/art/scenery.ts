@@ -891,14 +891,19 @@ function ballAround(mesh: MeshData, hang: MeshData): Crown {
   return { mesh, hang, x, y, z, r };
 }
 
-const made = new WeakMap<ParkMap, { still: MeshData; crowns: Crown[] }>();
-function world(map: ParkMap): { still: MeshData; crowns: Crown[] } {
-  let w = made.get(map);
+interface World {
+  still: MeshData;
+  crowns: Crown[];
+}
+/** only as long as somebody has it: 25 MB that are of no use once they are on the graphics card; to make them again takes half a second */
+const made = new WeakMap<ParkMap, WeakRef<World>>();
+function world(map: ParkMap): World {
+  let w = made.get(map)?.deref();
   if (!w) {
     const all = { ...both(map, 0), afar: both(map, AFAR).verts };
     const n = map.trees.length + (map.kind === 'park' ? 1 : 0);
     w = { still: split(all, 0), crowns: Array.from({ length: n }, (_, i) => ballAround(split(all, i + 1), split(all, i + 1 + HANG))) };
-    made.set(map, w);
+    made.set(map, new WeakRef(w));
   }
   return w;
 }

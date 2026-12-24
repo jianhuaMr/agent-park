@@ -123,6 +123,8 @@ const TRUNK = { r: 0.34, top: 2.7 };
 const HOLDS = [0.2, 1.6] as const;
 /** hidden for longer than this: everyone is where they belong when the window shows again */
 const AWAY_MS = 3000;
+/** … and for this long: the graphics card gets the room of the picture back, some 30 bytes a pixel */
+const UNSEEN_MS = 30_000;
 
 /** what is under the pointer */
 export type Picked =
@@ -179,8 +181,6 @@ export class ParkEngine implements OfficeEngine {
   private readonly gpu: Gpu;
   readonly widget: boolean;
   readonly sim: ParkSim;
-  private readonly world: MeshData;
-  private readonly crowns: MeshData[];
   readonly orbit: Orbit;
   private readonly veils: Veils;
   private readonly tags: Tags;
@@ -288,6 +288,7 @@ export class ParkEngine implements OfficeEngine {
   private shownAt = 0;
   private paintedMinute = 0;
   private hiddenAt = 0;
+  private unseen: ReturnType<typeof setTimeout> | null = null;
   /** a picture is wanted; and there may be something new to say on it */
   private asked = true;
   /** … because the island itself moves, or a hand with somebody in it */
@@ -317,18 +318,17 @@ export class ParkEngine implements OfficeEngine {
     this.now = opts.now ?? (() => Date.now());
     const map = this.widget ? WIDGET_MAP : PARK_MAP;
     this.sim = new ParkSim(map, opts.seed ?? 1);
-    this.world = sceneryMesh(map);
     const crowns = crownMeshes(map);
     // what hangs in a crown goes thin with it, but only its leaves hide somebody
-    this.crowns = crowns.map((c) => joined(c.mesh, c.hang));
-    this.trees = this.widget ? [] : this.crowns.map((c) => new Shape(c));
+    const whole = crowns.map((c) => joined(c.mesh, c.hang));
+    this.trees = this.widget ? [] : whole.map((c) => new Shape(c));
     this.veils = new Veils(crowns.map((c) => c.mesh));
-    this.orbit = new Orbit(map.bounds, outlineOf([this.world.verts, ...this.crowns.map((c) => c.verts)]), this.widget);
+    this.orbit = new Orbit(map.bounds, outlineOf([sceneryMesh(map).verts, ...whole.map((c) => c.verts)]), this.widget);
     this.orbit.calm = this.reduced;
     this.view = this.orbit.view;
     this.tags = new Tags(this, ctx);
     this.how = { moving: false, thin: this.veils.thin, paper: this.widget ? undefined : PAPER };
-    this.upload();
+    this.upload(whole);
     this.gpu.onRestored = () => {
       this.upload();
       for (const m of this.meshes.values()) m.gpu = this.gpu.mesh(m.data);
@@ -352,6 +352,8 @@ export class ParkEngine implements OfficeEngine {
       }
       this.watch();
       this.wake();
+      if (this.unseen) clearTimeout(this.unseen);
+      this.unseen = document.hidden ? setTimeout(() => this.rest(), UNSEEN_MS) : null;
     });
     if (this.watched) {
       this.listen(window, 'focus', () => this.watch());
@@ -360,6 +362,13 @@ export class ParkEngine implements OfficeEngine {
     }
     this.resize();
     if (typeof this.scaleOpt === 'number') this.orbit.pose = { ...this.orbit.pose, scale: this.scaleOpt };
+  }
+
+  /** nobody has looked for a while: only what the next picture cannot do without stays */
+  private rest(): void {
+    this.gpu.rest();
+    this.soft = null;
+    this.softLeft = 0;
   }
 
   /** whether somebody watches: the window can be seen and is in front. Else the people of the park come to rest (sim.live) */
@@ -371,9 +380,10 @@ export class ParkEngine implements OfficeEngine {
     this.wake();
   }
 
-  private upload(): void {
+  /** the graphics card has the models of the island from here on, and nobody else: tens of MB. A card that lost them gets them made again */
+  private upload(crowns = crownMeshes(this.sim.map).map((c) => joined(c.mesh, c.hang))): void {
     const { A, B, e } = this.sim.map;
-    this.gpu.setStill(this.world, this.widget ? 5 : 14.5, [A, B, 2 / e], this.crowns, shutMesh(this.sim.map));
+    this.gpu.setStill(sceneryMesh(this.sim.map), this.widget ? 5 : 14.5, [A, B, 2 / e], crowns, shutMesh(this.sim.map));
     this.propGpu.clear();
   }
 
@@ -1927,6 +1937,7 @@ export class ParkEngine implements OfficeEngine {
     if (this.timer) clearTimeout(this.timer);
     if (this.reminder) clearTimeout(this.reminder);
     if (this.leaveTimer) clearTimeout(this.leaveTimer);
+    if (this.unseen) clearTimeout(this.unseen);
     for (const off of this.offs) off();
     this.canvas.style.cursor = '';
     this.handlers.clear();

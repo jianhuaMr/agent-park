@@ -16,6 +16,10 @@ vi.mock('../../../../../src/renderer/src/engine/park/render/gpu', () => ({
     mesh = (): unknown => ({});
     free(): void {}
     setStill(): void {}
+    rest(): void {}
+    mark(): () => boolean {
+      return () => true;
+    }
     destroy(): void {}
     render(w: number, h: number, _: unknown, __: unknown, how: { unseen?: boolean }): { w: number; h: number } {
       if (!how.unseen) card.pictures++;

@@ -31,7 +31,9 @@ const card = vi.hoisted(() => ({
   looks: 0,
   spare: 'yes' as 'yes' | 'no' | 'late',
   /** ms it needs for a picture, where the park asks until it has it */
-  needs: 0
+  needs: 0,
+  /** so often it was given back the room of the picture */
+  rests: 0
 }));
 vi.mock('../../../../../src/renderer/src/engine/park/render/gpu', () => ({
   Gpu: class {
@@ -69,6 +71,9 @@ vi.mock('../../../../../src/renderer/src/engine/park/render/gpu', () => ({
       };
     }
     setStill(): void {}
+    rest(): void {
+      card.rests++;
+    }
     destroy(): void {}
     render(w: number, h: number, v: { x: number; y: number; scale: number; dpr: number }, _: unknown, how: { unseen?: boolean }): { w: number; h: number } {
       if (!how.unseen) {
@@ -3658,5 +3663,31 @@ describe('a card that needs tenths of a second for a picture', () => {
     const n = card.pictures;
     await p.run(0.5);
     expect(card.pictures - n).toBeGreaterThanOrEqual(29);
+  });
+});
+
+describe('a window nobody sees', () => {
+  it('gives the graphics card its room back after half a minute, not for a short look at something else, and not once it is closed', async () => {
+    const p = new Park();
+    await p.run(1);
+    card.rests = 0;
+    p.hide(true);
+    await p.run(20);
+    p.hide(false);
+    await p.run(60);
+    expect(card.rests).toBe(0);
+    p.hide(true);
+    await p.run(29);
+    expect(card.rests).toBe(0);
+    await p.run(2);
+    expect(card.rests).toBe(1);
+    const n = card.pictures;
+    p.hide(false);
+    await p.run(1);
+    expect(card.pictures).toBeGreaterThan(n);
+    p.hide(true);
+    p.e.destroy();
+    await p.run(60);
+    expect(card.rests).toBe(1);
   });
 });

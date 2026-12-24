@@ -218,6 +218,33 @@ describe('while the island turns', () => {
   });
 });
 
+describe('when nobody looks for a while', () => {
+  it('the room of the picture is given back, and the next picture has all of it again', () => {
+    const gpu = new Gpu();
+    gpu.setStill(propMesh('folder', 0), 5, [5, 5, 2]);
+    gpu.render(1000, 700, VIEW, []);
+    const sizes = (name: string): unknown[][] => told!.filter(([n]) => n === name).map(([, a]) => a.slice(3, 5));
+    told = [];
+    gpu.rest();
+    expect([gpu.canvas.width, gpu.canvas.height]).toEqual([1, 1]);
+    const small = [...sizes('renderbufferStorageMultisample'), ...sizes('texImage2D')];
+    // smooth colour and depth, the kept picture and its depth, the sun map
+    expect(small).toEqual(Array.from({ length: 5 }, () => [1, 1]));
+    expect(told.filter(([n]) => n === 'deleteBuffer' || n === 'deleteVertexArray')).toEqual([]);
+    // once is enough
+    told = [];
+    gpu.rest();
+    expect(told.filter(([n]) => n !== 'isContextLost')).toEqual([]);
+
+    gpu.render(1000, 700, VIEW, []);
+    expect(sizes('renderbufferStorageMultisample')).toEqual([[1000, 700], [1000, 700]]);
+    const back = sizes('texImage2D');
+    expect(back.filter((a) => a[0] === 1000)).toHaveLength(2);
+    expect(back.filter((a) => a[0] === a[1])).toHaveLength(1);
+    told = null;
+  });
+});
+
 describe('a large picture beside the one of the window', () => {
   const [W, H] = [600, 400];
   /** the rows are numbered from the bottom, as the card has them; `from`: the lowest row of the stripe that is read */
