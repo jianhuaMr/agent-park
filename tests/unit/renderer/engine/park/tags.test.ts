@@ -894,6 +894,10 @@ describe('the name of a project on its board (v0.1.2, D1)', () => {
     fine.orbit.resize(1424 * 2, 861 * 2, 2);
     fine.look(0, true, true);
     expect(fine.texts.map((t) => [t.text, t.alpha])).toEqual([['agent-park', 1]]);
+    // … also beside a pinned panel: there they are smaller, but not half gone
+    orbit.resize(1064, 861, 1);
+    look(0, true, true);
+    expect(texts.map((t) => [t.text, t.alpha])).toEqual([['agent-park', 1]]);
     // as far away as it goes: no letters in the usual window either
     orbit.resize(1424, 861, 1);
     orbit.calm = true;

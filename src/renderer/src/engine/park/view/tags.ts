@@ -89,8 +89,8 @@ const STIR = 25;
 /** how many bubbles say all; the others only their sign */
 const ROOM = { park: 14, widget: 2 };
 const COLS = [0, -0.15, 0.15, -0.3, 0.3, -0.45, 0.45] as const;
-/** a project's name is there with letters of so many CSS px, and is not with those: smaller nobody reads them */
-const LEGIBLE = [8.6, 7.6] as const;
+/** a project's name is there with letters of so many CSS px, and is not with those: smaller nobody reads them. The two are close, as a window may stay at any size and a name half gone looks like a fault */
+const LEGIBLE = [7.8, 7.6] as const;
 /** so much of a name on a board is behind a tree: it begins to go, and is gone; as told by so many points along it */
 const BEHIND = [0.08, 0.4] as const;
 const LOOKS = 16;
