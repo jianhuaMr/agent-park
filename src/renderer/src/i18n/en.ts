@@ -388,7 +388,7 @@ export const en: Record<MessageKey, string> = {
   'widget.scale.3': 'Large',
   'board.title': 'Board on second display',
   'board.enable': 'Show the park on a second display',
-  'board.enable.desc': 'Full size, read-only, no clicks needed: it leaves when the display disconnects and comes back when it returns. Press Esc on it to leave',
+  'board.enable.desc': 'Fills that screen, and the mouse works on it: click, turn, zoom. It leaves when the display disconnects and comes back when it returns. Press Esc on it to leave',
   'board.display': 'Display',
   'board.display.desc': 'Which display shows the board',
   'board.display.auto': 'Automatic (second display)',

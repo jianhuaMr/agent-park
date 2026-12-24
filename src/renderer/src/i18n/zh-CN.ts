@@ -389,7 +389,7 @@ export const zhCN = {
   'widget.scale.3': '大',
   'board.title': '副屏模式',
   'board.enable': '在第二块屏幕上显示公园',
-  'board.enable.desc': '全屏、只读、不需要点击：显示器断开时自动收起，接回来时自动回来。在副屏上按 Esc 退出',
+  'board.enable.desc': '铺满那块屏幕，可以用鼠标点、转和缩放。显示器断开时自动收起，接回来时自动回来。在副屏上按 Esc 退出',
   'board.display': '显示器',
   'board.display.desc': '副屏模式显示在哪块屏幕上',
   'board.display.auto': '自动（第二块屏幕）',

@@ -1,4 +1,4 @@
-/* Board page (docs/BOARD.md): read from a distance, never clicked, never animated. */
+/* Board page (docs/BOARD.md): read from a distance, and used with the mouse like the main window's canvas. */
 html,
 body {
   margin: 0;
@@ -16,17 +16,25 @@ body {
   -webkit-user-select: none;
 }
 
-/* no pointer inside the board: it is not something to click */
-.ao-board,
-.ao-board * {
+/* a pointer that has rested for a while does not lie on the picture (restingPointer.ts) */
+.ao-board.is-resting,
+.ao-board.is-resting * {
   cursor: none !important;
 }
 
 .ao-board-canvas {
   position: absolute;
   display: block;
-  pointer-events: none;
   touch-action: none;
+}
+
+/* the part of the picture where the card next to a person may stand; the picture under it keeps the hand */
+.ao-board-cards {
+  position: absolute;
+  pointer-events: none;
+}
+.ao-board-cards > .ao-card {
+  pointer-events: auto;
 }
 
 .ao-board-strip {
