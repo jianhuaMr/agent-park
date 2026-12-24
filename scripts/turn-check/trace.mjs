@@ -71,12 +71,14 @@ export function finished(rows, log) {
     else if (from <= e.at) frames.push({ from, to: e.at, came: came.get(id) }), (from = NaN), (id = '');
   }
   // the clock of the page is rounded to a tenth of a ms, and a frame of an empty page takes no longer: it is the
-  // one that lies nearest. A frame that is not in the record keeps what the page says of it
-  const off = (/** @type {{ from: number, to: number } | undefined} */ f, /** @type {number} */ t) => (f ? Math.max(f.from - t, t - f.to, 0) : Infinity);
+  // one that lies nearest. After a hold-up two frames run right behind each other, with less than two tenths
+  // between them: only beginning and end together tell them apart. A frame that is not in the record keeps what
+  // the page says of it
+  const off = (/** @type {{ from: number, to: number } | undefined} */ f, /** @type {number} */ ran, /** @type {number} */ done) => (f ? Math.max(f.from - ran, done - f.to, 0) : Infinity);
   let i = 0;
   return rows.map((r) => {
     if (r.ran === undefined || r.done === undefined) return r;
-    while (i + 1 < frames.length && off(frames[i + 1], r.ran) <= off(frames[i], r.ran)) i++;
+    while (i + 1 < frames.length && off(frames[i + 1], r.ran, r.done) <= off(frames[i], r.ran, r.done)) i++;
     const f = frames[i];
     return f && f.from < r.done + 0.5 && f.to > r.ran - 0.5 ? { ...r, done: Math.max(f.to, r.done), ...(f.came === undefined ? {} : { came: f.came }) } : r;
   });

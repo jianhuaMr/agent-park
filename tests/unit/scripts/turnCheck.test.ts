@@ -206,6 +206,21 @@ describe('when a picture came on the screen', () => {
   });
 });
 
+describe('which frame of the record is which of the page', () => {
+  it('tells two frames apart that run right behind each other after a hold-up', () => {
+    // as the browser wrote it down; the page rounds to a tenth of a ms, so the second begins nearer to the end of the first
+    const page = [{ t: 0, ran: 0.2, done: 0.9 }, { t: 33.4, ran: 52.4, done: 52.8 }, { t: 50, ran: 53.1, done: 53.4 }].map((r) => ({ ...r, painted: true }) as Row);
+    const log = [[0.26, 0.91, 33.4], [52.434, 53.017, 83.4], [53.194, 53.588, 133.4]].flatMap(([from, to, came], n): Event[] => [
+      { name: 'AnimationFrame', ph: 'b', at: from! - 0.02, long: 0, args: { id: `f${n}` } },
+      { name: 'AnimationFrame::Render', ph: 'b', at: from!, long: 0 },
+      { name: 'AnimationFrame::Render', ph: 'e', at: to!, long: 0 },
+      { name: 'AnimationFrame::Presentation', ph: 'n', at: came!, long: 0, args: { id: `f${n}` } }
+    ]);
+    const rows = finished(page, log);
+    expect(rows.map((r) => r.came)).toEqual([33.4, 83.4, 133.4]);
+  });
+});
+
 describe('from when a gesture counts', () => {
   const key = (late: number): Row[] => frames({ heard: [['Home', 201]], turns: (t) => t > 201 + late && t < 900 });
   const gap = (r: Row[], what = 'Home'): number => longestWait(r, [{ after: owed(r, what) }]);
