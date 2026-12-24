@@ -209,11 +209,13 @@ describe('every surface reads the same derived state', () => {
       'src/renderer/src/ui/widget/model.ts',
       'src/renderer/src/ui/board/strip.ts',
       'src/main/shell/trayMenu.ts',
-      'src/main/shell/index.ts'
+      'src/main/shell/dock.ts'
     ];
-    for (const file of SURFACES) {
+    // (v0.1.2) only passes them on: the number on the Dock is counted in dock.ts
+    const PASSES_ON = ['src/main/shell/index.ts'];
+    for (const file of [...SURFACES, ...PASSES_ON]) {
       const src = readFileSync(fileURLToPath(new URL(file, ROOT)), 'utf8');
-      expect(src, file).toMatch(/from '@shared\/attention'/);
+      if (SURFACES.includes(file)) expect(src, file).toMatch(/from '@shared\/attention'/);
       // the two inputs that tell a certain wait from a guess and working from "cannot tell"
       expect(src, file).not.toMatch(/\.certain\b/);
       expect(src, file).not.toMatch(/\bunconfirmedSince\b/);
