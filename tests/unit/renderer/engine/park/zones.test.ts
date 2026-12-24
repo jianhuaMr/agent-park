@@ -49,6 +49,14 @@ describe('the place of a project', () => {
     expect(zones(claim(new Map(), crews({ a: 2 }), SIZES, 0, () => 99))).toEqual({ a: 0 });
     expect(zones(claim(new Map(), crews({ a: 2 }), SIZES, 0, () => -3))).toEqual({ a: 0 });
   });
+  it('is the old one only while no free one has room for more of them', () => {
+    const prefer = (): number => 4;
+    expect(zones(claim(new Map(), crews({ a: SIZES[4]! }), SIZES, 0, prefer))).toEqual({ a: 4 });
+    expect(zones(claim(new Map(), crews({ a: SIZES[4]! + 1 }), SIZES, 0, prefer))).toEqual({ a: 0 });
+    // the large one is taken: no other one is better than the old one
+    const held = claim(new Map(), crews({ c: 9 }), SIZES, 0);
+    expect(zones(claim(held, crews({ c: 9, a: 7 }), SIZES, 1, prefer))).toEqual({ c: 0, a: 4 });
+  });
   it('is nowhere when every place has its project: they sit on the lawn, wherever there is room', () => {
     const c = claim(new Map(), crews({ a: 1, b: 1, c: 1, d: 1, e: 1, f: 1, g: 1 }), SIZES, 0);
     expect(Object.values(zones(c)).sort()).toEqual([-1, 0, 1, 2, 3, 4, 5]);
