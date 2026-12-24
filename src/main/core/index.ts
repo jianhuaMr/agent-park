@@ -83,6 +83,7 @@ export const SETTINGS_KEYS: ReadonlySet<string> = new Set<string>([
   'me',
   'dnd',
   'place',
+  'parkLeaveMinutes',
   'sources'
 ]);
 

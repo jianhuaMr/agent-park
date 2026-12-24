@@ -511,7 +511,7 @@ export class ParkEngine implements OfficeEngine {
     } else this.orbit.goHome();
     this.flow();
   }
-  setOptions(o: Partial<Pick<EngineOptions, 'reducedMotion' | 'sound' | 'maxFps' | 'scale' | 'focusMode'>>): void {
+  setOptions(o: Partial<Pick<EngineOptions, 'reducedMotion' | 'sound' | 'maxFps' | 'scale' | 'focusMode' | 'leaveMinutes' | 'memory'>>): void {
     if (o.reducedMotion !== undefined) {
       this.less.chosen = o.reducedMotion;
       this.settle();

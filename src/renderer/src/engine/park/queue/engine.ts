@@ -220,7 +220,7 @@ export class QueueEngine implements OfficeEngine {
     }
   }
 
-  setOptions(o: Partial<Pick<EngineOptions, 'reducedMotion' | 'sound' | 'maxFps' | 'scale' | 'focusMode'>>): void {
+  setOptions(o: Partial<Pick<EngineOptions, 'reducedMotion' | 'sound' | 'maxFps' | 'scale' | 'focusMode' | 'leaveMinutes' | 'memory'>>): void {
     if (o.reducedMotion !== undefined) this.less.chosen = o.reducedMotion;
     this.reduced = this.less.on;
     if (o.focusMode !== undefined) this.focusMode = o.focusMode;

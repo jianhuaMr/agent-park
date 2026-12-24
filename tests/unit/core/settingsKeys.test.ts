@@ -60,7 +60,8 @@ const NON_DEFAULT: { [K in keyof Settings]-?: DeepPartial<Settings>[K] } = {
   me: { name: 'Tester', presence: false },
   dnd: { schedule: { enabled: true, start: '22:00', end: '07:00' } },
   place: 'office',
-  sources: { codex: false }
+  sources: { codex: false },
+  parkLeaveMinutes: 120
 };
 
 const cleanups: (() => Promise<void> | void)[] = [];

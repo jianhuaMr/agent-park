@@ -541,6 +541,11 @@ export interface Settings {
   place?: Place;
   /** whose sessions the park shows (Settings → Connections); absent = all */
   sources?: SourceSettings;
+  /**
+   * (v0.1.2) Somebody with nothing to do for this many minutes leaves the park through the exit, and comes
+   * back through the gate with the next task: 10, 30, 120, or 0 = they stay. Absent = 30.
+   */
+  parkLeaveMinutes?: number;
 }
 
 /** One switch per tool: off = its sessions are not read and its people are not shown. */

@@ -698,6 +698,9 @@ export class Plays {
         return this.openBasket(index);
       case 'folders':
         return this.pile.top !== null;
+      default:
+        // v0.1.2: not made yet
+        return false;
     }
   }
   private get lapPoints(): Pt[] {

@@ -27,7 +27,34 @@ export const PROP_TINTS: Record<PropKind, readonly string[]> = {
   sandwich: ['#f0dcb4'],
   duck: ['#fbf7ee'],
   duckWalk: ['#fbf7ee'],
-  paper: ['#fffdf6']
+  paper: ['#fffdf6'],
+  // ---- v0.1.2: stand-ins until each model is made
+  sign: ['#c79f78'],
+  cup: ['#f4ecdc', '#a6d0e4', '#cbbfec'],
+  apple: ['#d98c80'],
+  riceBall: ['#fbf7ee'],
+  cookie: ['#d8ab76'],
+  melon: ['#ef9d98'],
+  crumbs: ['#e9cf9c'],
+  birdSit: ['#8fb0c4', '#d9b9ae'],
+  stone: ['#b9b4ab'],
+  boat: ['#fdfbf4'],
+  frog: ['#8db173'],
+  squirrel: ['#b98564'],
+  acorn: ['#a9825f'],
+  butterfly: ['#f4ecdc', '#cbbfec', '#a6d0e4'],
+  board: ['#d8b48c'],
+  worn: ['#93b27a'],
+  trail: ['#c9cfa0'],
+  keepBooks: ['#7ba6d8'],
+  keepCushion: ['#cbbfec'],
+  keepFlask: ['#a9d3b3'],
+  keepPlant: ['#8db173'],
+  keepHat: ['#f4ecdc'],
+  keepToy: ['#fbf7ee'],
+  sapling: ['#8db173', '#8db173', '#8db173', '#8db173', '#8db173', '#ecbcc0'],
+  duckling: ['#f3e3a0'],
+  door: ['#b98564']
 };
 
 /** how much higher the next folder of a pile lies */
@@ -241,6 +268,9 @@ function made(kind: PropKind, tint: number, bend: number): MeshData {
       duckWalk(m);
       return joined(m.build(), duckMesh(0.055, bend));
     }
+    default:
+      // v0.1.2: not made yet, a small ball in its colour
+      m.ball(0, 0.09, 0, 0.09, 0.09, 0.09, col, { nLon: 9, nLat: 7 });
   }
   return m.build();
 }

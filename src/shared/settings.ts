@@ -8,6 +8,9 @@ import type { BoardDisplayRef, Settings, SourceSettings } from './types';
 import { DEFAULT_WIDGET_FORM, widgetFormOf } from './widgetForms';
 
 export const DEFAULT_HOOK_PORT = 47831;
+/** (v0.1.2) the choices of "leave the park after": minutes without anything to do; 0 = they stay */
+export const PARK_LEAVE_MINUTES: readonly number[] = [10, 30, 120, 0];
+export const DEFAULT_PARK_LEAVE_MINUTES = 30;
 
 export function defaultSettings(): Settings {
   return {
@@ -34,7 +37,8 @@ export function defaultSettings(): Settings {
     me: defaultMeSettings(),
     dnd: defaultDndSettings(),
     place: 'park',
-    sources: defaultSourceSettings()
+    sources: defaultSourceSettings(),
+    parkLeaveMinutes: DEFAULT_PARK_LEAVE_MINUTES
   };
 }
 
@@ -181,6 +185,7 @@ export function sanitizeSettings(input: unknown, base: Settings = defaultSetting
     me: sanitizeMeSettings(i.me, d.me ?? defaultMeSettings()),
     dnd: sanitizeDndSettings(i.dnd, d.dnd ?? defaultDndSettings()),
     place: i.place === 'office' || i.place === 'park' ? i.place : (d.place ?? 'park'),
-    sources: sanitizeSourceSettings(i.sources, d.sources ?? defaultSourceSettings())
+    sources: sanitizeSourceSettings(i.sources, d.sources ?? defaultSourceSettings()),
+    parkLeaveMinutes: PARK_LEAVE_MINUTES.includes(i.parkLeaveMinutes) ? i.parkLeaveMinutes : (d.parkLeaveMinutes ?? DEFAULT_PARK_LEAVE_MINUTES)
   };
 }

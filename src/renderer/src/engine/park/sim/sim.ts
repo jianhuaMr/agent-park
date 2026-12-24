@@ -17,7 +17,8 @@ import { bend, face, halted, lengthen, pace, until } from './gait';
 import { habitOf, placesFor, type Habit } from './life';
 import type { Flight } from './lift';
 import { Plays, type Host, type Play } from './plays';
-import type { Prop, Stage, Touch, TouchKind } from './stage';
+import type { MemoryNote, ParkMemory } from '../../../../../shared/parkMemory';
+import type { Prop, Sign, Stage, Touch, TouchKind } from './stage';
 
 /** idle for this long: off for a stroll (before that they stay where they worked) */
 export const IDLE_LEAVES_MS = 20_000;
@@ -115,6 +116,8 @@ export interface Actor {
   settled: boolean;
   /** do-not-disturb etc. are looks, not poses */
   scale: number;
+  /** (v0.1.2) 0 = there … 1 = washed out to the paper: on the way in and out */
+  wash: number;
   /** nothing to do: at a place of their own liking */
   free: boolean;
   habit: Habit;
@@ -341,7 +344,7 @@ export class ParkSim implements Stage, Host {
       const k = hash01(hashString(id), this.seed);
       a = {
         id, kind, snap, level: 'calm', who: snap, since: 0, began: NaN, helper: false, outside: g !== null, from: this.t, x: g ? g.outside[0] : 0, y: 0, z: g ? g.outside[1] : 0, yaw: g ? Math.PI : Math.PI / 4,
-        way: [], bends: [], seek: false, v: 0, w: 0, gait: false, feet: new Feet(), drift: newPose(), look: new Float32Array(3), spot: null, home: null, goal: null, to: null, air: null, leaving: false, phase: 0, k, pose: newPose(), settled: false, scale: 1,
+        way: [], bends: [], seek: false, v: 0, w: 0, gait: false, feet: new Feet(), drift: newPose(), look: new Float32Array(3), spot: null, home: null, goal: null, to: null, air: null, leaving: false, phase: 0, k, pose: newPose(), settled: false, scale: 1, wash: 0,
         free: false, habit: habitOf(snap.staffId ?? id), play: null, waved: -Infinity, waveTill: 0, strollAt: 0, rounds: 0
       };
       this.actors.set(id, a);
@@ -1061,5 +1064,28 @@ export class ParkSim implements Stage, Host {
   }
   get topFolder(): AgentId | null {
     return this.plays.pile.top;
+  }
+
+  // ------------------------------------------------------------------ v0.1.2: places kept until each part is made
+
+  /** what the island remembers */
+  memory: ParkMemory | null = null;
+  /** somebody watches */
+  watching = true;
+  signs(_out: Sign[]): void {}
+  live(on: boolean): void {
+    this.watching = on;
+  }
+  attend(_now: number): void {}
+  welcome(_yaw: number): void {}
+  notice(_id: AgentId, _yaw: number): boolean {
+    return false;
+  }
+  remember(memory: ParkMemory | null): void {
+    this.memory = memory;
+  }
+  notes(_out: MemoryNote[]): void {}
+  takePhotoId(): string | null {
+    return null;
   }
 }

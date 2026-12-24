@@ -39,6 +39,16 @@ export interface EngineOptions {
    */
   focusMode?: boolean;
   /**
+   * (v0.1.2) Somebody with nothing to do for this many minutes leaves the park (Settings.parkLeaveMinutes);
+   * 0 or absent: they stay.
+   */
+  leaveMinutes?: number;
+  /**
+   * (v0.1.2) What the island remembers (src/shared/parkMemory.ts); null or absent: nothing. The engine
+   * only reads it: what is new it tells through the event `remembered`.
+   */
+  memory?: import('../../../shared/parkMemory').ParkMemory | null;
+  /**
    * (v0.3.0) 'auto' scale: the share of the exact fit that whole device pixels must fill before
    * they are used (default 0.95, see core/fit.ts). 0 = always the largest whole number of device
    * pixels that fits (the board on a second display, docs/BOARD.md).
@@ -80,6 +90,10 @@ export interface EngineEvents {
   follow: (id: AgentId | null) => void;
   /** (v0.1.1) the group photo: everybody stands and the camera is there (true), or not any more */
   gathered: (ready: boolean) => void;
+  /** (v0.1.2, park) what the island has to remember since the last time (src/shared/parkMemory.ts) */
+  remembered: (notes: import('../../../shared/parkMemory').MemoryNote[]) => void;
+  /** (v0.1.2, park) the user clicked a photo on the line: its id in the memory */
+  openPhoto: (id: string) => void;
 }
 
 export interface OfficeEngine {
@@ -98,7 +112,7 @@ export interface OfficeEngine {
   /** follow the agent with the camera until user pans */
   follow(id: AgentId | null): void;
   setLocale(locale: Locale): void;
-  setOptions(opts: Partial<Pick<EngineOptions, 'reducedMotion' | 'sound' | 'maxFps' | 'scale' | 'focusMode'>>): void;
+  setOptions(opts: Partial<Pick<EngineOptions, 'reducedMotion' | 'sound' | 'maxFps' | 'scale' | 'focusMode' | 'leaveMinutes' | 'memory'>>): void;
   /** call when the canvas' CSS size or devicePixelRatio changes */
   resize(): void;
   /** pause rendering (window hidden) / resume */

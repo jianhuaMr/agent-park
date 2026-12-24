@@ -61,13 +61,41 @@ export type PoseName =
   | 'putDown' // bends over a table with the folder
   | 'photoA' | 'photoB' | 'photoC' | 'photoD' // cheerful, on their feet, looking up to the camera
   | 'bookRead'
-  | 'eat'; // a sandwich in the right hand
+  | 'eat' // a sandwich in the right hand
+  // ---- v0.1.2 (docs/tasks/V012.md). Until each is made it stands in as the pose STAND_IN names
+  | 'music' // headphones on (P.phones), the head nods, a foot taps
+  | 'stretch' // arms up and back, a yawn; over after about 1.6 s (it begins when the caller's `ph` is 0)
+  | 'sky' // on the back in the grass, hands behind the head
+  | 'crouch' // squats and looks at something low in front
+  | 'point' // shows something ahead with the right arm; the head is the caller's (it looks at me)
+  | 'talk' // says something with the hands
+  | 'listen' // nods now and then
+  | 'ponder' // chin on the hand, no laptop: over a chess board
+  | 'chessMove' // reaches over the table and back
+  | 'offer' // holds out the right hand with a cup in it
+  | 'akimbo' // hands on the hips, the head up to the viewer
+  | 'pluck' // takes something off somebody's head with the right hand
+  | 'tiptoe' // walks on the toes, small steps, arms a little out
+  | 'cheer' // a small fist, once
+  | 'relief' // wipes the forehead, once
+  | 'lookUp' // hands behind the back, the head far up
+  | 'toss' // throws something small ahead with the right hand
+  | 'waveBig' // the whole arm
+  | 'highFive' // the right hand up and forward to meet another one
+  | 'scoot' // shuffles a little to the side while sitting
+  | 'sitBack'; // sits and looks around at ease: me on a bench
 export type SeatKind = 'stand' | 'bench' | 'table' | 'ground';
 
 const S = Math.sin;
 
 /** the wanted pose at time t (s); `ph` = walking phase (rad), `k` = the person's own rhythm */
+const STAND_IN: Partial<Record<PoseName, PoseName>> = {
+  music: 'rest', stretch: 'catch', sky: 'nap', crouch: 'rest', point: 'wave', talk: 'wave', listen: 'rest', ponder: 'think', chessMove: 'rest', offer: 'hold', akimbo: 'stand',
+  pluck: 'wave', tiptoe: 'walk', cheer: 'catch', relief: 'error', lookUp: 'stand', toss: 'wave', waveBig: 'wave', highFive: 'wave', scoot: 'rest', sitBack: 'rest'
+};
+
 export function poseAt(out: Pose, name: PoseName, seat: SeatKind, t: number, ph: number, k: number): Pose {
+  name = STAND_IN[name] ?? name;
   out.fill(0);
   const p = out;
   if (name === 'waitSit') seat = 'ground';
