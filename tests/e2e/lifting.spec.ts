@@ -1,6 +1,6 @@
 /**
- * Somebody is lifted and put down, however the hand is lost (docs/tasks/V011.md B3, E5 to E7, E21). What
- * is not wired yet is skipped with a reason (wired.ts).
+ * Somebody is lifted and put down, however the hand is lost (docs/tasks/V011.md B3, E5 to E7, E21). Runs
+ * since the engine lifts and gathers; without those calls it is skipped with a reason (wired.ts).
  */
 import type { Page } from '@playwright/test';
 import { atRest, CANVAS, openPark, type Point } from './hand';
