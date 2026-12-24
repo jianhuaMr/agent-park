@@ -883,6 +883,26 @@ describe('nobody watches (V012, when the island is alive)', () => {
     expect(Math.hypot(n.x - where[0]!, n.z - where[1]!)).toBeGreaterThan(0.5);
   });
 
+  it('loses the focus while everybody rests: who comes three seconds later is in place at once, nobody is seen on the way', async () => {
+    const h = page();
+    const p = new Park({ pointerInput: true });
+    p.e.setMe({ name: 'me', present: true });
+    p.e.setAgents([]);
+    await p.run(20);
+    expect(p.e.sim.moving).toBe(false);
+    expect(p.e.sim.life(now())).toBe('none');
+    h.say(h.win, 'blur');
+    await p.run(3.1);
+    p.e.setAgents([at('n')]);
+    expect(p.a('n').spot).not.toBeNull();
+    expect(p.a('n').spot).toBe(p.a('n').home);
+    expect(p.e.sim.moving).toBe(false);
+    await p.run(1);
+    const made = card.pictures.length;
+    await p.run(20);
+    expect(card.pictures.length).toBe(made);
+  });
+
   it('the window cannot be seen: the same, and seen again it goes on', async () => {
     const h = page();
     const p = new Park({ pointerInput: true });
