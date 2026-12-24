@@ -219,6 +219,25 @@ describe('something of their own beside the seat', () => {
     w.sim.remember(memory({ a: { seat: 'far1', seatDays: 6 }, b: { seat: 'far1', seatDays: 8 } }));
     expect(kept(w)).toEqual([keepsakeOf('b')]);
   });
+  it('two of a kind at one table are of two colours, whoever sits there, and each keeps theirs', () => {
+    const ids = Array.from({ length: 80 }, (_, i) => `staff-${i}`);
+    const colour = new Map<string, number>();
+    for (const kind of KEEPS) {
+      const three = ids.filter((id) => keepsakeOf(id) === kind).slice(0, 3);
+      const look = (order: string[]): Map<string, number | undefined> => {
+        const r = new Recall(tables, true);
+        r.set(memory(Object.fromEntries(order.map((id) => [id, { seat: `round1${three.indexOf(id)}`, seatDays: 9, first: `2026-01-0${three.indexOf(id) + 1}` }]))), NOW, 0);
+        return new Map([...(r as unknown as { things: Map<string, Prop> }).things].filter(([k]) => k.startsWith('keep ')).map(([k, p]) => [k, p.tint]));
+      };
+      const a = look(three);
+      expect(new Set(a.values()).size, kind).toBe(3);
+      expect(look([...three].reverse())).toEqual(new Map([...a].reverse()));
+      // the first one keeps it when another one comes
+      expect(look(three.slice(0, 1)).get(`keep ${three[0]}`)).toBe(a.get(`keep ${three[0]}`));
+      colour.set(kind, a.size);
+    }
+    expect(colour.size).toBe(KEEPS.length);
+  });
   it('always the same for the same person, and every kind belongs to somebody', () => {
     const got = new Set(Array.from({ length: 300 }, (_, i) => keepsakeOf(`staff-${i}`)));
     expect([...got].sort()).toEqual([...KEEPS].sort());

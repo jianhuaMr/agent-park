@@ -7,6 +7,7 @@ import {
   activeDays, daysAway, friendsOf, hungPhotos, localDay, NOTES_MAX, projectMemoryKey, type MemoryNote, type ParkMemory, type PhotoMemory
 } from '../../../../../shared/parkMemory';
 import { characterOf, TRAITS } from './character';
+import { PROP_TINTS } from '../art/props';
 import { PHOTO_CARD } from '../art/photoCard';
 import { PHOTO_LINE } from '../art/scenery';
 import { ROUND, SAPLING, TABLE, type Spot } from '../world/map';
@@ -42,6 +43,9 @@ export function keepsakeOf(staffId: string): Keepsake {
   const some = LEAVES[most];
   return some[Math.floor(c.lively * 97) % some.length]!;
 }
+
+/** the seats of a round table begin with its number, all the others are at the long one */
+const tableOf = (seat: string): string => (seat.startsWith('round') ? seat.slice(0, 6) : 'long');
 
 /** how high the tables are, and what is sat on there (art/scenery.ts) */
 const TABLE_Y = 0.762;
@@ -146,9 +150,18 @@ export class Recall {
       const o = owner.get(p.seat);
       if (!o || days > o.days || (days === o.days && id < o.id)) owner.set(p.seat, { id, days });
     }
-    for (const [seat, { id }] of owner) {
+    // two of a kind at one table are not of one colour; whoever was here first has theirs for good
+    const { people } = this.memory;
+    const colours = new Set<string>();
+    const all = [...owner].sort(([, p], [, q]) => (people[p.id]!.first < people[q.id]!.first ? -1 : people[p.id]!.first > people[q.id]!.first ? 1 : p.id < q.id ? -1 : 1));
+    for (const [seat, { id }] of all) {
       const kind = keepsakeOf(id);
-      put(`keep ${id}`, kind, 0, keepsakeAt(this.seats.get(seat)!, kind), seat);
+      const n = PROP_TINTS[kind].length;
+      const own = Math.floor(characterOf(id).playful * 89) % n;
+      const at = (i: number): string => `${tableOf(seat)} ${kind} ${(own + i) % n}`;
+      const i = Math.max(0, Array.from({ length: n }, (_, k) => k).findIndex((k) => !colours.has(at(k))));
+      colours.add(at(i));
+      put(`keep ${id}`, kind, (own + i) % n, keepsakeAt(this.seats.get(seat)!, kind), seat);
     }
   }
 
