@@ -39,7 +39,7 @@ export class PathFinder {
     for (let k = 0; k < this.nz; k++) {
       for (let i = 0; i < this.nx; i++) {
         const [x, z] = this.at(k * this.nx + i);
-        const gateway = m.gate !== null && toLine([m.gate.inside, m.gate.outside], x, z) < 0.45;
+        const gateway = [m.gate, m.exit].some((g) => g !== null && toLine([g.inside, g.outside], x, z) < 0.45);
         const ok = (gateway || edge(m, x, z) < 0.95) && !m.circles.some((c) => Math.hypot(c.x - x, c.z - z) < c.r + 0.2) && !m.rects.some((r) => x > r.x0 - 0.12 && x < r.x1 + 0.12 && z > r.z0 - 0.12 && z < r.z1 + 0.12);
         this.free[k * this.nx + i] = ok ? 1 : 0;
       }

@@ -7,7 +7,7 @@ import { PARK_MAP, WIDGET_MAP } from '../../../../../src/renderer/src/engine/par
 import { HOVER_MS, LINGER_MS, WORD_MS } from '../../../../../src/renderer/src/engine/park/view/words';
 import type { Sign } from '../../../../../src/renderer/src/engine/park/sim/stage';
 import { buildCast } from '../../../../../src/renderer/src/mock/scenario';
-import { agent, delivered, failed, NOW, waiting, World, type Patch } from './people';
+import { agent, delivered, failed, NOW, spread, waiting, World, type Patch } from './people';
 import { residentId } from '../../../../../src/renderer/src/engine/sim/presence';
 
 type Put = { key: string; x: number; y: number; alpha: number };
@@ -30,10 +30,11 @@ beforeEach(() => void vi.stubGlobal('document', { createElement: () => ({ width:
 afterEach(() => void vi.unstubAllGlobals());
 
 const outline = outlineOf([sceneryMesh(PARK_MAP).verts, ...crownMeshes(PARK_MAP).map((c) => c.mesh.verts)]);
-const crowd = [agent('person w1', waiting), agent('person w2', waiting), agent('person f', failed), agent('person d1', delivered()), agent('person d2', delivered()), agent('person d3', delivered()), agent('person q', { status: 'waiting', waiting: { reason: 'unknown', certain: false } }), agent('person a'), agent('person b'), agent('person c')];
+// (at all three tables, as before projects sat together: these are about words, not about seats)
+const crowd = spread([agent('person w1', waiting), agent('person w2', waiting), agent('person f', failed), agent('person d1', delivered()), agent('person d2', delivered()), agent('person d3', delivered()), agent('person q', { status: 'waiting', waiting: { reason: 'unknown', certain: false } }), agent('person a'), agent('person b'), agent('person c')]);
 
 /** a table full of people who all have something to say */
-const full = [agent('a0', waiting), agent('a1', failed), agent('a2', { status: 'waiting', waiting: { reason: 'unknown', certain: false } }), agent('a3', { status: 'waiting', waiting: { reason: 'unknown', certain: false } }), ...[4, 5, 6, 7, 8].map((i) => agent(`a${i}`, delivered())), ...[0, 1, 2, 3, 4].map((i) => agent(`ac${i}`))];
+const full = spread([agent('a0', waiting), agent('a1', failed), agent('a2', { status: 'waiting', waiting: { reason: 'unknown', certain: false } }), agent('a3', { status: 'waiting', waiting: { reason: 'unknown', certain: false } }), ...[4, 5, 6, 7, 8].map((i) => agent(`a${i}`, delivered())), ...[0, 1, 2, 3, 4].map((i) => agent(`ac${i}`))]);
 
 /**
  * Some of them have just changed: each has a word about it over the head. (The clock of these tests
@@ -71,7 +72,7 @@ function scene(people = crowd, d = 1, stirred: readonly string[] = []): { tags: 
 }
 
 type Box = { x: number; y: number; w: number; h: number };
-type Shown = { a: { id: string; kind: string; leaving: boolean }; name: string; level: string; say: boolean; brief: boolean; b: Box; p: Box; talk: { at: number }; form: { at: number } };
+type Shown = { a: { id: string; kind: string; leaving: boolean }; name: string; level: string; say: boolean; brief: boolean; b: Box; m: Box; p: Box; talk: { at: number }; form: { at: number } };
 /** the people the app shows by itself, on the canvas of a window of 1440 x 900, with words about as wide as they are there */
 function shown(yaw = 0, stirred: readonly string[] = []): { orbit: Orbit; look: () => void; speak: Shown[]; list: Shown[]; world: World; host: TagsHost; tags: Tags } {
   const world = new World(buildCast({ now: NOW }));

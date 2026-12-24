@@ -32,6 +32,23 @@ export interface TreeDef {
   kind: 'round' | 'pine' | 'birch' | 'blossom';
   s: number;
 }
+/** where the people of one project work together: a table, or a patch of the lawn */
+export interface Zone {
+  id: string;
+  /** in the order they are taken */
+  seats: Spot[];
+  /** the foot of the project's board, and how large it is there (small on a table) */
+  sign: { x: number; y: number; z: number; scale: number };
+}
+/** somewhere I can sit down when it is clicked */
+export interface Perch {
+  kind: 'bench' | 'ring' | 'blanket' | 'seat';
+  /** the blanket's or the bench's number */
+  k: number;
+  seats: Spot[];
+  /** the balls the pointer finds it by: x, y, z, r */
+  balls: readonly (readonly [number, number, number, number])[];
+}
 export interface ParkMap {
   kind: 'park' | 'widget';
   /** island half sizes and corner roundness */
@@ -50,6 +67,11 @@ export interface ParkMap {
   leisure: Spot[];
   naps: Spot[];
   gate: { inside: Pt; outside: Pt } | null;
+  /** the way out: where they look back once more, and where they are gone */
+  exit: { inside: Pt; outside: Pt } | null;
+  /** one for every project, best first (v0.1.2) */
+  zones: Zone[];
+  perches: Perch[];
   trees: TreeDef[];
   circles: Circle[];
   rects: Rect[];
@@ -106,6 +128,26 @@ export const EXIT = {
 export const PATH2: readonly Pt[] = [[-0.5, 0.0], [-3.3, 0.35], [-4.35, 2.6], [-4.2, 5.2], [-4.9, 7.4], [-5.2, 8.6]];
 
 export const TO_VIEWER = Math.PI / 4;
+/** the way out is the end of the sandy path in the east; who leaves is seen no more from `FADES` m before its last point on */
+export const WAY_OUT: { inside: Pt; outside: Pt } = { inside: [8.75, 0.53], outside: [9.6, 0.55] };
+export const FADES = 0.7;
+/** under the arch, where who comes in stops for a look */
+export const ARCH: Pt = [-4.93, 7.55];
+/** patches of the lawn where a project works when the tables are taken; nobody else sits down within `GLADE` m of their middle */
+export const GLADE = 1.7;
+export const GLADES: readonly Pt[] = [[2.5, -5.5], [5.75, 6.25]];
+/**
+ * How four sit there, as the front view has it: m to the right and m toward the viewer from the middle. Side
+ * by side and in two rows, so that no face is behind a head; the board stands in front of them, in the middle
+ */
+const GLADE_SEATS: readonly Pt[] = [[-0.4, -0.55], [0.4, -0.55], [-0.98, 0], [0.98, 0]];
+const GLADE_SIGN: Pt = [0, 0.3];
+/** how high the middle of a project's board is above its foot, at scale 1 */
+export const SIGN_UP = 0.42;
+/** … and how large one is that stands on a table */
+const SIGN_SMALL = 0.62;
+/** how far from the shore (as the water's own size counts, 1 = the shore) the lawn still is the bank */
+export const BANK = 1.5;
 
 /** my table place: where deliveries lie (beside my laptop, at the end of the long table), and who brings one stands */
 export const PILE = { x: TABLE.x + TABLE.len / 2 - 0.27, y: 0.765, z: TABLE.z - 0.22 };
@@ -172,6 +214,23 @@ function build(): ParkMap {
     }
   });
   desks.push(round[0]!, round[4]!, near[1]!, round[1]!, round[5]!, near[3]!, round[2]!, round[6]!, near[0]!, near[2]!, round[3]!, round[7]!, near[4]!);
+  // a project has one of these to itself: the long table (its board at the far end from me), a round table (beside its middle,
+  // where nobody sits behind it), then a patch of the lawn, the board in front of them
+  const onGlade = ([x, z]: Pt, [right, near]: Pt): Pt => [x + (right + near) * Math.SQRT1_2, z + (near - right) * Math.SQRT1_2];
+  const glade = (mid: Pt, k: number): Zone => ({
+    id: `glade${k}`,
+    seats: GLADE_SEATS.map((o, i): Spot => {
+      const [x, z] = onGlade(mid, o);
+      // a little toward each other
+      return { id: `glade${k}${i}`, x, z, yaw: TO_VIEWER - o[0] * 0.35, seat: 'ground' };
+    }),
+    sign: { x: onGlade(mid, GLADE_SIGN)[0], y: 0, z: onGlade(mid, GLADE_SIGN)[1], scale: 1 }
+  });
+  const zones: Zone[] = [
+    { id: 'long', seats: [far[1]!, far[3]!, far[0]!, far[2]!, near[1]!, near[3]!, near[0]!, near[2]!, near[4]!], sign: { x: TABLE.x - TABLE.len / 2 + 0.28, y: 0.76, z: TABLE.z, scale: SIGN_SMALL } },
+    ...ROUND.map((c, k): Zone => ({ id: `round${k}`, seats: round.slice(k * 4, k * 4 + 4), sign: { x: c.x + Math.sin(1.78) * 0.38, y: 0.76, z: c.z + Math.cos(1.78) * 0.38, scale: SIGN_SMALL } })),
+    ...GLADES.map(glade)
+  ];
 
   const teams = BLANKETS.map((b, k) =>
     [Math.PI * 1.25, Math.PI * 0.86, Math.PI * 1.64, Math.PI * 0.5, Math.PI * 1.98, Math.PI * 0.2].map((a, i): Spot => ({ id: `team${k}${i}`, x: b.x + Math.sin(a) * 1.0, z: b.z + Math.cos(a) * 1.0, yaw: a + Math.PI, seat: 'ground' }))
@@ -188,6 +247,18 @@ function build(): ParkMap {
     { id: 'pond2', x: -3.95, z: 2.95, yaw: -1.95, seat: 'stand' }, { id: 'grass1', x: 0.2, z: 2.6, yaw: 0.6, seat: 'ground' }, { id: 'grass2', x: 7.9, z: 2.0, yaw: 0.5, seat: 'ground' }
   ];
   const naps: Spot[] = [ring(0.78, 2), ring(-0.55, 3), { id: 'nap0', x: 7.3, z: -3.0, yaw: 0.6, seat: 'ground' }];
+  // where I sit down: on a bench (in its middle too, when the two on it make room), anywhere on the ring under the tree, on a blanket, at my place
+  const ball = (s: { x: number; z: number }, y: number, r: number): readonly [number, number, number, number] => [s.x, y, s.z, r];
+  const around = Array.from({ length: 12 }, (_, i) => ring((i * Math.PI) / 6 + 0.02, 100 + i));
+  const perches: Perch[] = [
+    ...BENCHES.map((b, k): Perch => {
+      const seats = [bench[k * 2]!, bench[k * 2 + 1]!, { id: `bench${k}m`, x: b.x + Math.sin(b.yaw) * 0.05, z: b.z + Math.cos(b.yaw) * 0.05, yaw: b.yaw, seat: 'bench' } satisfies Spot];
+      return { kind: 'bench', k, seats, balls: seats.map((s) => ball(s, 0.5, 0.36)) };
+    }),
+    { kind: 'ring', k: 0, seats: around, balls: around.map((s) => ball(s, 0.42, 0.36)) },
+    ...teams.map((t, k): Perch => ({ kind: 'blanket', k, seats: t, balls: t.map((s) => ball({ x: (s.x + BLANKETS[k]!.x) / 2, z: (s.z + BLANKETS[k]!.z) / 2 }, 0.03, 0.52)) })),
+    { kind: 'seat', k: 0, seats: [me], balls: [ball(me, 0.45, 0.4)] }
+  ];
 
   const trees: TreeDef[] = [
     { x: -8.3, z: -3.4, kind: 'round', s: 0.95 }, { x: -7.1, z: -5.6, kind: 'pine', s: 1.15 }, { x: -5.9, z: -7.2, kind: 'blossom', s: 0.85 },
@@ -202,7 +273,7 @@ function build(): ParkMap {
   const rects: Rect[] = [{ x0: TABLE.x - TABLE.len / 2 - 0.1, z0: TABLE.z - TABLE.w / 2 - 0.35, x1: TABLE.x + TABLE.len / 2 + 0.1, z1: TABLE.z + TABLE.w / 2 + 0.35 }];
   const m: ParkMap = {
     kind: 'park', A: 9.7, B: 8.7, e: 0.62, bounds: [-10.75, -6.75, 10.75, 8.2], desks, teams, me, ask, leisure, naps,
-    gate: { inside: [-4.75, 6.7], outside: [-5.1, 8.35] }, trees, circles, rects, lawn: () => me
+    gate: { inside: [-4.75, 6.7], outside: [-5.1, 8.35] }, exit: WAY_OUT, zones, perches, trees, circles, rects, lawn: () => me
   };
   m.lawn = lawnSpots(m);
   return m;
@@ -216,7 +287,7 @@ function buildWidget(): ParkMap {
     return { id: `w${i}`, x: s * Math.SQRT1_2 + back, z: -s * Math.SQRT1_2 + back, yaw: TO_VIEWER - k * 0.08, seat: 'ground' };
   });
   const m: ParkMap = {
-    kind: 'widget', A: 2.75, B: 2.75, e: 1, bounds: [-2.95, -1.98, 2.95, 1.66], desks, teams: [], me: null, ask: [], leisure: [], naps: [], gate: null,
+    kind: 'widget', A: 2.75, B: 2.75, e: 1, bounds: [-2.95, -1.98, 2.95, 1.66], desks, teams: [], me: null, ask: [], leisure: [], naps: [], gate: null, exit: null, zones: [], perches: [],
     // at the sides: whole inside the picture, and out of the way of the bubbles in the middle
     trees: [{ x: -1.95, z: 1.2, kind: 'round', s: 0.4 }, { x: 1.2, z: -1.95, kind: 'blossom', s: 0.38 }], circles: [], rects: [], lawn: () => desks[0]!
   };

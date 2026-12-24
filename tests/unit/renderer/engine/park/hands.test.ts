@@ -512,24 +512,31 @@ describe('the photo from any side', () => {
 });
 
 describe('a quiet park', () => {
-  it('nothing moves for at least 70 of 100 minutes, and two minutes at a stretch', () => {
+  // (docs/tasks/V012.md, "when the island is alive", in place of V011 E.9: the long stillness between two walks has gone)
+  it('with nobody at the pointer: somebody sets out every one to two minutes, never more than two at once, and in between nothing moves', () => {
     for (const n of [1, 5, 10, 15]) {
       const w = new World([], true, Array.from({ length: n }, (_, i) => `r${i}`), n);
       w.run(60);
       let moved = 0;
       let all = 0;
-      let last = 0;
-      let shortest = Infinity;
+      let most = 0;
+      const begun = new Set<object>();
+      const starts: number[] = [];
       w.run(3600, () => {
         all++;
-        const strolls = [...w.sim.actors.values()].some((a) => a.play?.kind === 'stroll');
-        if (strolls && last && w.now - last > 200) shortest = Math.min(shortest, w.now - last);
-        if (strolls) last = w.now;
+        const out = [...w.sim.actors.values()].filter((a) => a.play?.kind === 'stroll');
+        for (const a of out) if (!begun.has(a.play!)) {
+          begun.add(a.play!);
+          starts.push(w.now);
+        }
+        most = Math.max(most, out.filter((a) => a.v > 0).length);
         if (w.sim.moving || w.sim.life(w.now) !== 'none') moved++;
       }, 1 / 10);
-      expect(1 - moved / all, `${n} people`).toBeGreaterThan(0.7);
-      expect(shortest, `${n} people`).toBeGreaterThanOrEqual(120_000);
-      expect(shortest).toBeLessThan(Infinity);
+      const mean = (starts.at(-1)! - starts[0]!) / (starts.length - 1);
+      expect(mean, `${n} people`).toBeGreaterThanOrEqual(60_000);
+      expect(mean, `${n} people`).toBeLessThanOrEqual(120_000);
+      expect(most, `${n} people`).toBeLessThanOrEqual(2);
+      expect(1 - moved / all, `${n} people`).toBeGreaterThan(0.5);
     }
   });
 });

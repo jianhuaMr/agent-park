@@ -36,6 +36,7 @@ import { Gpu, type Drawable, type GpuMesh, type Shown, type ViewState } from './
 import { clamp, trs, turn, type M4 } from './render/math';
 import type { MeshData } from './render/mesher';
 import type { Packed } from './render/pack';
+import { leavesAt } from './sim/leave';
 import { PHOTO_PITCH_MIN } from './sim/photo';
 import { ParkSim, type Actor, type Resident } from './sim/sim';
 import type { Prop, PropKind, Touch } from './sim/stage';
@@ -206,6 +207,12 @@ export class ParkEngine implements OfficeEngine {
   private readonly less: Less;
   private reduced: boolean;
   private focusMode: boolean;
+  /** minutes without anything to do after which somebody goes home; 0: they stay */
+  private leaveMinutes: number;
+  /** wakes the park when the next one is due to go */
+  private leaveTimer: ReturnType<typeof setTimeout> | null = null;
+  /** the window that is looked at: its people rest while it is not in front (the widget and the second screen always play) */
+  private readonly watched: boolean;
   private maxFps: number | undefined;
   private scaleOpt: number | 'auto';
   /** when the camera last moved, and whether the last picture was made in passing */
@@ -300,6 +307,8 @@ export class ParkEngine implements OfficeEngine {
     this.offs.push(() => this.less.destroy());
     this.reduced = this.less.on;
     this.focusMode = opts.focusMode ?? false;
+    this.leaveMinutes = opts.leaveMinutes ?? 0;
+    this.watched = !this.widget && opts.pointerInput !== false;
     this.maxFps = opts.maxFps;
     this.scaleOpt = opts.scale ?? 'auto';
     this.now = opts.now ?? (() => Date.now());
@@ -338,10 +347,25 @@ export class ParkEngine implements OfficeEngine {
         this.sent.cancel();
         this.putDown();
       }
+      this.watch();
       this.wake();
     });
+    if (this.watched) {
+      this.listen(window, 'focus', () => this.watch());
+      this.listen(window, 'blur', () => this.watch(false));
+      this.watch();
+    }
     this.resize();
     if (typeof this.scaleOpt === 'number') this.orbit.pose = { ...this.orbit.pose, scale: this.scaleOpt };
+  }
+
+  /** whether somebody watches: the window can be seen and is in front. Else the people of the park come to rest (sim.live) */
+  private watch(front = typeof document.hasFocus !== 'function' || document.hasFocus()): void {
+    if (!this.watched) return;
+    const on = front && !document.hidden;
+    if (on === this.sim.watching) return;
+    this.sim.live(on);
+    this.wake();
   }
 
   private upload(): void {
@@ -405,13 +429,40 @@ export class ParkEngine implements OfficeEngine {
       }
     }
     const me = this.me?.present && !this.widget ? { id: ME_ID, snap: meSnapshot({ name: this.me.name, seed: this.me.seed ?? ME_SEED, present: true }) } : null;
-    this.sim.set(this.agents, residents, me, now, this.ready);
+    this.sim.set(this.staying(now, residents), residents, me, now, this.ready);
     if (this.reduced) this.sim.settle();
     for (const a of this.figures.keys()) if (this.sim.actors.get(a.id) !== a) this.figures.delete(a);
     this.dressed++;
     if (this.followId && !this.sim.actors.has(this.followId)) this.letGo(true);
     this.tidy();
     this.wake();
+  }
+
+  /**
+   * Who is in the park: not those who have had nothing to do for as long as the setting says (sim/leave.ts).
+   * `residents` loses its own of them. The next one to go wakes the park for it: they walk out, and no
+   * picture is made for the wait
+   */
+  private staying(now: number, residents: Resident[]): AgentSnapshot[] {
+    if (this.leaveTimer) clearTimeout(this.leaveTimer);
+    this.leaveTimer = null;
+    const minutes = this.widget ? 0 : this.leaveMinutes;
+    if (!minutes) return this.agents;
+    let next = Infinity;
+    const stays = (at: number | null): boolean => {
+      if (at !== null && now >= at) return false;
+      if (at !== null) next = Math.min(next, at);
+      return true;
+    };
+    // a lead is busy with whatever the helpers do
+    const leads = new Set(this.agents.filter((a) => a.kind === 'subagent' && a.status !== 'offline').map((a) => a.parentId));
+    const agents = this.agents.filter((a) => a.kind === 'subagent' || a.status === 'offline' || leads.has(a.id) || stays(leavesAt(a, undefined, minutes)));
+    for (let i = residents.length - 1; i >= 0; i--) {
+      const st = this.staff.get(staffIdOfResident(residents[i]!.id) ?? '');
+      if (!stays(leavesAt(null, st?.lastWorkedAt, minutes))) residents.splice(i, 1);
+    }
+    if (next < Infinity) this.leaveTimer = setTimeout(() => this.sync(), Math.min(next - now + 50, 0x7fffffff));
+    return agents;
   }
 
   /** models nobody wears any more go, once the island is at rest */
@@ -516,6 +567,10 @@ export class ParkEngine implements OfficeEngine {
     }
     if (o.sound !== undefined) this.sound.enabled = o.sound;
     if (o.focusMode !== undefined) this.focusMode = o.focusMode;
+    if (o.leaveMinutes !== undefined && o.leaveMinutes !== this.leaveMinutes) {
+      this.leaveMinutes = o.leaveMinutes;
+      this.sync();
+    }
     if (o.maxFps !== undefined) this.maxFps = o.maxFps;
     if (o.scale !== undefined) {
       this.scaleOpt = o.scale;
@@ -1207,6 +1262,8 @@ export class ParkEngine implements OfficeEngine {
       setBones(f.bones, a.pose);
       trs(a.x, a.y, a.z, a.yaw, 0, 0, a.scale, a.scale, f.model);
       f.ghost = a.level === 'unconfirmed' ? 1 : 0;
+      // on the way in through the gate and out by the way out
+      f.fade = a.wash;
       list.push(f);
     }
     this.props.length = 0;
@@ -1222,7 +1279,7 @@ export class ParkEngine implements OfficeEngine {
       i++;
       d.mesh = mesh;
       // a flag is thin cloth: from its own side it would be a line, so it turns on its stick with whoever looks
-      const yaw = p.kind === 'flag' ? p.yaw + this.orbit.yaw : p.yaw;
+      const yaw = p.kind === 'flag' || p.kind === 'sign' ? p.yaw + this.orbit.yaw : p.yaw;
       trs(p.x, p.y, p.z, yaw, p.pitch, p.roll, p.scale, p.scale, d.model);
       d.shadow = CASTS.has(p.kind);
       d.fade = fade;
@@ -1456,9 +1513,17 @@ export class ParkEngine implements OfficeEngine {
     let best: Touch | null = null;
     let nearest = -Infinity;
     let water: Touch | null = null;
+    // something to sit on is what is clicked only where nothing else is: a basket stands on its blanket
+    let perch: Touch | null = null;
+    let nearer = -Infinity;
     for (const t of this.touchList) {
       if (t.kind === 'pond') {
         water = t;
+        continue;
+      }
+      if (t.kind === 'perch') {
+        const near = this.inBall(t, sx, sy) ? this.orbit.near(t.x, t.z, t.y) : -Infinity;
+        if (near > nearer) [perch, nearer] = [t, near];
         continue;
       }
       let near: number;
@@ -1474,6 +1539,7 @@ export class ParkEngine implements OfficeEngine {
       nearest = near;
       best = t;
     }
+    best ??= perch;
     if (best) return { kind: 'touch', touch: best, x: best.x, z: best.z };
     // the water lies under everything else, and ends where the bank begins
     if (water && Math.hypot((x - POND.x) / POND.rx, (z - POND.z) / POND.rz) <= 1) return { kind: 'touch', touch: water, x, z };
@@ -1620,6 +1686,8 @@ export class ParkEngine implements OfficeEngine {
     if (!this.widget && el.tabIndex < 0) el.tabIndex = 0;
     this.listen<PointerEvent>(el, 'pointermove', (e) => {
       this.pointer = { clientX: e.clientX, clientY: e.clientY };
+      // somebody watches closely (no picture is made for it)
+      this.sim.attend(this.now());
       const g = this.down;
       if (g && g.id === e.pointerId) {
         // the button went up where nobody told us, or while another one stays down: that is no `pointerup`
@@ -1832,6 +1900,7 @@ export class ParkEngine implements OfficeEngine {
     if (this.raf) cancelAnimationFrame(this.raf);
     if (this.timer) clearTimeout(this.timer);
     if (this.reminder) clearTimeout(this.reminder);
+    if (this.leaveTimer) clearTimeout(this.leaveTimer);
     for (const off of this.offs) off();
     this.canvas.style.cursor = '';
     this.handlers.clear();
