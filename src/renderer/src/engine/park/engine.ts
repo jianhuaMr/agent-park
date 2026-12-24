@@ -477,7 +477,7 @@ export class ParkEngine implements OfficeEngine {
     if (this.destroyed || this.gpu.lost) return;
     const looks = new Set([...this.sim.actors.values()].map((a) => lookKey(this.lookOf(a))));
     // somebody may still wear their old clothes until the new ones are made
-    const worn = new Set([...this.figures.values(), ...this.portrayed].map((f) => f.mesh));
+    const worn = new Set([...this.figures.values(), ...this.portrayed.flat()].map((f) => f.mesh));
     for (const [k, m] of this.meshes) {
       if (looks.has(k) || worn.has(m.gpu)) continue;
       this.gpu.free(m.gpu);
@@ -853,9 +853,9 @@ export class ParkEngine implements OfficeEngine {
     const still = list.map((d): Drawable => ({ ...d, model: d.model.slice(), bones: d.bones?.slice() }));
     const thin = how.thin!.map((t) => ({ n: t.n, holes: t.holes.slice() }));
     const work = this.gpu.stripes(w, h, view, still, { ...how, thin }, got, true);
-    this.portrayed = still;
-    this.tight = null;
-    this.weighs = true;
+    // (what another one has seen of the card is as good as new)
+    if (!this.portrayed.length) this.tight = null;
+    this.portrayed.push(still);
     let patient = performance.now() + PATIENCE_MS;
     return new Promise((done) => {
       const go = (): void => {
@@ -870,16 +870,16 @@ export class ParkEngine implements OfficeEngine {
           r = { done: true, value: false };
         }
         if (!r.done) return nextPicture(go);
-        this.weighs = false;
-        this.portrayed = [];
+        // only this one is over: another may still be painted
+        this.portrayed = this.portrayed.filter((other) => other !== still);
         done(r.value);
       };
       nextPicture(go);
     });
   }
-  /** a photo is being painted: is there room for it beside the island in motion? */
-  private weighs = false;
-  /** … when the card last had no time to spare after a picture, ms; null: nobody has looked yet */
+  /** whoever is on the photos that are being painted, one list for each: their models are still needed */
+  private portrayed: (readonly Drawable[])[] = [];
+  /** while there is one: when the card last had no time to spare after a picture, ms; null: nobody has looked yet */
   private tight: number | null = null;
   /** the window needs the card for itself. A picture nobody has looked at yet counts as one that fills all its time */
   private crowded(): boolean {
@@ -898,9 +898,6 @@ export class ParkEngine implements OfficeEngine {
     };
     setTimeout(look, Math.max(0, due - performance.now()));
   }
-  /** whoever is on a photo that is being painted: their models are still needed */
-  private portrayed: readonly Drawable[] = [];
-
   setLocale(locale: Locale): void {
     this.locale = locale;
     this.wake();
@@ -1318,7 +1315,7 @@ export class ParkEngine implements OfficeEngine {
     o.dpr = v.dpr * k;
     const part = this.gpu.render(gw, gh, o, list, this.how);
     // before the page canvas takes it over: the card does not change its work once more for the mark
-    if (this.weighs && moving) this.weigh();
+    if (this.portrayed.length && moving) this.weigh();
     const c = this.ctx;
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.globalAlpha = 1;

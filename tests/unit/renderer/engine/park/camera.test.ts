@@ -112,7 +112,7 @@ describe('the orbit', () => {
       same(o.toScreen(p[0], 0, p[1]), [sx, sy], 5);
     }
     expect(o.scale).toBeCloseTo(7, 6);
-    o.pan(30, -12);
+    o.pan(30, -12, sx + 30 - 712, 430.5 - sy + 12);
     same(o.toScreen(p[0], 0, p[1]), [sx + 30, sy - 12], 5);
   });
 

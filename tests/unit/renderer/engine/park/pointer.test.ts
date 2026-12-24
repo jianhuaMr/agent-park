@@ -2886,6 +2886,50 @@ describe('the group photo', () => {
       expect(card.freed.filter((m) => worn.has(m)).length).toBeGreaterThan(10);
     });
 
+    it('two at once do not end each other: the clothes on either stay until it is painted, and the card is looked after for both', async () => {
+      const dress = (n: number, i: number): AgentSnapshot[] => Array.from({ length: n }, (_, k) => at(`a${k}`, { avatarSeed: 1000 * i + k }));
+      const p = await sized(6, 1424, 773);
+      const own = p.e as unknown as { figures: Map<unknown, { mesh: unknown }>; dropMeshes(): Iterable<unknown>; portrayed: unknown[] };
+      const tidy = (): void => {
+        for (const _ of own.dropMeshes());
+      };
+      const shots: { worn: Set<unknown>; end: boolean | null }[] = [];
+      const take = (): void => {
+        const one = { worn: new Set([...own.figures.values()].map((f) => f.mesh)), end: null as boolean | null };
+        shots.push(one);
+        void p.e.develop(W, H, () => undefined).then((r) => (one.end = r));
+      };
+      /** a picture of the display while the island is turned; nobody wears what is on a photo any more, and all that is looked through */
+      let x = 700;
+      const next = async (): Promise<void> => {
+        p.move([(x += 5), 30], 1);
+        await p.run(1 / 60);
+        tidy();
+        for (const s of shots) if (s.end === null) expect(card.freed.filter((m) => s.worn.has(m))).toEqual([]);
+      };
+      p.e.setAgents(dress(6, 1));
+      await p.run(1);
+      take();
+      p.e.setAgents(dress(6, 2));
+      p.move([700, 30]);
+      p.press();
+      for (let i = 0; i < 3; i++) await next();
+      take();
+      p.e.setAgents(dress(6, 3));
+      while (shots[0]!.end === null) await next();
+      expect(shots[0]!.end).toBe(true);
+      // the other one goes on, beside an island that still moves
+      expect(shots[1]!.end).toBeNull();
+      expect(own.portrayed.length).toBe(1);
+      card.looks = 0;
+      await next();
+      await next();
+      expect(card.looks).toBeGreaterThan(0);
+      for (let i = 0; i < 60 && shots[1]!.end === null; i++) await next();
+      expect(shots[1]!.end).toBe(true);
+      expect(own.portrayed).toEqual([]);
+    });
+
     it('is none when the card goes away meanwhile, when painting fails or the park is closed; nothing is left behind', async () => {
       const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
       for (const what of ['lost', 'breaks', 'closed'] as const) {
