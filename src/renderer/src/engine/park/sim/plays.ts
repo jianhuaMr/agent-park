@@ -57,6 +57,11 @@ const PUT_S = 1.1;
 /** … and the folder leaves the hands in the middle of it */
 const PUT_AT = 0.6;
 const EAT_MS = 14_000;
+/** who walks by somebody asleep goes on tiptoe from so near on (m), until they are so far again; so much slower, and never faster than this (m/s) */
+export const HUSH_NEAR = 1.6;
+const HUSH_FAR = 1.9;
+const HUSH = 0.68;
+const HUSH_V = 0.95;
 /** what a basket gives, one after the other */
 const FOODS: readonly Food[] = ['sandwich', 'melon', 'riceBall', 'apple', 'cookie'];
 /** so many can wait beside me, as many as at my table; the others raise a hand at their seat */
@@ -170,6 +175,8 @@ export class Plays {
   readonly gestures = new Gestures();
   readonly pastimes: Pastimes;
   readonly care: Care;
+  /** they walk by somebody who sleeps */
+  private readonly hushed = new Set<Actor>();
   /** there are photos on the line; and where somebody crouches to look after the young tree (null: there is none) */
   photos = false;
   sapling: Spot | null = null;
@@ -252,7 +259,8 @@ export class Plays {
   /** what they play costs no pictures */
   rests(a: Actor): boolean {
     const p = a.play;
-    return p?.kind === 'photo' || p?.kind === 'picnic' || (p?.kind === 'scoot' && p.part === 1) || this.pastimes.rests(a);
+    // (a stop of a stroll: they stand and look, as anybody does who has nothing to do)
+    return p?.kind === 'photo' || p?.kind === 'picnic' || (p?.kind === 'stroll' && p.part === 1 && a.spot !== null) || (p?.kind === 'scoot' && p.part === 1) || this.pastimes.rests(a);
   }
   /** they sit or stand where they play it: what they do there is small, and costs no more pictures than work */
   eased(a: Actor): boolean {
@@ -338,6 +346,7 @@ export class Plays {
   }
   /** they are gone from the park */
   forget(a: Actor): void {
+    this.hushed.delete(a);
     if (this.held?.a === a) this.held = null;
     if (this.courier === a) this.courier = null;
     this.gestures.drop(a);
@@ -373,6 +382,10 @@ export class Plays {
   }
 
   speed(a: Actor): number {
+    const v = this.pace(a);
+    return this.hushed.has(a) ? Math.min(v * HUSH, HUSH_V) : v;
+  }
+  private pace(a: Actor): number {
     if (a.play?.kind === 'photo') return 2.3;
     if (a.kind === 'me') return a.play?.kind === 'lap' ? 1.35 : this.meAt === 'walk' ? 2.1 : 1.35;
     if (a.play?.kind === 'stroll') return STROLL_V;
@@ -383,7 +396,24 @@ export class Plays {
   walkPose(a: Actor): PoseName {
     if (a.play?.kind === 'deliver') return 'carry';
     // who comes to me with a request has it in the hand
-    return a.level === 'waiting' && !a.play && a.to?.id.startsWith('ask') ? 'bring' : 'walk';
+    return a.level === 'waiting' && !a.play && a.to?.id.startsWith('ask') ? 'bring' : this.hushed.has(a) ? 'tiptoe' : 'walk';
+  }
+  /** who walks by somebody asleep does it softly; not who comes with a request or a folder, or runs for the photo */
+  private hush(): void {
+    const all = this.h.actors;
+    let sleepers: Actor[] | null = null;
+    for (const a of all.values()) {
+      const quiet = !this.calm && a.way.length > 0 && !a.outside && !a.air && !needsMe(a.level) && a.play?.kind !== 'photo' && a.play?.kind !== 'deliver';
+      if (quiet) sleepers ??= [...all.values()].filter((o) => !o.outside && !o.air && this.sleeps(o));
+      const r = this.hushed.has(a) ? HUSH_FAR : HUSH_NEAR;
+      if (quiet && sleepers!.some((o) => o !== a && Math.hypot(o.x - a.x, o.z - a.z) < r)) this.hushed.add(a);
+      else this.hushed.delete(a);
+    }
+  }
+  /** they have their eyes closed: a nap of who is free, or a session at rest */
+  private sleeps(a: Actor): boolean {
+    if (this.naps(a)) return true;
+    return a.kind === 'agent' && a.level === 'calm' && a.snap.status === 'resting' && !a.play && a.spot !== null && a.spot.seat !== 'stand';
   }
   /** the pose of what is played; null: the state's own */
   pose(a: Actor, now: number): PoseName | null {
@@ -621,6 +651,7 @@ export class Plays {
       this.slide(dt);
       this.gestures.step(t, (a, g) => (g.mood ? !needsMe(a.level) && !a.leaving : a.kind === 'me' || this.idle(a)));
       this.free(now, calm);
+      this.hush();
       if (!calm) {
         const may = this.photo === null && this.h.watching;
         this.pastimes.tick(dt, now, may);
@@ -653,6 +684,7 @@ export class Plays {
     this.look = null;
     this.replies.length = 0;
     this.ownTime(false);
+    this.hushed.clear();
     this.nature.clear();
     this.ducks.reset();
     this.picnic.still(this.h.t);
@@ -812,7 +844,7 @@ export class Plays {
   }
   /** what they have in their hands besides what the pose gives them */
   adjust(a: Actor, want: Pose, name: PoseName): void {
-    this.cups.hold(a, want, name === 'walk');
+    this.cups.hold(a, want, name === 'walk' || name === 'tiptoe');
     if (name === 'eat') eatOf(want, a.play?.food ?? a.play?.doing?.food ?? 'sandwich');
     // a feeling at work: the laptop stays open meanwhile, unless their task is still in the air
     const g = this.gestures.of(a, this.h.t);

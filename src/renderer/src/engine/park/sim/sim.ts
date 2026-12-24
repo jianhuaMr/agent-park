@@ -13,7 +13,7 @@ import { clamp, turn } from '../render/math';
 import { BLANKETS, FADES, GLADE, GLADES, SIGN_UP, TO_VIEWER, type ParkMap, type Pt, type Spot } from '../world/map';
 import { PathFinder, WAYS_A_STEP } from '../world/path';
 import { Feet } from './feet';
-import { bend, face, halted, lengthen, pace, until } from './gait';
+import { bend, face, halted, lengthen, pace, TIPTOE, until } from './gait';
 import { habitOf, placesFor, type Habit } from './life';
 import type { Flight } from './lift';
 import { meet } from './meet';
@@ -1070,6 +1070,7 @@ export class ParkSim implements Stage, Host {
         face(a, want, dt);
         a.phase = a.feet.walk(a, a.phase, went, turn(was, a.yaw), want, top, a.v, dt);
         name = this.plays.walkPose(a);
+        a.phase = a.feet.walk(a, a.phase, went, turn(was, a.yaw), want, top, a.v, dt, name === 'tiptoe' ? TIPTOE : 1);
         seat = 'stand';
         if (!a.way.length) {
           a.v = 0;
@@ -1105,16 +1106,17 @@ export class ParkSim implements Stage, Host {
       a.air?.bend(this.want, a.yaw);
       if (this.plays.empty(a)) this.want[P.folder] = 0;
       this.unlook(a);
-      const walks = a.v > 0 && (name === 'walk' || name === 'bring' || name === 'carry');
+      const walks = a.v > 0 && (name === 'walk' || name === 'tiptoe' || name === 'bring' || name === 'carry');
       if (walks) {
         const { long } = a.feet;
-        lengthen(this.want, long);
+        const has = name === 'tiptoe' ? TIPTOE : 1;
+        lengthen(this.want, long, has);
         // the swing of the steps is not softened, or it would lag behind the feet. That is only what the
         // walking pose does with time; anything else that changes meanwhile is softened as ever
         if (a.gait) {
           poseAt(this.from, name, seat, this.t - dt, a.phase - a.feet.did, a.k);
           this.plays.adjust(a, this.from, name);
-          lengthen(this.from, long);
+          lengthen(this.from, long, has);
           for (let i = 0; i < a.pose.length; i++) a.pose[i]! += this.want[i]! - this.from[i]!;
         }
       }
