@@ -17,6 +17,12 @@
 - `53fb309` [Docs] v0.1.2: the widget's heartbeat test fails twice in the cloud; to be looked into
 - `447aede` [Docs] v0.1.2: the side panel's layout is decided; the main view stays as it is
   - 为什么：范围已经够大，主视角这一版不动。
+- `5ace5bb` [Docs] v0.1.2: the whole scope, its rules and how it is judged
+  - 为什么：多个部分同时做，先把范围、文件归属和验收写死。
+- `0d7f9ef` [Park] Version 0.1.2, with its section in the CHANGELOG
+- `8d1e4b3` [Park] v0.1.2: names kept for the new poses, things, settings and what the island remembers
+  - 为什么：行为、模型、界面和记忆同时做，名字和接口先占好位；现有画面不变。
+- `95ae40f` [Park] v0.1.2: the page's side of the island's memory, by name
 
 ## v0.1.1 — 2026-12-24
 
