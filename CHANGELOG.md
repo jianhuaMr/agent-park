@@ -23,6 +23,37 @@
 - `8d1e4b3` [Park] v0.1.2: names kept for the new poses, things, settings and what the island remembers
   - 为什么：行为、模型、界面和记忆同时做，名字和接口先占好位；现有画面不变。
 - `95ae40f` [Park] v0.1.2: the page's side of the island's memory, by name
+- `f2e840a` [Docs] CHANGELOG: the first commits of v0.1.2
+- `abcc088` [Docs] v0.1.2: macOS is adapted in this version; what is decided so far
+- `cfe4162` [Park] Island memory: checking, adding up, fading and photos as pure logic
+- `b3a8393` [Park] Island memory: the store in the app's data folder and its channels
+- `83e1552` [Park] Island memory: the park's link to it, the small picture, the mock
+- `4b12638` [Park] Island memory: the small picture shows the park, not the card's paper
+- `6974759` [Test] Island memory through the real preload and main process
+- `198dd44` [Park] Merge the island's memory: store, channels and the page's link
+- `4d375c5` [Park] v0.1.2: the rules of the people page, the activity page, the name card, the notes and Esc, as pure modules with tests
+- `4b82250` [Park] v0.1.2: settings for how long free people stay, and a button that clears what the park remembers
+- `b691dd3` [Park] v0.1.2: the window is one canvas; corners, floating panel, name card and notes replace the bar, the side panel and the ticker
+- `2d7232b` [Park] v0.1.2: the words over a head and on a board, as pure text rules
+- `15a83f7` [Park] v0.1.2: marks, a word on a change, a name under the pointer, names on the boards
+- `b096bfc` [Park] v0.1.2: drop the strings of the bar, the side panel, the ticker and the empty-park line
+- `ddd1cdc` [Park] Board names a little larger and lighter
+- `a079e86` [Park] Merge the words over heads: marks, a word on a change, names under the pointer, board names
+- `17b4000` [Park] Add the way out, room for photos on the bunting line, and the door's place on the big tree
+- `def6f1f` [Park] Model the v0.1.2 props instead of stand-in balls
+- `9bbd080` [Park] Make the 21 v0.1.2 poses real, with headphones and four more foods in the hand
+- `4c05386` [Park] Add the photo card that hangs on the line of memories
+- `3175461` [Park] Add a study sheet to the playground for looking at poses and props up close
+- `29cc282` [Test] Cover the new poses, props, exit, photo line and photo card
+- `fca14d9` [Park] Merge the canvas: floating corners, panel, name card and notes
+- `1c0655b` [Park] Mock: one clearParkMemory after the merge
+- `71145f6` [Park] Merge the models and poses of v0.1.2
+- `c78527a` [Park] Add a helper that puts a prop in a hand or on a head
+- `8a6c8c5` [Park] Add the rule for where each project sits
+- `88d5e4a` [Park] Add the rule for who has left the park
+- `b92d774` [Park] Seat projects together, add the way out, places to sit and the rest when nobody watches
+- `886d62a` [Park] Merge the park's order: projects together, a way in and a way out, places to sit, rest when nobody watches
+  - 为什么（以上第一轮）：界面、人头上的字、模型与姿势、公园秩序、记忆五个部分各自在独立的工作目录里做，做完逐个并入；合并提交里解决了它们之间的冲突。
 
 ## v0.1.1 — 2026-12-24
 
