@@ -565,3 +565,25 @@ describe('poses', () => {
     expect(p[P.hry]! - p[P.hipY]!).toBeGreaterThan(0.45);
   });
 });
+
+describe('how a body holds itself', () => {
+  const bones = new Float32Array(MAX_BONES * 16);
+  const joint = (i: number): [number, number, number] => [bones[i * 16 + 12]!, bones[i * 16 + 13]!, bones[i * 16 + 14]!];
+  it('whoever stands does not stand in a crouch: the knees are all but under the hips', () => {
+    for (const name of ['stand', 'talk', 'listen', 'ponder', 'akimbo', 'wave', 'offer', 'cheer'] as const) {
+      setBones(bones, poseAt(newPose(), name, 'stand', 1, 0.3, 0.4));
+      for (const [thigh, shin] of [[B.thighL, B.shinL], [B.thighR, B.shinR]] as const) expect(joint(shin)[2] - joint(thigh)[2], name).toBeLessThan(0.06);
+    }
+  });
+  it('an elbow never flips over while the hand goes up', () => {
+    const p = poseAt(newPose(), 'stand', 'stand', 0, 0, 0);
+    let last: [number, number, number] | null = null;
+    for (let u = 0; u <= 1; u += 0.01) {
+      p[P.hrx] = -0.25 - 0.15 * u; p[P.hry] = 0.62 + 0.7 * u; p[P.hrz] = 0.05 + 0.15 * Math.sin(u * Math.PI);
+      setBones(bones, p);
+      const now = joint(B.foreR);
+      if (last) expect(Math.hypot(now[0] - last[0], now[1] - last[1], now[2] - last[2]), u.toFixed(2)).toBeLessThan(0.05);
+      last = now;
+    }
+  });
+});

@@ -24,6 +24,8 @@ const SHIN = 0.28;
 const SHOULDER: V3 = [0.185, 0.36, 0];
 const HIP_X = 0.088;
 const NECK = 0.42;
+/** the hips of somebody on their feet: the legs all but straight. Lower than this everybody stands and walks in a crouch */
+export const STAND = 0.624;
 /** height of the top of the head above the hip when upright (labels) */
 export const HEAD_TOP = NECK + 0.56;
 
@@ -136,7 +138,7 @@ export function poseAt(out: Pose, name: PoseName, seat: SeatKind, t: number, ph:
     p[P.frx] = 0.1; p[P.fry] = 0.07; p[P.frz] = 0.3;
     p[P.kneeOut] = 1;
   } else if (seat === 'stand') {
-    p[P.hipY] = 0.6;
+    p[P.hipY] = STAND;
     p[P.flx] = 0.1; p[P.frx] = -0.1;
     p[P.fly] = p[P.fry] = 0.05;
   } else {
@@ -167,7 +169,7 @@ export function poseAt(out: Pose, name: PoseName, seat: SeatKind, t: number, ph:
       p[P.hipY] = 0.615 + Math.abs(c) * 0.012;
       p[P.flz] = a * 0.12; p[P.fly] = 0.06 + Math.max(0, c) * 0.13;
       p[P.frz] = -a * 0.12; p[P.fry] = 0.06 + Math.max(0, -c) * 0.13;
-      hand([0.34, 0.74 + a * 0.02, 0.07 - a * 0.06], [-0.34, 0.74 - a * 0.02, 0.07 + a * 0.06]);
+      hand([0.41, 0.72 + a * 0.02, 0.05 - a * 0.05], [-0.41, 0.72 - a * 0.02, 0.05 + a * 0.05]);
       p[P.torsoX] = 0.13; p[P.torsoY] = -a * 0.05; p[P.torsoZ] = a * 0.035; p[P.headX] = 0.0; p[P.headY] = a * 0.04;
       break;
     }
@@ -185,10 +187,11 @@ export function poseAt(out: Pose, name: PoseName, seat: SeatKind, t: number, ph:
       }
       const a = S(ph);
       const c = Math.cos(ph);
-      p[P.hipY] = 0.6 + Math.abs(c) * 0.022;
+      // high over the leg that carries; sim/feet.ts brings the hips down as far as a long step needs
+      p[P.hipY] = STAND - 0.012 + Math.abs(c) * 0.008;
       p[P.flz] = a * 0.21; p[P.fly] = 0.05 + Math.max(0, c) * 0.11;
       p[P.frz] = -a * 0.21; p[P.fry] = 0.05 + Math.max(0, -c) * 0.11;
-      hand([0.24, 0.64 + Math.abs(a) * 0.04, -a * 0.2], [-0.24, 0.64 + Math.abs(a) * 0.04, a * 0.2]);
+      hand([0.235, 0.612 + Math.abs(a) * 0.036, 0.02 - a * 0.17], [-0.235, 0.612 + Math.abs(a) * 0.036, 0.02 + a * 0.17]);
       p[P.torsoX] = 0.06; p[P.torsoY] = -a * 0.1; p[P.headY] = a * 0.07;
       if (name === 'carry') {
         // both hands are full: less swing, the folder rides along
@@ -217,7 +220,7 @@ export function poseAt(out: Pose, name: PoseName, seat: SeatKind, t: number, ph:
     case 'read': {
       p[P.paper] = 1; p[P.laptop] = seat === 'table' ? 1 : 0;
       p[P.torsoX] = 0.03; p[P.headX] = 0.2; p[P.headY] = S(t * 0.8 + k * 4) * 0.12;
-      hand([0.13, hy + 0.33, 0.3], [-0.13, hy + 0.33, 0.3]);
+      hand([0.13, hy + 0.25, 0.32], [-0.13, hy + 0.25, 0.32]);
       break;
     }
     case 'ask':
@@ -240,7 +243,7 @@ export function poseAt(out: Pose, name: PoseName, seat: SeatKind, t: number, ph:
     case 'hold': {
       p[P.paper] = 1; p[P.laptop] = seat === 'table' ? 1 : 0;
       p[P.headX] = -0.05; p[P.headZ] = -0.05;
-      hand([0.13, hy + 0.3, 0.27], [-0.13, hy + 0.3, 0.27]);
+      hand([0.13, hy + 0.22, 0.29], [-0.13, hy + 0.22, 0.29]);
       break;
     }
     case 'still':
@@ -303,7 +306,7 @@ export function poseAt(out: Pose, name: PoseName, seat: SeatKind, t: number, ph:
     case 'unfold':
       p[P.paper] = 1;
       p[P.torsoX] = 0.04; p[P.headX] = 0.24; p[P.headY] = S(t * 2.4 + k * 4) * 0.13;
-      hand([0.14, hy + 0.27, 0.3], [-0.14, hy + 0.27, 0.3]);
+      hand([0.14, hy + 0.2, 0.32], [-0.14, hy + 0.2, 0.32]);
       break;
     case 'putDown':
       p[P.folder] = 1;
@@ -319,7 +322,7 @@ export function poseAt(out: Pose, name: PoseName, seat: SeatKind, t: number, ph:
     }
     case 'photoB':
       // hurray
-      p[P.hipY] = 0.6 + Math.abs(S(t * 3 + k * 9)) * 0.012;
+      p[P.hipY] = hy - Math.abs(S(t * 3 + k * 9)) * 0.012;
       p[P.headX] = -0.24; p[P.torsoX] = -0.05;
       p[P.flx] = 0.13; p[P.frx] = -0.13;
       hand([0.45, hy + SHOULDER[1] + 0.32, 0.06], [-0.45, hy + SHOULDER[1] + 0.32, 0.06]);
@@ -367,7 +370,7 @@ export function poseAt(out: Pose, name: PoseName, seat: SeatKind, t: number, ph:
     case 'stretch': {
       const u = there(ph, 0, 0.5, 1.0, ONCE.stretch);
       const rest: V3 = seat === 'stand' ? [0.25, hy, 0.05] : [0.1, hy + 0.1, 0.24];
-      const up: V3 = [0.31 + S(t * 5) * 0.006, hy + 0.79, -0.07];
+      const up: V3 = [0.4 + S(t * 5) * 0.006, hy + 0.7, -0.03];
       const at = (i: 0 | 1 | 2): number => rest[i] + (up[i] - rest[i]) * u;
       // the hands go out sideways on the way up, not through the face
       const out = S(Math.min(1, u) * Math.PI) * 0.1;
@@ -426,7 +429,7 @@ export function poseAt(out: Pose, name: PoseName, seat: SeatKind, t: number, ph:
       // the chin in the right hand, the left arm under its elbow, or on the table
       const z = seat === 'stand' ? 0.24 : 0.28;
       const left: V3 = seat === 'table' ? [0.1, deskY + 0.03, deskZ - 0.1] : seat === 'stand' ? [-0.04, hy + 0.24, 0.18] : [0.1, hy + 0.1, 0.24];
-      hand(left, [-0.09, hy + 0.5, z]);
+      hand(left, [-0.06, hy + (seat === 'stand' ? 0.42 : 0.4), z]);
       break;
     }
     case 'chessMove': {
@@ -445,7 +448,7 @@ export function poseAt(out: Pose, name: PoseName, seat: SeatKind, t: number, ph:
       p[P.mug] = 1;
       p[P.torsoX] = 0.07; p[P.headX] = -0.03; p[P.headZ] = -0.06; p[P.headY] = 0;
       // the other hand has a cup of its own to hold
-      hand([0.16, hy + 0.24, 0.25], [gx, gy - 0.6 + hy + a, gz]);
+      hand([0.16, hy + 0.24, 0.25], [gx, gy - STAND + hy + a, gz]);
       break;
     }
     case 'akimbo': {
@@ -463,7 +466,7 @@ export function poseAt(out: Pose, name: PoseName, seat: SeatKind, t: number, ph:
       const from: V3 = seat === 'stand' ? [-0.25, hy, 0.05] : [-0.1, hy + 0.1, 0.24];
       p[P.torsoX] = 0.16 * up; p[P.headX] = -0.14 * up; p[P.headY] = 0; p[P.torsoY] = 0.12 * up;
       if (seat === 'stand') p[P.hipY] = hy + 0.035 * up;
-      hand([p[P.hlx]!, p[P.hly]!, p[P.hlz]!], [from[0] + (gx - from[0]) * up, from[1] + (gy - 0.6 + hy - from[1]) * up, from[2] + (gz - from[2]) * up]);
+      hand([p[P.hlx]!, p[P.hly]!, p[P.hlz]!], [from[0] + (gx - from[0]) * up, from[1] + (gy - STAND + hy - from[1]) * up, from[2] + (gz - from[2]) * up]);
       break;
     }
     case 'cheer': {
@@ -508,7 +511,7 @@ export function poseAt(out: Pose, name: PoseName, seat: SeatKind, t: number, ph:
       if (seat === 'stand') {
         p[P.flz] = 0.1; p[P.frz] = -0.08;
       }
-      hand([p[P.hlx]!, p[P.hly]!, p[P.hlz]!], [at(0, gx), at(1, gy - 0.6 + hy), at(2, gz)]);
+      hand([p[P.hlx]!, p[P.hly]!, p[P.hlz]!], [at(0, gx), at(1, gy - STAND + hy), at(2, gz)]);
       break;
     }
     case 'waveBig': {
@@ -523,7 +526,7 @@ export function poseAt(out: Pose, name: PoseName, seat: SeatKind, t: number, ph:
       const [gx, gy, gz] = HAND_AT.highFive;
       const from: V3 = seat === 'stand' ? [-0.25, hy, 0.05] : [-0.1, hy + 0.1, 0.24];
       p[P.torsoX] = 0.07 * up; p[P.torsoY] = 0.1 * up; p[P.headX] = -0.1 * up; p[P.headY] = 0;
-      hand([p[P.hlx]!, p[P.hly]!, p[P.hlz]!], [from[0] + (gx - from[0]) * up, from[1] + (gy - 0.6 + hy - from[1]) * up, from[2] + (gz - from[2]) * up]);
+      hand([p[P.hlx]!, p[P.hly]!, p[P.hlz]!], [from[0] + (gx - from[0]) * up, from[1] + (gy - STAND + hy - from[1]) * up, from[2] + (gz - from[2]) * up]);
       break;
     }
     case 'scoot': {
@@ -596,6 +599,22 @@ function reach(bones: Float32Array, i: number, s: V3, t: V3, a: number, b: numbe
 }
 
 /**
+ * Where the elbow goes for a hand at `h`: back for an arm that hangs or swings, out for a hand on the hip, down in front
+ * of the chest, out to the side above the shoulder. One runs into the other, so an arm that is raised never flips over on the way.
+ */
+function elbow(s: V3, h: V3, side: 1 | -1): V3 {
+  const up = ease((h[1] - s[1]) / 0.22);
+  const front = ease((h[2] - s[2] - 0.08) / 0.16) * (1 - up);
+  // (a hand that swings by goes as high, but not beside the body)
+  const hip = ease((h[1] - s[1] + 0.345) / 0.055) * (1 - ease((Math.abs(h[2] - s[2]) - 0.05) / 0.07));
+  const mix = (hang: number, bent: number, before: number, above: number): number => {
+    const rest = hang + (bent - hang) * hip;
+    return (rest + (before - rest) * front) * (1 - up) + above * up;
+  };
+  return [side * mix(0.22, 0.7, 0.3, 1), mix(-0.2, -0.6, -1, -0.1), mix(-1, -0.5, -0.15, -0.1)];
+}
+
+/**
  * There is one bone for the folder, the book, what is eaten and the headphones: they lie `FAR` from
  * each other, and the bone brings the one that is wanted to the hands or onto the head. The others stay
  * far outside of any picture.
@@ -621,10 +640,8 @@ export function setBones(bones: Float32Array, p: Pose): void {
   const sr = apply(torso, -SHOULDER[0], SHOULDER[1], SHOULDER[2]);
   const hr: V3 = [p[P.hrx]!, p[P.hry]!, p[P.hrz]!];
   const hl: V3 = [p[P.hlx]!, p[P.hly]!, p[P.hlz]!];
-  const up = hr[1] > sr[1] + 0.1;
-  const upL = hl[1] > sl[1] + 0.1;
-  reach(bones, B.armL, sl, hl, UPPER, FORE, upL ? [1, -0.1, -0.1] : [0.7, -0.6, -0.5], [0, 0.3, 1]);
-  reach(bones, B.armR, sr, hr, UPPER, FORE, up ? [-1, -0.1, -0.1] : [-0.7, -0.6, -0.5], [0, 0.3, 1]);
+  reach(bones, B.armL, sl, hl, UPPER, FORE, elbow(sl, hl, 1), [0, 0.3, 1]);
+  reach(bones, B.armR, sr, hr, UPPER, FORE, elbow(sr, hr, -1), [0, 0.3, 1]);
   const o = p[P.kneeOut]!;
   const hipL = apply(hip, HIP_X, 0, 0);
   const hipR = apply(hip, -HIP_X, 0, 0);
