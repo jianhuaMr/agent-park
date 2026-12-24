@@ -903,6 +903,26 @@ describe('nobody watches (V012, when the island is alive)', () => {
     expect(n.spot).toBe(n.home);
   });
 
+  it('back after ten minutes somebody waves, after nine nobody does', async () => {
+    for (const [min, waves] of [[9, 0], [10, 1]] as const) {
+      const h = page();
+      const p = new Park({ pointerInput: true });
+      p.e.setAgents([at('x', { status: 'idle', activity: 'none', statusSince: 0 }), at('n')]);
+      await p.run(20);
+      const said = vi.spyOn(p.e.sim, 'welcome');
+      h.say(h.win, 'blur');
+      const made = card.pictures.length;
+      await p.run(4);
+      vi.setSystemTime(Date.now() + min * 60_000);
+      h.say(h.win, 'focus');
+      expect(said.mock.calls.length, `${min} min`).toBe(waves);
+      if (waves) expect(said.mock.calls[0]![0]).toBeCloseTo(p.e.orbit.yaw + Math.PI / 4, 6);
+      await p.run(1);
+      expect(card.pictures.length).toBeGreaterThan(made);
+      p.e.destroy();
+    }
+  });
+
   it('a window that opens behind another one is not watched from the start', () => {
     page();
     Object.assign(document, { hasFocus: () => false });

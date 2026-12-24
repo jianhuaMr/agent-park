@@ -167,6 +167,11 @@ interface Figure extends Drawable {
   look: number;
 }
 
+/** nobody watched for this long: somebody waves when that is over */
+const AWAY_LONG_MS = 10 * 60_000;
+/** the pointer rests on somebody for this long: they look up */
+const NOTICE_MS = 1500;
+
 /** neither somebody nor something: the lawn, or beside the island */
 const bare = (on: Met): boolean => on === 'ground' || on === 'beside';
 
@@ -365,7 +370,17 @@ export class ParkEngine implements OfficeEngine {
     const on = front && !document.hidden;
     if (on === this.sim.watching) return;
     this.sim.live(on);
+    const now = this.now();
+    if (!on) this.away = now;
+    // back after a long time: somebody waves
+    else if (this.away !== null && now - this.away >= AWAY_LONG_MS) this.sim.welcome(this.viewer);
     this.wake();
+  }
+  /** since when nobody watches (epoch ms); null: that never was */
+  private away: number | null = null;
+  /** the way from the park to whoever looks at it */
+  private get viewer(): number {
+    return this.orbit.yaw + TO_VIEWER;
   }
 
   private upload(): void {
@@ -1487,7 +1502,7 @@ export class ParkEngine implements OfficeEngine {
     if (!g?.lifts) return false;
     this.down = null;
     this.held = false;
-    this.sim.drop();
+    this.sim.drop(this.viewer);
     if (this.canvas.hasPointerCapture?.(g.id)) this.canvas.releasePointerCapture(g.id);
     this.cursor();
     this.wake();
@@ -1608,8 +1623,25 @@ export class ParkEngine implements OfficeEngine {
     this.hovered = id;
     this.cursor();
     this.emit('hover', id && this.agentId(id));
-    if (!same) this.wake();
+    if (same) return;
+    this.wake();
+    if (this.resting) clearTimeout(this.resting);
+    this.resting = null;
+    if (id && !this.widget) this.rests(NOTICE_MS);
   }
+  /** the pointer rests on somebody for a while: they look up. Once each time it comes to them, and no picture is made for the waiting */
+  private rests(ms: number): void {
+    this.resting = setTimeout(() => {
+      this.resting = null;
+      const left = NOTICE_MS - (performance.now() - this.movedOn);
+      if (this.destroyed || !this.hovered || this.down) return;
+      if (left > 5) this.rests(left);
+      else if (this.sim.notice(this.hovered, this.viewer)) this.wake();
+    }, ms);
+  }
+  private resting: ReturnType<typeof setTimeout> | null = null;
+  /** when the pointer last moved over the picture (performance.now) */
+  private movedOn = 0;
   /** where the pointer is on the picture, for the words */
   hand(): readonly [number, number] | null {
     const p = this.pointer;
@@ -1688,6 +1720,7 @@ export class ParkEngine implements OfficeEngine {
       this.pointer = { clientX: e.clientX, clientY: e.clientY };
       // somebody watches closely (no picture is made for it)
       this.sim.attend(this.now());
+      this.movedOn = performance.now();
       const g = this.down;
       if (g && g.id === e.pointerId) {
         // the button went up where nobody told us, or while another one stays down: that is no `pointerup`
@@ -1900,6 +1933,7 @@ export class ParkEngine implements OfficeEngine {
     if (this.raf) cancelAnimationFrame(this.raf);
     if (this.timer) clearTimeout(this.timer);
     if (this.reminder) clearTimeout(this.reminder);
+    if (this.resting) clearTimeout(this.resting);
     if (this.leaveTimer) clearTimeout(this.leaveTimer);
     for (const off of this.offs) off();
     this.canvas.style.cursor = '';

@@ -512,6 +512,40 @@ describe('the pointer', () => {
     expect(card.pictures).toBe(then);
   });
 
+  it('rests on somebody for a second and a half: they look up, once, and no picture is made while it waits', async () => {
+    const p = await quiet('x');
+    p.e.setAgents([at('x', { status: 'idle', activity: 'none', statusSince: 0 })]);
+    await p.run(20);
+    const notice = vi.spyOn(p.e.sim, 'notice').mockReturnValue(false);
+    p.move(p.on1('x'));
+    await p.run(1.3);
+    // it moves on them: the time begins again
+    p.move([p.hand[0] + 1, p.hand[1]]);
+    await p.run(0.6);
+    expect(notice).not.toHaveBeenCalled();
+    const n = card.pictures;
+    await p.run(1.2);
+    expect(notice).toHaveBeenCalledTimes(1);
+    expect(notice.mock.calls[0]![0]).toBe('x');
+    expect(notice.mock.calls[0]![1]).toBeCloseTo(p.e.orbit.yaw + Math.PI / 4, 6);
+    // (nobody looked up: nothing was drawn for it)
+    if (p.e.sim.life(now()) === 'none') expect(card.pictures).toBe(n);
+    await p.run(5);
+    expect(notice).toHaveBeenCalledTimes(1);
+    // off again before that: nothing
+    p.out();
+    p.move(p.on1('x'));
+    await p.run(0.5);
+    p.out();
+    await p.run(3);
+    expect(notice).toHaveBeenCalledTimes(1);
+    // and the park closes meanwhile
+    p.move(p.on1('x'));
+    p.e.destroy();
+    await p.run(3);
+    expect(notice).toHaveBeenCalledTimes(1);
+  });
+
   it('holds the island still for a while: nobody is told until it lets go, then once', async () => {
     const p = await quiet('x');
     const to = p.on1('x');
