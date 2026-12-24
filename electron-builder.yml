@@ -23,13 +23,12 @@ extraResources:
     filter:
       - '**/*'
       # build-time only (mac.icon), the app never loads it
-      - '!icon-1024.png'
+      - '!icon.icns'
 icon: resources/icon.png
 mac:
   category: public.app-category.developer-tools
-  # 1024 px source so the .icns has a 512@2x representation
-  # (scripts/gen-icons.mjs); the other platforms keep the 512 px icon.png
-  icon: resources/icon-1024.png
+  # on a tile of Apple's icon grid, every size drawn for itself (scripts/lib/mac-icon.mjs, `npm run icons`)
+  icon: resources/icon.icns
   # Ad-hoc signature over the whole bundle, no Apple certificate and no notarization. Without
   # it the bundle keeps only the linker's signature on the main binary (no sealed resources,
   # Info.plist not bound), and a browser-downloaded copy is reported as "damaged" with no way
