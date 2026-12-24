@@ -63,7 +63,7 @@ afterEach(() => {
 /** a park with a clock of its own, 60 pictures a second */
 class Park {
   readonly e: ParkEngine;
-  constructor(o: { widget?: boolean; reducedMotion?: boolean; focusMode?: boolean; maxFps?: number } = {}) {
+  constructor(o: { widget?: boolean; reducedMotion?: boolean; focusMode?: boolean; maxFps?: number; leaveMinutes?: number; pointerInput?: boolean } = {}) {
     const { widget, ...rest } = o;
     this.e = new ParkEngine({ canvas: fakeCanvas(new Map(), 1424, 861), scene: widget ? 'widget' : 'office', locale: 'en', pointerInput: false, ...rest } as never);
     open.push(this.e);
@@ -117,7 +117,8 @@ describe('people outside the gate', () => {
     p.e.setAgents([at('x'), ...[0, 1, 2, 3, 4].map((i) => at(`n${i}`))]);
     const [gx, gz] = PARK_MAP.gate!.outside;
     let [near, most, waited] = [Infinity, 0, 0];
-    await p.run(5, () => {
+    // each of them stops under the arch for a look before the next one comes
+    await p.run(9, () => {
       const inside = [...p.e.sim.actors.values()].filter((a) => !a.outside);
       waited = Math.max(waited, p.e.sim.actors.size - inside.length);
       const { people } = p;
@@ -157,7 +158,7 @@ describe('people outside the gate', () => {
     p.e.setAgents([at('x'), at('n0'), at('n1'), at('n2')]);
     const last = [...p.e.sim.actors.values()].filter((a) => a.outside).at(-1)!;
     let made = -1;
-    await p.run(3, () => {
+    await p.run(6, () => {
       if (last.outside) made = card.made;
       else expect(p.drawn(last)).toBeDefined();
     });
@@ -352,7 +353,7 @@ describe('the small things', () => {
     expect(p.things.length).toBe(p.wanted.length);
   });
 
-  it('look the way the simulation says; only the flags turn on their sticks with whoever looks', async () => {
+  it('look the way the simulation says; only the flags and the boards of the projects turn with whoever looks', async () => {
     const p = new Park({ reducedMotion: true });
     p.e.setAgents([at('x', list(4)), at('y', list(7))]);
     await p.run(1);
@@ -366,13 +367,15 @@ describe('the small things', () => {
       await p.run(0.5);
       const w = p.wanted;
       expect(p.things.length).toBe(w.length);
-      let flags = 0;
+      let [flags, signs] = [0, 0];
       p.things.forEach((d, i) => {
         const { kind, yaw } = w[i]!;
         if (kind === 'flag') flags++;
-        expect(off(d.yaw, kind === 'flag' ? yaw + orbit.yaw : yaw), `${kind} from ${deg}`).toBeLessThan(1e-4);
+        if (kind === 'sign') signs++;
+        expect(off(d.yaw, kind === 'flag' || kind === 'sign' ? yaw + orbit.yaw : yaw), `${kind} from ${deg}`).toBeLessThan(1e-4);
       });
       expect(flags).toBe(11);
+      expect(signs).toBe(1);
     }
   });
 
@@ -699,5 +702,314 @@ describe('pictures a second', () => {
       slow.forEach((t, i) => expect(t - main[i]!, `${JSON.stringify(o)} ${i ? 'go' : 'come'}: ${t} against ${main[i]}`).toBeLessThan(2.1 / 15));
       slow.forEach((t) => expect(t).toBeGreaterThan(1 / 15));
     }
+  });
+});
+
+describe('going home (V012 D3)', () => {
+  const MIN = 60_000;
+  const free = (id: string, ago: number, p: Partial<AgentSnapshot> = {}): AgentSnapshot => at(id, { status: 'idle', activity: 'none', statusSince: now() - ago, lastActivityAt: now() - ago, ...p });
+  const here = (p: Park): string[] => [...p.e.sim.actors.values()].filter((a) => !a.leaving).map((a) => a.id).sort();
+
+  it('who has had nothing to do for as long as the setting says walks out by the way out, when the time has come', async () => {
+    const p = new Park({ leaveMinutes: 30 });
+    p.e.setAgents([at('x'), free('f', 29 * MIN)]);
+    await p.run(3);
+    expect(here(p)).toEqual(['f', 'x']);
+    const f = p.a('f');
+    // nothing is told to the engine in the meantime: it wakes for it by itself
+    await dom.advance(55_000);
+    expect(f.leaving).toBe(false);
+    await dom.advance(3_000);
+    expect(f.leaving).toBe(true);
+    expect(here(p)).toEqual(['x']);
+    const [ox, oz] = PARK_MAP.exit!.outside;
+    let [last, faded] = [{ x: f.x, z: f.z }, 0];
+    for (let i = 0; i < 60 * 60 && p.e.sim.actors.has(f.id); i++) {
+      await p.run(1 / 60);
+      last = { x: f.x, z: f.z };
+      const d = p.e.sim.actors.has(f.id) ? p.drawn(f) : undefined;
+      if (d) {
+        // what the simulation says of the paper is what the card is given
+        expect(d.fade).toBeCloseTo(f.wash, 5);
+        faded = Math.max(faded, d.fade);
+      }
+    }
+    expect(p.e.sim.actors.has(f.id)).toBe(false);
+    expect(Math.hypot(last.x - ox, last.z - oz)).toBeLessThan(0.2);
+    expect(faded).toBeGreaterThan(0.7);
+    // and they are back by the arch with the next thing to do
+    p.e.setAgents([at('x'), at('f')]);
+    // outside the arch, still paper
+    const [gx, gz] = PARK_MAP.gate!.outside;
+    expect(Math.hypot(p.a('f').x - gx, p.a('f').z - gz)).toBeLessThan(0.01);
+    expect(p.a('f').wash).toBe(1);
+    const fades: number[] = [];
+    await p.run(4, () => {
+      const d = p.drawn(p.a('f'));
+      if (d) fades.push(d.fade);
+    });
+    expect(fades[0]).toBeGreaterThan(0.8);
+    expect(fades.at(-1)).toBe(0);
+    expect(Math.hypot(p.a('f').x - gx, p.a('f').z - gz)).toBeGreaterThan(1);
+  });
+
+  it('who is over the time when the park opens is simply not there', async () => {
+    const p = new Park({ leaveMinutes: 30 });
+    p.e.setAgents([at('x'), free('f', 31 * MIN), free('g', 12 * MIN)]);
+    expect(here(p)).toEqual(['g', 'x']);
+    await p.run(1);
+    expect(here(p)).toEqual(['g', 'x']);
+    expect(p.people.length).toBe(2);
+  });
+
+  it('nobody goes who has something to say or somebody to look after, and nobody at all when the setting is to stay', async () => {
+    const long = 300 * MIN;
+    const people = [
+      free('unread', long, { status: 'done', delivery: { at: now() - long, durationSec: 5, edits: 1, commands: 0 } }),
+      at('asks', { ...(waiting as Partial<AgentSnapshot>), statusSince: now() - long }),
+      at('failed', { status: 'error', activity: 'none', statusSince: now() - long }),
+      free('lead', long),
+      at('helper', { kind: 'subagent', parentId: 'lead' }),
+      at('works', { statusSince: now() - long }),
+      free('free', long)
+    ];
+    const p = new Park({ leaveMinutes: 10 });
+    p.e.setAgents(people);
+    expect(here(p)).toEqual(['asks', 'failed', 'helper', 'lead', 'unread', 'works']);
+    for (const minutes of [0, undefined]) {
+      const q = new Park({ leaveMinutes: minutes });
+      q.e.setAgents(people);
+      expect(here(q)).toEqual(['asks', 'failed', 'free', 'helper', 'lead', 'unread', 'works']);
+    }
+  });
+
+  it('counts for colleagues without a session by when they last worked', async () => {
+    const dir = staff('near', 'far', 'never');
+    (dir.staff[0] as { lastWorkedAt?: number }).lastWorkedAt = now() - 20 * MIN;
+    (dir.staff[1] as { lastWorkedAt?: number }).lastWorkedAt = now() - 200 * MIN;
+    const p = new Park({ leaveMinutes: 30 });
+    p.e.setStaff(dir);
+    p.e.setAgents([at('x')]);
+    expect(here(p)).toEqual([residentId('near'), 'x'].sort());
+    const q = new Park({ leaveMinutes: 0 });
+    q.e.setStaff(dir);
+    q.e.setAgents([at('x')]);
+    expect(here(q)).toEqual([residentId('far'), residentId('near'), residentId('never'), 'x'].sort());
+    // ten minutes later the one who was near has gone as well
+    await dom.advance(10 * MIN + 1000);
+    expect(here(p)).toEqual(['x']);
+  });
+
+  it('follows the setting when it is changed, at once', async () => {
+    const p = new Park({ leaveMinutes: 0 });
+    p.e.setAgents([at('x'), free('f', 45 * MIN)]);
+    await p.run(1);
+    expect(here(p)).toEqual(['f', 'x']);
+    p.e.setOptions({ leaveMinutes: 120 });
+    expect(here(p)).toEqual(['f', 'x']);
+    p.e.setOptions({ leaveMinutes: 30 });
+    expect(here(p)).toEqual(['x']);
+    // (they walk: the park is open)
+    expect(p.a('f').leaving).toBe(true);
+    p.e.setOptions({ leaveMinutes: 0 });
+    await p.run(0.1);
+    expect(here(p)).toContain('f');
+  });
+
+  it('makes no picture for the wait, and leaves no timer behind', async () => {
+    const p = new Park({ leaveMinutes: 30, reducedMotion: true });
+    p.e.setAgents([at('x', { activity: 'thinking' }), free('f', 0)]);
+    await p.run(2);
+    const made = card.pictures.length;
+    await dom.advance(29 * MIN);
+    dom.frame();
+    expect(card.pictures.length - made).toBeLessThan(3);
+    expect(here(p)).toEqual(['f', 'x']);
+    p.e.destroy();
+    await dom.advance(5 * MIN);
+    expect(card.pictures.length - made).toBeLessThan(3);
+  });
+
+  it('is not for the widget', () => {
+    const p = new Park({ leaveMinutes: 10, widget: true });
+    p.e.setAgents([at('x'), free('f', 600 * MIN)]);
+    expect(here(p)).toEqual(['f', 'x']);
+  });
+});
+
+describe('nobody watches (V012, when the island is alive)', () => {
+  type Hears = Record<string, ((e: unknown) => void)[]>;
+  /** the window and the page can be told that they lost the focus, or cannot be seen */
+  const page = (): { win: Hears; doc: Hears; say: (on: Hears, type: string) => void } => {
+    const [win, doc]: [Hears, Hears] = [{}, {}];
+    const hear = (on: Hears) => ({ addEventListener: (t: string, f: (e: unknown) => void) => void (on[t] ??= []).push(f), removeEventListener: (t: string, f: (e: unknown) => void) => void (on[t] = (on[t] ?? []).filter((g) => g !== f)) });
+    Object.assign(window, hear(win));
+    Object.assign(document, hear(doc), { hasFocus: () => true });
+    return { win, doc, say: (on, type) => (on[type] ?? []).forEach((f) => f({ type, timeStamp: performance.now() })) };
+  };
+  const walker = async (p: Park): Promise<Actor> => {
+    p.e.setAgents([at('x')]);
+    await p.run(3);
+    p.e.setAgents([at('x'), at('n')]);
+    await p.run(3);
+    const n = p.a('n');
+    expect(n.outside).toBe(false);
+    expect(n.v).toBeGreaterThan(1);
+    return n;
+  };
+
+  it('the window loses the focus: within three seconds everybody stands, and no picture is made any more', async () => {
+    const h = page();
+    const p = new Park({ pointerInput: true });
+    const n = await walker(p);
+    h.say(h.win, 'blur');
+    expect(p.e.sim.watching).toBe(false);
+    await p.run(2.95);
+    expect(p.e.sim.moving).toBe(false);
+    expect(p.e.sim.life(now())).toBe('none');
+    expect(n.spot).toBeNull();
+    await p.run(0.5);
+    const made = card.pictures.length;
+    const where = [n.x, n.z];
+    await p.run(60);
+    expect(card.pictures.length).toBe(made);
+    expect(dom.rafs.size).toBe(0);
+    expect([n.x, n.z]).toEqual(where);
+    // back in front: on they go
+    h.say(h.win, 'focus');
+    expect(p.e.sim.watching).toBe(true);
+    await p.run(1);
+    expect(card.pictures.length).toBeGreaterThan(made + 30);
+    expect(Math.hypot(n.x - where[0]!, n.z - where[1]!)).toBeGreaterThan(0.5);
+  });
+
+  it('the window cannot be seen: the same, and seen again it goes on', async () => {
+    const h = page();
+    const p = new Park({ pointerInput: true });
+    const n = await walker(p);
+    Object.assign(document, { hidden: true });
+    h.say(h.doc, 'visibilitychange');
+    expect(p.e.sim.watching).toBe(false);
+    // (no picture is asked for while it cannot be seen, so no time passes for them either)
+    const made = card.pictures.length;
+    const where = [n.x, n.z];
+    await p.run(30);
+    expect(card.pictures.length).toBe(made);
+    expect([n.x, n.z]).toEqual(where);
+    Object.assign(document, { hidden: false });
+    h.say(h.doc, 'visibilitychange');
+    expect(p.e.sim.watching).toBe(true);
+    await p.run(12);
+    expect(n.spot).toBe(n.home);
+  });
+
+  it('a window that opens behind another one is not watched from the start', () => {
+    page();
+    Object.assign(document, { hasFocus: () => false });
+    const p = new Park({ pointerInput: true });
+    expect(p.e.sim.watching).toBe(false);
+  });
+
+  it('is not so for the widget and the second screen: they play on', async () => {
+    for (const o of [{ widget: true, pointerInput: true }, { pointerInput: false }]) {
+      const h = page();
+      Object.assign(document, { hasFocus: () => false });
+      const p = new Park(o);
+      expect(p.e.sim.watching).toBe(true);
+      h.say(h.win, 'blur');
+      Object.assign(document, { hidden: false });
+      expect(p.e.sim.watching).toBe(true);
+    }
+  });
+
+  it('the pointer over the picture says that somebody looks closely, and nobody moves because of it', async () => {
+    const h = page();
+    const canvas = fakeCanvas(new Map(), 1424, 861);
+    const hears: Hears = {};
+    Object.assign(canvas, { addEventListener: (t: string, f: (e: unknown) => void) => void (hears[t] ??= []).push(f), removeEventListener: () => undefined, style: {}, tabIndex: 0, getBoundingClientRect: () => ({ left: 0, top: 0, width: 1424, height: 861 }) });
+    const e = new ParkEngine({ canvas, scene: 'office', locale: 'en', reducedMotion: true } as never);
+    open.push(e);
+    e.setAgents([at('x', { activity: 'thinking' })]);
+    for (let i = 0; i < 120; i++) await dom.wakeAfter(1000 / 60);
+    expect(e.sim.attended(now())).toBe(false);
+    h.say(hears, 'pointermove');
+    expect(e.sim.attended(now())).toBe(true);
+    expect(e.sim.attended(now() + 29_000)).toBe(true);
+    expect(e.sim.attended(now() + 30_000)).toBe(false);
+    expect(e.sim.moving).toBe(false);
+  });
+});
+
+describe('a place to sit under the pointer (V012 D4)', () => {
+  it('is found where nothing else is: the basket on a blanket is the basket, the cloth beside it is a seat', async () => {
+    const p = new Park();
+    p.e.setMe({ name: 'me', present: true });
+    p.e.setAgents([at('x')]);
+    await p.run(2);
+    const touches: { kind: string; index: number; x: number; y: number; z: number; r: number }[] = [];
+    p.e.sim.touches(touches as never);
+    const at2 = (t: { x: number; y: number; z: number }): [number, number] => {
+      const [x, y] = p.e.orbit.toScreen(t.x, t.y, t.z);
+      return [x, y];
+    };
+    const basket = touches.find((t) => t.kind === 'basket' && t.index === 0)!;
+    const over = p.e.pick(...at2(basket)) as { kind: string; touch?: { kind: string; index: number } };
+    expect(over.touch).toMatchObject({ kind: 'basket', index: 0 });
+    const cloth = touches.filter((t) => t.kind === 'perch' && t.index === 3).sort((a, b) => Math.hypot(b.x - basket.x, b.z - basket.z) - Math.hypot(a.x - basket.x, a.z - basket.z))[0]!;
+    const seat = p.e.pick(...at2(cloth)) as { kind: string; touch?: { kind: string; index: number } };
+    expect(seat.touch).toMatchObject({ kind: 'perch', index: 3 });
+    // a bench as well, and my own seat
+    for (const index of [0, 1, 2, 7]) {
+      const t = touches.find((q) => q.kind === 'perch' && q.index === index)!;
+      const h = p.e.pick(...at2(t)) as { kind: string; touch?: { kind: string; index: number } };
+      if (h.kind === 'touch') expect(h.touch!.kind === 'perch' ? h.touch!.index : -1, `${index}`).toBe(index);
+      else expect(h.kind, `${index}`).toBe('person');
+    }
+  });
+});
+
+describe('how many pictures (V012, when the island is alive: as it was)', () => {
+  const made = async (p: Park, sec: number): Promise<number> => {
+    const before = card.pictures.length;
+    await p.run(sec);
+    return (card.pictures.length - before) / sec;
+  };
+  it('at most twelve a second while people only do something where they are', async () => {
+    const p = new Park();
+    p.e.setAgents([at('x'), at('y'), at('z', { activity: 'thinking' })]);
+    await p.run(10);
+    expect(p.e.sim.moving).toBe(false);
+    const rate = await made(p, 10);
+    expect(rate).toBeGreaterThan(5);
+    expect(rate).toBeLessThanOrEqual(12.2);
+  });
+  it('every one of the display while somebody walks: in by the arch, and out by the way out', async () => {
+    const p = new Park();
+    p.e.setAgents([at('x')]);
+    await p.run(10);
+    p.e.setAgents([at('x'), at('n')]);
+    await p.run(0.2);
+    expect(await made(p, 0.4)).toBeGreaterThan(58);
+    expect(p.a('n').v).toBeGreaterThan(0);
+    // on from the arch
+    await p.run(2);
+    expect(await made(p, 1.5)).toBeGreaterThan(58);
+    expect(p.a('n').v).toBeGreaterThan(1);
+    // somebody who goes
+    await p.run(12);
+    p.e.setAgents([at('x')]);
+    await p.run(3);
+    expect(await made(p, 2)).toBeGreaterThan(58);
+  });
+  it('none at all when nobody is there, and when those who are have nothing to do and stay where they are', async () => {
+    const p = new Park();
+    p.e.setAgents([]);
+    await p.run(3);
+    expect(await made(p, 30)).toBe(0);
+    expect(dom.rafs.size).toBe(0);
+    const q = new Park({ reducedMotion: true });
+    q.e.setAgents([at('a', { status: 'idle', activity: 'none', statusSince: now() - 600_000 }), at('b', { status: 'idle', activity: 'none', statusSince: now() - 600_000 })]);
+    await q.run(3);
+    expect(await made(q, 30)).toBe(0);
   });
 });

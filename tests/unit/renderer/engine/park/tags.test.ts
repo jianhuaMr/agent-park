@@ -5,7 +5,7 @@ import { fineness, tipOf } from '../../../../../src/renderer/src/engine/park/ren
 import { crownMeshes, sceneryMesh } from '../../../../../src/renderer/src/engine/park/art/scenery';
 import { PARK_MAP } from '../../../../../src/renderer/src/engine/park/world/map';
 import { buildCast } from '../../../../../src/renderer/src/mock/scenario';
-import { agent, delivered, failed, NOW, waiting, World } from './people';
+import { agent, delivered, failed, NOW, spread, waiting, World } from './people';
 import { residentId } from '../../../../../src/renderer/src/engine/sim/presence';
 
 type Put = { key: string; x: number; y: number; alpha: number };
@@ -24,10 +24,11 @@ beforeEach(() => void vi.stubGlobal('document', { createElement: () => ({ width:
 afterEach(() => void vi.unstubAllGlobals());
 
 const outline = outlineOf([sceneryMesh(PARK_MAP).verts, ...crownMeshes(PARK_MAP).map((c) => c.mesh.verts)]);
-const crowd = [agent('person w1', waiting), agent('person w2', waiting), agent('person f', failed), agent('person d1', delivered()), agent('person d2', delivered()), agent('person d3', delivered()), agent('person q', { status: 'waiting', waiting: { reason: 'unknown', certain: false } }), agent('person a'), agent('person b'), agent('person c')];
+// (at all three tables, as before projects sat together: these are about words, not about seats)
+const crowd = spread([agent('person w1', waiting), agent('person w2', waiting), agent('person f', failed), agent('person d1', delivered()), agent('person d2', delivered()), agent('person d3', delivered()), agent('person q', { status: 'waiting', waiting: { reason: 'unknown', certain: false } }), agent('person a'), agent('person b'), agent('person c')]);
 
 /** a table full of people who all have something to say */
-const full = [agent('a0', waiting), agent('a1', failed), agent('a2', { status: 'waiting', waiting: { reason: 'unknown', certain: false } }), agent('a3', { status: 'waiting', waiting: { reason: 'unknown', certain: false } }), ...[4, 5, 6, 7, 8].map((i) => agent(`a${i}`, delivered())), ...[0, 1, 2, 3, 4].map((i) => agent(`ac${i}`))];
+const full = spread([agent('a0', waiting), agent('a1', failed), agent('a2', { status: 'waiting', waiting: { reason: 'unknown', certain: false } }), agent('a3', { status: 'waiting', waiting: { reason: 'unknown', certain: false } }), ...[4, 5, 6, 7, 8].map((i) => agent(`a${i}`, delivered())), ...[0, 1, 2, 3, 4].map((i) => agent(`ac${i}`))]);
 
 function scene(always = true, people = crowd, d = 1): { tags: Tags; orbit: Orbit; look: (dt: number, plan?: boolean, now?: boolean) => Put[]; world: World; host: TagsHost } {
   const world = new World(people);
@@ -49,7 +50,7 @@ function scene(always = true, people = crowd, d = 1): { tags: Tags; orbit: Orbit
 }
 
 type Box = { x: number; y: number; w: number; h: number };
-type Shown = { a: { id: string; kind: string; leaving: boolean }; name: string; level: string; say: boolean; brief: boolean; b: Box; p: Box; talk: { at: number }; form: { at: number } };
+type Shown = { a: { id: string; kind: string; leaving: boolean }; name: string; level: string; say: boolean; brief: boolean; b: Box; m: Box; p: Box; talk: { at: number }; form: { at: number } };
 /** the people the app shows by itself, on the canvas of a window of 1440 x 900, with words about as wide as they are there */
 function shown(yaw = 0): { orbit: Orbit; look: () => void; speak: Shown[]; list: Shown[] } {
   const world = new World(buildCast({ now: NOW }));
@@ -157,19 +158,22 @@ describe('names and bubbles', () => {
       }
     });
 
-  it('leave every face free in the front view, and hang where they always did', () => {
+  it('leave every face free in the front view, and hang where they do since projects sit together', () => {
     const { speak, list } = shown();
     const says = speak.filter((t) => t.say);
-    // the middle of each bubble as it was in v0.1.0, px from the top of the park
-    const before: Record<string, number> = { 阿蓝: 336, 布丁: 370, 枫叶: 271, Kiko: 307, 栗子: 369, 小米: 300, 小午: 295, Pixel: 324 };
+    // the middle of each bubble, px from the top of the park, with everybody at the place of their project (V012 D1)
+    const before: Record<string, number> = { 阿蓝: 360, 布丁: 325, 枫叶: 291, Kiko: 309, 栗子: 275, 小米: 385, 小午: 274, Pixel: 257 };
     expect(says.map((t) => t.name).sort()).toEqual(Object.keys(before).sort());
     for (const t of says) {
-      expect(t.brief, t.name).toBe(false);
+      // three of one project have something to say at one table: one of them says it with the sign alone
+      expect(t.brief, t.name).toBe(t.name === '小米');
       expect(Math.abs(t.b.y + t.b.h / 2 - before[t.name]!), t.name).toBeLessThan(10);
       for (const o of list) {
         if (o === t) continue;
         const face = { x: o.p.x, y: o.p.y, w: o.p.w, h: o.p.h * 0.5 };
-        const [w, h] = [Math.min(t.b.x + t.b.w, face.x + face.w) - Math.max(t.b.x, face.x), Math.min(t.b.y + t.b.h, face.y + face.h) - Math.max(t.b.y, face.y)];
+        // what is drawn of it: the words, or the sign alone
+        const b = t.brief ? t.m : t.b;
+        const [w, h] = [Math.min(b.x + b.w, face.x + face.w) - Math.max(b.x, face.x), Math.min(b.y + b.h, face.y + face.h) - Math.max(b.y, face.y)];
         // no more than its edge
         expect(w > 0 && h > 0 ? (w * h) / (face.w * face.h) : 0, `${t.name} over ${o.a.id}`).toBeLessThan(0.1);
       }

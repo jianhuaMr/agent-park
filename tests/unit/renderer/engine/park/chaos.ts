@@ -202,8 +202,8 @@ export function chaos({ people: n, seconds, hz, seed, calm = false, reduced = fa
     const tos = new Set<string>();
     let moves = plays.planes.length > 0;
     planes = Math.max(planes, plays.planes.length);
-    // people go through the gate; only who turns out to be the one in the hand is there at once
-    const [gx, gz] = PARK_MAP.gate!.outside;
+    // people go out by the way out; only who turns out to be the one in the hand is there at once
+    const [gx, gz] = PARK_MAP.exit!.outside;
     if (!reduced && !plays.held) for (const a of shown) if (!all.includes(a) && dist(a, { x: gx, z: gz }) > 0.3) bad('vanishes', `${a.id} ${a.x.toFixed(1)} ${a.z.toFixed(1)}`);
     shown = all.filter((a) => !a.outside);
     const props = w.props();

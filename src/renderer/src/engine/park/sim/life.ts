@@ -12,17 +12,15 @@ export const HABITS: readonly Habit[] = ['ducks', 'nap', 'mug', 'stroll', 'book'
 /** sit or stand this long before the next stroll */
 export const PAUSE_MS: readonly [number, number] = [30_000, 90_000];
 export const MAX_STROLLERS = 2;
-/** between two strolls, while the picture is alive anyway because somebody works or waits */
-const QUIET_MS = 35_000;
-/** … and while nobody does: then the park stands still, and nothing is painted at all */
-const STILL_MS = 120_000;
-/** … for so many times as long as the last stroll took, however far they went */
-const STILL_SHARE = 3.2;
+/** from one who sets out to the next: while the pointer was over the picture a moment ago, and else (ms) */
+export const QUIET_MS: readonly [number, number] = [20_000, 40_000];
+export const QUIET_ALONE_MS: readonly [number, number] = [60_000, 120_000];
 
-/** how long nobody sets out after a stroll of `took` ms; `alive`: somebody works or waits */
-export const quietMs = (took: number, alive: boolean): number => (alive ? QUIET_MS : Math.max(STILL_MS, took * STILL_SHARE));
-/** a second one may join a stroll only this soon after it began */
-export const JOIN_MS = 6000;
+/** how long nobody sets out after somebody did; `u`: 0 … 1, another one each time; `attended`: somebody watches closely */
+export function quietMs(u: number, attended: boolean): number {
+  const [a, b] = attended ? QUIET_MS : QUIET_ALONE_MS;
+  return a + (b - a) * u;
+}
 
 /** by the person (`staffId`), not by the session */
 export function habitOf(key: string): Habit {
