@@ -323,6 +323,9 @@ function lunchCrew(): AgentSnapshot[] {
   ];
 }
 
+/** people with nothing to do, for what they do of their own accord (`n`: how many; `pastime`: only this, src/renderer/src/engine/park/sim/pastimes.ts) */
+const idlers = (n: number): AgentSnapshot[] => Array.from({ length: n }, (_, i) => mk({ id: `free-${i}`, name: NAMES[i % NAMES.length]!, project: i % 3, status: 'idle', age: 1800, extra: { staffId: `free-${i}` } }));
+
 function tenureCrew(): AgentSnapshot[] {
   return ['小米', 'Nova', '阿杰', 'Kiki'].map((name, i) => staffed(`tn-${i + 1}`, name, 0, 'working', {}, 'thinking'));
 }
@@ -640,12 +643,16 @@ function preset(name: string): void {
   }
   else if (name === 'team') agents = team();
   else if (name === 'empty') agents = [];
+  else if (name === 'idle') agents = idlers(num('n') ?? 8);
   else if (name === 'story') {
     agents = [mk({ id: 'story-bg1', name: 'Mochi', project: 1, status: 'working', activity: 'writing' }), mk({ id: 'story-bg2', name: '阿蓝', project: 1, status: 'working', activity: 'reading' })];
     story = { start: performance.now(), steps: storySteps(), next: 0 };
   } else agents = showcase();
   createEngine();
   if (params.get('meeting') === '1') (engine as unknown as { setMeetingLights?: (on: boolean) => void } | null)?.setMeetingLights?.(true);
+  const only = params.get('pastime');
+  const pastimes = (engine as unknown as { sim?: { plays?: { pastimes?: { only: string | null } } } } | null)?.sim?.plays?.pastimes;
+  if (only && pastimes) pastimes.only = only;
   push();
 }
 
@@ -723,7 +730,7 @@ function buildPanel(): HTMLElement {
         engine?.setLocale(locale);
       })
     ]),
-    el('div', { className: 'row' }, ['showcase', 'team', 'space', 'deliveries', 'tenure', 'lunch', 'crowd', 'story', 'empty', 'w1', 'w5', 'w20'].map((p) => button(p, () => preset(p)))),
+    el('div', { className: 'row' }, ['showcase', 'team', 'space', 'deliveries', 'tenure', 'lunch', 'crowd', 'story', 'empty', 'idle', 'w1', 'w5', 'w20'].map((p) => button(p, () => preset(p)))),
     el('h3', { textContent: 'Add agent' }),
     el('div', { className: 'row' }, [statusSel, actSel, projSel]),
     el('div', { className: 'row' }, [
