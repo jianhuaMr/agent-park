@@ -2,6 +2,7 @@
  * Pure window-behaviour decisions of the desktop shell (no Electron imports, unit-tested in
  * tests/unit/shell/windowPolicy.test.ts). windows.ts and index.ts apply them.
  */
+import type { MenuCommand, OpenInMain } from '@shared/ipc';
 import { isReopenUrl } from './recovery';
 import type { Rect } from './windowState';
 
@@ -129,6 +130,26 @@ export function closeWindowAction(focused: 'main' | 'board' | 'other' | null): '
   if (focused === 'main') return 'closeMain';
   if (focused === 'board') return 'leaveBoard';
   return 'none';
+}
+
+/**
+ * (v0.1.2) macOS: which window's page carries out a choice from the menu bar. The camera's choices go to
+ * the board while that has the focus: it has no buttons, and with a mouse that scrolls smoothly Cmd+ and
+ * Cmd- are the only way to come closer (docs/MACOS.md §2.1). Everything else is the main window's.
+ */
+export function menuCommandWindow(command: MenuCommand, focused: 'main' | 'board' | 'other' | null): 'main' | 'board' {
+  return focused === 'board' && (command === 'home' || command === 'zoomIn' || command === 'zoomOut') ? 'board' : 'main';
+}
+
+/** (v0.1.2) `ShowMainOptions.open` as another page sent it: anything that is not one of the known things is null */
+export function openInMain(value: unknown): OpenInMain | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const v = value as { kind?: unknown; agentId?: unknown; staffId?: unknown; departmentId?: unknown };
+  const id = (x: unknown): x is string => typeof x === 'string' && x.length > 0 && x.length <= 200;
+  if ((v.kind === 'detail' || v.kind === 'delivery') && id(v.agentId)) return { kind: v.kind, agentId: v.agentId };
+  if (v.kind === 'profile' && id(v.staffId)) return { kind: 'profile', staffId: v.staffId };
+  if (v.kind === 'department' && id(v.departmentId)) return { kind: 'department', departmentId: v.departmentId };
+  return null;
 }
 
 export interface MainCloseInput {

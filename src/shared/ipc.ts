@@ -25,7 +25,7 @@ import type {
   UpdateStatus
 } from './types';
 
-/** (v0.3.0) 'board': the read-only office on a second display (docs/BOARD.md) */
+/** (v0.3.0) 'board': the park on a second display (docs/BOARD.md) */
 export type WindowKind = 'main' | 'widget' | 'playground' | 'board';
 
 /** (v0.3.0) an optional object key (`board?`, `me?`, `dnd?`) is partial too */
@@ -209,6 +209,8 @@ export interface IpcEvents {
   'ui:focusAgent': AgentId;
   /** (WP9) the widget asked the main window to open a settings tab (ShowMainOptions.settingsTab) */
   'ui:openSettings': ShowMainSettingsTab;
+  /** (v0.1.2) the board asked the main window to open something it has no room for (ShowMainOptions.open) */
+  'ui:open': OpenInMain;
   'update:status': UpdateStatus;
   /** (WP8) the user came back after >= 5 min of system idle (sent to the widget) */
   'ui:returned': { awayMs: number; since: number };
@@ -222,7 +224,10 @@ export interface IpcEvents {
   'me:state': import('./me').MeState;
   /** (v0.1.2) the island's memory changed (to the main window; after notes at most once a second) */
   'park:memory': import('./parkMemory').ParkMemory;
-  /** (v0.1.2, macOS) a choice from the menu bar that the main window's page carries out */
+  /**
+   * (v0.1.2, macOS) a choice from the menu bar that the main window's page carries out; the camera's also go
+   * to the board while that has the focus (shell/windowPolicy.ts `menuCommandWindow`)
+   */
   'ui:menu': MenuCommand;
   /** (v0.1.2, macOS) how the main window stands: in full screen its traffic lights are gone */
   'ui:window': MainWindowState;
@@ -239,8 +244,19 @@ export interface MainWindowState {
 export type ShowMainSettingsTab = 'hooks' | 'about';
 export const SHOW_MAIN_SETTINGS_TABS: readonly ShowMainSettingsTab[] = ['hooks', 'about'];
 
+/** (v0.1.2) what a click on the board opens in the main window: the board has a card, but no panels */
+export type OpenInMain =
+  /** a person's details (the card's 详情); the delivery they have for the user */
+  | { kind: 'detail' | 'delivery'; agentId: AgentId }
+  /** somebody without a session */
+  | { kind: 'profile'; staffId: string }
+  /** a department's sign (the pixel office) */
+  | { kind: 'department'; departmentId: string };
+
 export interface ShowMainOptions {
   settingsTab?: ShowMainSettingsTab;
+  /** (v0.1.2) */
+  open?: OpenInMain;
 }
 
 export type InvokeChannel = keyof IpcInvoke;
@@ -303,6 +319,7 @@ export const EVENT_CHANNELS: EventChannel[] = [
   'env:changed',
   'ui:focusAgent',
   'ui:openSettings',
+  'ui:open',
   'update:status',
   'ui:returned',
   'widget:anchor',
@@ -384,6 +401,8 @@ export interface OfficeAPI {
   onFocusAgent(cb: (id: AgentId) => void): Unsubscribe;
   /** (WP9) */
   onOpenSettings(cb: (tab: ShowMainSettingsTab) => void): Unsubscribe;
+  /** (v0.1.2) 'ui:open' (main window); optional: absent from older preloads */
+  onOpen?(cb: (what: OpenInMain) => void): Unsubscribe;
   onUpdateStatus(cb: (s: UpdateStatus) => void): Unsubscribe;
   /** (WP8) */
   onReturned(cb: (r: { awayMs: number; since: number }) => void): Unsubscribe;

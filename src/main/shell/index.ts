@@ -12,7 +12,7 @@ import { rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { app, BrowserWindow, clipboard, dialog, powerMonitor, session, shell as electronShell } from 'electron';
 import { awayDigestIds } from '@shared/collab';
-import { SHOW_MAIN_SETTINGS_TABS, type IpcEvents, type MenuCommand, type ResumeResult, type ShowMainSettingsTab } from '@shared/ipc';
+import { SHOW_MAIN_SETTINGS_TABS, type IpcEvents, type MenuCommand, type OpenInMain, type ResumeResult, type ShowMainSettingsTab } from '@shared/ipc';
 import type { AgentId, AgentSnapshot } from '@shared/types';
 import type { ShellDeps, ShellHandle } from '../contracts';
 import { combineDisposers, errorMessage, handle, invokeLocal, onSend, sendTo } from '../ipc';
@@ -36,7 +36,7 @@ import { buildWidgetMenuModel, isFocusActive, outlineWidgetMenu, type WidgetMenu
 import { WindowManager } from './windows';
 import { logDir, logEvent } from '../diagnostics/log';
 import { recordStartupIssue, softStepSync } from '../diagnostics/startupIssues';
-import { closeWindowAction, startMainHidden } from './windowPolicy';
+import { closeWindowAction, menuCommandWindow, openInMain, startMainHidden } from './windowPolicy';
 import { BoardController } from './boardController';
 import { rendererHeartbeat } from './rendererGuard';
 import type { TrayAction } from './trayMenu';
@@ -341,15 +341,28 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
     if (boardWin) sendTo(boardWin.webContents, channel, payload);
   }
 
-  function showMain(focusAgentId?: AgentId, settingsTab?: ShowMainSettingsTab): void {
+  function showMain(focusAgentId?: AgentId, settingsTab?: ShowMainSettingsTab, open?: OpenInMain | null): void {
     if (disposed) return;
     const win = windows.showMain();
     if (win && focusAgentId) windows.sendToMain('ui:focusAgent', focusAgentId);
     if (win && settingsTab) windows.sendToMain('ui:openSettings', settingsTab);
+    // (v0.1.2) after the choice of the person: it opens on them
+    if (win && open) windows.sendToMain('ui:open', open);
   }
 
-  /** (v0.1.2) a choice from a menu that the main window's page carries out: the window comes forward for it */
+  /** which of the app's windows has the focus */
+  function focusedWindow(): 'main' | 'board' | 'other' | null {
+    const focused = BrowserWindow.getFocusedWindow();
+    return !focused ? null : focused === windows.mainWindow ? 'main' : focused === board.window ? 'board' : 'other';
+  }
+
+  /** (v0.1.2) a choice from a menu that a page carries out: the main window comes forward for it, unless it is the board's */
   function askPage(command: MenuCommand): void {
+    const boardWin = board.window;
+    if (boardWin && menuCommandWindow(command, focusedWindow()) === 'board') {
+      sendTo(boardWin.webContents, 'ui:menu', command);
+      return;
+    }
     showMain();
     windows.sendToMain('ui:menu', command);
   }
@@ -519,11 +532,8 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
     isPackaged: app.isPackaged,
     settings,
     closeMain: () => {
-      const focused = BrowserWindow.getFocusedWindow();
-      const main = windows.mainWindow;
-      const kind = !focused ? null : focused === main ? 'main' : focused === board.window ? 'board' : 'other';
-      const action = closeWindowAction(kind);
-      if (action === 'closeMain') main?.close();
+      const action = closeWindowAction(focusedWindow());
+      if (action === 'closeMain') windows.mainWindow?.close();
       else if (action === 'leaveBoard') board.set(false);
     },
     state: (): AppMenuState => ({
@@ -689,7 +699,9 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       // (WP9) optional settings tab to open (the widget's "precise mode" link); unknown tabs are ignored
       const tab = opts && typeof opts === 'object' ? (opts as { settingsTab?: unknown }).settingsTab : undefined;
       const settingsTab = SHOW_MAIN_SETTINGS_TABS.find((x) => x === tab);
-      showMain(typeof focusAgentId === 'string' && focusAgentId ? focusAgentId.slice(0, 200) : undefined, settingsTab);
+      // (v0.1.2) optional: what a click on the board opens here; anything else is ignored
+      const open = opts && typeof opts === 'object' ? openInMain((opts as { open?: unknown }).open) : null;
+      showMain(typeof focusAgentId === 'string' && focusAgentId ? focusAgentId.slice(0, 200) : undefined, settingsTab, open);
     }),
     handle('shell:setWidgetEnabled', (_e, enabled) => {
       if (typeof enabled !== 'boolean') throw new Error('INVALID_ARGS: enabled must be a boolean');
