@@ -409,12 +409,12 @@ export class Plays {
     // who comes to me with a request has it in the hand
     return a.level === 'waiting' && !a.play && a.to?.id.startsWith('ask') ? 'bring' : this.hushed.has(a) ? 'tiptoe' : 'walk';
   }
-  /** who walks by somebody asleep does it softly; not who comes with a request or a folder, or runs for the photo */
+  /** who walks by somebody asleep does it softly; not who comes with a request or a folder, or runs for the photo, and not on the second screen */
   private hush(): void {
     const all = this.h.actors;
     let sleepers: Actor[] | null = null;
     for (const a of all.values()) {
-      const quiet = !this.calm && a.way.length > 0 && !a.outside && !a.air && !needsMe(a.level) && a.play?.kind !== 'photo' && a.play?.kind !== 'deliver';
+      const quiet = !this.calm && this.pastimes.wide && a.way.length > 0 && !a.outside && !a.air && !needsMe(a.level) && a.play?.kind !== 'photo' && a.play?.kind !== 'deliver';
       if (quiet) sleepers ??= [...all.values()].filter((o) => !o.outside && !o.air && this.sleeps(o));
       const r = this.hushed.has(a) ? HUSH_FAR : HUSH_NEAR;
       if (quiet && sleepers!.some((o) => o !== a && Math.hypot(o.x - a.x, o.z - a.z) < r)) this.hushed.add(a);

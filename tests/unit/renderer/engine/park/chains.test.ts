@@ -420,6 +420,19 @@ describe('softly past a sleeper (F4)', () => {
     // more steps to a metre than anybody else takes (about two)
     expect(steps / metres).toBeGreaterThan(2.8);
   });
+  it('not on the second screen: everybody goes as before there', () => {
+    const w = world();
+    w.sim.leisure(false);
+    const o = naps(w).find((a) => Math.hypot(a.x - TREE.x, a.z - TREE.z) < 2.6 && a.spot!.seat !== 'ground')!;
+    w.sim.walkMe(o.x + ((o.x - TREE.x) / dist(o, TREE)) * 0.95, o.z + ((o.z - TREE.z) / dist(o, TREE)) * 0.95);
+    let near = Infinity;
+    w.until(() => {
+      near = Math.min(near, ...naps(w).map((a) => dist(a, w.me)));
+      expect(hushed(w).size).toBe(0);
+      return w.me.spot !== null;
+    }, 30);
+    expect(near).toBeLessThan(1.4);
+  });
   it('who has to come to me, or carries something, goes as ever', () => {
     const w = new World([agent('a', idle)], true, names(9), 2);
     w.sim.settle();
