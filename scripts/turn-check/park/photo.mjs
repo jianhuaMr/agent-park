@@ -169,40 +169,62 @@ piece('photo.faces', async ({ open, say, map }) => {
 const PLACES = "__park.actors().filter((a) => a.play?.kind === 'photo').map((a) => a.id + ' ' + (a.play.spot ?? a.goal)?.x.toFixed(2) + ' ' + (a.play.spot ?? a.goal)?.z.toFixed(2)).sort()";
 const other = (/** @type {string[]} */ a, /** @type {string[]} */ b) => a.filter((x, i) => x !== b[i]).length;
 
-piece('photo.steady', async ({ open, say, map }) => {
-  const hip = (await map()).P.hipY;
+/**
+ * The same faces from the places where they stand, once all of them have turned to where the camera is now. The
+ * product decides about new places in the picture in which the island has come to rest, for a group that looks
+ * here; on the screen they still look to where the camera was, and an arm or the hair of somebody turned
+ * otherwise hides another part. Within one moment they are turned, painted and turned back: nothing goes on
+ * @param {number} hip
+ */
+const TURNED = (hip) => `(() => { const who = __park.actors().filter((a) => a.play?.kind === 'photo'), to = __park.e().getPose().yaw + Math.PI / 4, was = who.map((a) => a.yaw); for (const a of who) a.yaw = to; try { return __park.faces(who, ${hip}); } finally { who.forEach((a, i) => (a.yaw = was[i])); __park.paint(); } })()`;
+/** the engine says that all of them stand and look here: it tells the page with this, and the shutter opens */
+const STAND = "__park.heard.findLast(([n]) => n === 'gathered')?.[1] === true";
+/** how far each of them looks past the viewer, body, shoulders and head, degrees @param {{ torsoY: number, headY: number }} P */
+const PAST = (P) => `(() => { const to = __park.e().getPose().yaw + Math.PI / 4; return __park.actors().filter((a) => a.play?.kind === 'photo').map((a) => { const d = a.yaw + a.pose[${P.torsoY}] + a.pose[${P.headY}] - to; return Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) * 180 / Math.PI; }); })()`;
+
+piece('photo.steady', async ({ open, say, map, log }) => {
+  const { P } = await map();
   const s = await open({ query: '&empty=1', fresh: true });
   await s.many(15);
   await s.skip(25_000);
   await gather(s);
   await s.stage.rest(1500);
-  let [bad, turns, moved] = [0, 0, 0];
+  let [bad, turns, hid] = [0, 0, 0];
   /** @type {string[]} */
   const notes = [];
   const from = await s.stage.empty(0.06, 0.9);
-  for (let k = 0; k < 8 && !(turns >= 3 && moved); k++) {
-    // the faces are read in the very first picture that stands, before anybody can have left
+  const least = (/** @type {{ seen: number }[]} */ f) => Math.min(...f.map((q) => q.seen));
+  const hidden = (/** @type {{ seen: number }[]} */ f) => f.filter((q) => q.seen < 0.5).length;
+  for (let k = 0; k < 8 && !(turns >= 3 && hid); k++) {
+    // the old places are read in the very first picture that stands, before anybody can have left them
     await s.eval(`void (window.__rest = { was: null, moved: false, faces: null })`);
-    await s.watch(`(() => { const R = __rest, y = __park.e().getPose().yaw, on = ${PLACES}; const goes = R.was !== null && Math.abs(y - R.was) > 1e-6; R.was = y; if (goes) R.moved = true; else if (R.moved && !R.faces && !__park.e().orbit.around.busy) { const w = __probe.S.watch; __probe.S.watch = null; R.faces = ${FACES(hip)}; __probe.S.watch = w; } return { on, goes, done: !!R.faces }; })()`);
+    await s.watch(`(() => { const R = __rest, y = __park.e().getPose().yaw, on = ${PLACES}; const goes = R.was !== null && Math.abs(y - R.was) > 1e-6; R.was = y; if (goes) R.moved = true; else if (R.moved && !R.faces && !__park.e().orbit.around.busy) { const w = __probe.S.watch; __probe.S.watch = null; R.faces = ${TURNED(P.hipY)}; __probe.S.watch = w; } return { on, goes, done: !!R.faces }; })()`);
     const a = await s.stage.play({ hz: 60, ms: 4200, hands: [{ down: 20, up: 1500, path: (ms) => ({ x: from.x + 560 * (0.5 - Math.cos((Math.PI * Math.min(ms, 1400)) / 1400) / 2), y: from.y }) }] });
     await s.watch(null);
     const turned = Math.abs(/** @type {Row} */ (a[a.length - 1]).yaw - /** @type {Row} */ (a[0]).yaw);
     const stood = a.findIndex((r) => r.w.done);
     need(stood > 0, 'the view never comes to rest');
-    const faces = /** @type {{ seen: number }[]} */ (await s.eval('__rest.faces'));
+    const before = /** @type {{ seen: number }[]} */ (await s.eval('__rest.faces'));
     if (turned > 60) turns++;
     const first = /** @type {Row} */ (a[0]).w.on;
     const way = max(a.slice(0, stood).map((r) => other(first, r.w.on)));
     if (way) bad += way, notes.push(`${way} on the way`);
-    await s.skip(6000);
-    const now = await s.eval(PLACES);
-    const after = other(first, now);
-    const hidden = faces.filter((f) => f.seen < 0.5).length;
-    if (after && hidden) moved++;
+    // whether they went to other places or only turned: the next look is at a group that is done
+    const took = await s.until(STAND, 12);
+    if (took > 12) bad++, notes.push('they never stand and look here');
+    const now = /** @type {{ seen: number }[]} */ (await s.eval(FACES(P.hipY)));
+    const past = /** @type {number[]} */ (await s.eval(PAST(P)));
+    const after = other(first, await s.eval(PLACES));
+    log(`  photo.steady: turned ${turned.toFixed(0)}; where they stood the least seen face ${(least(before) * 100).toFixed(0)}%, ${hidden(before)} hidden; ${after} took new places; done ${took.toFixed(1)} s later, then ${(least(now) * 100).toFixed(0)}%, ${hidden(now)} hidden, ${Math.max(...past).toFixed(0)} degrees past the viewer`);
+    if (hidden(before)) hid++;
     // a face just at the half may be read either way
-    else if (after && Math.min(...faces.map((f) => f.seen)) > 0.6) bad += after, notes.push(`${after} at rest, although every face is to be seen`);
+    else if (after && least(before) > 0.6) bad += after, notes.push(`${after} at rest, although every face is to be seen`);
+    if (hidden(now)) bad += hidden(now), notes.push(`${hidden(now)} faces hidden once they are done`);
+    const away = past.filter((d) => d > 20).length;
+    if (away) bad += away, notes.push(`${away} look past the viewer`);
+    await s.skip(3000);
   }
-  say('photo.steady', bad, moved ? turns : Math.min(turns, 2), `${notes.join(', ') || `${turns} turns`}; after ${moved} they took new places${moved ? '' : ', so nothing proves that they can'}`);
+  say('photo.steady', bad, hid ? turns : Math.min(turns, 2), `${notes.join(', ') || `${turns} turns`}; after ${hid} a face was hidden where they stood${hid ? '' : ', so nothing proves that this is seen'}`);
 });
 
 piece('photo.pitch', async ({ open, say }) => {
