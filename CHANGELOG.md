@@ -71,6 +71,69 @@
 - `5e2377f` [Docs] macOS: name the four things that are written but wait for a Mac in the next version
 - `d9b5b5d` [Park] Merge the macOS work into v0.1.2
   - 为什么（以上）：把推到下一个版本的内容写进任务书；macOS 上按系统的规矩来（隐藏标题栏和红绿灯、完整的菜单栏、程序坞菜单和角标、菜单栏图标、通知、触控板、平板副屏、挂件面板窗口、两个试用磁盘映像和对应的检查）。托盘和通知里的中间点换成逗号和括号，Windows 上相同。macOS 上的效果都还没有在真机上验证，见 `docs/MACOS.md`。
+- `58d003b` [Docs] CHANGELOG: the macOS work and what moves to the next version
+- `86ea40d` [Park] Add what each person is like, and the feelings their work gives them
+- `151508a` [Park] Add places to spend a while, short gestures, cups that change hands and stones over the pond
+- `888a760` [Park] Give free people things to do, alone and together, and let them care about me
+- `2308498` [Park] Tell the park when I am back after a long time and when the pointer rests on somebody
+- `715772e` [Park] Add free people and a single pastime to the playground
+- `3a706a1` [Park] Relief after an error only when the work goes on or is done
+- `fed86fb` [Park] Turn round when the others are gone, walk back from a step aside, and do not set out into somebody
+- `d9a2536` [Park] Keep the second screen to a stroll now and then
+- `e53c9d4` [Park] Bring the coffee to my side, also on a blanket; one cup a hand; count lifts from lift to lift
+- `e3a1ec0` [Docs] PARK.md: what free people do, and what the second screen shows
+- `18dd0f8` [Park] Keep the laptop shut while the next task is still in the air
+- `16f4c61` [Park] Begin at once what is done where somebody already stands
+- `f31503b` [Park] Walk softly past somebody asleep
+- `d644495` [Park] Show what the island remembers: photos, own seats, old friends, a young tree
+- `1a1d4bb` [Park] Let one thing lead to another: leaf, crumbs and birds, ducks and stones
+- `a3492e5` [Docs] PARK.md: what leads to what, and what the island remembers
+- `57a2aba` [Park] A project sits where there is room for it, not where one of them used to
+- `8031933` [Park] Drop the rule that takes a new project to one member's old table
+- `c408f13` [Park] Stand still after a click right beside me
+- `615370f` [Park] Begin the notes anew when the memory was emptied
+- `1e9811b` [Park] Give two of a kind at one table two colours
+- `8e276c9` [Park] Walk softly in the main window alone
+- `63229ee` [Test] Notes of an emptied memory are not told
+- `c9ae37c` [Park] Time what only waits by the clock, and take the leaf off with air between the heads
+- `c668281` [Park] Let who leaves on their last steps walk out instead of vanishing
+- `d7ac6bf` [Test] Check the time of a note only where it has one
+- `9edd904` [Docs] PARK.md: what waits by the clock, tables with room, colours of the things
+- `f361084` [Park] Merge w2-sim into v0.1.2
+- `44a5bd5` [Test] Look for words that leap where people sit close: one project at the long table
+- `d8d780c` [Park] Boards as wide as their names, with the name painted on the face
+- `7cd30e4` [Park] A name under the pointer hides no neighbour, and old news gets no word
+- `ee2fc1f` [Park] The card goes round faces and controls; a narrow window's panel leaves the buttons free
+- `9ab2879` [Park] A board's name is there or not, never half gone at rest
+- `d8b4d7d` [Park] Dialogs, the detail menu and the follow note fit every window
+- `8bb53e0` [Park] The boards step aside for the group photo
+- `0069006` [Park] The follow note is always under the numbers; a note's focus ring is round
+- `b087741` [Park] Merge w2-polish into v0.1.2
+- `88849c7` [Park] Unwatched, a park at rest sleeps after three seconds by the clock
+- `26d8081` [Test] Window tests follow the window that is one canvas
+- `75020e0` [Test] The screenshots of the main window open the panel first
+- `1a7043f` [Test] The widget's watchdog is tested on the widget alone
+- `25cb7f4` [Test] A window without the focus: three seconds later nothing is painted, and it goes on afterwards
+- `ee69f6c` [Test] One project at one table under its name, and I sit down where I click
+- `a6ef22b` [Test] The four corners, the panel, the card, the details, the notes, Esc and the new settings
+- `082b15a` [Test] The photo's zoom is tested in a window that leaves room to come closer
+- `3bee01d` [Test] A click on somebody waits until the island rests
+- `3eea79f` [Test] Unwatched, the word about a change may have its three seconds first
+- `0fe5910` [Park] Merge w2-e2e into v0.1.2
+- `f04cbad` [Park] Let the size that is on its way change around the hand that moves the island aside
+- `49aaf82` [Park] Let two photos that are painted at once end each on their own
+- `be4a56a` [Park] Leave half of a very slow card's time to the rest of the window
+- `7899e0d` [Park] Give back the memory of the island's models and, while the window is away, of its pictures
+- `25311a3` [Park] The photo keeps a sun map of its own while it is painted beside a moving island
+- `371000d` [Park] Merge w2-old into v0.1.2
+- `4103fcf` [Park] Engine: a window that is looked at without the focus can play on
+- `06ca229` [Park] The canvas of the main window becomes one that another window can use
+- `d82d36a` [Park] The main window opens a person, a delivery or a profile that another window asks for
+- `d11e073` [Park] Board mode takes the mouse: names, the card, turning and zooming as in the main window
+- `e3dfe57` [Test] Board: the mouse does on it what it does in the main window, and no window moves
+- `ed7e613` [Docs] Board mode: what the mouse can do on it, and what is still to be tried on a Mac
+- `67a0d04` [Park] Merge w2-board into v0.1.2
+  - 为什么（以上）：没事的人有自己的事做，东西之间有来往，岛记得发生过的事；界面按试用反馈打磨；真窗口测试跟上新界面；留下的旧问题；副屏原来按只读设计，在平板当显示器时点不了，改成和主窗口一样能用鼠标。
 
 ## v0.1.1 — 2026-12-24
 
