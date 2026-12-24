@@ -1,39 +1,62 @@
-/** Agent list: search, department groups (collapsible, counts), subagents nested, offline group. */
+/**
+ * (v0.1.2) The 同事 page of the panel (docs/tasks/V012.md C4–C5): the search, a row of tools to
+ * filter by, then everybody in groups by what they need from the person. Three lines a person;
+ * helpers stand under their lead.
+ */
 import { memo, useEffect, useMemo, useRef } from 'react';
+import type { AttentionLevel } from '@shared/attention';
+import { PROVIDER_LABEL } from '@shared/provider';
 import type { AgentSnapshot, Locale } from '@shared/types';
+import type { MessageKey } from '../../i18n';
 import { agentPhrase } from '../../i18n/agentText';
-import { formatRelativeTime } from '../../i18n/format';
-import { buildGroups, toneLabel, toneOf, type ListGroup } from '../../store/selectors';
+import { toneOf } from '../../store/selectors';
 import { officeActions, officeStore, useOffice } from '../../store/store';
-import { useNow, useT } from '../hooks';
+import { useT } from '../hooks';
+import { NARROW_QUERY } from '../lib/narrow';
+import { buildPeople, effectiveFilter, entryOf, isFolded, toolsSeen, type PeopleGroup, type PersonRow, type ToolFilter } from '../lib/people';
 import { AgentAvatar, OriginBadge, ProviderMark, StatusDot } from './common';
 import { Icon } from './Icon';
-import { THEME_COLOR, THEME_ICON } from '../lib/themes';
 
-export function AgentList({ compact }: { compact: boolean }): React.JSX.Element {
+/** the row was asked for: the camera goes there and the card comes up; somebody who left has no place in the park, so their details open */
+export function choosePerson(a: AgentSnapshot): void {
+  const s = officeActions();
+  if (a.status === 'offline') {
+    s.showDetail(a.id);
+    return;
+  }
+  s.select(a.id, { focus: true });
+  // a narrow window: the panel lies over the park and would hide the person and their card
+  if (window.matchMedia(NARROW_QUERY).matches) s.closeSide();
+}
+
+export function AgentList(): React.JSX.Element {
   const t = useT();
   const agents = useOffice((s) => s.agents);
   const order = useOffice((s) => s.order);
   const locale = useOffice((s) => s.locale);
   const search = useOffice((s) => s.ui.search);
-  const collapsed = useOffice((s) => s.ui.collapsedGroups);
+  const picked = useOffice((s) => s.ui.toolFilter);
+  const folded = useOffice((s) => s.ui.collapsedGroups);
   const selectedId = useOffice((s) => s.selectedId);
   const inputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  const staff = useOffice((s) => s.staff);
-  const groups = useMemo(() => buildGroups(agents, order, search, locale, staff), [agents, order, search, locale, staff]);
-  const total = order.length;
-  // (v0.2.1) a search never leaves the person receiving instructions in doubt: a single match is
-  // selected, and a selection the search hides is named above the results
-  const shownIds = useMemo(() => groups.flatMap((g) => g.rows.map((r) => r.agent.id)), [groups]);
-  const onlyMatch = search.trim() && shownIds.length === 1 ? shownIds[0] : undefined;
+  const all = useMemo(() => order.map((id) => agents[id]).filter((a): a is AgentSnapshot => !!a), [agents, order]);
+  const tools = useMemo(() => toolsSeen(all), [all]);
+  const filter = effectiveFilter(picked, all);
+  const groups = useMemo(() => buildPeople(agents, order, { query: search, filter, locale }), [agents, order, search, filter, locale]);
+
+  // a search never leaves the person in doubt: a single match is chosen, and a choice the search
+  // hides is named above the results
+  const shownIds = useMemo(() => groups.flatMap((g) => g.rows.flatMap((r) => [r.agent.id, ...r.helpers.map((h) => h.id)])), [groups]);
+  const leads = useMemo(() => groups.flatMap((g) => g.rows), [groups]);
+  const onlyMatch = search.trim() && leads.length === 1 ? leads[0] : undefined;
   useEffect(() => {
-    if (onlyMatch && onlyMatch !== officeStore.getState().selectedId) officeActions().select(onlyMatch);
+    if (onlyMatch && onlyMatch.agent.status !== 'offline' && onlyMatch.agent.id !== officeStore.getState().selectedId) officeActions().select(onlyMatch.agent.id);
   }, [onlyMatch]);
   const hiddenSelected = search.trim() && selectedId && !shownIds.includes(selectedId) ? agents[selectedId] : undefined;
 
-  // keep the selected row visible (selection may come from the office, a toast or the tray)
+  // keep the chosen row in view (the choice may come from the park, a note or the tray)
   useEffect(() => {
     if (!selectedId) return;
     const raf = requestAnimationFrame(() => {
@@ -42,16 +65,18 @@ export function AgentList({ compact }: { compact: boolean }): React.JSX.Element 
       if (!box || !row) return;
       const b = box.getBoundingClientRect();
       const r = row.getBoundingClientRect();
-      const stickyHead = 32; // group headers stick to the top
+      const stickyHead = 30; // group heads stick to the top
       if (r.top < b.top + stickyHead) box.scrollTop += r.top - b.top - stickyHead;
       else if (r.bottom > b.bottom) box.scrollTop += r.bottom - b.bottom + 4;
     });
     return () => cancelAnimationFrame(raf);
-  }, [selectedId, compact]);
+  }, [selectedId]);
+
+  const filters: { value: ToolFilter; label: string }[] = [{ value: 'all', label: t('people.all') }, ...tools.map((p) => ({ value: p, label: PROVIDER_LABEL[p] }))];
 
   return (
-    <div className={`ao-list${compact ? ' is-compact' : ''}`} data-testid="agent-list">
-      <div className="ao-list-head">
+    <div className="ao-people" data-testid="agent-list">
+      <div className="ao-people-head">
         <div className="ao-search">
           <Icon name="search" size={14} />
           <input
@@ -78,6 +103,24 @@ export function AgentList({ compact }: { compact: boolean }): React.JSX.Element 
             <kbd>/</kbd>
           )}
         </div>
+        {/* one tool only: nothing to choose between */}
+        {tools.length > 1 ? (
+          <div className="ao-chips" role="radiogroup" aria-label={t('people.filter')} data-testid="tool-filter">
+            {filters.map((f) => (
+              <button
+                key={f.value}
+                type="button"
+                role="radio"
+                aria-checked={f.value === filter}
+                className={`ao-chip${f.value === filter ? ' is-active' : ''}`}
+                onClick={() => officeActions().setToolFilter(f.value)}
+                data-tool={f.value}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
       </div>
 
       {hiddenSelected ? (
@@ -89,103 +132,49 @@ export function AgentList({ compact }: { compact: boolean }): React.JSX.Element 
           </button>
         </div>
       ) : null}
-      <div className="ao-list-scroll" ref={scrollRef}>
+      <div className="ao-people-scroll" ref={scrollRef}>
         {groups.length === 0 ? (
           <div className="ao-list-empty">{search ? t('list.noMatch', { query: search }) : t('list.empty')}</div>
         ) : (
-          groups.map((g) => (
-            <Group
-              key={g.key}
-              group={g}
-              collapsed={!!collapsed[g.key]}
-              selectedId={selectedId}
-              locale={locale}
-              compact={compact}
-              title={g.offline ? t('list.offline') : g.name}
-            />
-          ))
+          groups.map((g) => <Group key={g.level} group={g} folded={isFolded(g.level, folded)} selectedId={selectedId} locale={locale} />)
         )}
+        <button type="button" className="ao-people-team" onClick={() => officeActions().openPanel({ kind: 'team' })} title={t('top.teamHint')} data-testid="open-team">
+          <Icon name="team" size={14} />
+          {t('people.team')}
+          <Icon name="chevronRight" size={12} />
+        </button>
       </div>
-      {total > 0 ? <div className="ao-list-foot" aria-hidden="true" /> : null}
     </div>
   );
 }
 
-function Group({
-  group,
-  collapsed,
-  selectedId,
-  locale,
-  compact,
-  title
-}: {
-  group: ListGroup;
-  collapsed: boolean;
-  selectedId: string | null;
-  locale: Locale;
-  compact: boolean;
-  title: string;
-}): React.JSX.Element {
+function groupTitle(level: AttentionLevel): MessageKey {
+  return `people.group.${level}` as MessageKey;
+}
+
+function Group({ group, folded, selectedId, locale }: { group: PeopleGroup; folded: boolean; selectedId: string | null; locale: Locale }): React.JSX.Element {
   const t = useT();
+  const title = t(groupTitle(group.level));
   return (
-    <section className={`ao-group${group.offline ? ' is-offline' : ''}`}>
+    <section className={`ao-pgroup st-${group.level}`} data-level={group.level}>
       <button
         type="button"
-        className="ao-group-head"
-        aria-expanded={!collapsed}
-        onClick={() => officeActions().toggleGroup(group.key)}
-        title={group.cwd || title}
+        className="ao-pgroup-head"
+        aria-expanded={!folded}
+        onClick={() => officeActions().toggleGroup(group.level, folded)}
         aria-label={t('list.toggleGroup', { name: title })}
       >
-        <Icon name={collapsed ? 'chevronRight' : 'chevronDown'} size={14} className="ao-group-chevron" />
-        {group.theme ? (
-          // the department's theme icon (OFFICE.md §1.7); its folders are in the tooltip
-          <span className="ao-group-icon" style={{ color: THEME_COLOR[group.theme] }}>
-            <Icon name={THEME_ICON[group.theme]} size={14} />
-          </span>
-        ) : (
-          <Icon name={group.offline ? 'door' : 'folder'} size={14} className="ao-group-icon" />
-        )}
-        <span className="ao-group-name">{title}</span>
-        {/* counted like the top bar (TRUST.md §2.6): certain waits, errors, guessed waits, working; never "unconfirmed" as working */}
-        {group.waiting > 0 ? (
-          <span className="ao-group-badge st-waiting" title={t('wdg.level.waiting')} data-testid="group-badge-waiting">
-            {group.waiting}
-          </span>
-        ) : null}
-        {group.error > 0 ? (
-          <span className="ao-group-badge st-error" title={t('wdg.level.error')} data-testid="group-badge-error">
-            {group.error}
-          </span>
-        ) : null}
-        {group.maybe > 0 ? (
-          <span className="ao-group-badge st-maybeWaiting" title={t('wdg.level.maybeWaiting')} data-testid="group-badge-maybe">
-            {group.maybe}
-          </span>
-        ) : null}
-        {group.working > 0 ? (
-          <span className="ao-group-badge st-working" title={t('wdg.level.working')} data-testid="group-badge-working">
-            {group.working}
-          </span>
-        ) : null}
-        {group.unconfirmed > 0 ? (
-          <span className="ao-group-badge st-unconfirmed" title={t('wdg.level.unconfirmed')} data-testid="group-badge-unconfirmed">
-            {group.unconfirmed}
-          </span>
-        ) : null}
-        <span className="ao-group-count">{group.rows.length}</span>
+        <span className={`ao-dot st-${group.level}`} aria-hidden="true" />
+        <span className="ao-pgroup-name">{title}</span>
+        <span className="ao-pgroup-count" data-testid={`group-count-${group.level}`}>
+          {group.rows.length}
+        </span>
+        <Icon name={folded ? 'chevronRight' : 'chevronDown'} size={12} className="ao-pgroup-chevron" />
       </button>
-      {collapsed ? null : (
-        <ul className="ao-rows" role="listbox" aria-label={title}>
+      {folded ? null : (
+        <ul className="ao-persons" aria-label={title}>
           {group.rows.map((r) => (
-            <AgentRow
-              key={r.agent.id}
-              agent={r.agent}
-              depth={r.depth}
-              selected={r.agent.id === selectedId}
-              locale={locale}
-              compact={compact}
-            />
+            <Person key={r.agent.id} row={r} selectedId={selectedId} locale={locale} />
           ))}
         </ul>
       )}
@@ -193,64 +182,66 @@ function Group({
   );
 }
 
-const AgentRow = memo(function AgentRow({
-  agent: a,
-  depth,
-  selected,
-  locale,
-  compact
-}: {
-  agent: AgentSnapshot;
-  depth: 0 | 1;
-  selected: boolean;
-  locale: Locale;
-  compact: boolean;
-}): React.JSX.Element {
+const Person = memo(function Person({ row, selectedId, locale }: { row: PersonRow; selectedId: string | null; locale: Locale }): React.JSX.Element {
   const t = useT();
-  const now = useNow(15_000);
-  const phrase = agentPhrase(a, locale);
-  const when = formatRelativeTime(a.lastActivityAt, now, locale);
-  // (WP9) the legend look: a guessed wait is pale amber, "unconfirmed" grey (TRUST.md §2.6)
-  const tone = toneOf(a);
+  const a = row.agent;
+  const entry = entryOf(a);
+  // the title of what they are on; a session without one is known by its project
+  const title = a.title ?? a.project.name;
+  // a helper who needs the person speaks for the lead
+  const state = row.urgentChild ? t('people.helperSays', { name: row.urgentChild.displayName, phrase: agentPhrase(row.urgentChild, locale) }) : agentPhrase(a, locale);
+  const selected = a.id === selectedId;
   return (
-    <li
-      role="option"
-      aria-selected={selected}
-      className={`ao-row st-${tone}${selected ? ' is-selected' : ''}${depth ? ' is-child' : ''}`}
-      data-agent-id={a.id}
-      tabIndex={0}
-      onClick={() => officeActions().select(a.id, { focus: true })}
-      onDoubleClick={() => officeActions().setFollow(a.id)}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          officeActions().select(a.id, { focus: true });
-        }
-      }}
-    >
-      {depth ? <span className="ao-row-branch" aria-hidden="true" /> : null}
-      <AgentAvatar agent={a} size={compact ? 24 : 32} status={tone} />
-      <div className="ao-row-main">
-        <div className="ao-row-top">
-          <span className="ao-row-name">{a.displayName}</span>
-          {a.kind === 'subagent' ? <span className="ao-badge origin-intern">{t('kind.subagent')}</span> : <OriginBadge origin={a.origin} />}
-          {a.kind === 'main' ? <ProviderMark sessionId={a.sessionId} /> : null}
-          {compact ? <span className="ao-row-phrase-inline">{phrase}</span> : null}
-          <span className="ao-row-time" title={new Date(a.lastActivityAt).toLocaleString()}>
-            {when}
-          </span>
-        </div>
-        {compact ? null : (
-          <div className="ao-row-bottom">
-            <span className={`ao-pill sm st-${tone}`}>
-              <StatusDot status={tone} pulse={tone === 'waiting'} />
-              {toneLabel(a, locale)}
-              {tone === 'waiting' ? '!' : tone === 'maybeWaiting' || tone === 'unconfirmed' ? '?' : ''}
-            </span>
-            <span className="ao-row-phrase">{phrase}</span>
+    <li className="ao-person-item">
+      <div
+        role="button"
+        aria-pressed={selected}
+        className={`ao-person st-${row.level}${selected ? ' is-selected' : ''}`}
+        data-agent-id={a.id}
+        tabIndex={0}
+        onClick={() => choosePerson(a)}
+        onDoubleClick={() => (a.status === 'offline' ? undefined : officeActions().setFollow(a.id))}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            choosePerson(a);
+          }
+        }}
+      >
+        <AgentAvatar agent={a} size={36} status={row.level} />
+        <div className="ao-person-main">
+          <div className="ao-person-top">
+            <span className="ao-person-name">{a.displayName}</span>
+            {a.kind === 'subagent' ? <span className="ao-badge origin-intern">{t('kind.subagent')}</span> : <ProviderMark sessionId={a.sessionId} />}
+            {entry ? (
+              <span className="ao-person-entry" data-testid="person-entry">
+                {t(`source.${entry}` as MessageKey, { raw: a.entrypoint ?? '' })}
+              </span>
+            ) : null}
+            <OriginBadge origin={a.origin} />
           </div>
-        )}
+          <div className="ao-person-title" title={title}>
+            {title}
+          </div>
+          <div className="ao-person-state">
+            <StatusDot status={row.level} pulse={row.level === 'waiting'} />
+            <span title={state}>{state}</span>
+          </div>
+        </div>
       </div>
+      {row.helpers.length > 0 ? (
+        <ul className="ao-helpers">
+          {row.helpers.map((h) => (
+            <li key={h.id}>
+              <button type="button" className={`ao-helper${h.id === selectedId ? ' is-selected' : ''}`} data-agent-id={h.id} onClick={() => choosePerson(h)}>
+                <AgentAvatar agent={h} size={20} status={toneOf(h)} />
+                <span className="ao-helper-name">{h.displayName}</span>
+                <span className="ao-helper-phrase">{agentPhrase(h, locale)}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </li>
   );
 });

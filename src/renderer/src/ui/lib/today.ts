@@ -19,6 +19,8 @@ import { formatClock } from '../../i18n/format';
 
 export interface TodayRow {
   id: string;
+  /** the kind of the record's moment the line words */
+  kind: CollabKind;
   at: number;
   /** HH:MM, local */
   time: string;
@@ -117,6 +119,7 @@ export function buildToday(
     const text = line(m, index);
     const row: TodayRow = {
       id: m.id,
+      kind: m.kind,
       at: m.startAt,
       time: formatClock(m.startAt),
       agentId: m.agentId,

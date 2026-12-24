@@ -1,15 +1,15 @@
 /**
- * In-app toasts (top-right of the office): max 3, auto-dismiss, click selects the agent.
- * `besideDrawer`: the narrow-layout drawer is open, so they sit left of it (above its scrim).
+ * Notes floating at the top right of the canvas, under the three buttons (store/toasts.ts says
+ * which are up at once and for how long). A click goes to the person; the folded line "又有 N 件完成"
+ * opens the 动态 page.
  */
 import { useEffect, useRef, useState } from 'react';
 import { localizeFeed } from '../../i18n/agentText';
 import { officeActions, useOffice, type Toast } from '../../store/store';
+import { lifeOf } from '../../store/toasts';
 import { useT } from '../hooks';
 import { AgentAvatar } from './common';
 import { Icon, type IconName } from './Icon';
-
-const DISMISS_MS = 6000;
 
 const ICON: Record<Toast['level'], IconName> = {
   info: 'info',
@@ -19,10 +19,10 @@ const ICON: Record<Toast['level'], IconName> = {
   error: 'warning'
 };
 
-export function Toasts({ besideDrawer = false }: { besideDrawer?: boolean }): React.JSX.Element {
+export function Toasts(): React.JSX.Element {
   const toasts = useOffice((s) => s.toasts);
   return (
-    <div className={`ao-toasts${besideDrawer ? ' is-beside-drawer' : ''}`} aria-live="polite" data-testid="toasts">
+    <div className="ao-toasts" aria-live="polite" data-testid="toasts">
       {toasts.map((toast) => (
         <ToastItem key={toast.id} toast={toast} />
       ))}
@@ -35,9 +35,14 @@ function ToastItem({ toast }: { toast: Toast }): React.JSX.Element {
   const locale = useOffice((s) => s.locale);
   const agent = useOffice((s) => (toast.agentId ? s.agents[toast.agentId] : undefined));
   const [hover, setHover] = useState(false);
-  const remaining = useRef(DISMISS_MS);
+  const life = lifeOf(toast);
+  const remaining = useRef(life);
   const startedAt = useRef(Date.now());
 
+  // the folded line starts over whenever another finished turn is folded into it
+  useEffect(() => {
+    remaining.current = life;
+  }, [toast.at, life]);
   useEffect(() => {
     if (hover) return;
     startedAt.current = Date.now();
@@ -46,7 +51,7 @@ function ToastItem({ toast }: { toast: Toast }): React.JSX.Element {
       clearTimeout(timer);
       remaining.current = Math.max(1200, remaining.current - (Date.now() - startedAt.current));
     };
-  }, [hover, toast.id]);
+  }, [hover, toast.id, toast.at]);
 
   const title =
     toast.feed?.kind === 'waiting'
@@ -59,25 +64,28 @@ function ToastItem({ toast }: { toast: Toast }): React.JSX.Element {
         : toast.feed?.kind === 'finished'
           ? t('toast.finished')
           : null;
-  const body = toast.feed ? localizeFeed(toast.feed, locale) : (toast.text ?? '');
-  const clickable = !!agent;
+  const folded = toast.more !== undefined;
+  const body = folded ? t('toast.moreDone', { n: toast.more ?? 0 }) : toast.feed ? localizeFeed(toast.feed, locale) : (toast.text ?? '');
+  const clickable = !!agent || folded;
 
   const onClick = (): void => {
-    if (!agent) return;
-    officeActions().select(agent.id, { focus: true });
+    if (folded) officeActions().openSide('feed');
+    else if (agent) officeActions().select(agent.id, { focus: true });
+    else return;
     officeActions().dismissToast(toast.id);
   };
 
   return (
     <div
-      className={`ao-toast lv-${toast.level}${clickable ? ' is-clickable' : ''}`}
+      className={`ao-toast lv-${toast.level}${clickable ? ' is-clickable' : ''}${folded ? ' is-folded' : ''}`}
       role="status"
+      data-testid={folded ? 'toast-more' : undefined}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
     >
       <button type="button" className="ao-toast-main" onClick={onClick} disabled={!clickable}>
         {agent ? (
-          <AgentAvatar agent={agent} size={32} />
+          <AgentAvatar agent={agent} size={28} />
         ) : (
           <span className="ao-toast-icon">
             <Icon name={ICON[toast.level]} size={14} />

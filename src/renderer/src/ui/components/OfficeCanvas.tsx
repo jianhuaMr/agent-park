@@ -2,14 +2,14 @@
  * The office scene: owns ONE engine instance (`scene: 'office'`; the pixel office or, v0.3.0, the
  * park: `settings.place`; a new one on a fresh canvas when it changes) and keeps it in sync with
  * the store (agents, stats, selection, follow, locale, options). Handles resize/dpr,
- * visibility pause, camera commands, floating zoom/fit/follow controls and the empty strip.
+ * visibility pause, camera commands, and what floats over the picture: the zoom/fit/follow
+ * controls with the photo button, the notes and the card next to the chosen person.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentSnapshot } from '@shared/types';
 import type { OfficeEngine } from '../../engine/api';
 import { createSceneEngine } from '../../engine/scene';
 import { BeatFeed, feedBeats } from '../../store/beats';
-import { presentCount } from '../../store/selectors';
 import { collabRecord, officeActions, useOffice } from '../../store/store';
 import { translate } from '../../i18n';
 import { useDrawnPlace, useT } from '../hooks';
@@ -21,6 +21,8 @@ import { linkParkMemory, type KeptPhoto as KeptPhotoShown } from '../lib/parkMem
 import { photoName } from '../lib/photoCard';
 import { GroupPhoto } from './GroupPhoto';
 import { Icon } from './Icon';
+import { NameCard } from './NameCard';
+import { PhotoButton } from './PhotoButton';
 import { KeptPhoto } from './PhotoPreview';
 import { patchSettings } from './SettingsDialog';
 import { Toasts } from './Toasts';
@@ -28,20 +30,16 @@ import { Toasts } from './Toasts';
 /** one +/− click zooms by this factor (the engine clamps and snaps, see engine/api.ts) */
 const ZOOM_BUTTON_FACTOR = 1.2;
 
-/**
- * Narrow layout: a click on a person opens the roster drawer only after this long (the common
- * system double-click interval), and not at all when it turns out to be a double-click. Opened
- * at once, the drawer and its scrim cover the canvas before the second click lands, so a
- * double-click on a person (follow) could never reach the office.
- */
-const DRAWER_AFTER_CLICK_MS = 500;
+/** a press and a release this close together, in place and in time, is a click on the canvas and not a pull at the island */
+const TAP_PX = 5;
+const TAP_MS = 600;
 
 function toastNoPark(): void {
   const s = officeActions();
   s.pushToast({ id: 'no-park', level: 'info', text: translate(s.locale, 'place.noPark') });
 }
 
-export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element {
+export function OfficeCanvas(): React.JSX.Element {
   const t = useT();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<OfficeEngine | null>(null);
@@ -60,8 +58,8 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
   const sound = useOffice((s) => s.settings.sound);
   const reducedMotion = useOffice((s) => s.settings.reducedMotion);
   const viewCommand = useOffice((s) => s.viewCommand);
-  const ready = useOffice((s) => s.ready);
-  const drawerOpen = useOffice((s) => s.ui.drawerOpen);
+  // (v0.1.2) how long somebody with nothing to do stays in the park
+  const leaveMinutes = useOffice((s) => s.settings.parkLeaveMinutes);
   const staff = useOffice((s) => s.staff);
   // (v0.3.0) my figure at my desk: name, look, at the computer or not, do-not-disturb
   const meSettings = useOffice((s) => s.settings.me);
@@ -81,14 +79,11 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
     () => order.map((id) => agentsMap[id]).filter((a): a is AgentSnapshot => !!a),
     [agentsMap, order]
   );
-  const present = useMemo(() => presentCount(agentsMap), [agentsMap]);
   const followName = followId ? agentsMap[followId]?.displayName : undefined;
 
   // latest values for the engine (created once per place)
-  const initial = useRef({ locale, sound, reducedMotion });
-  initial.current = { locale, sound, reducedMotion };
-  const narrowRef = useRef(narrow);
-  narrowRef.current = narrow;
+  const initial = useRef({ locale, sound, reducedMotion, leaveMinutes });
+  initial.current = { locale, sound, reducedMotion, leaveMinutes };
 
   /* ---------- engine lifecycle ---------- */
   useEffect(() => {
@@ -103,6 +98,7 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
         scale: 'auto',
         sound: initial.current.sound,
         reducedMotion: initial.current.reducedMotion,
+        leaveMinutes: initial.current.leaveMinutes,
         onFailed: () => {
           giveUpPark();
           toastNoPark();
@@ -120,27 +116,10 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
     engineRef.current = engine;
     beatFeed.current = new BeatFeed();
     const offE2E = exposeForE2E('__aoEngine', engine);
-    let drawerTimer: ReturnType<typeof setTimeout> | undefined;
-    const cancelDrawer = (): void => {
-      if (drawerTimer !== undefined) clearTimeout(drawerTimer);
-      drawerTimer = undefined;
-    };
     const offs = [
-      engine.on('select', (id) => {
-        officeActions().select(id);
-        cancelDrawer();
-        if (!id || !narrowRef.current) return;
-        drawerTimer = setTimeout(() => {
-          drawerTimer = undefined;
-          const s = officeActions();
-          if (narrowRef.current && s.selectedId === id) s.setDrawerOpen(true);
-        }, DRAWER_AFTER_CLICK_MS);
-      }),
-      engine.on('activate', (id) => {
-        cancelDrawer(); // a double-click follows the person on the canvas: no drawer over it
-        officeActions().setFollow(id);
-      }),
-      cancelDrawer,
+      // (v0.1.2) a click on a person: they are chosen and their card comes up next to them
+      engine.on('select', (id) => officeActions().select(id)),
+      engine.on('activate', (id) => officeActions().setFollow(id)),
       // (v0.1.1) let go of on the canvas itself; and strong or faint, without a render in the middle of a turn
       engine.on('follow', (id) => officeActions().setFollow(id)),
       engine.on('view', (home) => {
@@ -201,7 +180,7 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
   useEffect(() => engineRef.current?.follow(followId), [followId]);
   useEffect(() => engineRef.current?.setLocale(locale), [locale]);
   useEffect(() => engineRef.current?.setMe?.(meView), [meView, place]);
-  useEffect(() => engineRef.current?.setOptions({ sound, reducedMotion }), [sound, reducedMotion]);
+  useEffect(() => engineRef.current?.setOptions({ sound, reducedMotion, leaveMinutes }), [sound, reducedMotion, leaveMinutes]);
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine || !viewCommand) return;
@@ -219,12 +198,20 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
     engine.setOptions({ scale });
   };
 
-  // the follow chip sits where the strip would: one line at the top at a time
-  const showEmpty = ready && present === 0 && !engineError && !followName;
+  // (v0.1.2) a click on the canvas that chose nobody puts an unpinned panel away; asked after the engine has had the click
+  const press = useRef<{ x: number; y: number; at: number } | null>(null);
+  const onPointerDown = (e: React.PointerEvent): void => {
+    press.current = e.button === 0 ? { x: e.clientX, y: e.clientY, at: e.timeStamp } : null;
+  };
+  const onPointerUp = (e: React.PointerEvent): void => {
+    const p = press.current;
+    press.current = null;
+    if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) <= TAP_PX && e.timeStamp - p.at <= TAP_MS) setTimeout(() => officeActions().canvasTap(), 0);
+  };
 
   return (
     <section className="ao-office" aria-label={t('office.label')} data-testid="office" data-place={shown}>
-      <canvas key={place} ref={canvasRef} className="ao-office-canvas" data-testid="office-canvas" />
+      <canvas key={place} ref={canvasRef} className="ao-office-canvas" data-testid="office-canvas" onPointerDown={onPointerDown} onPointerUp={onPointerUp} />
 
       {engineError ? <div className="ao-office-error">{engineError}</div> : null}
 
@@ -239,6 +226,7 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
       ) : null}
 
       <div className="ao-office-corner">
+        <PhotoButton />
         <div className="ao-office-controls" role="toolbar" aria-label={t('office.label')}>
           <button type="button" className="ao-tool-btn" onClick={() => zoomBy(1)} title={t('office.zoomIn')} aria-label={t('office.zoomIn')}>
             <Icon name="plus" size={14} />
@@ -267,23 +255,8 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
       <GroupPhoto engineRef={engineRef} />
       {kept ? <KeptPhoto blob={kept.blob} name={photoName(locale, kept.at)} onClose={closeKept} /> : null}
 
-      {/* narrow layouts: the drawer covers the right edge, toasts move next to it */}
-      <Toasts besideDrawer={narrow && drawerOpen} />
-
-      {showEmpty ? <EmptyOffice /> : null}
+      <NameCard engineRef={engineRef} />
+      <Toasts />
     </section>
-  );
-}
-
-/**
- * (v0.3.0) No session yet: one quiet line at the top. The team is in the office all the same
- * (resting, reading, at their desks), so nothing covers it, and there is nothing to click.
- */
-function EmptyOffice(): React.JSX.Element {
-  const t = useT();
-  return (
-    <div className="ao-empty-strip" role="status" data-testid="empty-office">
-      {t('office.empty.strip')}
-    </div>
   );
 }

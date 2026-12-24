@@ -111,12 +111,21 @@ describe('in the store', () => {
     return store;
   };
 
-  it('opening lets go of the chosen person and closes the drawer', () => {
+  // (v0.1.2, V012 C3) the panel floats: unpinned it would cover the tree, pinned it stands beside the park
+  it('opening lets go of the chosen person and puts an unpinned panel away', () => {
     const store = boot();
     store.getState().setFollow('a');
-    store.getState().setDrawerOpen(true);
+    store.getState().openSide('people');
     store.getState().photo({ type: 'open' });
-    expect(store.getState()).toMatchObject({ selectedId: null, followId: null, ui: { photo: POSING, drawerOpen: false } });
+    expect(store.getState()).toMatchObject({ selectedId: null, followId: null, ui: { photo: POSING, card: false, side: { open: false } } });
+  });
+
+  it('a pinned panel stays while the photo is taken', () => {
+    const store = boot();
+    store.getState().openSide('people');
+    store.getState().setSidePinned(true);
+    store.getState().photo({ type: 'open' });
+    expect(store.getState().ui).toMatchObject({ photo: POSING, side: { open: true, pinned: true } });
   });
 
   it('without the park nothing happens at all', () => {

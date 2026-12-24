@@ -120,7 +120,6 @@ export function ProfilePanel({ staffId, level }: { staffId: string; level: 1 | 2
                   const s = officeActions();
                   s.closePanels();
                   s.select(agent.id, { focus: true });
-                  if (s.ui.panelCollapsed) s.setPanelCollapsed(false);
                 }}
               >
                 {t('pf.openWork')}
