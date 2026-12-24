@@ -459,7 +459,7 @@ piece('lift.median lift.p95 lift.max lift.gap', async ({ open, say, log }) => {
     // three seconds of turning, then to and fro once more: the usual cost
     const from = await s.stage.empty(0.06, 0.88);
     const wide = (await s.stage.box()).w * 0.6;
-    await s.stage.live({ ms: 3200, hands: [{ down: 50, up: 3100, path: (ms) => ({ x: from.x + (wide * (1 - Math.cos(ms / 480))) / 2, y: from.y }) }] });
+    await s.stage.live({ ms: 3200, unread: true, hands: [{ down: 50, up: 3100, path: (ms) => ({ x: from.x + (wide * (1 - Math.cos(ms / 480))) / 2, y: from.y }) }] });
     await s.eval('(() => { __probe.engine().resetView(); })()');
     await s.wait(1200);
     const b = (await near(s, 1, { left: 100, right: 100 }))[0];

@@ -1,4 +1,5 @@
 /** The park with everything going on at once: what is amber, what it costs, and what comes to rest again. */
+import { readFileSync } from 'node:fs';
 import { longestWait, max, owed, part, reach, tug } from '../motion.mjs';
 import { longestTask } from '../trace.mjs';
 import { need, Park } from './park.mjs';
@@ -293,6 +294,8 @@ export const SPOILS = {
   // on the browser's own clock only: when the rig stops the time to look at the picture, it is painted as ever
   stumble: `(e) => { const [go, draw] = [e.advance.bind(e), e.paint.bind(e)]; const still = () => { const t = __probe.now; return t % 1000 < 100 && Math.abs(__probe.realNow() - t) < 1; }; e.advance = (...a) => { if (!still()) go(...a); }; e.paint = (...a) => { if (!still()) draw(...a); }; }`,
   freeze: `() => { const hold = () => { const t = __probe.realNow(); if (Math.abs(t - __probe.now) < 1) while (__probe.realNow() - t < 42); __probe.real.set(hold, 450 + Math.random() * 300); }; hold(); }`,
+  // burn.js: asked how long its work takes before anything is measured, and never while the rig stops the time
+  card: `() => { ${readFileSync(new URL('../burn.js', import.meta.url), 'utf8')}; __burn.ready(60); const busy = () => { if (Math.abs(__probe.realNow() - __probe.now) < 1) __burn.now(); __probe.real.set(busy, 450 + Math.random() * 300); }; busy(); }`,
   pileup: `(e) => { const go = e.setAgents.bind(e); let n = 0; e.setAgents = (l) => { go(l); if (n && l.length - n > 5) { const from = __probe.realNow(); while (__probe.realNow() - from < 45); } n = l.length; }; }`,
   sunset: `(e) => { const go = e.tags.draw.bind(e.tags); e.tags.draw = () => { go(); const f = window.__park?.props('folder')[0]; if (!f) return; const p = __park.to(f.x, f.y, f.z), b = __park.box(), g = __probe.pageCanvas().getContext('2d'); g.fillStyle = '#ffc531'; g.fillRect(p.x - b.x - 6, p.y - b.y - 4, 12, 8); }; }`
 };

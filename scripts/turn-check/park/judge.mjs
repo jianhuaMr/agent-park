@@ -8,6 +8,7 @@ import { catches, passes, simulate } from './sim.mjs';
 import { Missing, Park } from './park.mjs';
 import { loadPark } from './load.mjs';
 import { room } from '../limits.mjs';
+import { Incomplete } from '../trace.mjs';
 import * as alive from './alive.mjs';
 import * as flags from './flags.mjs';
 import * as handle from './handle.mjs';
@@ -105,7 +106,7 @@ export async function judgePark(b, o) {
         });
       } catch (err) {
         const e = err instanceof Error ? err : new Error(String(err));
-        why = err instanceof Missing ? `not there: ${e.message}` : `broke off: ${e.message.split('\n')[0]}`;
+        why = err instanceof Missing ? `not there: ${e.message}` : err instanceof Incomplete ? e.message : `broke off: ${e.message.split('\n')[0]}`;
         if (!(err instanceof Missing)) log(`  ${ids.join(' ')} broke off: ${e.stack ?? e.message}`);
         // whatever state the page is in: the next piece gets a new one
         for (const [k, s] of pages) if (used.has(s)) pages.delete(k), await s.close().catch(() => undefined);

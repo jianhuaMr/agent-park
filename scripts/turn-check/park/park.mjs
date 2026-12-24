@@ -231,7 +231,7 @@ export class Park {
     const hands = Park.clicks(p, o);
     const ms = (/** @type {number} */ (hands[hands.length - 1]?.up)) + 20;
     // a page that runs by itself goes on doing so
-    if (this.real) await this.stage.live({ ms, hands });
+    if (this.real) await this.stage.live({ ms, hands, unread: true });
     else await this.stage.play({ hz: 60, ms, hands });
   }
   /** a little time, in which every picture is made @param {number} ms */

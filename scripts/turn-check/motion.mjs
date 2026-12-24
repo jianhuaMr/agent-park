@@ -139,29 +139,52 @@ function whole(ms, every) {
  * did not, on a screen of 60 (16.7)
  */
 const HAND_OVER = 1.2;
+/** beats over the usual way after which a picture that has not come by the end of the record will not come any more */
+const ON_ITS_WAY = 4;
 /**
- * When each picture of a live run was there. A frame carries the time of the beat it was meant for (`t`),
- * and keeps it when the thread was held and it ran late: read by that time alone, a page that stood still
- * for 42 ms looks whole. It was there with the last beat before it was finished: a frame that is a few ms
- * late within its own beat has lost nothing, one that is not ready for the next beat is a beat late. The
- * browser may have a picture in reserve and hide that from the eye (selftest.mjs `held`); it need not.
- * `wait`: from the picture before to this one, by the time it carries or by when it was there, whichever
- * is longer; whole beats are told as such
- * @param {Row[]} rows @returns {Row[]}
+ * When each picture of a live run was there, read twice.
+ *
+ * `seen`, by the thread of the page. A frame carries the time of the beat it was meant for (`t`), and keeps
+ * it when the thread was held and it ran late: read by that time alone, a page that stood still for 42 ms
+ * looks whole. It was there with the last beat before it was finished: a frame that is a few ms late within
+ * its own beat has lost nothing, one that is not ready for the next beat is a beat late. The browser may have
+ * a picture in reserve and hide that from the eye (selftest.mjs `held`); it need not.
+ *
+ * `on`, by the screen: a picture that was finished in time can still be kept from it by the card. From its
+ * beat to the screen a picture takes one to three beats, on one and the same page now this and now that, and
+ * as long as all of them take the same nobody sees it: that usual way is taken off, and what is left is
+ * longer only for those that came later than the others. NaN: it never came, a newer one was faster. Nothing
+ * for a frame without a picture. Where the browser says nothing, on the rig's own clock and at the very end
+ * of a record, the thread has the word; at the end only as long as a picture may still have been on its way
+ * when the record was over (`end`). A record that is not whole never comes here (trace.mjs `missing`).
+ *
+ * `wait`: from the picture before to this one, by the time it carries, by the thread or by the screen,
+ * whichever is longest; whole beats are told as such
+ * @param {Row[]} rows @param {number} [end] until when the record of the browser goes, on the clock of the rows
+ * @returns {Row[]}
  */
-export function timed(rows) {
+export function timed(rows, end = -Infinity) {
   const every = beat(rows);
+  const way = part(rows.filter((r) => r.painted && r.came !== undefined).map((r) => /** @type {number} */ (r.came) - r.t), 0.5);
+  const known = rows.findLastIndex((r) => r.painted && r.came !== undefined);
   /** @type {{ t: number, seen: number } | null} */
   let was = null;
-  return rows.map((r) => {
+  // the picture before on the screen; none once a frame came without one: what stands still is not late
+  let last = NaN;
+  return rows.map((r, i) => {
     const seen = r.t + Math.max(0, Math.floor(((r.done ?? r.t) - r.t + HAND_OVER) / every)) * every;
-    const wait = was ? whole(Math.max(r.t - was.t, seen - was.seen), every) : 0;
+    const on = !r.painted ? undefined : i > known && !(r.t + way + ON_ITS_WAY * every < end) ? seen : (r.came ?? NaN) - way;
+    const wait = was ? whole(Math.max(r.t - was.t, seen - was.seen, on !== undefined && on > last ? on - last : 0), every) : 0;
     was = { t: r.t, seen };
-    return { ...r, seen, wait };
+    if (on === undefined) last = NaN;
+    else if (!Number.isNaN(on)) last = on;
+    return { ...r, seen, wait, ...(on === undefined ? {} : { on }) };
   });
 }
-/** @param {Row} r */
+/** by the thread @param {Row} r */
 const there = (r) => r.seen ?? r.t;
+/** by the screen @param {Row} r */
+const shows = (r) => r.on ?? there(r);
 /**
  * The beat before the first picture that an input owes. What a hand does is heard before the next frame,
  * and that frame is to show it (V011 D2: it begins to move in the very first one). Where the thread was
@@ -195,13 +218,19 @@ export function owed(rows, what, since = 0) {
  * What the eye gets of movements in real time: the times between one picture that shows them further on
  * and the next, whatever the frames of the page did meanwhile. The time between two frames cannot tell:
  * a page whose thread is free has its frames in time also when it paints nothing for half a second, and
- * the frames in which nothing moved are the very ones that were lost.
+ * the frames in which nothing moved are the very ones that were lost. Read by the thread and by the screen
+ * (`timed`), each by itself: the worse of the two stands.
  * @param {Row[]} rows @param {Going[]} goings @param {(now: Row, was: Row) => boolean} [moved]
  * @returns {{ longest: number, made: number, time: number, worst: number }} ms, pictures, ms, pictures a
  * second in the worst second of them (of the whole movement when it is shorter); NaN when an input was not
  * there, or brought no picture
  */
 export function shown(rows, goings, moved = turned) {
+  const [a, b] = [reading(rows, goings, moved, there), reading(rows, goings, moved, shows)];
+  return { ...(b.longest <= a.longest && b.worst >= a.worst ? a : b), longest: Math.max(a.longest, b.longest), worst: Math.min(a.worst, b.worst) };
+}
+/** @param {Row[]} rows @param {Going[]} goings @param {(now: Row, was: Row) => boolean} moved @param {(r: Row) => number} when it was there @returns {ReturnType<typeof shown>} */
+function reading(rows, goings, moved, when) {
   /** @type {Row[]} */
   const seen = [];
   let was = rows[0];
@@ -213,12 +242,13 @@ export function shown(rows, goings, moved = turned) {
   let worst = Infinity;
   let none = !seen.length;
   for (const { after, from = Infinity, sure = -Infinity, end = Infinity } of goings) {
-    const mine = seen.filter((r) => r.t <= end);
+    // one that never came on the screen is no picture there
+    const mine = seen.filter((r) => r.t <= end && !Number.isNaN(when(r)));
     // at `from` it goes on already: a picture that is much older belongs to what was before
-    let last = after ?? (from < Infinity ? Math.max(from - 17, ...mine.filter((r) => r.t <= from).map(there)) : mine[0] ? there(mine[0]) : NaN);
+    let last = after ?? (from < Infinity ? Math.max(from - 17, ...mine.filter((r) => r.t <= from).map(when)) : mine[0] ? when(mine[0]) : NaN);
     const at = [last];
     // two within one beat are one: the second lies over the first before anybody has seen it
-    for (const r of mine) if (there(r) > last + 1) waits.push(there(r) - last), at.push((last = there(r)));
+    for (const r of mine) if (when(r) > last + 1) waits.push(when(r) - last), at.push((last = when(r)));
     made += at.length - 1;
     if (after !== undefined && (Number.isNaN(after) || at.length < 2)) none = true;
     if (sure > last) waits.push(sure - last);

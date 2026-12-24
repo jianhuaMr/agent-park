@@ -389,13 +389,13 @@ export async function costs(run) {
       await s.eval(`void (__probe.S.track = ${JSON.stringify(who)})`);
       note('closer', await s.live({ ms: 2600, at: Array.from({ length: 24 }, (_, k) => ({ ms: 200 + k * 80, do: () => s.mouse('mouseWheel', mid, { deltaX: 0, deltaY: k < 12 ? -100 : 100 }) })) }), 'wheel');
       await s.eval('__probe.engine().setOptions({ scale: __probe.engine().getScale() * 2.2 })');
-      await s.live({ ms: 900 });
+      await s.live({ ms: 900, unread: true });
       const p = await s.empty(0.5, 0.5);
       note('aside', await s.live({ ms: 2200, hands: [{ down: 200, up: 2000, button: 'right', path: (ms) => ({ x: p.x + 220 * Math.sin(ms / 280), y: p.y + 120 * Math.sin(ms / 400) }) }] }), 'along', 1950);
       const q = await s.empty(0.1, 0.9);
       note('turned close by', await s.live({ ms: 2400, hands: [{ down: 200, up: 1700, path: (ms) => ({ x: q.x + tug(ms) + box.w * 0.6 * reach(ms / 1400), y: q.y }) }] }), 'px', 1470);
       // the island has to stand: what is left of the turn, hundredths of a px, would pass for the answer to the key
-      await s.live({ ms: 1500 });
+      await s.live({ ms: 1500, unread: true });
       await s.focus();
       note('home', await s.live({ ms: 3000, at: [{ ms: 200, do: () => s.key('Home') }] }), 'Home');
       const at = await place(s, who);

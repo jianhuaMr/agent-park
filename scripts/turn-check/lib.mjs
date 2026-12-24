@@ -9,7 +9,7 @@ import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import { timed } from './motion.mjs';
-import { finished, recorded } from './trace.mjs';
+import { finished, Incomplete, missing, recorded } from './trace.mjs';
 
 /** @typedef {{ x: number, y: number }} Pt */
 /**
@@ -26,9 +26,10 @@ import { finished, recorded } from './trace.mjs';
  * @property {number | null} scale @property {number | null} x @property {number | null} y
  * @property {any} [w] what `__probe.S.watch` said after this frame
  * Only on the browser's own clock:
- * @property {number} [ran] @property {number} [done] ms: when the callbacks of the page really began, and when the thread had finished the picture (trace.mjs `finished`)
+ * @property {number} [ran] @property {number} [done] @property {number} [came] ms: when the callbacks of the page really began, when the thread had finished the picture, and when it came on the screen (trace.mjs `finished`)
+ * @property {boolean} [told] the browser's record has this frame (trace.mjs `missing`)
  * @property {[string, number][] | null} [heard] what a hand did since the frame before: a key, 'wheel', 'dblclick', 'px', 'drag', 'along', and when
- * @property {number} [seen] ms: the beat with which its picture was there @property {number} [wait] ms since the picture before (motion.mjs `timed`)
+ * @property {number} [seen] @property {number} [on] ms: the beat with which its picture was there, by the thread and by the screen @property {number} [wait] ms since the picture before (motion.mjs `timed`)
  */
 /**
  * What the hand does: down at `down` ms, along `path` (ms since down → CSS px), up at `up`.
@@ -96,24 +97,53 @@ export function browser() {
 }
 
 /**
- * The machine by itself: how many of 90 frames of an empty page came late, read as those of a movement are,
- * and the longest wait. That page has a process of its own, and nobody asks while a page of the product is
- * open: read inside the product, or beside it, what holds the product up would pass for the machine
+ * The machine by itself: how many of 90 pictures of a page with nothing but a colour that changes came late,
+ * read as those of a movement are, by the thread and on the screen, and the longest wait. That page has a
+ * process of its own, and nobody asks while a page of the product is open: read inside the product, or beside
+ * it, what holds the product up would pass for the machine
  * @param {import('@playwright/test').Browser} b
  * @returns {Promise<{ late: number, longest: number }>}
  */
 export async function machine(b) {
   const page = await b.newPage();
   try {
+    const s = new Stage(page, await page.context().newCDPSession(page));
     // the page that was open before is still being cleared away, and this one has only just come
     await sleep(700);
-    /** @type {[number, number][]} */
-    const n = await page.evaluate('new Promise((done) => { const all = []; const go = (t) => { all.push([t, performance.now()]); if (all.length < 91) requestAnimationFrame(go); else done(all); }; requestAnimationFrame(go); })');
-    const waits = timed(n.map(([t, done]) => /** @type {Row} */ ({ t, done }))).map((r) => r.wait ?? 0);
+    /** @type {[number, number, number][]} */
+    let n = [];
+    const record = await recorded(s, async () => {
+      n = await s.eval(`new Promise((done) => {
+        const all = [];
+        const go = (t) => {
+          const ran = performance.now();
+          document.documentElement.style.background = all.length % 2 ? '#fff' : '#fefefe';
+          all.push([t, ran, performance.now()]);
+          if (all.length < 101) requestAnimationFrame(go); else done(all);
+        };
+        requestAnimationFrame(go);
+      })`);
+    });
+    // the very first pictures of a page may come a beat apart, whatever the machine does: they are left out
+    const waits = timed(whole(finished(n.map(([t, ran, done]) => /** @type {Row} */ ({ t, ran, done, painted: true })), record.log), record), record.end).map((r) => r.wait ?? 0).slice(11);
     return { late: waits.filter((w) => w > 20).length, longest: Math.max(...waits) };
   } finally {
     await page.close();
   }
+}
+
+/**
+ * Nothing is read from a record that is not whole: no row passes on it, and none is told a length nobody saw. The
+ * scene breaks off and says so. It is not played again by itself: what the same scene has read before from whole
+ * records would be gone with it, and that may have been a loss
+ * @param {Row[]} rows @param {{ lost: boolean, tasks?: boolean }} of @returns {Row[]}
+ */
+function whole(rows, of) {
+  const what = missing(rows, of);
+  if (!what) return rows;
+  // the page kept its own times: how long its thread let the screen wait at least
+  const alone = Math.max(0, ...timed(rows.map(({ came: _, ...r }) => r)).map((r) => r.wait ?? 0));
+  throw new Incomplete(`record incomplete: ${what}; the page itself knows of no wait longer than ${alone.toFixed(0)} ms, and nothing of the screen`);
 }
 
 const DEG = 180 / Math.PI;
@@ -322,17 +352,19 @@ export class Stage {
 
   /**
    * Plays a hand in real time and weighs every frame.
-   * @param {{ ms: number, hands?: Hand[], at?: { ms: number, do: () => Promise<unknown> }[], tasks?: boolean }} o `tasks`: `log` has every piece of work (trace.mjs `longestTask`)
+   * Throws `Incomplete` when the browser lost a part of its record.
+   * @param {{ ms: number, hands?: Hand[], at?: { ms: number, do: () => Promise<unknown> }[], tasks?: boolean, witness?: boolean, unread?: boolean }} o `tasks`: `log` has every piece of work (trace.mjs `longestTask`), `witness`: and what else the browser says of the screen (`presented`), `unread`: only for what the hand does, or for what the page itself says: no time of a picture is read from these rows
    * @returns {Promise<Row[]>}
    */
   async live(o) {
     if (this.clocked) await this.thaw();
-    this.log = await recorded(this, () => this.hand(o), o.tasks);
-    /** @type {Row[]} */
-    const rows = finished(await this.eval('window.__probe.take()'), this.log);
+    const record = await recorded(this, () => this.hand(o), o);
+    this.log = record.log;
+    const had = finished(await this.eval('window.__probe.take()'), this.log);
+    const rows = o.unread ? had : whole(had, { lost: record.lost, tasks: o.tasks });
     const first = rows[0]?.t ?? 0;
     const since = (/** @type {number | undefined} */ t) => (t === undefined ? undefined : t - first);
-    return timed(degrees(rows).map((r) => ({ ...r, t: r.t - first, ran: since(r.ran), done: since(r.done), heard: r.heard?.map(([what, t]) => /** @type {[string, number]} */ ([what, t - first])) ?? null }))).slice(1);
+    return timed(degrees(rows).map((r) => ({ ...r, t: r.t - first, ran: since(r.ran), done: since(r.done), ...(r.came === undefined ? {} : { came: since(r.came) }), heard: r.heard?.map(([what, t]) => /** @type {[string, number]} */ ([what, t - first])) ?? null })), record.end - first).slice(1);
   }
   /** what the hand of `live` does, at its time @param {{ ms: number, hands?: Hand[], at?: { ms: number, do: () => Promise<unknown> }[] }} o */
   async hand(o) {
