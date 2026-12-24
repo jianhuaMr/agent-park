@@ -54,6 +54,14 @@ describe('tray menu model', () => {
     ]);
   });
 
+  it('has the way to the settings where it is asked for (the macOS menu bar), before "quit"', () => {
+    const zh = buildTrayMenuModel({ agents: [], locale: 'zh-CN', widgetEnabled: false, settings: true });
+    expect(zh.slice(-2)).toEqual([
+      { kind: 'action', action: 'settings', label: '设置…' },
+      { kind: 'action', action: 'quit', label: '退出 Agent Park' }
+    ]);
+  });
+
   it('lists present main agents in attention order: needs me first, then deliveries, working, calm', () => {
     const idleOld = agent('idle', { lastActivityAt: 1 });
     const working = agent('working', { lastActivityAt: 5 });

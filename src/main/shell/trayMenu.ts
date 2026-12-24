@@ -13,7 +13,7 @@ import { t } from './i18n';
 export type DndTrayAction = 'dnd:hour' | 'dnd:morning' | 'dnd:forever' | 'dnd:off';
 export const DND_TRAY_ACTIONS: readonly DndTrayAction[] = ['dnd:hour', 'dnd:morning', 'dnd:forever', 'dnd:off'];
 
-export type TrayAction = 'showMain' | 'toggleWidget' | 'toggleBoard' | 'installUpdate' | 'quit' | DndTrayAction;
+export type TrayAction = 'showMain' | 'settings' | 'toggleWidget' | 'toggleBoard' | 'installUpdate' | 'quit' | DndTrayAction;
 
 export type TrayMenuItem =
   | { kind: 'header'; label: string }
@@ -164,6 +164,8 @@ export function buildTrayMenuModel(input: {
   widgetEnabled: boolean;
   /** version of a downloaded update waiting for a restart */
   updateReadyVersion?: string;
+  /** (v0.1.2) macOS: a menu bar menu has the way to the settings in it */
+  settings?: boolean;
   /**
    * (v0.3.0) board mode (docs/BOARD.md): its phase, and whether turning it on would find a display
    * (no item when absent)
@@ -215,6 +217,7 @@ export function buildTrayMenuModel(input: {
     const version = input.updateReadyVersion.replace(/&/g, '&&');
     items.push({ kind: 'action', action: 'installUpdate', label: t(locale, 'tray.updateReady', { version }) });
   }
+  if (input.settings) items.push({ kind: 'action', action: 'settings', label: t(locale, 'appmenu.settings') });
   items.push({ kind: 'action', action: 'quit', label: t(locale, 'tray.quit') });
   return items;
 }

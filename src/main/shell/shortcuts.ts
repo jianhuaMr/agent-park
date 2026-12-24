@@ -1,7 +1,7 @@
 /**
  * Global shortcut (CmdOrCtrl+Alt+Shift+P toggles the main window; Ctrl+Shift+P is taken by
- * VS Code's Go to Symbol and Chrome's bookmark manager), launch at login (macOS /
- * Windows, packaged builds only) and the macOS dock badge (waiting count).
+ * VS Code's Go to Symbol and Chrome's bookmark manager) and launch at login (macOS /
+ * Windows, packaged builds only).
  */
 import { app, globalShortcut } from 'electron';
 import type { Disposer } from '../contracts';
@@ -84,13 +84,4 @@ export function applyLaunchAtLogin(enabled: boolean, log: (line: string) => void
   } catch (err) {
     log(`launch at login failed: ${err instanceof Error ? err.message : String(err)}`);
   }
-}
-
-let lastBadge = '';
-export function setDockBadge(waiting: number): void {
-  if (process.platform !== 'darwin' || !app.dock) return;
-  const text = waiting > 0 ? String(waiting) : '';
-  if (text === lastBadge) return;
-  lastBadge = text;
-  app.dock.setBadge(text);
 }

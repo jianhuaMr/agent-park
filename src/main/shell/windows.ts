@@ -103,6 +103,8 @@ export interface WindowManagerDeps {
   widgetMenu: (agentId?: string) => MenuItemConstructorOptions[];
   /** (v0.3.0) the widget window was closed by something other than the app (see widgetClosedOutsideApp) */
   onWidgetClosedOutsideApp?: () => void;
+  /** (v0.1.2, macOS) the main window went into full screen or out of it, or closed there */
+  onMainFullScreen?: () => void;
   log?: (line: string) => void;
 }
 
@@ -186,7 +188,10 @@ export class WindowManager {
     });
     this.main = win;
     hardenWindow(win);
-    tellFullScreen(win, process.platform, (s) => sendTo(win.webContents, 'ui:window', s));
+    tellFullScreen(win, process.platform, (s) => {
+      sendTo(win.webContents, 'ui:window', s);
+      this.deps.onMainFullScreen?.();
+    });
     win.once('ready-to-show', () => {
       if (win.isDestroyed()) return;
       if (opts.show === false && !win.isVisible()) {
@@ -234,6 +239,7 @@ export class WindowManager {
     });
     win.on('closed', () => {
       if (this.main === win) this.main = null;
+      if (!this.disposed) this.deps.onMainFullScreen?.();
     });
     // (v0.3.0) a crashed / hung / failed page is loaded again, then a static fallback page
     new RendererGuard({
@@ -388,6 +394,8 @@ export class WindowManager {
     });
     this.widget = win;
     this.hiddenByBoard = false;
+    // the "Window" menu lists windows one works in
+    if (process.platform === 'darwin') win.excludedFromShownWindowsMenu = true;
     hardenWindow(win);
     // a panel (macOS) floats by itself, so it is also told when it should not
     if (s.alwaysOnTop || process.platform === 'darwin') win.setAlwaysOnTop(s.alwaysOnTop, 'floating');

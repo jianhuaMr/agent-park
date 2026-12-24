@@ -13,13 +13,16 @@ export interface TrayDeps {
   onAction: (action: TrayAction) => void;
   /** left click on Windows/Linux */
   onClick: () => void;
+  /** (v0.1.2) somebody certainly waits for the user: on macOS the icon has another shape then */
+  waiting?: () => boolean;
   log?: (line: string) => void;
 }
 
-export function trayIconImage(): Electron.NativeImage {
+export function trayIconImage(waiting = false): Electron.NativeImage {
   if (process.platform === 'darwin') {
-    // "Template" suffix + @2x sibling are picked up automatically
-    const img = nativeImage.createFromPath(resourcePath('tray', 'trayTemplate.png'));
+    // "Template" suffix + @2x sibling are picked up automatically; the menu bar colours it, so only the
+    // shape can say that somebody waits
+    const img = nativeImage.createFromPath(resourcePath('tray', waiting ? 'trayWaitingTemplate.png' : 'trayTemplate.png'));
     img.setTemplateImage(true);
     return img;
   }
@@ -55,6 +58,7 @@ export class TrayController {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private lastBuild = 0;
   private lastSignature = '';
+  private waits = false;
   private disposed = false;
 
   constructor(private readonly deps: TrayDeps) {
@@ -95,6 +99,11 @@ export class TrayController {
     const tray = this.tray;
     if (!tray || tray.isDestroyed() || this.disposed) return;
     this.lastBuild = Date.now();
+    const waits = process.platform === 'darwin' && this.deps.waiting?.() === true;
+    if (waits !== this.waits) {
+      this.waits = waits;
+      tray.setImage(trayIconImage(waits));
+    }
     const items = this.deps.model();
     const tooltip = this.deps.tooltip();
     const signature = JSON.stringify([items, tooltip]);
