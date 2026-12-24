@@ -42,7 +42,7 @@ import { ParkSim, type Actor, type Resident } from './sim/sim';
 import type { Prop, PropKind, Touch } from './sim/stage';
 import { GroundClick } from './view/click';
 import { KEY_AHEAD, KEY_TURN, Spring, WHEEL } from './view/feel';
-import { Pace } from './view/pace';
+import { Breath, Pace } from './view/pace';
 import { reach } from './view/reach';
 import { Less } from './view/less';
 import { Orbit, outlineOf, PITCH_MIN, UNIT, type ViewPose } from './view/orbit';
@@ -79,6 +79,9 @@ const ROOM = 0.8;
 const LOOK_LATE = 2;
 /** once it had no time to spare, it must have had some for so long (ms): a single quick picture on its way out of its rest is only luck */
 const CALM_MS = 100;
+/** a card that is far behind with the people alone (`Breath`) is looked at so often, ms; and so much of the time that takes they go on at once, s */
+const LOOK_MS = 16;
+const LOST_MOST = 2;
 /**
  * A card that never has time to spare gets a part all the same after so many ms, longer than one needs to
  * come out of its rest, and another one after so many more: the photo comes in any case
@@ -1045,8 +1048,14 @@ export class ParkEngine implements OfficeEngine {
       this.raf = requestAnimationFrame((t) => this.tick(t));
       return;
     }
+    // the hand and the camera go on whatever it costs; the people wait until the card has had time for the page
+    const alone = !this.held && !this.orbit.busy && !this.wish;
+    if (alone && !this.breath.free(performance.now())) return this.schedule(LOOK_MS);
     const gap = this.last ? (ts - this.last) / 1000 : 0;
     this.last = ts;
+    // where pictures are that rare the people go on by the whole time all the same, in steps
+    const lost = alone && this.breath.behind && (this.flowing || this.slowly) ? Math.min(gap, LOST_MOST) - LONGEST : 0;
+    if (alone && gap) this.breath.late(gap - this.planned);
     if (this.hiddenAt && performance.now() - this.hiddenAt > AWAY_MS) this.sim.settle();
     this.hiddenAt = 0;
     const { refresh } = this.rate;
@@ -1065,6 +1074,7 @@ export class ParkEngine implements OfficeEngine {
     }
     try {
       const { turning, busy } = this.orbit;
+      for (let left = lost; left > 1e-6; left -= LONGEST) this.advance(Math.min(left, LONGEST), 0);
       this.advance(first ? refresh : Math.min(gap || refresh, LONGEST), flow);
       this.pose(turning, busy);
       // at rest nothing is drawn: this is only the look at the clock, once a second
@@ -1079,6 +1089,7 @@ export class ParkEngine implements OfficeEngine {
       if (this.drew) {
         this.paint();
         this.shownAt = ts;
+        if (alone && this.breath.behind) this.lookAfter();
       }
       if (this.drew || !older) this.paintedMinute = minute;
       this.tell();
@@ -1093,9 +1104,22 @@ export class ParkEngine implements OfficeEngine {
     later.moves(this, this.held || (!this.gpu.lost && (this.orbit.busy || this.softLeft > 0)));
     const fps = this.pace(this.now());
     this.rested = !this.flowing && fps === 0;
-    this.schedule(this.flowing ? 0 : 1000 / (fps || 1));
+    this.planned = this.flowing ? 0 : 1 / (fps || 1);
+    this.schedule(this.planned * 1000);
     this.lookAgain();
   }
+  /** the card is far behind: when it is done with this picture, and how long the next one waits for the rest of the window */
+  private lookAfter(): void {
+    const there = this.gpu.mark(true);
+    this.breath.painted(performance.now(), () => this.gpu.lost || there());
+    const look = (): void => {
+      if (!this.destroyed && !this.breath.look(performance.now())) setTimeout(look, LOOK_MS);
+    };
+    setTimeout(look, LOOK_MS);
+  }
+  private readonly breath = new Breath();
+  /** when the next picture was to come after the last one, s */
+  private planned = 0;
   /**
    * Less than `cap` allows has passed since the last picture, and the island does not move. The timer
    * ends a little before its time, and a quick display has pictures in between: those are let go by,

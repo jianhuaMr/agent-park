@@ -29,7 +29,9 @@ const card = vi.hoisted(() => ({
   breaks: false,
   /** somebody looked whether it had finished a picture of the window so many times, and heard yes, no, or yes when it was too late to say anything */
   looks: 0,
-  spare: 'yes' as 'yes' | 'no' | 'late'
+  spare: 'yes' as 'yes' | 'no' | 'late',
+  /** ms it needs for a picture, where the park asks until it has it */
+  needs: 0
 }));
 vi.mock('../../../../../src/renderer/src/engine/park/render/gpu', () => ({
   Gpu: class {
@@ -57,7 +59,9 @@ vi.mock('../../../../../src/renderer/src/engine/park/render/gpu', () => ({
         card.ended++;
       }
     }
-    mark(): () => boolean {
+    mark(again = false): () => boolean {
+      const from = performance.now();
+      if (again) return () => performance.now() - from >= card.needs;
       return () => {
         card.looks++;
         if (card.spare === 'late') vi.spyOn(performance, 'now').mockReturnValueOnce(performance.now() + 4);
@@ -91,6 +95,7 @@ beforeEach(() => {
   card.pictures = card.ended = card.looks = 0;
   card.lost = card.breaks = false;
   card.spare = 'yes';
+  card.needs = 0;
   card.parts = [];
   card.freed = [];
   vi.stubGlobal('ImageData', class {});
@@ -3582,5 +3587,76 @@ describe('the group photo', () => {
       expect(told).toEqual([false, true]);
       expect(hidden(p)).toBe(0);
     });
+  });
+});
+
+describe('a card that needs tenths of a second for a picture', () => {
+  /** I am on my way across the lawn, and the last picture came late */
+  async function walking(): Promise<Park> {
+    const p = new Park();
+    p.e.setMe({ name: 'me', present: true });
+    p.e.setAgents([]);
+    await p.run(12);
+    p.click(p.to(4, 0, 4.5));
+    await p.run(1);
+    expect(p.a(ME_ID).v).toBeGreaterThan(0);
+    return p;
+  }
+  /** how far I get in `sec`, and with how many pictures */
+  async function goes(p: Park, sec: number): Promise<{ far: number; pictures: number }> {
+    const { x, z } = p.a(ME_ID);
+    const n = card.pictures;
+    await p.run(sec);
+    return { far: Math.hypot(p.a(ME_ID).x - x, p.a(ME_ID).z - z), pictures: card.pictures - n };
+  }
+
+  it('has half of its time for the rest of the window while somebody walks, and they get as far all the same', async () => {
+    const quick = await goes(await walking(), 1.5);
+    expect(quick.pictures).toBeGreaterThan(80);
+    const p = await walking();
+    card.needs = 150;
+    await dom.wakeAfter(300);
+    const slow = await goes(p, 1.5);
+    // 150 ms for the picture, and as many without one
+    expect(slow.pictures).toBeGreaterThanOrEqual(4);
+    expect(slow.pictures).toBeLessThanOrEqual(6);
+    expect(slow.far).toBeGreaterThan(quick.far * 0.75);
+    expect(slow.far).toBeLessThan(quick.far * 1.1);
+    // … and when it is quick again nobody notices any of it
+    card.needs = 5;
+    await p.run(0.5);
+    const n = card.pictures;
+    await p.run(0.5);
+    expect(card.pictures - n).toBeGreaterThanOrEqual(29);
+  });
+
+  it('does not rest under a hand, nor while the camera moves', async () => {
+    const p = await walking();
+    card.needs = 150;
+    await dom.wakeAfter(300);
+    await p.run(0.4);
+    p.move([700, 30]);
+    p.press();
+    await p.run(0.05);
+    let n = card.pictures;
+    for (let i = 1; i <= 30; i++) {
+      p.move([700 + 8 * i, 30], 1);
+      await p.run(1 / 60);
+    }
+    expect(card.pictures - n).toBeGreaterThanOrEqual(29);
+    p.letGo();
+    n = card.pictures;
+    await p.run(0.2);
+    expect(card.pictures - n).toBeGreaterThanOrEqual(11);
+  });
+
+  it('one late picture changes nothing where the card is quick', async () => {
+    const p = await walking();
+    card.needs = 5;
+    await dom.wakeAfter(300);
+    await p.run(0.1);
+    const n = card.pictures;
+    await p.run(0.5);
+    expect(card.pictures - n).toBeGreaterThanOrEqual(29);
   });
 });

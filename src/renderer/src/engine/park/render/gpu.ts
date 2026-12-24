@@ -1448,14 +1448,17 @@ export class Gpu {
     if (washed) for (let i = 0; i < this.crowns.length; i++) if (Math.floor(washed / 2 ** i) % 2) this.veil(this.crowns[i]!, thin![i]!);
   }
 
-  /** a mark behind everything the card was given so far. Whoever asks later, once, hears whether it has got there, and never waits for it */
-  mark(): () => boolean {
+  /**
+   * A mark behind everything the card was given so far. Whoever asks later hears whether it has got there,
+   * and never waits for it: once, or, with `again`, until it has
+   */
+  mark(again = false): () => boolean {
     const { gl } = this;
     const at = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     gl.flush();
     return () => {
       const there = at !== null && gl.getSyncParameter(at, gl.SYNC_STATUS) === gl.SIGNALED;
-      gl.deleteSync(at);
+      if (there || !again) gl.deleteSync(at);
       return there;
     };
   }
