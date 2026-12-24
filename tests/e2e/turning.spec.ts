@@ -320,11 +320,16 @@ test('the small island: the wheel turns it, a double click on its ground brings 
   // one step only: the window moves under the pointer, and a made-up pointer does not stay on the screen
   const before = await widgetBounds(app.electronApp);
   const grip = await groundPoint(widget, 'widget', { x: 0.5, y: 0.75 });
-  await widget.mouse.move(grip.x, grip.y);
-  await widget.mouse.down();
-  await widget.mouse.move(grip.x - 90, grip.y - 70);
+  // with a pen, as in widget-turn.spec.ts: the computer's real cursor is somewhere else, and as soon as the window
+  // takes the mouse Windows may say that it left, before the press. Under a real hand it is on the island
+  const cdp = await widget.context().newCDPSession(widget);
+  const pen = (type: 'mouseMoved' | 'mousePressed' | 'mouseReleased', x: number, y: number, down: boolean): Promise<unknown> =>
+    cdp.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' && !down ? 'none' : 'left', buttons: down ? 1 : 0, clickCount: type === 'mouseMoved' ? 0 : 1, pointerType: 'pen' });
+  await pen('mouseMoved', grip.x, grip.y, false);
+  await pen('mousePressed', grip.x, grip.y, true);
+  await pen('mouseMoved', grip.x - 90, grip.y - 70, true);
   await widget.waitForTimeout(200);
-  await widget.mouse.up();
+  await pen('mouseReleased', grip.x - 90, grip.y - 70, false);
   await expect
     .poll(async () => {
       const b = await widgetBounds(app.electronApp);
