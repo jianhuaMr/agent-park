@@ -43,6 +43,11 @@ const SHOT = `(() => {
   const walk = (v, d = 0) => { if (typeof v === 'string') S.sent.push(v); else if (v && typeof v === 'object' && d < 5 && !ArrayBuffer.isView(v)) for (const q of Object.values(v)) walk(q, d + 1); };
   const post = Worker.prototype.postMessage;
   Worker.prototype.postMessage = function (m) { walk(m); return post.apply(this, arguments); };
+  // … or it is made there altogether, and only the finished image comes back: a spoilt version gets at it here,
+  // and on the thread of the page. Without one the answer goes through as it is
+  const back = Object.getOwnPropertyDescriptor(Worker.prototype, 'onmessage');
+  const again = async (png) => { const i = await picture.call(window, png), c = document.createElement('canvas'); c.width = i.width; c.height = i.height; c.getContext('2d').drawImage(i, 0, 0); return new Promise((done) => blob.call(got(c), done, 'image/png')); };
+  Object.defineProperty(Worker.prototype, 'onmessage', { ...back, set(f) { back.set.call(this, f && function (e) { if (!window.__onCard || !(e.data instanceof Blob)) return f.call(this, e); void again(e.data).then((data) => f.call(this, new MessageEvent('message', { data }))); }); } });
   S.img = () => document.querySelector('[data-testid="photo-preview"] img');
   /** the image: its size, how much of a ring around it is plain paper on each side, dark strokes in the foot left and right */
   S.look = () => {
