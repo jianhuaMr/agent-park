@@ -51,6 +51,7 @@ import {
   type Size,
   type WindowState
 } from './windowState';
+import { mainPageLook, mainWindowLook, ON_EVERY_SPACE, tellFullScreen, widgetWindowLook } from './macWindow';
 import { HEARTBEAT_E2E, RendererGuard } from './rendererGuard';
 import { keepThrottlingInStep } from './throttling';
 import { bringAppForwardOnShow, dragArea, isBlockedDevShortcut, isHttpUrl, willNavigatePlan, mainCloseAction, pendingMainMovePlan, toggleMainPlan, widgetClosedOutsideApp } from './windowPolicy';
@@ -171,6 +172,7 @@ export class WindowManager {
       title: 'Agent Park',
       backgroundColor: BG,
       autoHideMenuBar: true,
+      ...mainWindowLook(process.platform),
       ...(process.platform !== 'darwin' && existsSync(icon) ? { icon } : {}),
       webPreferences: {
         preload: preloadPath(),
@@ -178,11 +180,13 @@ export class WindowManager {
         nodeIntegration: false,
         sandbox: true,
         spellcheck: false,
+        ...mainPageLook(process.platform),
         additionalArguments: ['--office-window=main']
       }
     });
     this.main = win;
     hardenWindow(win);
+    tellFullScreen(win, process.platform, (s) => sendTo(win.webContents, 'ui:window', s));
     win.once('ready-to-show', () => {
       if (win.isDestroyed()) return;
       if (opts.show === false && !win.isVisible()) {
@@ -368,7 +372,7 @@ export class WindowManager {
       acceptFirstMouse: true,
       alwaysOnTop: s.alwaysOnTop,
       title: 'Agent Park Widget',
-      ...(process.platform === 'darwin' ? { roundedCorners: false, hiddenInMissionControl: true } : {}),
+      ...widgetWindowLook(process.platform),
       webPreferences: {
         preload: preloadPath(),
         contextIsolation: true,
@@ -385,8 +389,9 @@ export class WindowManager {
     this.widget = win;
     this.hiddenByBoard = false;
     hardenWindow(win);
-    if (s.alwaysOnTop) win.setAlwaysOnTop(true, 'floating');
-    if (process.platform === 'darwin') win.setVisibleOnAllWorkspaces(true);
+    // a panel (macOS) floats by itself, so it is also told when it should not
+    if (s.alwaysOnTop || process.platform === 'darwin') win.setAlwaysOnTop(s.alwaysOnTop, 'floating');
+    if (process.platform === 'darwin') win.setVisibleOnAllWorkspaces(true, ON_EVERY_SPACE);
     if (s.clickThrough) win.setIgnoreMouseEvents(true, { forward: true });
     // (v0.3.0) without background throttling while shown, with it while hidden (./throttling.ts)
     const throttling = keepThrottlingInStep(win);

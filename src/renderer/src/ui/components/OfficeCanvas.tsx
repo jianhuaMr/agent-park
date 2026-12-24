@@ -186,6 +186,7 @@ export function OfficeCanvas(): React.JSX.Element {
     if (!engine || !viewCommand) return;
     if (viewCommand.kind === 'focus' && viewCommand.id) engine.focus(viewCommand.id);
     else if (viewCommand.kind === 'reset') engine.resetView();
+    else if (viewCommand.kind !== 'focus') zoomBy(viewCommand.kind === 'in' ? 1 : -1);
   }, [viewCommand]);
 
   // multiply the scale the engine actually uses (also right after an 'auto' fit); the engine

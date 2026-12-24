@@ -8,6 +8,8 @@
  *   &locale=en|zh-CN   UI language (default zh-CN)
  *   &empty=1           start with an empty office (demo mode can populate it)
  *   &freeze=1          stop the simulation clock after the initial setup
+ *   &platform=darwin   which system the page thinks it is on (default: the browser's)
+ *   &fullscreen=1      with platform=darwin: the window is in full screen
  *   &cli=0             pretend the Claude Code CLI is not installed
  *   &staffReadOnly=1   the staff record cannot be read: the directory is read-only, edits are refused
  * Widget (widget.html):
@@ -32,6 +34,8 @@ export interface MockParams {
   freeze: boolean;
   cliFound: boolean;
   staffReadOnly: boolean;
+  platform?: string;
+  fullScreen: boolean;
   preset?: WidgetPreset;
   form?: WidgetForm;
   scale?: number;
@@ -61,6 +65,8 @@ export function readMockParams(search: string = typeof location !== 'undefined' 
     freeze: flag('freeze'),
     cliFound: p.get('cli') !== '0',
     staffReadOnly: flag('staffReadOnly'),
+    platform: p.get('platform') ?? undefined,
+    fullScreen: flag('fullscreen'),
     preset: isWidgetPreset(p.get('mock')) ? (p.get('mock') as WidgetPreset) : undefined,
     form: WIDGET_FORMS.find((f) => f === form),
     scale: num('scale'),

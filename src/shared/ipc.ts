@@ -222,6 +222,17 @@ export interface IpcEvents {
   'me:state': import('./me').MeState;
   /** (v0.1.2) the island's memory changed (to the main window; after notes at most once a second) */
   'park:memory': import('./parkMemory').ParkMemory;
+  /** (v0.1.2, macOS) a choice from the menu bar that the main window's page carries out */
+  'ui:menu': MenuCommand;
+  /** (v0.1.2, macOS) how the main window stands: in full screen its traffic lights are gone */
+  'ui:window': MainWindowState;
+}
+
+/** (v0.1.2, macOS) what the menu bar asks of the main window's page (src/main/shell/appMenu.ts) */
+export type MenuCommand = 'settings' | 'home' | 'zoomIn' | 'zoomOut' | 'people' | 'feed' | 'search' | 'photo' | 'welcome' | 'selfCheck';
+
+export interface MainWindowState {
+  fullScreen: boolean;
 }
 
 /** (WP9) settings tabs another window may open in the main window */
@@ -298,7 +309,9 @@ export const EVENT_CHANNELS: EventChannel[] = [
   'staff:update',
   'board:status',
   'me:state',
-  'park:memory'
+  'park:memory',
+  'ui:menu',
+  'ui:window'
 ];
 
 export type Unsubscribe = () => void;
@@ -398,6 +411,9 @@ export interface OfficeAPI {
   parkPhoto?(id: string): Promise<Uint8Array | null>;
   clearParkMemory?(): Promise<import('./parkMemory').ParkMemory>;
   onParkMemory?(cb: (m: import('./parkMemory').ParkMemory) => void): Unsubscribe;
+  /** (v0.1.2) 'ui:menu', 'ui:window': only macOS sends them; optional: absent from older preloads */
+  onMenu?(cb: (command: MenuCommand) => void): Unsubscribe;
+  onWindowState?(cb: (s: MainWindowState) => void): Unsubscribe;
 }
 
 declare global {

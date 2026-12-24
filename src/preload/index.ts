@@ -113,7 +113,9 @@ const api: OfficeAPI = {
   addParkPhoto: (png, thumb) => invoke('park:addPhoto', png, thumb),
   parkPhoto: (id) => invoke('park:photo', id),
   clearParkMemory: () => invoke('park:clear'),
-  onParkMemory: (cb) => subscribe('park:memory', cb)
+  onParkMemory: (cb) => subscribe('park:memory', cb),
+  onMenu: (cb) => subscribe('ui:menu', cb),
+  onWindowState: (cb) => subscribe('ui:window', cb)
 };
 
 if (process.contextIsolated) {
