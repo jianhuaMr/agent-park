@@ -187,7 +187,8 @@ async function hole(mb) {
  * A hold-up in the middle of a drag, each time at another moment and in another place: is it always seen, and is
  * a drag without one never taken for one? The rows may be the stricter ones where the thread is held: a page can
  * have a picture in reserve, and nobody can count on that.
- * Never the other way round. Work on the card is a loss only when the screen stood still.
+ * Never the other way round. Work on the card is a loss only when the screen stood still: the thread was free,
+ * so there is nothing else the rows could go by, and a loss that the screen does not know is a false alarm.
  * Twenty pages, on each of them first a drag as it comes, then one with a hold-up.
  * @param {number} ms @param {string[]} kinds of HOLDS @returns {Promise<number>} how many were read wrongly
  */
@@ -221,13 +222,15 @@ async function held(ms, kinds) {
     const bad = all.filter((x) => x.how);
     const read = (/** @type {typeof all} */ v, /** @type {'wait' | 'screen'} */ k) => [...new Set(v.map((x) => Math.round(x[k])))].sort((p, q) => p - q).map((w) => `${v.filter((x) => Math.round(x[k]) === w).length} x ${w}`).join(', ');
     const missed = bad.filter((x) => over(x.screen) && !over(x.wait));
+    // the thread was free all the time: only the screen can have lost something
+    const alarms = bad.filter((x) => x.how === 'card' && over(x.wait) && !over(x.screen));
     // … and when the screen never stood still nothing was shown of the card
     const lost = bad.filter((x) => x.how === 'card' && over(x.screen)).length;
-    wrong = good.filter((x) => over(x.wait)).length + missed.length + (ms >= 34 ? bad.filter((x) => x.how !== 'card' && !over(x.wait)).length : 0) + (kinds.includes('card') && !lost ? 1 : 0);
+    wrong = good.filter((x) => over(x.wait)).length + missed.length + alarms.length + (ms >= 34 ? bad.filter((x) => x.how !== 'card' && !over(x.wait)).length : 0) + (kinds.includes('card') && !lost ? 1 : 0);
     console.log(`${wrong ? 'WRONG' : ' ok '} held ${ms} ms on ${built ? 'the product' : 'the toy island'}`);
     for (const how of kinds) {
       const v = bad.filter((x) => x.how === how);
-      console.log(`     ${how}: ${v.filter((x) => over(x.wait)).length} of ${v.length} caught (${read(v, 'wait')} ms); the screen stood longer than a beat in ${v.filter((x) => over(x.screen)).length} (${read(v, 'screen')} ms), ${v.filter((x) => missed.includes(x)).length} of them not caught`);
+      console.log(`     ${how}: ${v.filter((x) => over(x.wait)).length} of ${v.length} caught (${read(v, 'wait')} ms); the screen stood longer than a beat in ${v.filter((x) => over(x.screen)).length} (${read(v, 'screen')} ms), ${v.filter((x) => missed.includes(x)).length} of them not caught${how === 'card' ? `; ${alarms.length} taken for a loss although the screen lost nothing` : ''}`);
     }
     console.log(`     as they come: ${good.filter((x) => over(x.wait)).length} of ${good.length} taken for one (${read(good, 'wait')} ms; the screen ${read(good, 'screen')} ms)`);
   } finally {
