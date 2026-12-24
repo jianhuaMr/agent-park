@@ -5,6 +5,7 @@ import { judgePark } from './park/judge.mjs';
 import { ROWS as PARK } from './park/rows.mjs';
 import { SCENES } from './scenes.mjs';
 import { machine, Stage } from './lib.mjs';
+import { Incomplete } from './trace.mjs';
 
 /** @typedef {import('./limits.mjs').Id} Id */
 /** @typedef {{ id: string, value: number, note: string, ok: boolean }} Found */
@@ -63,6 +64,7 @@ export async function judge(b, o) {
     log(name);
     /** @type {Stage[]} */
     const pages = [];
+    let why = 'not measured';
     try {
       await scene({
         say,
@@ -78,11 +80,12 @@ export async function judge(b, o) {
       });
     } catch (err) {
       log(`  the scene broke off: ${err instanceof Error ? err.message : String(err)}`);
+      if (err instanceof Incomplete) why = err.message;
       for (const p of pages) await p.close().catch(() => undefined);
     }
     for (const p of pages) for (const e of new Set(p.errors)) log(`  page: ${e}`);
     // what was not measured is not passed
-    for (const id of ROWS[name] ?? []) if (!found.has(id)) say(/** @type {Id} */ (id), NaN, 'not measured');
+    for (const id of ROWS[name] ?? []) if (!found.has(id)) say(/** @type {Id} */ (id), NaN, why);
     log(`  ${((performance.now() - t) / 1000).toFixed(0)} s`);
   }
   if (park.length) {

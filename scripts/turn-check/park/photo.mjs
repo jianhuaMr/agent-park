@@ -527,7 +527,7 @@ for (const id of /** @type {const} */ (['photo.shot', 'photo.drag', 'photo.then'
   } else {
     // the picture of a warm card: a turn before, as somebody who looks for the best side does
     const before = await beside();
-    await s.stage.live({ ms: 2600, hands: [{ down: 50, up: 2300, path: (ms) => ({ x: before.x + (wide * (1 - Math.cos(ms / 480))) / 2, y: before.y }) }] });
+    await s.stage.live({ ms: 2600, unread: true, hands: [{ down: 50, up: 2300, path: (ms) => ({ x: before.x + (wide * (1 - Math.cos(ms / 480))) / 2, y: before.y }) }] });
     await sleep(1800);
     // the group may have gone to other places for it, and until everybody stands the shutter takes nothing
     need(await s.until(READY, 14) < 14, 'the shutter does not open again after a turn');

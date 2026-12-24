@@ -139,6 +139,8 @@ function whole(ms, every) {
  * did not, on a screen of 60 (16.7)
  */
 const HAND_OVER = 1.2;
+/** beats over the usual way after which a picture that has not come by the end of the record will not come any more */
+const ON_ITS_WAY = 4;
 /**
  * When each picture of a live run was there, read twice.
  *
@@ -153,13 +155,15 @@ const HAND_OVER = 1.2;
  * as long as all of them take the same nobody sees it: that usual way is taken off, and what is left is
  * longer only for those that came later than the others. NaN: it never came, a newer one was faster. Nothing
  * for a frame without a picture. Where the browser says nothing, on the rig's own clock and at the very end
- * of a record, the thread has the word.
+ * of a record, the thread has the word; at the end only as long as a picture may still have been on its way
+ * when the record was over (`end`). A record that is not whole never comes here (trace.mjs `missing`).
  *
  * `wait`: from the picture before to this one, by the time it carries, by the thread or by the screen,
  * whichever is longest; whole beats are told as such
- * @param {Row[]} rows @returns {Row[]}
+ * @param {Row[]} rows @param {number} [end] until when the record of the browser goes, on the clock of the rows
+ * @returns {Row[]}
  */
-export function timed(rows) {
+export function timed(rows, end = -Infinity) {
   const every = beat(rows);
   const way = part(rows.filter((r) => r.painted && r.came !== undefined).map((r) => /** @type {number} */ (r.came) - r.t), 0.5);
   const known = rows.findLastIndex((r) => r.painted && r.came !== undefined);
@@ -169,7 +173,7 @@ export function timed(rows) {
   let last = NaN;
   return rows.map((r, i) => {
     const seen = r.t + Math.max(0, Math.floor(((r.done ?? r.t) - r.t + HAND_OVER) / every)) * every;
-    const on = !r.painted ? undefined : i > known ? seen : (r.came ?? NaN) - way;
+    const on = !r.painted ? undefined : i > known && !(r.t + way + ON_ITS_WAY * every < end) ? seen : (r.came ?? NaN) - way;
     const wait = was ? whole(Math.max(r.t - was.t, seen - was.seen, on !== undefined && on > last ? on - last : 0), every) : 0;
     was = { t: r.t, seen };
     if (on === undefined) last = NaN;

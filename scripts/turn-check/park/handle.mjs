@@ -64,13 +64,13 @@ piece('handle.shown handle.hidden', async ({ open, say }) => {
   let [shown, left, n, times] = [0, 0, 0, 0];
   await s.watch(HANDLE);
   for (let i = 0; i < 3; i++) {
-    const r = await s.stage.live({ ms: 1500, at: [{ ms: 100, do: () => s.stage.mouse('mouseMoved', lawn) }] });
+    const r = await s.stage.live({ ms: 1500, unread: true, at: [{ ms: 100, do: () => s.stage.mouse('mouseMoved', lawn) }] });
     const first = r.find((x) => x.w && x.w.strong >= 0.5 && x.w.hit);
     if (first) n++;
     shown = Math.max(shown, first ? (first.t - 100) / 1000 : 1.4);
     times++;
     await s.stage.mouse('mouseMoved', corner);
-    const out = await s.stage.live({ ms: 1200 });
+    const out = await s.stage.live({ ms: 1200, unread: true });
     if (out.some((x) => x.t > 600 && x.w && (x.w.strong > 0.02 || x.w.hit))) left++;
   }
   await s.watch(null);

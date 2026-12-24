@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Row } from '../../../scripts/turn-check/lib.mjs';
 import { longestWait, owed, shown, timed, tug } from '../../../scripts/turn-check/motion.mjs';
-import { finished, presented, type Event } from '../../../scripts/turn-check/trace.mjs';
+import { finished, missing, presented, type Event } from '../../../scripts/turn-check/trace.mjs';
 
 const BEAT = 1000 / 60;
 /** the browser tells the time of a frame in tenths of a ms */
@@ -218,6 +218,90 @@ describe('which frame of the record is which of the page', () => {
     ]);
     const rows = finished(page, log);
     expect(rows.map((r) => r.came)).toEqual([33.4, 83.4, 133.4]);
+    expect(missing(rows, { lost: false })).toBe('');
+    // the record of the second of them is gone: that is still seen
+    expect(missing(finished(page, log.slice(0, 8)), { lost: false })).toMatch(/^2 of 2/);
+  });
+});
+
+describe('a record with a hole in it', () => {
+  type Told = [at: number, Event];
+  /** what the page wrote down of a drag whose thread is free, and the record of the browser of it; `way`: beats from the beat of picture `n` to the screen, null: it never came */
+  const drag = (way: (n: number) => number | null = () => 2, o: Page = {}): { page: Row[]; log: Told[] } => {
+    const page = frames({ heard: [['px', 95]], turns: (t) => t >= 95, ...o }).map(({ seen: _seen, wait: _wait, on: _on, ...r }) => r);
+    const log = page.flatMap((r, n): Told[] => {
+      const w = way(n);
+      const e = (name: string, ph: string, at: number): Told => [at, { name, ph, at, long: 0, id: '0x7', args: /Render/.test(name) ? {} : { id: `f${n}` } }];
+      return [e('AnimationFrame', 'b', r.ran! - 0.2), e('AnimationFrame::Render', 'b', r.ran!), e('AnimationFrame::Render', 'e', r.done!), e('AnimationFrame', 'e', r.done!), ...(w === null ? [] : [e('AnimationFrame::Presentation', 'n', r.t + w * BEAT + 0.1)])];
+    });
+    return { page, log: log.sort((a, b) => a[0] - b[0]) };
+  };
+  /** what the rig makes of it when everything between two moments is gone: why it reads nothing, or the longest wait */
+  const read = ({ page, log }: ReturnType<typeof drag>, from = 0, to = 0, lost = to > from): number | string => {
+    const rows = finished(page, log.filter(([at]) => at < from || at >= to).map(([, e]) => e));
+    return missing(rows, { lost }) || wait(timed(rows, 1700));
+  };
+  it('reads a whole record as ever, a picture that never came included', () => {
+    expect(read(drag())).toBe(16.7);
+    expect(read(drag((n) => (n === 40 || n === 41 ? null : 2)))).toBe(50);
+  });
+  it('knows no length of half a second that nobody saw', () => {
+    // all the pictures were there; read as lost ones they were a hold-up of more than 400 ms
+    expect(read(drag(), 600, 1000)).toMatch(/^2\d of \d+ frames, between 5\d\d and 9\d\d ms$/);
+    const gone = finished(drag().page, drag().log.filter(([at]) => at < 600 || at >= 1000).map(([, e]) => e));
+    expect(wait(timed(gone))).toBeGreaterThan(400);
+  });
+  it('goes by the frames of the page also when the browser does not own up to it', () => {
+    expect(read(drag(), 600, 1000, false)).toMatch(/frames/);
+  });
+  it('does not take the news that is gone for a picture that is lost, once the browser says that it lost some', () => {
+    // every frame is there, two pictures of them are not
+    const d = drag((n) => (n === 40 || n === 41 ? null : 2));
+    expect(missing(finished(d.page, d.log.map(([, e]) => e)), { lost: true })).toMatch(/^2 of/);
+  });
+  it('reads a record in which something else is gone, but every picture is there', () => {
+    const d = drag((n) => (n < 40 ? 1 : 3));
+    const rows = finished(d.page, d.log.map(([, e]) => e));
+    expect(missing(rows, { lost: true })).toBe('');
+    expect(wait(timed(rows))).toBe(50);
+    // only of the work on the thread nobody could tell
+    expect(missing(rows, { lost: true, tasks: true })).toMatch(/work/);
+    expect(missing(rows, { lost: false, tasks: true })).toBe('');
+  });
+  it('lets no real loss through and makes none up, wherever the hole is and however long', () => {
+    const real = [drag(), drag((n) => (n < 50 ? 1 : 3)), drag((n) => (n > 47 && n < 53 ? null : 2)), drag(() => 2, { held: [[803, 60]] })];
+    const truth = real.map((d) => read(d) as number);
+    expect(truth.map((x) => x > 20)).toEqual([false, true, true, true]);
+    let [told, whole] = [0, 0];
+    for (const [k, d] of real.entries()) for (let from = 760; from < 900; from += 1.7) for (const long of [0.3, 0.9, 2, 7, 17, 40, 130, 500]) {
+      const r = read(d, from, from + long);
+      if (typeof r === 'string') told++;
+      else whole++, expect(r, `${long} ms gone from ${from}`).toBe(truth[k]);
+      // when it does not own up to it, a small hole may still look like a lost picture, never the other way round
+      const q = read(d, from, from + long, false);
+      if (typeof q === 'number') expect(q).toBeGreaterThanOrEqual(truth[k]!);
+    }
+    expect(Math.min(told, whole)).toBeGreaterThan(300);
+  });
+  it('takes the beginning of one frame and the end of another for no frame', () => {
+    const d = drag();
+    // the end of one, and everything up to the beginning of the callbacks of the third after it
+    const [a, b] = [d.page[40]!, d.page[43]!];
+    const rows = finished(d.page, d.log.filter(([at]) => at < a.done! || at > b.ran!).map(([, e]) => e));
+    expect(rows.flatMap((r, i) => (r.told ? [] : [i]))).toEqual([40, 41, 42, 43]);
+    expect(rows[40]!.done).toBe(a.done);
+  });
+  it('knows that a picture did not come when the record goes on for long enough without it', () => {
+    // the card stands still from 1100 ms on, until the end of the record and beyond
+    const d = drag((n) => (n > 66 ? null : 2));
+    expect(read(d)).toBeGreaterThan(250);
+    // the last ones may still be on their way
+    const rows = finished(d.page, d.log.map(([, e]) => e));
+    expect(wait(timed(rows, 1130))).toBe(16.7);
+  });
+  it('is nothing at all without a single picture', () => {
+    expect(read(drag(() => null))).toMatch(/does not say/);
+    expect(missing(finished(drag().page, []), { lost: false })).toMatch(/frames/);
   });
 });
 
