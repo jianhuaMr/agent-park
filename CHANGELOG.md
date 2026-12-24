@@ -14,8 +14,8 @@
 - 双击一个有会话的人，镜头靠近并跟着他，同时还能绕着他转。
 - 大树挡住人时，挡住的那一块树冠变淡。
 - 有人确定在等你、却不在画面里时，画面边上出现他的头像，点一下就转过去。
-- 点草地，你走过去，等你的人会到你身边来等。一分钟没有再点，你回到自己的位子。
-- 你走近空闲的人时，他会转头挥手。
+- 点草地，你走过去，等你的人会到你身边来等。正选中着一个人时，第一下只是取消选中。一分钟没有再点，你回到自己的位子。
+- 你走近空闲的人时，他会转头挥手。正在打盹的不理你。
 - 按住一个人拖动，可以把他拎起来。松手后他拍拍衣服，走回该在的地方。
 - 每个人空闲时有一个自己的小习惯：看鸭子、打盹、喝水、散步或看书。
 - 树、池塘、鸭子和野餐篮都可以点。
@@ -28,7 +28,7 @@
 
 ### 改进
 
-- 主窗口里有东西在动时，按屏幕自己的刷新率画；没有东西动时不画。
+- 主窗口里转岛、有人走动或东西在飞时，按屏幕自己的刷新率画。大家只在原位干活时每秒最多 12 张，没有东西动时不画。
 - 挂件的小岛每秒最多画 15 张，第二块屏幕 20 张，转岛的时候除外。
 - 确定在等你的人手里拿着一张纸。等满一分钟，他在你旁边坐下继续等。桌边能站下的人从 4 位加到 8 位。
 - 走路有起步和停步，会绕开坐着和站着的人。几个人一起来时，一个一个进门。
@@ -461,7 +461,10 @@
   - 为什么：转身以后又有人被挡住、整群搬家，原来也算通过。
 - `2305598` [Park] Merge the photo that leaves the graphics card its time
 - `3ada2bf` [Test] Merge the last corrections of the turn check
-- （本提交）[Docs] CHANGELOG: the last commits of v0.1.1, and what a very large window does
+- `77b1c41` [Docs] CHANGELOG: the last commits of v0.1.1, and what a very large window does
+- `3c2f57f` [Test] A unit test may take 30 s in the cloud before it counts as hanging
+  - 为什么：云端机器慢三四倍，走很多步的测试被当成卡死。只管结束卡死的测试，不判断快慢。
+- （本提交）[Docs] CHANGELOG and README: when a click on the lawn, a wave and the pictures a second are different
 
 ## v0.1.0 — 2026-12-22
 
