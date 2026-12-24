@@ -44,14 +44,16 @@ function clip(s: string, n: number): string {
   return one.length > n ? one.slice(0, n - 1) + '…' : one;
 }
 
-function waitingDetail(a: AgentSnapshot, locale: Locale): string {
-  let detail = statusLabel('waiting', locale);
-  const tool = a.currentTool?.name;
-  if (tool) detail += ` · ${tool}`;
-  return detail;
+/** the tool that is meant, in brackets */
+function about(tool: string | undefined, locale: Locale): string {
+  return tool ? t(locale, 'tray.tool', { tool }) : '';
 }
 
-/** "! 小橙 — 等你 · Bash" — level glyph, name, what it needs / does. */
+function waitingDetail(a: AgentSnapshot, locale: Locale): string {
+  return statusLabel('waiting', locale) + about(a.currentTool?.name, locale);
+}
+
+/** "! 小橙 — 等你处理（Bash）" — level glyph, name, what it needs / does. */
 export function agentMenuLabel(agent: AgentSnapshot, locale: Locale, entry?: Pick<RosterEntry, 'level' | 'urgentChild'>): string {
   const level = entry?.level ?? attentionOf(agent);
   const ref = entry?.urgentChild ?? agent;
@@ -62,8 +64,7 @@ export function agentMenuLabel(agent: AgentSnapshot, locale: Locale, entry?: Pic
       break;
     case 'maybeWaiting': {
       // (WP9) a guess says it is a guess (TRUST.md §2.4)
-      const tool = ref.currentTool?.name;
-      detail = t(locale, 'tray.maybeDetail') + (tool ? ` · ${tool}` : '');
+      detail = t(locale, 'tray.maybeDetail') + about(ref.currentTool?.name, locale);
       break;
     }
     case 'unconfirmed':
@@ -102,12 +103,12 @@ function demoCount(entries: readonly RosterEntry[]): number {
   return entries.filter((e) => e.agent.origin === 'demo').length;
 }
 
-/** "Agent Park · 2 人等你 · 3 份交付" (+ working count when nobody needs the user; + a demo note). */
+/** "Agent Park：2 人等你，3 份交付" (+ working count when nobody needs the user; + a demo note). */
 export function trayTooltip(agents: readonly AgentSnapshot[], locale: Locale): string {
   const roster = buildRoster(agents);
   const c = countAttention(roster);
   const demo = demoCount(roster);
-  // (WP9) certain waits, errors and guessed waits apart: "1 人等你 · 1 人出错 · 1 人可能在等你"
+  // (WP9) certain waits, errors and guessed waits apart: "1 人等你，1 人出错，1 人可能在等你"
   // (TRUST.md §2.4): an agent that failed is not waiting for anyone. English counts errors as
   // the other surfaces do: "1 error" / "2 errors"
   const errors = c.error > 0 ? t(locale, c.error === 1 ? 'tray.errorTooltipOne' : 'tray.errorTooltip', { n: c.error }) : '';

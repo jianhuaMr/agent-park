@@ -173,7 +173,7 @@ describe('FeedNotifier', () => {
     expect(h.notifier.describe(feed('a', 'finished', { durationSec: 29 }))).toBeNull();
     expect(h.notifier.describe(feed('a', 'finished', { durationSec: 95, title: 'Fix login' }))).toMatchObject({
       title: 'name-a finished',
-      body: 'Fix login · took 1m 35s'
+      body: 'Fix login, took 1m 35s'
     });
     expect(h.notifier.describe(feed('a', 'finished', { durationSec: 3700 }))?.body).toBe('Took 1h 1m');
     h.setFocused(true);
@@ -304,7 +304,7 @@ describe('(v0.3.0) do-not-disturb', () => {
     expect(h.shown).toEqual([]);
     h.setDnd(false);
     expect(asked).toEqual([began]);
-    expect(h.shown).toEqual([{ title: '勿扰已结束', body: '勿扰期间：等你 1 · 完成 2' }]);
+    expect(h.shown).toEqual([{ title: '勿扰已结束', body: '勿扰期间：等你 1，完成 2' }]);
     // held items are not delivered afterwards
     h.advance(60_000);
     expect(h.shown).toHaveLength(1);
@@ -336,7 +336,7 @@ describe('(v0.3.0) do-not-disturb', () => {
     h.advance(5_000);
     expect(h.shown).toHaveLength(1);
     h.setDnd(false);
-    expect(h.shown.at(-1)).toEqual({ title: 'Do not disturb is over', body: 'While it was on: 2 waiting for you · 0 finished' });
+    expect(h.shown.at(-1)).toEqual({ title: 'Do not disturb is over', body: 'While it was on: 2 waiting for you, 0 finished' });
   });
 });
 

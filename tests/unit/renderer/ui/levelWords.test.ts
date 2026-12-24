@@ -24,7 +24,7 @@ function word(s: string): string {
   const quoted = /“(.+)”/.exec(s);
   return (quoted ? quoted[1]! : s)
     .toLowerCase()
-    .replace(/[·]/g, ' ')
+    .replace(/[·,]/g, ' ')
     .replace(/\{n\}|\d+/g, ' ')
     .replace(/\b(incl\.|more|in)\s/g, ' ')
     .replace(/\bneeds you\b/, 'need you')
