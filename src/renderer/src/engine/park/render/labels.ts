@@ -39,6 +39,21 @@ export function drawName(ctx: CanvasRenderingContext2D, text: string, x: number,
   return { x: x - w / 2, y: y - s / 2, w, h: s };
 }
 
+/** dark ink on wood: a project's name on its board, `s` px high, its middle at (x, y) */
+const BOARD_INK = '#43342a';
+export function drawBoardName(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, s: number, d: number): void {
+  ctx.font = `600 ${s}px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  // a name longer than its board is read beside it as well
+  ctx.lineWidth = Math.max(2 * d, s * 0.3);
+  ctx.strokeStyle = 'rgba(255,250,238,0.78)';
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = BOARD_INK;
+  ctx.fillText(text, x, y);
+}
+
 const clampTail = (v: number, max: number): number => Math.max(0, Math.min(max, v));
 
 const GLYPH: Partial<Record<AttentionLevel, string>> = { waiting: '!', maybeWaiting: '?', error: '×', unconfirmed: '?' };

@@ -1,5 +1,11 @@
 /**
- * What is written over the picture: names, bubbles, short marks, and the heads at its edge.
+ * What is written over the picture: names, bubbles, short marks, the heads at its edge, and the names
+ * on the boards of the projects.
+ *
+ * In the park nobody has a name over the head but me, and nobody a sentence (docs/tasks/V012.md, B). A
+ * state that wants to be seen is a mark for as long as it lasts; one that has just changed is a short
+ * word for a moment; the pointer that rests on somebody brings their name and one line. The widget says
+ * what it always said.
  *
  * A bubble hangs over its person. On which side is decided at rest (`plan`), and kept as long as the
  * island moves: then it only gives way upwards, in good time before another one would touch it, and
@@ -15,13 +21,15 @@ import type { AgentId, Locale } from '../../../../../shared/types';
 import { ME_ID } from '../../sim/presence';
 import { clipUnits, engineStrings, levelLine } from '../../text';
 import { HEAD_TOP, P } from '../art/person';
-import { drawName, drawSignMark, drawSpeech, drawTail, fineness, FONT, measureBubble, Stamps, tipOf, type LabelBox, type Stamp } from '../render/labels';
+import { drawBoardName, drawName, drawSignMark, drawSpeech, drawTail, fineness, FONT, measureBubble, Stamps, tipOf, type LabelBox, type Stamp } from '../render/labels';
 import { clamp } from '../render/math';
 import type { Chore } from '../later';
 import type { Actor, ParkSim } from '../sim/sim';
+import type { Sign } from '../sim/stage';
 import { Spring } from './feel';
 import { drawHead, headBox } from './heads';
 import type { Orbit } from './orbit';
+import { changeWord, hoverLine, HOVER_MS, LINGER_MS, marked, NAME_UNITS, signText, WORD_MS, WORDS, wordRank } from './words';
 
 /** the middle of a face above the hip */
 export const FACE = 0.675;
@@ -77,6 +85,16 @@ const STIR = 25;
 /** how many bubbles say all; the others only their sign */
 const ROOM = { park: 14, widget: 2 };
 const COLS = [0, -0.15, 0.15, -0.3, 0.3, -0.45, 0.45] as const;
+/**
+ * The face of a project's board, m. (The board itself is made in art/props.ts; until it says how large
+ * it is, this is what was agreed.)
+ */
+export const BOARD = { w: 0.62, h: 0.2 };
+/** how high the letters on it are, of its height; and smaller than this many CSS px nobody reads them */
+const BOARD_INK = 0.65;
+const BOARD_LEAST = 7;
+/** so much of a board's name is behind somebody: it begins to go, and is gone */
+const BEHIND = [0.08, 0.4] as const;
 
 export interface Hit {
   id: AgentId;
@@ -106,6 +124,11 @@ interface Tag {
   name: string;
   text: string;
   level: AttentionLevel;
+  /** the state they were last seen in; null: never yet */
+  was: AttentionLevel | null;
+  /** the word about its last change, '' = none; and since when (epoch ms) */
+  word: string;
+  wordAt: number;
   /** speed of the person on the picture, px a second */
   vx: number;
   vy: number;
@@ -173,8 +196,8 @@ export interface TagsHost {
   readonly sim: ParkSim;
   readonly orbit: Orbit;
   readonly widget: boolean;
-  /** everybody's name */
-  readonly always: boolean;
+  /** all stand for the photo: the boards are bare, as on the photo */
+  readonly posing?: boolean;
   locale: Locale;
   hovered: AgentId | null;
   selected: AgentId | null;
@@ -225,6 +248,19 @@ export class Tags {
   private due = false;
   /** device px of a CSS px of the words; 0: nothing was written yet */
   private d = 0;
+  /** the pointer is on this one, since then (epoch ms); whose name it has brought; and when it left them, null: it is there */
+  private aimed: { t: Tag; since: number } | null = null;
+  private card: Tag | null = null;
+  private left: number | null = null;
+  /** who has a session of their own, in this look */
+  private readonly leads = new Set<Tag>();
+  private readonly told: Tag[] = [];
+  private readonly boards: Sign[] = [];
+  /**
+   * When what is written changes by the clock alone (epoch ms): a name comes or goes, a word has had its
+   * time. Infinity: it does not. No picture is needed until then.
+   */
+  next = Infinity;
 
   constructor(
     private readonly host: TagsHost,
@@ -316,7 +352,7 @@ export class Tags {
     const s = (at: number, rate: number): Spring => new Spring(at, rate);
     const box = (): LabelBox => ({ x: 0, y: 0, w: 0, h: 0 });
     return {
-      a, seen: 0, p: box(), depth: 0, say: false, brief: false, shortAt: -9, tight: false, turn: NaN, name: '', text: '', level: 'calm', vx: 0, vy: 0, dx: s(0, GLIDE), up: s(0, RISE), high: 0, above: false, stray: false, leaps: false, talk: s(0, SHOW), form: s(0, 2 * SHOW), b: box(), m: box(), s: box(), col: 0, row: 0, px: 0, py: 0, sunk: 0,
+      a, seen: 0, p: box(), depth: 0, say: false, brief: false, shortAt: -9, tight: false, turn: NaN, name: '', text: '', level: 'calm', was: null, word: '', wordAt: 0, vx: 0, vy: 0, dx: s(0, GLIDE), up: s(0, RISE), high: 0, above: false, stray: false, leaps: false, talk: s(0, SHOW), form: s(0, 2 * SHOW), b: box(), m: box(), s: box(), col: 0, row: 0, px: 0, py: 0, sunk: 0,
       stamp: null, mark: null, wiped: -1, fine: [null, null], fineWiped: -1, named: false, since: -9, call: s(0, SHOW), tag: null, tagWiped: -1, tagOf: '', away: false, awaySince: -9, edge: s(0, SHOW), ex: s(0, GLIDE), ey: s(0, GLIDE), calm: s(1, SHOW), at: [{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }]
     };
   }
@@ -370,22 +406,33 @@ export class Tags {
 
   private who(at1: boolean): void {
     const { sim, widget, hovered, selected, orbit } = this.host;
-    const { speak } = this;
+    const { speak, leads } = this;
     speak.length = 0;
+    leads.clear();
+    for (const e of sim.roster) {
+      const t = this.byId(e.agent.id);
+      if (t) leads.add(t);
+    }
+    if (!widget) this.timed();
     this.hold();
+    const add = (t: Tag, n: number): void => {
+      if (at1 || !t.say || Number.isNaN(t.turn)) t.turn = n;
+      let i = speak.length;
+      while (i > 0 && this.before(t, speak[i - 1]!)) i--;
+      speak.splice(i, 0, t);
+    };
     // a helper's own request is shown by the lead (one bubble per request)
     let n = 0;
     for (const e of sim.roster) {
       n++;
       const { id } = e.agent;
-      if (!needsMe(e.level) && e.level !== 'delivered' && e.level !== 'unconfirmed' && id !== hovered && id !== selected) continue;
       const t = this.byId(id);
       if (!t) continue;
-      if (at1 || !t.say || Number.isNaN(t.turn)) t.turn = n;
-      let i = speak.length;
-      while (i > 0 && this.before(t, speak[i - 1]!)) i--;
-      speak.splice(i, 0, t);
+      if (widget ? !needsMe(e.level) && e.level !== 'delivered' && e.level !== 'unconfirmed' && id !== hovered && id !== selected : !this.says(t)) continue;
+      add(t, n);
     }
+    // a helper, or somebody without a session: only what the pointer brings
+    if (this.card && !leads.has(this.card)) add(this.card, ++n);
     for (const t of this.list) {
       if (speak.includes(t)) continue;
       this.quiet(t, at1);
@@ -411,11 +458,68 @@ export class Tags {
           continue;
         }
       }
-      if (room-- > 0) this.words(t, at1, false);
+      // the park: a mark, unless there is a word about them just now
+      if (!widget) this.words(t, at1, t !== this.card && !t.word);
+      else if (room-- > 0) this.words(t, at1, false);
       // the short form: who needs the user is never only a gesture
       else if (needsMe(a.level)) this.words(t, at1, true);
       else this.quiet(t, at1);
     }
+  }
+  /** in the park: there is something over this head */
+  private says(t: Tag): boolean {
+    return t === this.card || marked(t.a.level) || t.word !== '';
+  }
+  /** what the clock decides, in the park: the words about a change, and the name the pointer brings */
+  private timed(): void {
+    const now = this.host.now();
+    this.next = Infinity;
+    this.changes(now);
+    this.point(now);
+  }
+  /** whose state is another one now gets a word about it for a moment: the most important ones, when there are many */
+  private changes(now: number): void {
+    const { locale } = this.host;
+    const { told, leads } = this;
+    told.length = 0;
+    for (const t of this.list) {
+      const { a } = t;
+      const from = t.was;
+      t.was = a.level;
+      if (!leads.has(t) || a.leaving || now - t.wordAt >= WORD_MS) t.word = '';
+      // what was so when the park opened, or when they came in, is no news
+      if (from !== null && from !== a.level && !this.fresh && leads.has(t) && !a.leaving) {
+        t.word = changeWord(from, a.level, a.who, locale);
+        t.wordAt = now;
+      }
+      if (t.word) told.push(t);
+    }
+    if (told.length > WORDS) {
+      // the list is by distance: among equals the newest, then the nearest
+      told.sort((p, q) => wordRank(p.a.level) - wordRank(q.a.level) || q.wordAt - p.wordAt || q.depth - p.depth);
+      for (const t of told.splice(WORDS)) t.word = '';
+    }
+    for (const t of told) this.next = Math.min(this.next, t.wordAt + WORD_MS);
+  }
+  /** the pointer rests on somebody: their name comes after a moment, and stays a moment after it has gone */
+  private point(now: number): void {
+    const { hovered, selected } = this.host;
+    const t = hovered !== null && hovered !== selected ? this.byId(hovered) : undefined;
+    // in the hand they are told by the hand; the card of whoever is selected says it all
+    const on = t && !t.a.air ? t : null;
+    if (on !== (this.aimed?.t ?? null)) this.aimed = on ? { t: on, since: now } : null;
+    const over = this.aimed;
+    if (this.card && (!this.byBody.has(this.card.a) || this.card.a.id === selected)) this.card = null;
+    if (over && (over.t === this.card || now - over.since >= HOVER_MS)) {
+      this.card = over.t;
+      this.left = null;
+    } else if (this.card) {
+      this.left ??= now;
+      if (now - this.left >= LINGER_MS) this.card = null;
+    }
+    if (!this.card) this.left = null;
+    if (over && over.t !== this.card) this.next = Math.min(this.next, over.since + HOVER_MS);
+    if (this.card && this.left !== null) this.next = Math.min(this.next, this.left + LINGER_MS);
   }
   private hold(): void {
     const { hovered } = this.host;
@@ -428,7 +532,8 @@ export class Tags {
    * hangs lowest, not if it is on their words: these would go down, and others up to the hand.
    */
   private rank(t: Tag): number {
-    return t.a.level === 'waiting' ? 0 : t.a.id === this.host.hovered && !(this.host.widget && this.held?.t === t) ? 1 : 2;
+    const { widget, hovered } = this.host;
+    return t.a.level === 'waiting' ? 0 : (widget ? t.a.id === hovered && this.held?.t !== t : t === this.card) ? 1 : 2;
   }
   private before(a: Tag, b: Tag): boolean {
     return this.rank(a) - this.rank(b) < 0 || (this.rank(a) === this.rank(b) && a.turn < b.turn);
@@ -448,13 +553,24 @@ export class Tags {
     const { widget, locale, hovered, selected, orbit } = this.host;
     const { ctx, d } = this;
     const { a } = t;
-    const now = this.host.now();
-    const hot = needsMe(a.level) || a.id === hovered || a.id === selected;
-    const line = a.level === 'delivered' && !hot ? engineStrings(locale).toReview : a.level === 'unconfirmed' && !hot ? '' : a.level === 'calm' ? (a.snap.status === 'resting' ? statusLabel('resting', locale) : engineStrings(locale).idle) : levelLine(a.level, a.who, now, locale).replace(/ · /g, ' ');
-    let name = widget ? clipUnits(a.snap.displayName, 14) : a.snap.displayName;
-    // the widget says only what it is ("等你授权"); what exactly is on the hover card
-    const say = widget && needsMe(a.level) ? line.split(/[：:]/)[0]! : line;
-    let text = clipUnits(say, widget ? 24 : 34);
+    let name: string;
+    let say: string;
+    if (widget) {
+      const now = this.host.now();
+      const hot = needsMe(a.level) || a.id === hovered || a.id === selected;
+      const line = a.level === 'delivered' && !hot ? engineStrings(locale).toReview : a.level === 'unconfirmed' && !hot ? '' : a.level === 'calm' ? (a.snap.status === 'resting' ? statusLabel('resting', locale) : engineStrings(locale).idle) : levelLine(a.level, a.who, now, locale).replace(/ · /g, ' ');
+      name = clipUnits(a.snap.displayName, 14);
+      // the widget says only what it is ("等你授权"); what exactly is on the hover card
+      say = needsMe(a.level) ? line.split(/[：:]/)[0]! : line;
+    } else {
+      // under the pointer: who it is and one line; else the word about the change; the mark alone has no words
+      const card = t === this.card;
+      name = card ? clipUnits(a.snap.displayName, NAME_UNITS) : '';
+      say = full ? '' : card ? hoverLine(a.level, a.who, a.kind === 'agent', locale) : t.word;
+    }
+    let text = widget ? clipUnits(say, 24) : say;
+    // other words, or words where the mark was: they need a place of their own
+    if (!widget && t.say && (t.name !== name || t.text !== text || (!full && t.shortAt === Infinity))) this.stale = true;
     if (!t.stamp || t.wiped !== this.stamps.wiped || t.name !== name || t.text !== text || t.level !== a.level) {
       let m = measureBubble(ctx, name, text, a.level, d, widget);
       // too wide for the smallest widget: the name gives way first, the state last
@@ -470,7 +586,7 @@ export class Tags {
     if (full) {
       t.brief = true;
       t.shortAt = Infinity;
-    } else if (t.shortAt === Infinity) t.shortAt = this.t;
+    } else if (t.shortAt === Infinity) t.shortAt = widget ? this.t : -9;
     // coming, not coming back: over the middle of the head, wherever it was before
     if (!t.say && t.talk.at === 0) {
       t.high = 0;
@@ -516,45 +632,15 @@ export class Tags {
   }
 
   private names(at1: boolean): void {
-    const { boxes } = this;
     this.due = false;
     if (this.host.widget) return;
-    boxes.length = 0;
-    // my own name keeps its place: bubbles of the people around me go above it
+    // my own name is the only one, and keeps its place: what is said by the people around me goes above it
     const mine = this.byId(ME_ID);
-    if (mine) {
-      this.call(mine, true, at1);
-      boxes.push(this.nameBox(mine));
-    }
-    for (const t of this.speak) if (t.say && t.talk.goal === 1) boxes.push(t.brief ? t.m : t.b);
-    // whose name is there already goes first
-    for (const there of [true, false])
-      for (const t of this.list) {
-        if (t.a.kind === 'me' || t.named !== there || t.since === this.t) continue;
-        this.call(t, this.mayName(t, there), at1);
-        if (t.named) boxes.push(this.nameBox(t));
-      }
-  }
-  /** `there`: the name is on the picture and gives way only when something is over it */
-  private mayName(t: Tag, there: boolean): boolean {
-    const { a, p } = t;
-    // `gone:` = turned out to be somebody who was here already, and walks out: their name is the other one's now
-    if (t.say || (a.leaving && a.id.startsWith('gone:'))) return false;
-    const near = a.id === this.host.hovered || a.id === this.host.selected;
-    if (near) return true;
-    if (a.helper || (a.kind === 'resident' && !this.host.always)) return false;
-    const { d } = this;
-    const w = there ? this.nameBox(t).w : a.snap.displayName.length * 12 * d;
-    const box = { x: p.x + p.w / 2 - w / 2, y: this.nameY(p), w, h: 12 * d };
-    const gap = there ? -2 * d : 0;
-    for (const q of this.boxes) if (meets(box, q, gap)) return false;
-    return true;
+    if (mine) this.call(mine, true, at1);
   }
   private call(t: Tag, on: boolean, at1: boolean): void {
     if (on === t.named) return;
-    const near = t.a.id === this.host.hovered || t.a.id === this.host.selected;
-    // a bubble takes the place of the name at once
-    if (!at1 && !near && !t.say && this.t - t.since < (on ? GONE : DWELL)) {
+    if (!at1 && this.t - t.since < (on ? GONE : DWELL)) {
       this.due = true;
       return;
     }
@@ -641,17 +727,21 @@ export class Tags {
     if (mine && !widget) boxes.push(this.nameBox(mine));
     const hung = widget ? null : this.hung();
     if (hung) boxes.push(hung);
+    // what is only a sign stays over its head: all words go round all of these, whoever comes first
     for (const t of this.speak) {
-      if (!t.say || (t.talk.goal !== 1 && !t.leaps)) continue;
+      if (!t.say || (t.talk.goal !== 1 && !t.leaps) || t.shortAt !== Infinity) continue;
       t.px = t.p.x;
       t.py = t.p.y;
       t.sunk = 0;
-      if (t.shortAt === Infinity) {
-        more ||= !t.tight;
-        t.tight = true;
-        boxes.push(this.signOf(t));
-        continue;
-      }
+      more ||= !t.tight;
+      t.tight = true;
+      boxes.push(this.signOf(t));
+    }
+    for (const t of this.speak) {
+      if (!t.say || (t.talk.goal !== 1 && !t.leaps) || t.shortAt === Infinity) continue;
+      t.px = t.p.x;
+      t.py = t.p.y;
+      t.sunk = 0;
       const mid = t.p.x + t.p.w / 2;
       const { w, h } = t.b;
       const b = { x: clamp(mid - w / 2, 4 * d, Math.max(4 * d, orbit.w - w - 6 * d)), y: this.over(t), w, h };
@@ -1061,6 +1151,7 @@ export class Tags {
   draw(): void {
     const { ctx, d, stamps } = this;
     const { widget, orbit } = this.host;
+    this.write();
     if (!widget)
       for (const t of this.list) {
         if (t.call.at < 0.02) continue;
@@ -1083,7 +1174,8 @@ export class Tags {
       if (t.wiped !== stamps.wiped) this.stampOf(t);
       const k = t.form.at;
       const [words, sign] = [t.talk.at * (1 - k), t.talk.at * k];
-      if (sign > 0.02) {
+      // (no room for the words of somebody who has no mark: then there is nothing)
+      if (sign > 0.02 && (widget || marked(t.level))) {
         const s = this.markOf(t);
         const o = this.stand(t, 2, t.m.x, t.m.y);
         ctx.globalAlpha = sign;
@@ -1102,6 +1194,44 @@ export class Tags {
       ctx.globalAlpha = t.edge.at;
       const r = (this.heads[0]?.w ?? 40 * d) / 2;
       drawHead(ctx, { x: t.ex.at, y: t.ey.at, w: 2 * r, h: 2 * r }, this.host.faceOf(t.a), t.p.x + t.p.w / 2, t.p.y + 0.27 * orbit.view.scale, d, t.a.id === this.host.hovered);
+    }
+    ctx.globalAlpha = 1;
+  }
+  /**
+   * The names of the projects on their boards: ink as large as the board is on the picture, so it is
+   * part of the island and not of the page. Too small to read, there is only the board. Whoever sits or
+   * stands before it is before its name as well.
+   */
+  private write(): void {
+    const { host, ctx, d, boards } = this;
+    boards.length = 0;
+    if (host.widget || host.posing) return;
+    host.sim.signs(boards);
+    if (!boards.length) return;
+    const { orbit } = host;
+    const size = BOARD.h * BOARD_INK * orbit.view.scale;
+    if (size < BOARD_LEAST * d) return;
+    ctx.font = boardFont(size);
+    for (const s of boards) {
+      const text = signText(s.text);
+      if (!text) continue;
+      const [x, y] = orbit.toScreen(s.x, s.y, s.z);
+      const w = ctx.measureText(text).width;
+      if (x - w / 2 > orbit.w || x + w / 2 < 0 || y - size > orbit.h || y + size < 0) continue;
+      const depth = orbit.near(s.x, s.z);
+      let share = 0;
+      for (let i = this.list.length - 1; i >= 0; i--) {
+        const { p, depth: near } = this.list[i]!;
+        // the furthest first: all others are behind it
+        if (near <= depth) break;
+        const ox = Math.min(x + w / 2, p.x + p.w) - Math.max(x - w / 2, p.x);
+        const oy = Math.min(y + size / 2, p.y + p.h) - Math.max(y - size / 2, p.y);
+        if (ox > 0 && oy > 0) share = Math.max(share, (ox * oy) / (w * size));
+      }
+      const k = clamp((share - BEHIND[0]) / (BEHIND[1] - BEHIND[0]), 0, 1);
+      if (k >= 1) continue;
+      ctx.globalAlpha = 1 - k * k * (3 - 2 * k);
+      drawBoardName(ctx, text, x, y, size, d);
     }
     ctx.globalAlpha = 1;
   }
@@ -1198,7 +1328,9 @@ export class Tags {
     for (const t of this.list) if (t.away && Math.hypot(x - t.ex.at - r, y - t.ey.at - r) <= r) return { id: t.a.id, bubble: false, delivered: false, away: true };
     for (let i = this.drawn.length - 1; i >= 0; i--) {
       const t = this.drawn[i]!;
-      if (t.say && t.talk.goal === 1 && within(t.brief ? t.m : t.b, x, y) && !(rests && this.passes(t, x, y))) return { id: t.a.id, bubble: true, delivered: t.level === 'delivered', away: false };
+      if (!t.say || t.talk.goal !== 1 || (t.brief && !this.host.widget && !marked(t.level))) continue;
+      // the mark the pointer came to has become a name: where it was is still theirs, or they would be lost by being found
+      if ((within(t.brief ? t.m : t.b, x, y) || (t === this.card && within(t.m, x, y))) && !(rests && this.passes(t, x, y))) return { id: t.a.id, bubble: true, delivered: t.level === 'delivered', away: false };
     }
     for (let i = this.list.length - 1; i >= 0; i--) {
       const t = this.list[i]!;
@@ -1247,6 +1379,9 @@ function touch(x: number, y: number, w: number, h: number, vx: number, vy: numbe
 }
 const begins = (room: number, v: number): number => (v ? room / v : room < 0 ? 0 : Infinity);
 const ends = (room: number, v: number): number => (v ? -room / v : room < 0 ? Infinity : 0);
+function boardFont(size: number): string {
+  return `600 ${size}px ${FONT}`;
+}
 function nameFont(d: number, bold: boolean): string {
   return `${bold ? 700 : 600} ${12 * d}px ${FONT}`;
 }

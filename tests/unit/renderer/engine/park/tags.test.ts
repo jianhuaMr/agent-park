@@ -3,22 +3,28 @@ import { Orbit, outlineOf } from '../../../../../src/renderer/src/engine/park/vi
 import { Tags, type TagsHost } from '../../../../../src/renderer/src/engine/park/view/tags';
 import { fineness, tipOf } from '../../../../../src/renderer/src/engine/park/render/labels';
 import { crownMeshes, sceneryMesh } from '../../../../../src/renderer/src/engine/park/art/scenery';
-import { PARK_MAP } from '../../../../../src/renderer/src/engine/park/world/map';
+import { PARK_MAP, WIDGET_MAP } from '../../../../../src/renderer/src/engine/park/world/map';
+import { HOVER_MS, LINGER_MS, WORD_MS } from '../../../../../src/renderer/src/engine/park/view/words';
+import type { Sign } from '../../../../../src/renderer/src/engine/park/sim/stage';
 import { buildCast } from '../../../../../src/renderer/src/mock/scenario';
-import { agent, delivered, failed, NOW, waiting, World } from './people';
+import { agent, delivered, failed, NOW, waiting, World, type Patch } from './people';
 import { residentId } from '../../../../../src/renderer/src/engine/sim/presence';
 
 type Put = { key: string; x: number; y: number; alpha: number };
-/** a canvas that only writes down which stamp is put where */
-function paper(): { ctx: CanvasRenderingContext2D; puts: Put[] } {
+type Written = { text: string; x: number; y: number; alpha: number; px: number };
+/** a canvas that only writes down which stamp is put where, and what is written on it directly */
+function paper(): { ctx: CanvasRenderingContext2D; puts: Put[]; texts: Written[] } {
   const puts: Put[] = [];
+  const texts: Written[] = [];
   const own: Record<string, unknown> = {
     globalAlpha: 1,
+    font: '',
     measureText: (s: string) => ({ width: s.length * 7 }),
+    fillText: (text: string, x: number, y: number) => texts.push({ text, x, y, alpha: own['globalAlpha'] as number, px: Number(/([\d.]+)px/.exec(String(own['font']))?.[1] ?? 0) }),
     drawImage: (_: unknown, sx: number, sy: number, sw: number, sh: number, x: number, y: number) => puts.push({ key: `${sx},${sy},${sw},${sh}`, x, y, alpha: own['globalAlpha'] as number })
   };
   const ctx = new Proxy(own, { get: (o, k: string) => (k in o ? o[k] : () => ({ addColorStop: () => undefined })), set: (o, k: string, v) => ((o[k] = v), true) });
-  return { ctx: ctx as unknown as CanvasRenderingContext2D, puts };
+  return { ctx: ctx as unknown as CanvasRenderingContext2D, puts, texts };
 }
 beforeEach(() => void vi.stubGlobal('document', { createElement: () => ({ width: 0, height: 0, getContext: () => paper().ctx }) }));
 afterEach(() => void vi.unstubAllGlobals());
@@ -29,29 +35,45 @@ const crowd = [agent('person w1', waiting), agent('person w2', waiting), agent('
 /** a table full of people who all have something to say */
 const full = [agent('a0', waiting), agent('a1', failed), agent('a2', { status: 'waiting', waiting: { reason: 'unknown', certain: false } }), agent('a3', { status: 'waiting', waiting: { reason: 'unknown', certain: false } }), ...[4, 5, 6, 7, 8].map((i) => agent(`a${i}`, delivered())), ...[0, 1, 2, 3, 4].map((i) => agent(`ac${i}`))];
 
-function scene(always = true, people = crowd, d = 1): { tags: Tags; orbit: Orbit; look: (dt: number, plan?: boolean, now?: boolean) => Put[]; world: World; host: TagsHost } {
+/**
+ * Some of them have just changed: each has a word about it over the head. (The clock of these tests
+ * stands, so the words stay: what is asked here is where words hang, not for how long.)
+ */
+function stir(world: World, ids: readonly string[]): void {
+  const to: Patch[] = [waiting, failed, delivered(), { status: 'working' }];
+  ids.forEach((id, i) => world.now_(id, to[i % 4]!));
+  world.sim.settle();
+}
+const STIRRED = ['person a', 'person b', 'person c', 'person d1'];
+const STIRRED_FULL = ['ac0', 'ac1', 'ac2', 'a4'];
+
+function scene(people = crowd, d = 1, stirred: readonly string[] = []): { tags: Tags; orbit: Orbit; look: (dt: number, plan?: boolean, now?: boolean) => Put[]; world: World; host: TagsHost; texts: Written[] } {
   const world = new World(people);
   world.sim.settle();
   const orbit = new Orbit(PARK_MAP.bounds, outline);
   orbit.resize(1424 * d, 861 * d, d);
-  const { ctx, puts } = paper();
-  const host: TagsHost = { sim: world.sim, orbit, widget: false, always, locale: 'en', hovered: null, selected: null, now: () => NOW, hand: () => null, faceOf: () => null, hidden: () => false };
+  const { ctx, puts, texts } = paper();
+  const host: TagsHost = { sim: world.sim, orbit, widget: false, locale: 'en', hovered: null, selected: null, now: () => world.now, hand: () => null, faceOf: () => null, hidden: () => false };
   const tags = new Tags(host, ctx);
   const look = (dt: number, plan = false, now = false): Put[] => {
     orbit.step(dt);
     tags.step(dt, d, plan, now, now);
-    puts.length = 0;
+    puts.length = texts.length = 0;
     tags.draw();
     return [...puts];
   };
   look(0, true, true);
-  return { tags, orbit, look, world, host };
+  if (stirred.length) {
+    stir(world, stirred);
+    look(0, true, true);
+  }
+  return { tags, orbit, look, world, host, texts };
 }
 
 type Box = { x: number; y: number; w: number; h: number };
 type Shown = { a: { id: string; kind: string; leaving: boolean }; name: string; level: string; say: boolean; brief: boolean; b: Box; p: Box; talk: { at: number }; form: { at: number } };
 /** the people the app shows by itself, on the canvas of a window of 1440 x 900, with words about as wide as they are there */
-function shown(yaw = 0): { orbit: Orbit; look: () => void; speak: Shown[]; list: Shown[] } {
+function shown(yaw = 0, stirred: readonly string[] = []): { orbit: Orbit; look: () => void; speak: Shown[]; list: Shown[]; world: World; host: TagsHost; tags: Tags } {
   const world = new World(buildCast({ now: NOW }));
   world.sim.settle();
   const orbit = new Orbit(PARK_MAP.bounds, outline);
@@ -59,23 +81,29 @@ function shown(yaw = 0): { orbit: Orbit; look: () => void; speak: Shown[]; list:
   const own: Record<string, unknown> = { font: '', drawImage: () => undefined };
   own['measureText'] = (s: string) => ({ width: [...s].reduce((w, c) => w + (c > '\u2e80' ? 1 : 0.55), 0) * Number(/([\d.]+)px/.exec(String(own['font']))![1]) });
   const ctx = new Proxy(own, { get: (o, k: string) => (k in o ? o[k] : () => undefined), set: (o, k: string, v) => ((o[k] = v), true) }) as unknown as CanvasRenderingContext2D;
-  const tags = new Tags({ sim: world.sim, orbit, widget: false, always: false, locale: 'zh-CN', hovered: null, selected: null, now: () => NOW, hand: () => null, faceOf: () => null, hidden: () => false }, ctx);
+  const host: TagsHost = { sim: world.sim, orbit, widget: false, locale: 'zh-CN', hovered: null, selected: null, now: () => world.now, hand: () => null, faceOf: () => null, hidden: () => false };
+  const tags = new Tags(host, ctx);
   orbit.calm = true;
   orbit.turnBy(yaw);
   orbit.calm = false;
   orbit.step(0);
   tags.step(0, 1, true, true, true);
+  if (stirred.length) {
+    stir(world, stirred);
+    orbit.step(0);
+    tags.step(0, 1, true, true, true);
+  }
   const look = (): void => {
     orbit.step(1 / 60);
     tags.step(1 / 60, 1, false, false);
   };
   const { speak, list } = tags as unknown as { speak: Shown[]; list: Shown[] };
-  return { orbit, look, speak, list };
+  return { orbit, look, speak, list, world, host, tags };
 }
 
 describe('names and bubbles', () => {
   it('go with their people through a turn: no trembling, no leaps, no blinking', () => {
-    const { orbit, look } = scene();
+    const { orbit, look } = scene(crowd, 1, STIRRED);
     orbit.grab();
     const seen: Map<string, Put>[] = [];
     // two thirds of a turn, 70 degrees a second
@@ -85,8 +113,8 @@ describe('names and bubbles', () => {
       seen.push(new Map(look(1 / 60).filter((p) => Number(p.key.split(',')[2]) > 24).map((p) => [p.key, p])));
     }
     const keys = new Set(seen.flatMap((m) => [...m.keys()]));
-    // everybody was seen
-    expect(keys.size).toBeGreaterThanOrEqual(crowd.length);
+    // every word about a change was seen
+    expect(keys.size).toBeGreaterThanOrEqual(STIRRED.length);
     for (const k of keys) {
       const way = seen.map((m) => m.get(k));
       for (let i = 30; i < way.length; i++) {
@@ -109,7 +137,7 @@ describe('names and bubbles', () => {
   for (const speed of [25, 70])
     it(`cover nobody's words through a whole turn at ${speed} degrees a second, whoever waits least of all`, () => {
       for (const pitch of [18, 34, 60]) {
-        const { orbit, tags, look } = scene();
+        const { orbit, tags, look } = scene(crowd, 1, STIRRED);
         orbit.calm = true;
         orbit.fly({ pitch: (pitch * Math.PI) / 180 });
         orbit.calm = false;
@@ -157,47 +185,71 @@ describe('names and bubbles', () => {
       }
     });
 
-  it('leave every face free in the front view, and hang where they always did', () => {
+  it('are not there in the front view: a mark for each state that has one, my name, and nothing else', () => {
     const { speak, list } = shown();
     const says = speak.filter((t) => t.say);
-    // the middle of each bubble as it was in v0.1.0, px from the top of the park
-    const before: Record<string, number> = { 阿蓝: 336, 布丁: 370, 枫叶: 271, Kiko: 307, 栗子: 369, 小米: 300, 小午: 295, Pixel: 324 };
-    expect(says.map((t) => t.name).sort()).toEqual(Object.keys(before).sort());
-    for (const t of says) {
-      expect(t.brief, t.name).toBe(false);
-      expect(Math.abs(t.b.y + t.b.h / 2 - before[t.name]!), t.name).toBeLessThan(10);
-      for (const o of list) {
-        if (o === t) continue;
-        const face = { x: o.p.x, y: o.p.y, w: o.p.w, h: o.p.h * 0.5 };
-        const [w, h] = [Math.min(t.b.x + t.b.w, face.x + face.w) - Math.max(t.b.x, face.x), Math.min(t.b.y + t.b.h, face.y + face.h) - Math.max(t.b.y, face.y)];
-        // no more than its edge
-        expect(w > 0 && h > 0 ? (w * h) / (face.w * face.h) : 0, `${t.name} over ${o.a.id}`).toBeLessThan(0.1);
-      }
-    }
+    expect(says.map((t) => `${t.a.id} ${t.level}`).sort().join()).toEqual(['codex:sess-maple maybeWaiting', 'sess-blue waiting', 'sess-kiko maybeWaiting', 'sess-pudding error'].join());
+    for (const t of says) expect([t.brief, t.form.at, t.name, (t as unknown as { text: string }).text], t.a.id).toEqual([true, 1, '', '']);
+    expect((list as unknown as { a: { kind: string }; named: boolean }[]).filter((t) => t.named).map((t) => t.a.kind)).toEqual(['me']);
   });
 
-  it('of whoever waits stay when the island is pulled from where it stood: the others make room', () => {
+  it('come under the pointer with a name and one line: over no mark, and as good as never over a face', () => {
+    const { speak, list, world, host, tags, orbit } = shown();
+    const people = list.filter((t) => t.a.kind !== 'me');
+    expect(people.length).toBeGreaterThan(8);
+    const marks = speak.filter((t) => t.say && t.brief) as unknown as (Shown & { m: Box })[];
+    const share = (b: Box, q: Box): number => {
+      const [w, h] = [Math.min(b.x + b.w, q.x + q.w) - Math.max(b.x, q.x), Math.min(b.y + b.h, q.y + q.h) - Math.max(b.y, q.y)];
+      return w > 0 && h > 0 ? (w * h) / (q.w * q.h) : 0;
+    };
+    const hidden: string[] = [];
+    for (const t of people) {
+      host.hovered = t.a.id as never;
+      orbit.step(0);
+      tags.step(0, 1, true, true, true);
+      world.now += 200;
+      tags.step(0, 1, true, true, true);
+      expect(speak.filter((q) => q.say && !q.brief), t.a.id).toEqual([t]);
+      expect(t.name, t.a.id).toBe(world.a(t.a.id).snap.displayName);
+      // over its own head, and the tail reaches it
+      expect(t.b.y + t.b.h, t.name).toBeLessThanOrEqual(t.p.y);
+      expect(t.p.y - t.b.y - t.b.h, t.name).toBeLessThan(50);
+      for (const o of marks) if (o !== t) expect(share(t.b, o.m), `${t.name} over the mark of ${o.a.id}`).toBe(0);
+      for (const o of list) if (o !== t && share(t.b, { x: o.p.x, y: o.p.y, w: o.p.w, h: o.p.h * 0.5 }) > 0.1 && !hidden.includes(t.name)) hidden.push(t.name);
+    }
+    // where two sit side by side under the marks of two others there is no other place: once among all of them
+    expect(hidden.length, hidden.join()).toBeLessThanOrEqual(1);
+  });
+
+  it('of whoever waits now stay over them when the island is pulled from where it stood, as words or as their mark', () => {
     const seen = (t: Shown): number => t.talk.at * (1 - t.form.at);
     // from the front, and from two sides where the tail ends near somebody else already at rest
     for (const from of [0, 30, 60])
       for (const v of [1.5, 3, 6, 7.7, 10, 14])
         for (const dir of [-1, 1]) {
-          const { orbit, look, speak } = shown((from * Math.PI) / 180);
+          // one who worked waits now: the word about it is over the head
+          const { orbit, look, speak } = shown((from * Math.PI) / 180, ['sess-mochi', 'sess-orange', 'sess-mi']);
           const says = speak.filter((t) => t.say && !t.brief);
           const t = says.find((q) => q.level === 'waiting')!;
           const at = `from ${from}, ${v} px to the ${dir < 0 ? 'left' : 'right'}`;
           const stood = orbit.view.cam.yaw;
           let up = t.p.y - t.b.y - t.b.h;
+          let read = seen(t);
           orbit.grab();
           for (let i = 1; i <= 45 && Math.abs(orbit.view.cam.yaw - stood) < (22 * Math.PI) / 180; i++) {
             orbit.drag(dir * v, 0, 1440);
             look();
-            expect(seen(t), `${at}, ${i}`).toBeGreaterThan(0.95);
+            // it is never silent: where the marks of the others leave no room for the word, its own mark is there
+            expect(t.talk.at, `${at}, ${i}`).toBeGreaterThan(0.95);
             // from where it hung high it only comes down, softly
             const now = t.p.y - t.b.y - t.b.h;
-            expect(now, `${at}, ${i}`).toBeLessThan(Math.max(75, up + 0.5));
-            expect(Math.abs(now - up), `${at}, ${i}`).toBeLessThan(7);
+            // (a step while only its mark is there is one that nobody sees)
+            if (Math.min(read, seen(t)) > 0.3) {
+              expect(now, `${at}, ${i}`).toBeLessThan(Math.max(75, up + 0.5));
+              expect(Math.abs(now - up), `${at}, ${i}`).toBeLessThan(7);
+            }
             up = now;
+            read = seen(t);
             // nothing readable lies over other words
             const full = says.filter((q) => q.talk.at > 0.3 && q.form.at < 0.6);
             for (const q of full) if (q !== t) expect(Math.min(q.b.x + q.b.w, t.b.x + t.b.w) - Math.max(q.b.x, t.b.x) > 8 && Math.min(q.b.y + q.b.h, t.b.y + t.b.h) - Math.max(q.b.y, t.b.y) > 8, `${at}, ${i}: ${q.name}`).toBe(false);
@@ -229,12 +281,12 @@ describe('names and bubbles', () => {
   });
 
   it('lie side by side wherever the island stands: no words over words, no sign lost under them', () => {
-    type Said = { say: boolean; brief: boolean; level: string; b: Box; m: Box };
+    type Said = { a: { id: string }; say: boolean; brief: boolean; level: string; b: Box; m: Box };
     type Box = { x: number; y: number; w: number; h: number };
     const over = (p: Box, q: Box): boolean => Math.min(p.x + p.w, q.x + q.w) - Math.max(p.x, q.x) > 3 && Math.min(p.y + p.h, q.y + q.h) - Math.max(p.y, q.y) > 3;
-    let [signs, lost, looks] = [0, 0, 0];
+    let [signs, lost, looks, cut] = [0, 0, 0, 0];
     for (const pitch of [14, 34, 68]) {
-      const { orbit, tags, look } = scene(true, full);
+      const { orbit, tags, look } = scene(full, 1, STIRRED_FULL);
       orbit.calm = true;
       orbit.fly({ pitch: (pitch * Math.PI) / 180 });
       for (let k = 0; k < 36; k++) {
@@ -245,8 +297,8 @@ describe('names and bubbles', () => {
         const said = (tags as unknown as { drawn: Said[] }).drawn.filter((t) => t.say);
         said.forEach((t, i) => {
           if (t.brief) signs++;
-          // whoever waits says it in words
-          if (t.level === 'waiting') expect(t.brief, `${pitch} ${k}`).toBe(false);
+          // the word about a change has found no room among the marks of the others: it is a mark itself, or nothing
+          if (t.brief && STIRRED_FULL.includes(t.a.id)) cut++;
           for (const u of said.slice(i + 1)) {
             // `u` is drawn over it
             if (!t.brief) expect(over(t.b, u.brief ? u.m : u.b), `${pitch} ${k}`).toBe(false);
@@ -258,10 +310,11 @@ describe('names and bubbles', () => {
     expect(signs).toBeGreaterThan(0);
     // only where people sit so close that there is no other place
     expect(lost / looks).toBeLessThan(0.04);
+    expect(cut / looks).toBeLessThan(0.1);
   });
 
   it('say it all again once the island stands, wherever there is room', () => {
-    const { orbit, tags, look } = scene();
+    const { orbit, tags, look } = scene(crowd, 1, STIRRED);
     orbit.grab();
     for (let i = 0; i < 70; i++) {
       orbit.drag(-14, 0, 1424);
@@ -278,7 +331,7 @@ describe('names and bubbles', () => {
   });
 
   it('stay readable while somebody sits down or stands up, and go to their best place then', () => {
-    const { look, tags, world, orbit } = scene(true, full);
+    const { look, tags, world, orbit } = scene(full, 1, STIRRED_FULL);
     orbit.calm = true;
     type Said = { a: { id: string; y: number }; say: boolean; brief: boolean; high: number; up: { at: number }; b: { y: number } };
     const { speak } = tags as unknown as { speak: Said[] };
@@ -286,7 +339,7 @@ describe('names and bubbles', () => {
       orbit.turnBy(Math.PI / 6);
       for (let i = 0; i < 90; i++) look(1 / 60, i === 12);
       const says = speak.filter((t) => t.say && !t.brief).map((t) => ({ t, y: t.b.y }));
-      expect(says[0]!.t.a.id).toContain('a0');
+      expect(says[0]!.t.a.id).toBe('ac0');
       for (const by of [-0.38, 0.38]) {
         const { t, y } = says[0]!;
         const from = t.a.y;
@@ -308,7 +361,7 @@ describe('names and bubbles', () => {
   it('do not fall silent for a moment when the island comes to rest', () => {
     type Said = { say: boolean; brief: boolean; level: string };
     for (const pitch of [14, 34, 60]) {
-      const { orbit, tags, look } = scene(true, full);
+      const { orbit, tags, look } = scene(full, 1, STIRRED_FULL);
       orbit.calm = true;
       orbit.fly({ pitch: (pitch * Math.PI) / 180 });
       orbit.calm = false;
@@ -338,7 +391,7 @@ describe('names and bubbles', () => {
   });
 
   it('are finished soon after the island stands, with no name left waiting for its time', () => {
-    const { orbit, tags, look } = scene();
+    const { orbit, tags, look } = scene(crowd, 1, STIRRED);
     orbit.grab();
     for (let i = 0; i < 130; i++) {
       orbit.drag(-10, 0, 1424);
@@ -357,8 +410,8 @@ describe('names and bubbles', () => {
   });
 
   it('hang into the face a little rather than fall silent at the upper edge', () => {
-    const { orbit, look, tags, world } = scene();
-    const a = world.sim.actors.get('person w1')!;
+    const { orbit, look, tags, world } = scene(crowd, 1, STIRRED);
+    const a = world.sim.actors.get('person a')!;
     const t = (tags as unknown as { list: { a: unknown; brief: boolean; b: Box; p: Box }[] }).list.find((q) => q.a === a)!;
     type Box = { y: number; h: number };
     orbit.calm = true;
@@ -374,7 +427,7 @@ describe('names and bubbles', () => {
 
   it('come to an end however many there are, and after somebody sat down', () => {
     const many = [...Array(9).keys()].flatMap((i) => [agent(`m${i}`, waiting), agent(`n${i}`, failed)]);
-    const { orbit, tags, look, world } = scene(true, many);
+    const { orbit, tags, look, world } = scene(many);
     const ends = (): number => {
       let n = 0;
       while (tags.step(1 / 60, 1, false, false)) if (n++ > 200) break;
@@ -390,7 +443,7 @@ describe('names and bubbles', () => {
   });
 
   it('stand on whole pixels when nothing moves, and do not creep while people breathe', () => {
-    const { look, world } = scene();
+    const { look, world } = scene(crowd, 1, STIRRED);
     for (let i = 0; i < 90; i++) look(1 / 60);
     const first = look(1 / 60);
     for (const p of first) expect([p.x % 1, p.y % 1, p.alpha]).toEqual([0, 0, 1]);
@@ -400,28 +453,26 @@ describe('names and bubbles', () => {
     }
   });
 
-  it('stay with somebody who goes on under another id: no word begins anew, now or later', () => {
-    type Said = { a: { id: string }; named: boolean; call: { at: number }; say: boolean; talk: { at: number } };
-    const { look, tags, world } = scene(true, [agent('x', { staffId: 'p-x' })]);
+  it('stay with somebody who goes on under another id: the word about it is theirs, and nothing begins anew', () => {
+    type Said = { a: { id: string }; named: boolean; word: string; say: boolean; brief: boolean; talk: { at: number } };
+    const { look, tags, world } = scene([agent('x', { staffId: 'p-x' })]);
     world.come(['bo']);
     for (let i = 0; i < 90; i++) look(1 / 60, i % 20 === 0);
     const { list } = tags as unknown as { list: Said[] };
     const a = world.a(residentId('bo'));
     const t = list.find((q) => q.a === a)!;
-    expect([t.named, t.call.at]).toEqual([true, 1]);
+    // somebody without a session has nothing over the head
+    expect([t.named, t.say]).toEqual([false, false]);
     // their session begins, and at once it needs me
     world.set([agent('x', { staffId: 'p-x' }), agent('s1', { ...waiting, staffId: 'bo' })]);
     expect(world.a('s1')).toBe(a);
-    let least = 1;
     for (let i = 0; i < 90; i++) {
       look(1 / 60, i % 20 === 0);
       expect(list.filter((q) => q.a === a)).toEqual([t]);
       expect(list.length).toBe(world.sim.actors.size);
-      // either the name or the words are there all the time
-      least = Math.min(least, t.call.at + t.talk.at);
     }
-    expect(least).toBeGreaterThan(0.5);
-    expect([t.say, t.talk.at]).toEqual([true, 1]);
+    // it is the same person, so this is a change: there is a word about it
+    expect([t.say, t.talk.at, t.word, t.brief]).toEqual([true, 1, 'needs approval', false]);
     // two sessions change their people: the words go to the other person, they do not fly over with the id
     world.set([agent('x', { staffId: 'p-x' }), agent('s1', { ...waiting, staffId: 'p-x' }), agent('s2', { staffId: 'bo' })]);
     look(1 / 60);
@@ -432,7 +483,7 @@ describe('names and bubbles', () => {
   it('are not written over somebody outside the gate, nor over who walks out because they were here already', () => {
     type Said = { a: { id: string; leaving: boolean }; named: boolean; say: boolean };
     const x = agent('x', { staffId: 'p-x' });
-    const { look, tags, world } = scene(true, [x]);
+    const { look, tags, world } = scene([x]);
     const { list } = tags as unknown as { list: Said[] };
     world.come(['bo']);
     world.run(8);
@@ -453,12 +504,13 @@ describe('names and bubbles', () => {
     look(1 / 60, true, true);
     const of = (a: unknown): Said => list.find((t) => t.a === a)!;
     expect([of(b).named, of(b).say]).toEqual([false, false]);
-    expect(of(bo).named).toBe(true);
+    // nobody has a name over the head but me
+    expect(list.filter((t) => t.named).map((t) => t.a.id)).toEqual([world.me.id]);
   });
 
   it('are written for the way once they are on it, and come to rest on whole pixels, on every display', () => {
     for (const d of [1, 1.25, 1.5, 1.75, 2]) {
-      const { orbit, look, tags } = scene(true, crowd, d);
+      const { orbit, look, tags } = scene(crowd, d, STIRRED);
       // so small are the pixels of the finest displays that there are no others for the way
       const finer = fineness(d) > 1;
       expect(finer).toBe(d < 1.9);
@@ -477,10 +529,12 @@ describe('names and bubbles', () => {
         if (i < 45) continue;
         for (const t of (tags as unknown as { drawn: Said[] }).drawn) {
           if (!t.say || t.talk.at < 1 || t.form.at > 0 || t.calm.at > 0.02) continue;
-          const mine = puts.filter((p) => Math.abs(p.x - t.at[1]!.x) < 9 * d && Math.abs(p.y - t.at[1]!.y) < 9 * d);
+          // (the mark of somebody else may hang right there: only what is as wide as these words is them)
+          const wide = (p: Put): number => Number(p.key.split(',')[2]);
+          const mine = puts.filter((p) => Math.abs(p.x - t.at[1]!.x) < 9 * d && Math.abs(p.y - t.at[1]!.y) < 9 * d && (wide(p) === t.stamp.sw || wide(p) === t.fine[1]?.sw));
           glide++;
           // only the fine one, wherever it is just now
-          if (mine.length === 1 && Number(mine[0]!.key.split(',')[2]) === (finer ? t.fine[1]! : t.stamp).sw && mine[0]!.alpha === 1) soft++;
+          if (mine.length === 1 && wide(mine[0]!) === (finer ? t.fine[1]! : t.stamp).sw && mine[0]!.alpha === 1) soft++;
         }
       }
       expect(drawn.length).toBeGreaterThan(5);
@@ -497,7 +551,7 @@ describe('names and bubbles', () => {
 
   it('go out here and come again there where the way to the new place is right through other words', () => {
     type Said = { a: { id: string }; say: boolean; talk: { at: number }; form: { at: number }; up: { at: number }; dx: { at: number }; high: number; leaps: boolean };
-    const { orbit, look, tags } = scene(true, full);
+    const { orbit, look, tags } = scene(full, 1, STIRRED_FULL);
     // how much is seen of its words: a sign has none
     const seen = (t: Said): number => t.talk.at * (1 - t.form.at);
     const list = (): Said[] => (tags as unknown as { speak: Said[] }).speak.filter((t) => t.say);
@@ -524,7 +578,7 @@ describe('names and bubbles', () => {
   });
 
   it('are at once in their place when nothing is to move', () => {
-    const { orbit, look, tags } = scene();
+    const { orbit, look, tags } = scene(crowd, 1, STIRRED);
     orbit.calm = true;
     orbit.turnBy(1.3);
     const a = look(0, true, true);
@@ -549,5 +603,249 @@ describe('names and bubbles', () => {
     for (let px = 0; px <= 1424 && !found?.away; px += 8) for (let py = 0; py <= 861 && !found?.away; py += 8) found = tags.at(px, py);
     expect(found).toMatchObject({ away: true });
     expect(['person w1', 'person w2']).toContain(found!.id);
+  });
+});
+
+type Over = { a: { id: string; kind: string }; say: boolean; brief: boolean; named: boolean; name: string; text: string; word: string; level: string; talk: { at: number; goal: number }; form: { at: number } };
+const over = (tags: Tags): Over[] => (tags as unknown as { list: Over[] }).list;
+const of = (tags: Tags, id: string): Over => over(tags).find((t) => t.a.id === id)!;
+/** pictures until nothing is on its way any more; how many */
+function rest(tags: Tags, orbit: Orbit): number {
+  let n = 0;
+  orbit.step(0);
+  while (tags.step(1 / 60, 1, n === 0, false)) if (n++ > 200) break;
+  return n;
+}
+
+describe('over a head in the park (v0.1.2, B)', () => {
+  it('is a mark for whoever waits, may wait, failed or cannot be told; nothing for the others; and my name', () => {
+    const { tags } = scene([...crowd, agent('person u', { unconfirmedSince: NOW })]);
+    const says = over(tags).filter((t) => t.say);
+    expect(says.map((t) => `${t.a.id} ${t.level}`).sort()).toEqual(['person f error', 'person q maybeWaiting', 'person u unconfirmed', 'person w1 waiting', 'person w2 waiting']);
+    // a mark and no word: what was so when the park opened is no news
+    for (const t of says) expect([t.brief, t.form.at, t.talk.at, t.name, t.text, t.word], t.a.id).toEqual([true, 1, 1, '', '', '']);
+    expect(over(tags).filter((t) => t.named).map((t) => t.a.kind)).toEqual(['me']);
+    expect(tags.next).toBe(Infinity);
+  });
+
+  it('is a short word for three seconds when the state changes, and then the mark again, or nothing', () => {
+    const { tags, look, world, orbit } = scene();
+    world.now_('person a', failed);
+    world.now_('person c', delivered(world.now));
+    look(1 / 60, true);
+    const [a, c] = [of(tags, 'person a'), of(tags, 'person c')];
+    expect([a.say, a.brief, a.name, a.text]).toEqual([true, false, '', 'Error']);
+    expect([c.say, c.brief, c.name, c.text]).toEqual([true, false, '', 'Delivered']);
+    expect(tags.next).toBe(world.now + WORD_MS);
+    // nothing is on its way meanwhile: no picture is asked for until the time has come
+    expect(rest(tags, orbit)).toBeLessThan(40);
+    world.now += WORD_MS - 1;
+    look(1 / 60, true);
+    expect([a.brief, a.text, c.say, c.talk.goal]).toEqual([false, 'Error', true, 1]);
+    world.now += 1;
+    look(1 / 60, true);
+    expect(tags.next).toBe(Infinity);
+    expect(rest(tags, orbit)).toBeLessThan(40);
+    // a failure keeps its mark, a delivery has none
+    expect([a.say, a.brief, a.form.at, a.text]).toEqual([true, true, 1, '']);
+    expect([c.say, c.talk.at]).toEqual([false, 0]);
+    // the same state once more is no change
+    world.now_('person a', failed);
+    look(1 / 60, true);
+    expect([a.brief, a.word]).toEqual([true, '']);
+  });
+
+  it('is a word for the four that matter most when more change at once: waits, failed, delivered, then the rest', () => {
+    const people = ['p0', 'p1', 'p2', 'p3', 'p4', 'p5', 'p6'].map((id) => agent(id));
+    const { tags, look, world } = scene(people);
+    world.now_('p0', { status: 'idle' });
+    world.now_('p1', delivered(world.now));
+    world.now_('p2', { status: 'resting' });
+    world.now_('p3', waiting);
+    world.now_('p4', failed);
+    world.now_('p5', waiting);
+    look(1 / 60, true);
+    expect(over(tags).filter((t) => t.word).map((t) => `${t.a.id} ${t.word}`).sort()).toEqual(['p1 Delivered', 'p3 needs approval', 'p4 Error', 'p5 needs approval']);
+    // whoever was left out still has their mark, if the state has one
+    expect(over(tags).filter((t) => t.say && t.brief).map((t) => t.a.id)).toEqual([]);
+    expect(over(tags).filter((t) => t.say).length).toBe(4);
+    // one more, a moment later, and more important than one of them: that one gives way
+    world.now += 500;
+    world.now_('p6', waiting);
+    look(1 / 60, true);
+    expect(over(tags).filter((t) => t.word).map((t) => t.a.id).sort()).toEqual(['p3', 'p4', 'p5', 'p6']);
+  });
+
+  it('is a name and one line 150 ms after the pointer came to rest on somebody, and until 0.3 s after it left', () => {
+    const { tags, look, world, host, orbit } = scene();
+    const t = of(tags, 'person a');
+    host.hovered = 'person a';
+    look(1 / 60, true);
+    expect([t.say, tags.next]).toEqual([false, world.now + HOVER_MS]);
+    world.now += HOVER_MS - 1;
+    look(1 / 60, true);
+    expect(t.say).toBe(false);
+    world.now += 1;
+    look(1 / 60, true);
+    expect([t.say, t.brief, t.name, t.text, tags.next]).toEqual([true, false, 'person a', 'Editing', Infinity]);
+    expect(rest(tags, orbit)).toBeLessThan(40);
+    expect(t.talk.at).toBe(1);
+    // gone for a moment and back: it stays
+    host.hovered = null;
+    look(1 / 60, true);
+    expect([t.talk.goal, tags.next]).toEqual([1, world.now + LINGER_MS]);
+    world.now += LINGER_MS - 1;
+    host.hovered = 'person a';
+    look(1 / 60, true);
+    expect([t.talk.goal, tags.next]).toEqual([1, Infinity]);
+    host.hovered = null;
+    look(1 / 60, true);
+    world.now += LINGER_MS;
+    look(1 / 60, true);
+    expect([t.talk.goal, tags.next]).toEqual([0, Infinity]);
+    expect(rest(tags, orbit)).toBeLessThan(40);
+    expect(t.say).toBe(false);
+  });
+
+  it('is the mark again when the pointer has left somebody who has one, and only the name of somebody without a session', () => {
+    const { tags, look, world, host } = scene(crowd);
+    world.come(['bo']);
+    world.run(8);
+    world.sim.settle();
+    look(1 / 60, true, true);
+    const point = (id: string | null): void => {
+      host.hovered = id as never;
+      look(1 / 60, true);
+      world.now += Math.max(HOVER_MS, LINGER_MS);
+      look(1 / 60, true, true);
+    };
+    const w = of(tags, 'person w1');
+    point('person w1');
+    expect([w.brief, w.form.at, w.name, w.text]).toEqual([false, 0, 'person w1', 'needs approval']);
+    const bo = of(tags, residentId('bo'));
+    point(residentId('bo'));
+    expect([w.say, w.brief, w.form.at, w.name]).toEqual([true, true, 1, '']);
+    expect([bo.say, bo.brief, bo.text]).toEqual([true, false, '']);
+    expect(bo.name).toBe(world.a(residentId('bo')).snap.displayName);
+    point(null);
+    expect(bo.say).toBe(false);
+    // whoever is selected has a card on the page that says it all
+    host.selected = 'person a';
+    point('person a');
+    expect(of(tags, 'person a').say).toBe(false);
+    host.selected = null;
+    point('person a');
+    expect(of(tags, 'person a').say).toBe(true);
+    host.selected = 'person a';
+    look(1 / 60, true, true);
+    expect(of(tags, 'person a').say).toBe(false);
+  });
+
+  it('is found by the pointer where the mark was while the name is there: whoever is found is not lost by it', () => {
+    const { tags, look, world, host } = scene();
+    const w = of(tags, 'person w1') as unknown as { m: { x: number; y: number; w: number; h: number } };
+    const [x, y] = [w.m.x + w.m.w / 2, w.m.y + w.m.h - 1];
+    expect(tags.at(x, y)).toMatchObject({ id: 'person w1', bubble: true });
+    host.hovered = 'person w1';
+    look(1 / 60, true);
+    world.now += HOVER_MS;
+    for (let i = 0; i < 30; i++) look(1 / 60, i === 0);
+    expect(of(tags, 'person w1').brief).toBe(false);
+    expect(tags.at(x, y)).toMatchObject({ id: 'person w1', bubble: true });
+  });
+
+  it('is what it always was on the small island: a name and what it is, at once', () => {
+    const world = new World([agent('w', waiting), agent('x')], false, [], 1, WIDGET_MAP);
+    world.sim.settle();
+    const orbit = new Orbit(WIDGET_MAP.bounds, outline, true);
+    orbit.resize(260, 200, 1);
+    const { ctx } = paper();
+    const host: TagsHost = { sim: world.sim, orbit, widget: true, locale: 'en', hovered: null, selected: null, now: () => world.now, hand: () => null, faceOf: () => null, hidden: () => false };
+    const tags = new Tags(host, ctx);
+    orbit.step(0);
+    tags.step(0, 1, true, true, true);
+    const w = of(tags, 'w');
+    expect([w.say, w.name, w.text]).toEqual([true, 'w', 'needs approval']);
+    expect(of(tags, 'x').say).toBe(false);
+    world.now_('x', failed);
+    host.hovered = 'x';
+    orbit.step(0);
+    tags.step(1 / 60, 1, true, false);
+    expect([of(tags, 'x').say, of(tags, 'x').name, of(tags, 'x').word, tags.next]).toEqual([true, 'x', '', Infinity]);
+  });
+});
+
+describe('the name of a project on its board (v0.1.2, D1)', () => {
+  const board = (world: World, ...signs: Sign[]): void => void (world.sim.signs = (out) => void out.push(...signs));
+
+  it('is written where the board is, as large as the board is on the picture', () => {
+    const { look, world, orbit, texts } = scene([agent('x')]);
+    board(world, { x: 4, y: 0.9, z: -3, text: 'agent-park' }, { x: -2, y: 0.5, z: 5, text: '一二三四五六七八九十一二三四五六七八' });
+    look(0, true, true);
+    expect(texts.map((t) => t.text)).toEqual(['agent-park', '一二三四五六七八九十一二三四五…']);
+    const [x, y] = orbit.toScreen(4, 0.9, -3);
+    expect([texts[0]!.x, texts[0]!.y, texts[0]!.alpha]).toEqual([x, y, 1]);
+    // 0.13 m of a board 0.2 m high: about 7.5 px in the main view of the usual window
+    expect(texts[0]!.px).toBeCloseTo(0.13 * orbit.view.scale, 5);
+    expect(texts[0]!.px).toBeGreaterThan(7);
+    expect(texts[0]!.px).toBeLessThan(8);
+    // nearer, the letters are larger with it
+    orbit.calm = true;
+    orbit.fly({ scale: 6 });
+    look(0, true, true);
+    expect(texts[0]!.px).toBeCloseTo(0.13 * orbit.view.scale, 5);
+    expect(texts[0]!.px).toBeGreaterThan(14);
+  });
+
+  it('is left out where nobody could read it: there is only the board', () => {
+    const { look, world, orbit, texts } = scene([agent('x')]);
+    board(world, { x: 4, y: 0.9, z: -3, text: 'agent-park' });
+    orbit.resize(960, 640, 1);
+    look(0, true, true);
+    expect(0.13 * orbit.view.scale).toBeLessThan(7);
+    expect(texts).toEqual([]);
+    // on a display with finer pixels the same letters are as small for the eye, with twice as many of them
+    const fine = scene([agent('x')], 2);
+    board(fine.world, { x: 4, y: 0.9, z: -3, text: 'agent-park' });
+    fine.orbit.resize(960 * 2, 640 * 2, 2);
+    fine.look(0, true, true);
+    expect(0.13 * fine.orbit.view.scale).toBeGreaterThan(7);
+    expect(fine.texts).toEqual([]);
+    fine.orbit.resize(1424 * 2, 861 * 2, 2);
+    fine.look(0, true, true);
+    expect(fine.texts.map((t) => t.text)).toEqual(['agent-park']);
+  });
+
+  it('is not written while all stand for the photo, nor on the small island', () => {
+    const { look, world, host, texts } = scene([agent('x')]);
+    board(world, { x: 4, y: 0.9, z: -3, text: 'agent-park' });
+    look(0, true, true);
+    expect(texts.length).toBe(1);
+    (host as { posing?: boolean }).posing = true;
+    look(0, true, true);
+    expect(texts).toEqual([]);
+    (host as { posing?: boolean }).posing = false;
+    (host as { widget: boolean }).widget = true;
+    look(0, true, true);
+    expect(texts).toEqual([]);
+  });
+
+  it('is behind whoever stands before the board, and before whoever stands behind it', () => {
+    const { look, world, orbit, texts } = scene([agent('x')]);
+    const a = world.a('x');
+    const { f } = orbit.view.cam;
+    const at = (k: number): Sign => ({ x: a.x + f[0]! * k, y: 0.55, z: a.z + f[2]! * k, text: 'agent-park' });
+    board(world, at(0.5));
+    look(0, true, true);
+    expect(texts).toEqual([]);
+    board(world, at(-0.5));
+    look(0, true, true);
+    expect(texts.map((t) => [t.text, t.alpha])).toEqual([['agent-park', 1]]);
+    // only its end is behind somebody: it is still read, a little fainter at most
+    const [r0, r2] = [orbit.view.cam.r[0]!, orbit.view.cam.r[2]!];
+    board(world, { ...at(0.5), x: at(0.5).x + r0 * 0.75, z: at(0.5).z + r2 * 0.75 });
+    look(0, true, true);
+    expect(texts.length).toBe(1);
+    expect(texts[0]!.alpha).toBeGreaterThan(0.5);
   });
 });
