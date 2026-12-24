@@ -17,7 +17,7 @@ import { characterOf } from './character';
 import { Cups, type Cup } from './cups';
 import type { Ducks } from './ducks';
 import type { Point } from './gestures';
-import { MAX_STROLLERS, quietMs } from './life';
+import { LEISURE_V, MAX_STROLLERS, pauseMs, quietMs } from './life';
 import type { Host, Play } from './plays';
 import type { Nature, Picnic, PropList } from './props';
 import type { Actor } from './sim';
@@ -29,6 +29,7 @@ export type Alone = (typeof ALONE)[number];
 export type Together = (typeof TOGETHER)[number];
 /** `treat`: somebody brings me a coffee (care.ts) */
 export type Thing = Alone | Together | 'treat';
+const shared = (what: Thing): what is Together => (TOGETHER as readonly string[]).includes(what);
 
 /** nothing takes less or more than this once they are there (ms) */
 export const LASTS_MS: readonly [number, number] = [45_000, 150_000];
@@ -36,6 +37,8 @@ const SPAN: Readonly<Record<Exclude<Thing, 'stroll' | 'treat'>, readonly [number
   music: [60_000, 150_000], book: [70_000, 150_000], mug: [45_000, 90_000], stretch: [45_000, 70_000], sky: [60_000, 140_000], flowers: [45_000, 75_000],
   stones: [45_000, 80_000], feed: [45_000, 85_000], photos: [45_000, 75_000], sapling: [45_000, 70_000], chat: [45_000, 110_000], coffee: [70_000, 140_000], picnic: [75_000, 150_000], chess: [90_000, 150_000]
 };
+/** fewer free people than this are few */
+const FEW = 4;
 /** back at their place they stay there at least so long before the next thing (ms) */
 export const REST_MS: readonly [number, number] = [6_000, 22_000];
 /** the friends are not all there after this long: it begins without them, or not at all (ms) */
@@ -52,6 +55,8 @@ const TABLE_Y = 0.762;
 /** two who talk move apart by so much when I come up to them (m), so fast (m/s) */
 const ASIDE = 0.22;
 const ASIDE_V = 0.32;
+/** the way would lead through somebody who walks: another look after this long (s) */
+const LOOK_AGAIN_S = 0.4;
 const FOODS: readonly Food[] = ['sandwich', 'apple', 'riceBall', 'cookie', 'melon'];
 
 export interface Group {
@@ -103,8 +108,11 @@ export interface Doing {
   /** the food is in the hand from … until (sim time) */
   eats: number;
   full: number;
-  /** how far they stepped aside for me, 0 … 1 */
+  /** how far they stepped aside for me, 0 … 1, and which way that is (a unit vector) */
   aside: number;
+  away: Point | null;
+  /** not off home before this, somebody comes by (sim time) */
+  wait: number;
 }
 
 /** what the pastimes need besides the park itself */
@@ -144,6 +152,10 @@ export class Pastimes {
   private now = 0;
   /** the playground: nothing but this */
   only: Thing | null = null;
+  /** false: a stroll now and then is all there is (the second screen) */
+  wide = true;
+  /** nobody could begin anything: another look then (sim time) */
+  private retry = 0;
 
   constructor(private readonly h: Host, private readonly g: Ground) {}
 
@@ -202,9 +214,15 @@ export class Pastimes {
 
   // ------------------------------------------------------------------ begin and end
 
+  /** how long this is done. Few people, and somebody watches closely: nearer to the shortest, else nothing new begins for minutes */
+  private takes(what: keyof typeof SPAN): number {
+    let n = 0;
+    for (const a of this.h.actors.values()) if (a.free) n++;
+    return lerp(SPAN[what], this.rnd() * (this.h.attended(this.now) ? Math.min(1, n / FEW) : 1));
+  }
   private doing(what: Thing, group: Group | null): Doing {
-    const span = what === 'stroll' || what === 'treat' ? 0 : lerp(SPAN[what], this.rnd());
-    return { what, span, till: Infinity, pose: 'stand', since: this.h.t, next: this.h.t, n: 0, quick: 0, eased: false, home: false, look: null, group, cup: null, food: 'sandwich', eats: 0, full: 0, aside: 0 };
+    const span = what === 'stroll' || what === 'treat' ? 0 : this.takes(what);
+    return { what, span, till: Infinity, pose: 'stand', since: this.h.t, next: this.h.t, n: 0, quick: 0, eased: false, home: false, look: null, group, cup: null, food: 'sandwich', eats: 0, full: 0, aside: 0, away: null, wait: 0 };
   }
   /** off to do this at `spot`; null: right where they are */
   go(a: Actor, what: Thing, spot: Spot | null, group: Group | null = null): Doing {
@@ -228,7 +246,8 @@ export class Pastimes {
     return true;
   }
   private begins(a: Actor, d: Doing): void {
-    d.till = d.group || d.what === 'treat' ? Infinity : this.now + d.span;
+    // (the others are not there any more: that was all)
+    d.till = d.group || d.what === 'treat' ? Infinity : this.now + (shared(d.what) ? 0 : d.span);
     d.next = this.h.t;
     d.pose = a.spot?.seat === 'stand' ? 'stand' : d.cup ? 'mug' : 'rest';
   }
@@ -243,7 +262,7 @@ export class Pastimes {
     d.next = this.h.t + s;
     d.quick = quick ? this.h.t + quick : 0;
   }
-  /** that was it: home, when no more than one other is under way */
+  /** that was it: home, when no more than one other is under way, and not into somebody's way. Who is under way turns round at once */
   leave(a: Actor): boolean {
     const p = a.play!;
     const d = p.doing!;
@@ -251,7 +270,12 @@ export class Pastimes {
       a.play = null;
       return true;
     }
-    if (!this.h.watching || this.walkers >= MAX_STROLLERS) return false;
+    if (!this.h.watching) return false;
+    if (a.spot && (this.walkers >= MAX_STROLLERS || this.h.t < d.wait)) return false;
+    if (a.spot && a.goal && this.h.meets(a, a.goal, LEISURE_V)) {
+      d.wait = this.h.t + LOOK_AGAIN_S;
+      return false;
+    }
     d.home = true;
     d.group = null;
     d.quick = 0;
@@ -306,7 +330,12 @@ export class Pastimes {
         a.play = null;
         continue;
       }
-      if (!Pastimes.there(a) || this.h.halting) continue;
+      if (this.h.halting) continue;
+      if (!Pastimes.there(a)) {
+        // it came to nothing while they were on the way
+        if (shared(d.what) && !d.group) this.leave(a);
+        continue;
+      }
       if (a.settled) d.eased = true;
       this.stepAside(a, d, dt);
       if (!d.group && d.what !== 'treat') this.solo(a, d, now);
@@ -322,16 +351,17 @@ export class Pastimes {
 
   /** now and then somebody finds something else to do */
   private start(now: number): void {
-    if (this.walkers >= MAX_STROLLERS || now - this.last < quietMs(hash01(this.h.seed + 0x57a11, this.n), this.h.attended(now))) return;
     let next: Actor | null = null;
     for (const a of this.h.actors.values()) {
       if (!a.free || a.play || a.spot === null || a.spot !== a.goal || a.air) {
         if (!a.play) a.strollAt = 0;
         continue;
       }
-      if (!a.strollAt) a.strollAt = now + lerp(REST_MS, hash01(Math.floor(a.k * 1e6), a.rounds * 31 + 7));
-      if (now >= a.strollAt && this.g.idle(a) && a.waveTill <= this.h.t && !this.groups.some((g) => g.waits.includes(a)) && (!next || a.strollAt < next.strollAt)) next = a;
+      // (their rest begins now, whether or not it is quiet enough for somebody to set out)
+      if (!a.strollAt) a.strollAt = now + (this.wide ? lerp(REST_MS, hash01(Math.floor(a.k * 1e6), a.rounds * 31 + 7)) : pauseMs(a.habit, a.k, a.rounds));
+      if (now >= a.strollAt && (!next || a.strollAt < next.strollAt) && this.g.idle(a) && a.waveTill <= this.h.t && !this.groups.some((g) => g.waits.includes(a))) next = a;
     }
+    if (this.walkers >= MAX_STROLLERS || this.h.t < this.retry || now - this.last < quietMs(hash01(this.h.seed + 0x57a11, this.n), this.h.attended(now))) return;
     // everybody is busy: who has done the same for long enough goes on to something else right away
     if (!next) {
       let since = now - LASTS_MS[0];
@@ -343,7 +373,7 @@ export class Pastimes {
       }
     }
     if (!next) return;
-    const likes = [...ALONE, ...TOGETHER].map((what) => ({ what, w: this.drawn(next!, what) })).filter((q) => (this.only ? q.what === this.only : q.w > 0));
+    const likes = [...ALONE, ...TOGETHER].map((what) => ({ what, w: this.drawn(next!, what) })).filter((q) => (!this.wide ? q.what === 'stroll' : this.only ? q.what === this.only : q.w > 0));
     while (likes.length) {
       let u = this.rnd() * likes.reduce((s, q) => s + q.w, 0);
       let i = 0;
@@ -351,6 +381,7 @@ export class Pastimes {
       const q = likes.splice(i, 1)[0]!;
       if (this.begin(next, q.what)) return;
     }
+    this.retry = this.h.t + LOOK_AGAIN_S;
   }
   /** how much somebody is drawn to something now */
   private drawn(a: Actor, what: Alone | Together): number {
@@ -388,7 +419,7 @@ export class Pastimes {
 
   /** `a` begins this now, if there is a place for it and company */
   begin(a: Actor, what: Alone | Together): boolean {
-    const ok = (TOGETHER as readonly string[]).includes(what) ? this.invite(a, what as Together) : this.alone(a, what as Alone);
+    const ok = shared(what) ? this.invite(a, what) : this.alone(a, what);
     if (ok && !this.groups.some((g) => g.who[0] === a)) this.did([a], what);
     return ok;
   }
@@ -428,7 +459,7 @@ export class Pastimes {
   private off(a: Actor, what: Alone, list: readonly Spot[], r: number): boolean {
     const free = list.filter((s) => this.free(s, a, r)).sort((p, q) => Math.hypot(p.x - a.x, p.z - a.z) - Math.hypot(q.x - a.x, q.z - a.z));
     const s = free[Math.floor(this.rnd() * Math.min(2, free.length))];
-    if (!s) return false;
+    if (!s || this.h.meets(a, s, LEISURE_V)) return false;
     this.go(a, what, s);
     return true;
   }
@@ -575,10 +606,16 @@ export class Pastimes {
     this.send(g);
     return true;
   }
-  /** the next of them sets out, one after the other */
+  /** the next of them sets out, one after the other, and not on somebody's heels */
   private send(g: Group): void {
-    const a = g.waits.shift()!;
-    const d = this.go(a, g.what, g.seats.get(a) ?? null, g);
+    const a = g.waits[0]!;
+    const s = g.seats.get(a) ?? null;
+    if (s && this.h.meets(a, s, LEISURE_V)) {
+      g.next = this.h.t + LOOK_AGAIN_S;
+      return;
+    }
+    g.waits.shift();
+    const d = this.go(a, g.what, s, g);
     if (g.what === 'coffee') d.cup = this.g.cups.give(a, 'right', this.h.t, 0);
     g.next = this.h.t + 1 + this.rnd() * 1.5;
   }
@@ -607,7 +644,6 @@ export class Pastimes {
         for (const a of here) this.await(g, a);
         if (now - g.born < GATHER_MS) return true;
         // the others are late: without them
-        for (const a of g.who) if (!here.includes(a) && !g.waits.includes(a)) Pastimes.of(a)!.till = now;
         if (here.length < 2) return false;
         for (const a of [...g.who]) if (!here.includes(a)) {
           g.who.splice(g.who.indexOf(a), 1);
@@ -617,7 +653,7 @@ export class Pastimes {
         g.waits.length = 0;
       }
       g.begun = t;
-      g.till = now + lerp(SPAN[g.what], this.rnd());
+      g.till = now + this.takes(g.what);
       g.next = t + 0.4;
     }
     if (now >= g.till) return false;
@@ -749,7 +785,7 @@ export class Pastimes {
     if (g.watcher || g.n < 3 || g.till - now < 45_000 || this.walkers >= MAX_STROLLERS || !this.h.watching || this.rnd() > 0.3) return;
     const s = onlooker(g.k);
     const a = this.company(g.who[0]!, s.x, s.z)[0];
-    if (!a || !this.free(s, a, 0.5)) return;
+    if (!a || !this.free(s, a, 0.5) || this.h.meets(a, s, LEISURE_V)) return;
     g.watcher = a;
     this.go(a, 'chess', s, g);
   }
@@ -792,17 +828,19 @@ export class Pastimes {
   private stepAside(a: Actor, d: Doing, dt: number): void {
     const near = d.group?.what === 'chat' && d.group.near;
     if ((!near && !d.aside) || a.spot!.seat !== 'stand') return;
-    const g = d.group;
     const me = this.h.myself();
     const want = near && me ? 1 : 0;
     if (d.aside === want) return;
     const s = a.spot!;
-    const o = g?.who.find((q) => q !== a)?.spot;
-    // away from the other one: a gap, as wide as one more
-    const [dx, dz] = o ? [s.x - o.x, s.z - o.z] : [Math.sin(s.yaw + Math.PI), Math.cos(s.yaw + Math.PI)];
-    const l = Math.hypot(dx, dz) || 1;
+    if (!d.away) {
+      // away from the other one: a gap, as wide as one more. The same way back, also when the other one is gone by then
+      const o = d.group?.who.find((q) => q !== a)?.spot;
+      const [dx, dz] = o ? [s.x - o.x, s.z - o.z] : [Math.sin(s.yaw + Math.PI), Math.cos(s.yaw + Math.PI)];
+      const l = Math.hypot(dx, dz) || 1;
+      d.away = { x: dx / l, z: dz / l };
+    }
     const next = want > d.aside ? Math.min(1, d.aside + (ASIDE_V * dt) / ASIDE) : Math.max(0, d.aside - (ASIDE_V * dt) / ASIDE);
-    const [x, z] = [s.x + (dx / l) * ASIDE * next, s.z + (dz / l) * ASIDE * next];
+    const [x, z] = [s.x + d.away.x * ASIDE * next, s.z + d.away.z * ASIDE * next];
     if (want && !this.h.paths.isOpen(x, z)) return;
     d.aside = next;
     a.x = x;

@@ -90,6 +90,8 @@ describe('ten minutes and more in the park', () => {
           expect(took, `${(was.d as { what: string }).what} ${took}`).toBeLessThanOrEqual(LASTS_MS[1] + 60_000);
         }
         if (d && !since.has(a)) since.set(a, { d, at: w.now });
+        // two who are under way for their own pleasure do not walk through each other
+        if (a.v > 0.2) for (const b of under) if (b !== a && b.v > 0.2) expect(dist(a, b), `${a.play?.doing?.what} ${b.play?.doing?.what}`).toBeGreaterThan(0.4);
         if (d && a.spot && k % 10 === 0) for (const b of all(w)) if (b !== a && b.spot) expect(dist(a, b), `${a.spot.id} ${b.spot.id}`).toBeGreaterThan(0.45);
       }
     }, 1 / 20);
@@ -106,6 +108,29 @@ describe('ten minutes and more in the park', () => {
     // (there are no photos on the line and no young tree in this park)
     for (const what of [...ALONE.filter((q) => q !== 'photos' && q !== 'sapling'), ...TOGETHER]) expect(kinds.get(what) ?? 0, what).toBeGreaterThan(0);
     for (const [what, k] of kinds) expect(k / n, what).toBeLessThan(0.2);
+  });
+});
+
+describe('only a few are here', () => {
+  it('somebody watches closely: one alone has something new every minute, two or three nearly as often as many do', () => {
+    // nothing takes less than 45 s, so that one alone cannot do it more often than about every 50 s
+    for (const [n, most] of [[1, 60_000], [2, 55_000], [3, 42_000]] as const) {
+      const gaps: number[] = [];
+      for (const seed of [1, 2, 3]) {
+        const w = new World([], true, names(n), seed);
+        w.sim.settle();
+        const l = new Leisure();
+        let k = 0;
+        w.run(1200, () => {
+          if (k++ % 20 === 0) w.sim.attend(w.now);
+          l.step(w);
+        }, 1 / 15);
+        gaps.push(...l.gaps);
+      }
+      const mean = gaps.reduce((s, g) => s + g, 0) / gaps.length;
+      expect(mean, `${n}`).toBeGreaterThanOrEqual(20_000);
+      expect(mean, `${n}`).toBeLessThanOrEqual(most);
+    }
   });
 });
 
@@ -165,6 +190,61 @@ describe('a state comes first', () => {
       expect(w.until(() => b.play?.kind !== 'pastime' || Pastimes.of(b)!.what !== what, 40)).toBeLessThan(25);
       expect(b.spot).toBe(b.goal);
     }
+  });
+  /** a group of which nobody is there yet: all of them are under way */
+  function onTheWay(what: Thing): { w: World; g: Group } {
+    for (let seed = 1; seed < 12; seed++) {
+      const w = new World(names(4).map((id) => agent(id, { ...idle, staffId: id })), true, [], seed);
+      w.sim.settle();
+      own(w).only = what;
+      let g: Group | undefined;
+      try {
+        w.until(() => (g = own(w).groups.find((q) => q.waits.length === 0 && q.who.every((a) => !a.spot))) !== undefined, 120);
+      } catch {
+        continue;
+      }
+      // nothing new of it afterwards
+      own(w).only = 'sapling';
+      return { w, g: g! };
+    }
+    throw new Error(`${what}: never all of them under way`);
+  }
+  it.each(TOGETHER)('%s: one has to go while all of them are still under way: the others turn round, nobody sits there alone', (what) => {
+    const { w, g } = onTheWay(what);
+    const [a, ...rest] = [...g.who] as [Actor, ...Actor[]];
+    const left = rest.slice(0, 1);
+    for (const o of [a, ...rest.slice(1)]) w.now_(o.id, {});
+    w.run(40, () => {
+      for (const b of left) expect(Pastimes.there(b)?.what, what).toBeUndefined();
+    });
+    for (const b of left) {
+      expect(b.play).toBeNull();
+      expect(b.spot).toBe(b.goal);
+    }
+    expect(w.props('cup')).toHaveLength(0);
+  });
+  it('… also when nobody watches just then: no longer there than it takes to get up', () => {
+    const { w, g } = onTheWay('coffee');
+    const [a, b] = g.who as [Actor, Actor];
+    w.until(() => b.way.length === 1 && Math.hypot(b.way[0]![0] - b.x, b.way[0]![1] - b.z) < 0.5, 40);
+    w.sim.live(false);
+    w.now_(a.id, {});
+    w.run(5);
+    w.sim.live(true);
+    expect(w.until(() => b.play === null, 60)).toBeLessThan(30);
+    expect(b.spot).toBe(b.goal);
+  });
+  it('… and a project that comes to that table has it to itself', () => {
+    const { w, g } = onTheWay('coffee');
+    const [a, b] = g.who as [Actor, Actor];
+    w.now_(a.id, {});
+    w.run(15);
+    const team = (key: string, id: string) => agent(id, { statusSince: w.now, project: { key, cwd: `/${key}`, name: key } });
+    w.set([...names(4).filter((id) => id !== a.id).map((id) => agent(id, { ...idle, staffId: id })), agent(a.id, { staffId: a.id, statusSince: w.now }), team('q', 'x'), team('r', 'u')]);
+    w.run(40);
+    const at = [a.id, 'x', 'u'].map((id) => w.a(id).spot?.id ?? '');
+    expect(at.some((s) => s.startsWith('round'))).toBe(true);
+    expect(b.spot?.id.startsWith('round')).toBe(false);
   });
   it('somebody whose place is at that table comes to work: they get up', () => {
     const w = new World(names(5).map((id) => agent(id, { ...idle, staffId: id })), true);
@@ -352,6 +432,36 @@ describe('together', () => {
     w.sim.walkMe(mid.x + 0.7, mid.z + 0.7);
     w.run(8);
     if (own(w).groups.includes(g)) expect(g.met).toBe(met);
+  });
+});
+
+describe('talk, and I am beside them when it is over', () => {
+  it('they come back from where they stepped aside at a walk, not at once', () => {
+    let seen = 0;
+    for (const seed of [1, 2, 3, 4]) {
+      const w = only('chat', 6, seed);
+      let g!: Group;
+      w.until(() => (g = own(w).groups.find((q) => q.k >= 0 && !Number.isNaN(q.begun))!) !== undefined, 600);
+      own(w).only = 'sapling';
+      const who = [...g.who];
+      w.run(2);
+      w.sim.walkMe((who[0]!.x + who[1]!.x) / 2 + 0.7, (who[0]!.z + who[1]!.z) / 2 + 0.7);
+      w.until(() => g.near, 40);
+      w.run(1.5);
+      const aside = who.every((a) => Pastimes.of(a)!.aside === 1);
+      // it is over while I stand there
+      g.till = w.now;
+      const was = new Map(who.map((a) => [a, [a.x, a.z] as const]));
+      w.run(6, () => {
+        for (const a of who) {
+          const [x, z] = was.get(a)!;
+          if (a.spot) expect(Math.hypot(a.x - x, a.z - z), `${seed}`).toBeLessThan(0.02);
+          was.set(a, [a.x, a.z]);
+        }
+      });
+      if (aside) seen++;
+    }
+    expect(seen).toBeGreaterThan(1);
   });
 });
 

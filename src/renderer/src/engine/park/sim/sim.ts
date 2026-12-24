@@ -16,6 +16,7 @@ import { Feet } from './feet';
 import { bend, face, halted, lengthen, pace, until } from './gait';
 import { habitOf, placesFor, type Habit } from './life';
 import type { Flight } from './lift';
+import { meet } from './meet';
 import { moodAfter, type Mood } from './moods';
 import { Plays, type Host, type Play } from './plays';
 import { hungPhotos, type MemoryNote, type ParkMemory } from '../../../../../shared/parkMemory';
@@ -863,6 +864,14 @@ export class ParkSim implements Stage, Host {
       if (d > TURNS) break;
     }
     if (v < top) a.bends.push({ at, v });
+  }
+  meets(a: Actor, to: Spot, v: number): boolean {
+    const under = [...this.actors.values()].filter((o) => o !== a && !o.outside && (o.seek || o.way.length > 0));
+    if (!under.length) return false;
+    // (in the next steps)
+    if (this.paths.left <= 0 || under.some((o) => !o.way.length)) return true;
+    const me = { x: a.x, z: a.z, way: this.paths.find([a.x, a.z], [to.x, to.z], this.sitting(a)), v };
+    return under.some((o) => meet(me, { x: o.x, z: o.z, way: o.way, v: this.plays.speed(o) }));
   }
   onto(a: Actor, way: readonly Pt[]): boolean {
     const on = this.onward(a);

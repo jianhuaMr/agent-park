@@ -530,8 +530,7 @@ describe('a quiet park', () => {
       }, 1 / 10);
       const mean = l.gaps.reduce((a, b) => a + b, 0) / l.gaps.length;
       expect(mean, `${n} people`).toBeGreaterThanOrEqual(60_000);
-      // (one alone is busy with one thing for longer than that)
-      expect(mean, `${n} people`).toBeLessThanOrEqual(n === 1 ? 180_000 : 120_000);
+      expect(mean, `${n} people`).toBeLessThanOrEqual(120_000);
       expect(most, `${n} people`).toBeLessThanOrEqual(2);
       expect(1 - moved / all, `${n} people`).toBeGreaterThan(0.5);
     }

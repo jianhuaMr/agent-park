@@ -16,7 +16,7 @@ import { FolderPile } from './deliveries';
 import { Ducks, pondLap } from './ducks';
 import { FLAG_SCALE, FlagRows, POP_S } from './flags';
 import { Gestures } from './gestures';
-import { habitPose, strollPoints } from './life';
+import { habitPose, LEISURE_V, STROLL_V, strollPoints } from './life';
 import { Flight } from './lift';
 import { earned, MOOD_S, type Mood } from './moods';
 import { Pastimes, type Doing } from './pastimes';
@@ -144,6 +144,8 @@ export interface Host {
   head(a: Actor): void;
   /** … and there along this way; false: they cannot get onto it from where they are */
   onto(a: Actor, way: readonly Pt[]): boolean;
+  /** off to `to` now, at this speed, they would walk into somebody who is under way as well, or that cannot be told yet */
+  meets(a: Actor, to: Spot, v: number): boolean;
   exit(a: Actor): void;
   /** how many wait outside the gate up to this one, itself included */
   queued(a: Actor): number;
@@ -372,8 +374,8 @@ export class Plays {
   speed(a: Actor): number {
     if (a.play?.kind === 'photo') return 2.3;
     if (a.kind === 'me') return a.play?.kind === 'lap' ? 1.35 : this.meAt === 'walk' ? 2.1 : 1.35;
-    if (a.play?.kind === 'stroll') return 0.95;
-    if (a.play?.kind === 'pastime') return 1.1;
+    if (a.play?.kind === 'stroll') return STROLL_V;
+    if (a.play?.kind === 'pastime') return LEISURE_V;
     if (a.play?.kind === 'deliver') return 1.6;
     return a.level === 'waiting' ? 1.7 : 1.35;
   }
@@ -498,7 +500,7 @@ export class Plays {
         break;
       case 'stroll':
         if (!p.part || this.h.t < p.until) break;
-        this.nextPoint(a, p);
+        if (!this.nextPoint(a, p)) p.until = this.h.t + 0.4;
         break;
       case 'arrive':
         if (!p.part || s < p.span) break;
@@ -703,25 +705,31 @@ export class Plays {
   }
   /** off for a walk with a few stops */
   private stroll(a: Actor): boolean {
+    const p = play('stroll', this.h.t, { pts: strollPoints(a.habit, a.k, a.rounds + 1, [a.x, a.z]) });
+    if (!this.nextPoint(a, p)) return false;
     a.rounds++;
     a.strollAt = 0;
-    a.play = play('stroll', this.h.t, { pts: strollPoints(a.habit, a.k, a.rounds, [a.x, a.z]) });
-    this.nextPoint(a, a.play);
     return true;
   }
-  private nextPoint(a: Actor, p: Play): void {
-    const q = p.pts.shift();
-    p.part = 0;
+  /** on to the next of its points; false: not now, that would be through somebody who walks */
+  private nextPoint(a: Actor, p: Play): boolean {
+    const q = p.pts[0];
     // the way back is still part of it
-    if (!q) p.spot = a.goal;
-    else {
+    let to = a.goal;
+    if (q) {
       // also not where somebody with a request may come and stand
       const asks = [...this.ring, ...this.h.map.ask];
       const [x, z] = this.h.paths.nearestOpen(q[0], q[1], (px, pz) => this.clearOf(px, pz, a, 0.6) && !asks.some((s) => Math.hypot(s.x - px, s.z - pz) < 0.6)) ?? q;
       // looks out over the park from there
-      p.spot = { id: 'stroll', x, z, yaw: Math.atan2(-x, -z) + (a.k - 0.5) * 1.6, seat: 'stand' };
+      to = { id: 'stroll', x, z, yaw: Math.atan2(-x, -z) + (a.k - 0.5) * 1.6, seat: 'stand' };
     }
+    if (to && this.h.meets(a, to, STROLL_V)) return false;
+    p.pts.shift();
+    p.part = 0;
+    p.spot = to;
+    a.play = p;
     this.h.head(a);
+    return true;
   }
   /** a row of flags is there, or will be when somebody at their seat makes a list */
   private inFlags(x: number, z: number): boolean {
