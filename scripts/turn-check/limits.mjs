@@ -149,6 +149,29 @@ export function room(id, value) {
   const l = /** @type {Limit} */ (LIMITS[id]);
   return Math.min(value - (l.min ?? -Infinity), (l.max ?? Infinity) - value);
 }
+/**
+ * One row read several times, on one page after the other or for one gesture after the other: the worst reading
+ * stands. One that could not be read leaves the row without a value, but it does not take away a miss that
+ * another one has shown
+ * @param {string} id @param {number[]} v @returns {number}
+ */
+export function worst(id, v) {
+  const known = v.filter((x) => !Number.isNaN(x)).sort((a, b) => room(id, a) - room(id, b));
+  const w = known[0] ?? NaN;
+  return known.length < v.length && within(id, w) ? NaN : w;
+}
+/** for the note of such a row: a scene that broke off tells of fewer @param {number} n */
+export const pages = (n) => (n < 3 ? `${n} of three pages` : 'three pages');
+/**
+ * What becomes of a row when its scene broke off. What was good until then says nothing of the pages that were
+ * still to come: it is not measured. A miss stays the miss it is, and is told together with the reason
+ * @param {string} id @param {string} why @param {{ value: number, note: string } | undefined} had what the scene had told
+ * @returns {{ value: number, note: string }}
+ */
+export function brokenOff(id, why, had) {
+  if (!had || Number.isNaN(had.value)) return { value: NaN, note: why };
+  return within(id, had.value) ? { value: NaN, note: `${why}; until then ${Number(had.value.toFixed(2))}` } : { value: had.value, note: `${had.note}${had.note ? '; ' : ''}then ${why}` };
+}
 /** @param {string} id */
 export function band(id) {
   const l = /** @type {Limit} */ (LIMITS[id]);

@@ -4,11 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from '@playwright/test';
 import { describe, expect, it } from 'vitest';
-import type { Row } from '../../../scripts/turn-check/lib.mjs';
+import { Stage, type Row } from '../../../scripts/turn-check/lib.mjs';
+import { worst } from '../../../scripts/turn-check/limits.mjs';
 import { longestWait, owed, shown, timed, tug } from '../../../scripts/turn-check/motion.mjs';
 import { judge } from '../../../scripts/turn-check/run.mjs';
 import { SCENES } from '../../../scripts/turn-check/scenes.mjs';
-import { finished, Incomplete, missing, presented, type Event } from '../../../scripts/turn-check/trace.mjs';
+import { atLeast, finished, Incomplete, missing, presented, type Event } from '../../../scripts/turn-check/trace.mjs';
 
 const BEAT = 1000 / 60;
 /** the browser tells the time of a frame in tenths of a ms */
@@ -305,6 +306,35 @@ describe('a record with a hole in it', () => {
     const rows = finished(d.page, d.log.map(([, e]) => e));
     expect(wait(timed(rows, 1130))).toBe(16.7);
   });
+  /** what is told of the length of a wait when everything between two moments is gone */
+  const least = ({ page, log }: ReturnType<typeof drag>, from: number, to: number): number => atLeast(finished(page, log.filter(([at]) => at < from || at >= to).map(([, e]) => e)), 1700);
+  it('tells the hold-up that its whole parts show, whether the thread or the card was the cause', () => {
+    /** the card keeps the four pictures after picture `n` until the fifth is there */
+    const card = (n: number): ReturnType<typeof drag> => drag((k) => (k > n && k < n + 5 ? n + 7 - k : 2));
+    // before the hole, and after it
+    expect(least(card(24), 900, 1300)).toBe(83.3);
+    expect(least(card(80), 600, 900)).toBe(83.3);
+    // nothing is said of what lies in the hole itself …
+    expect(least(card(24), 300, 700)).toBe(16.7);
+    // … unless it was the thread: the page has written that down by itself
+    const thread = drag(() => 2, { held: [[803, 60]] });
+    expect(wait(timed(thread.page))).toBe(50);
+    expect(least(thread, 760, 900)).toBe(50);
+  });
+  it('never tells of a wait longer than any there was, wherever the hole is and however long', () => {
+    const real = [drag(), drag((n) => (n < 50 ? 1 : 3)), drag((n) => (n > 47 && n < 53 ? null : 2)), drag(() => 2, { held: [[803, 60]] })];
+    let shown = 0;
+    for (const [k, d] of real.entries()) {
+      const truth = Math.max(...timed(finished(d.page, d.log.map(([, e]) => e)), 1700).slice(1).map((r) => r.wait!));
+      expect(truth > 20).toBe(k > 0);
+      for (let from = 700; from < 960; from += 1.7) for (const long of [0.3, 0.9, 2, 7, 17, 40, 130, 500]) {
+        const n = least(d, from, from + long);
+        expect(n, `${long} ms gone from ${from}`).toBeLessThanOrEqual(truth);
+        if (k && n > 20) shown++;
+      }
+    }
+    expect(shown).toBeGreaterThan(300);
+  });
   it('is nothing at all without a single picture', () => {
     expect(read(drag(() => null))).toMatch(/does not say/);
     expect(missing(finished(drag().page, []), { lost: false })).toMatch(/frames/);
@@ -403,6 +433,41 @@ describe('a scene that breaks off', () => {
     expect(await told([])).toMatchObject({ value: NaN, note: 'not measured', ok: false });
   });
   it('and a loss that was read before stays the loss it was', async () => {
-    expect(await told([31, hole])).toMatchObject({ value: 31, ok: false, note: 'a page' });
+    expect(await told([31, hole])).toEqual({ id: 'big.move', value: 31, ok: false, note: 'a page; then record incomplete: 9 of 58 frames' });
+  });
+  it('and one is not replaced by a page on which nothing could be read', async () => {
+    expect(await told([31, NaN, 60])).toMatchObject({ value: 31, ok: false });
+    expect(await told([NaN, 31, 60])).toMatchObject({ value: 31, ok: false });
+    expect(await told([60, NaN, 60])).toMatchObject({ value: NaN, ok: false });
+    expect(worst('gap.max', [16.7, 150, NaN])).toBe(150);
+    expect(worst('gap.max', [16.7, NaN])).toBeNaN();
+    expect(worst('gap.max', [16.7, 16.6])).toBe(16.7);
+    expect(worst('gap.max', [])).toBeNaN();
+  });
+  it('and so does one of a scene that tells its rows only after all of its pages', async () => {
+    // the scene of the guests as it is, on pages that are made up: the record of the second one has a hole
+    const guests = async (held: [number, number][]) => {
+      const [was, pictures] = [Stage.open, mkdtempSync(join(tmpdir(), 'turn-check-'))];
+      let opened = 0;
+      Stage.open = (async () => {
+        const n = ++opened;
+        const live = async (): Promise<Row[]> => {
+          if (n === 2) throw hole;
+          return frames({ ms: 3700, held, heard: [['px', 95]], turns: (t) => t >= 95 });
+        };
+        return { errors: [], log: [], empty: async () => ({ x: 0, y: 0 }), box: async () => ({ x: 0, y: 0, w: 1000, h: 800 }), eval: async () => undefined, close: async () => undefined, live };
+      }) as unknown as typeof Stage.open;
+      try {
+        return (await judge({} as Browser, { main: '', scenes: ['guests'], pictures })).find((f) => f.id === 'guests.gap')!;
+      } finally {
+        Stage.open = was;
+        rmSync(pictures, { recursive: true, force: true });
+      }
+    };
+    const lost = await guests([[803, 150]]);
+    expect(lost.ok).toBe(false);
+    expect(lost.value).toBeGreaterThan(140);
+    expect(lost.note).toMatch(/^1 of three pages: 1[45678]\d\.\d; then record incomplete: 9 of 58 frames$/);
+    expect(await guests([])).toEqual({ id: 'guests.gap', value: NaN, ok: false, note: 'record incomplete: 9 of 58 frames; until then 16.7' });
   });
 });

@@ -4,6 +4,7 @@
  * at 60 and 144, the other window, and the cost of the gestures that do not turn.
  */
 import { sleep, WINDOW } from './lib.mjs';
+import { worst } from './limits.mjs';
 import { atTime, between, jumps, kick, max, owed, part, reach, settled, shifted, shown, speeds, top, tug } from './motion.mjs';
 
 /** @typedef {import('./lib.mjs').Stage} Stage */
@@ -371,9 +372,16 @@ export async function still(run) {
 
 /** real time: what the other gestures cost, right after opening; three pages, the worst @param {Run} run */
 export async function costs(run) {
-  const { say, log } = run;
+  const { say, log, atEnd } = run;
   /** @type {Record<string, { p95: number, longest: number, gap: number }[]>} */
   const seen = {};
+  atEnd(() => {
+    for (const [name, v] of Object.entries(seen)) log(`  ${name}: 95% ${v.map((x) => x.p95.toFixed(1)).join(' / ')}, longest ${v.map((x) => x.longest.toFixed(1)).join(' / ')}, gap ${v.map((x) => x.gap.toFixed(1)).join(' / ')}`);
+    for (const [id, k] of /** @type {const} */ ([['move.p95', 'p95'], ['move.max', 'longest'], ['move.gap', 'gap']])) {
+      const w = Object.entries(seen).map(([name, v]) => ({ name, v: worst(id, v.map((x) => x[k])) })).sort((a, b) => b.v - a.v);
+      say(id, worst(id, w.map((x) => x.v)), w.map((x) => `${x.name} ${x.v.toFixed(1)}`).join(', '));
+    }
+  });
   for (let i = 0; i < 3; i++) {
     const s = await run.open({ live: true });
     try {
@@ -403,10 +411,5 @@ export async function costs(run) {
     } finally {
       await s.close();
     }
-  }
-  for (const [name, v] of Object.entries(seen)) log(`  ${name}: 95% ${v.map((x) => x.p95.toFixed(1)).join(' / ')}, longest ${v.map((x) => x.longest.toFixed(1)).join(' / ')}, gap ${v.map((x) => x.gap.toFixed(1)).join(' / ')}`);
-  for (const [id, k] of /** @type {const} */ ([['move.p95', 'p95'], ['move.max', 'longest'], ['move.gap', 'gap']])) {
-    const w = Object.entries(seen).map(([name, v]) => ({ name, v: max(v.map((x) => x[k])) })).sort((a, b) => b.v - a.v);
-    say(id, /** @type {{ v: number }} */ (w[0]).v, w.map((x) => `${x.name} ${x.v.toFixed(1)}`).join(', '));
   }
 }

@@ -8,6 +8,7 @@ import { HERE, WINDOW } from './lib.mjs';
 import { breaks, costs as moves, homes, still as rests, sweeps } from './stages.mjs';
 import { large, more } from './more.mjs';
 import { longestTask } from './trace.mjs';
+import { pages, worst } from './limits.mjs';
 import { atTime, between, jumps, kick, longestWait, max, owed, painted, part, reach, rise, settled, shown, speeds, top, tug, wayBack } from './motion.mjs';
 
 /** @typedef {import('./lib.mjs').Stage} Stage */
@@ -19,6 +20,7 @@ import { atTime, between, jumps, kick, longestWait, max, owed, painted, part, re
  * @property {(o?: { w?: number, h?: number, live?: boolean, empty?: boolean, widget?: boolean }) => Promise<Stage>} open a fresh page
  * @property {() => Promise<{ late: number, longest: number }>} machine what an empty page loses, no page of the product being open (lib.mjs `machine`)
  * @property {(id: Id, value: number, note?: string) => void} say
+ * @property {(tell: () => void) => void} atEnd what a scene of several pages tells once all of them are read. It does so also when it broke off before: what a page has lost is not forgotten because the record of a later one has a hole
  * @property {string} pictures folder @property {(text: string) => void} log
  */
 
@@ -761,7 +763,7 @@ async function quiet(run) {
  * @param {Run} run
  */
 async function weight(run) {
-  const { say, log } = run;
+  const { say, log, atEnd } = run;
   /**
    * There and back, with a pause, let go twice. The second time the hand comes down on the island: somebody
    * may stand there by then, and who is pressed is picked up. In the pause a free place nearby is looked for
@@ -787,10 +789,11 @@ async function weight(run) {
   const turning = (r) => r.filter((x, i) => i && x.yaw !== /** @type {Row} */ (r[i - 1]).yaw);
   let idle = await run.machine();
   /**
-   * One page: opened, the drag, whatever else is asked of it, closed. `clean`: the machine lost nothing by itself
+   * One page: opened, the drag, whatever else is asked of it, closed. `clean`: the machine lost nothing by itself.
+   * `broke`: why it went no further; what had been read until then is told before that is thrown
    * @template T
    * @param {{ w?: number, h?: number, busy?: boolean }} o @param {(s: Stage) => Promise<T>} [more]
-   * @returns {Promise<{ rows: Row[], more: T | undefined, clean: boolean }>}
+   * @returns {Promise<{ rows: Row[], more: T | undefined, clean: boolean, broke: unknown }>}
    */
   const attempt = async (o, more) => {
     const before = idle;
@@ -805,12 +808,24 @@ async function weight(run) {
       : [];
     const twice = drag(s, from, box.w * 0.62);
     const rows = await s.live({ ms: 5600, hands: twice.hands, at: [...at, ...twice.at] });
-    const rest = await more?.(s);
-    await s.close();
-    idle = await run.machine();
+    /** @type {T | undefined} */
+    let rest;
+    /** @type {unknown} */
+    let broke = null;
+    try {
+      rest = await more?.(s);
+    } catch (err) {
+      broke = err;
+    }
+    try {
+      await s.close();
+      idle = await run.machine();
+    } catch (err) {
+      broke ??= err;
+    }
     const clean = before.late + idle.late === 0;
     if (!clean) log(`  the machine itself lost ${before.late + idle.late} of 180 frames of an empty page (longest ${Math.max(before.longest, idle.longest).toFixed(0)} ms)`);
-    return { rows, more: rest, clean };
+    return { rows, more: rest, clean, broke };
   };
   const BUSY = ' [the machine was busy: measure again on a quiet one]';
   const SPARED = 'not counted but measured again: the machine itself lost frames of an empty page right before or after';
@@ -821,8 +836,9 @@ async function weight(run) {
     for (;;) {
       const a = await attempt(o);
       const ok = good(a.rows);
-      if (ok || a.clean || spared.length === 3) return { ...a, note: `${spared.length ? ` [${spared.join(', ')} ms ${SPARED}]` : ''}${a.clean || ok ? '' : BUSY}` };
+      if (ok || a.clean || a.broke || spared.length === 3) return { ...a, note: `${spared.length ? ` [${spared.join(', ')} ms ${SPARED}]` : ''}${a.clean || ok ? '' : BUSY}` };
       spared.push(longestWait(a.rows, goings(a.rows)).toFixed(1));
+      log(`  ${spared[spared.length - 1]} ms ${SPARED}`);
     }
   };
   /** @param {Row[]} r */
@@ -842,7 +858,7 @@ async function weight(run) {
       const card = r.map((x) => x.gpu ?? 0);
       const known = r.filter((x) => x.gpu === null).length < r.length * 0.1;
       const c = costs(r);
-      return { mid: l.filter((x) => x.gpu === null).length < l.length * 0.1 ? part(warm, 0.5) : NaN, cold: part(c, 0.5), warm95: part(warm, 0.95), warmMax: max(warm), warmGap: longestWait(a.later, goings(a.later, WARM)), most: known ? part(c, 0.95) : NaN, max: known ? max(c) : NaN, gap: longestWait(a.rows, goings(a.rows)), code: part(r.map((x) => x.cpu), 0.5), slow: max(r.map((x) => x.cpu)), card: part(card, 0.5), n: r.length };
+      return { mid: l.filter((x) => x.gpu === null).length < l.length * 0.1 ? part(warm, 0.5) : NaN, cold: part(c, 0.5), warm95: part(warm, 0.95), warmMax: warm.length ? max(warm) : NaN, warmGap: longestWait(a.later, goings(a.later, WARM)), most: known ? part(c, 0.95) : NaN, max: known ? max(c) : NaN, gap: longestWait(a.rows, goings(a.rows)), code: part(r.map((x) => x.cpu), 0.5), slow: max(r.map((x) => x.cpu)), card: part(card, 0.5), n: r.length };
     };
     /** @type {{ rows: Row[], later: Row[] }[]} */
     const tries = [];
@@ -850,6 +866,25 @@ async function weight(run) {
     const of = [];
     let who = '';
     let busy = '';
+    atEnd(() => {
+      for (const x of of) log(`  ${x.n} frames, ${who}: page code ${x.code.toFixed(1)} + card ${x.card.toFixed(1)} ms, 95% ${x.most.toFixed(1)}, longest ${x.max.toFixed(1)}`);
+      /** @param {(x: typeof of[number]) => number} f */
+      const each = (f) => `${pages(of.length)}: ${of.map((x) => f(x).toFixed(1)).join(' / ')}`;
+      const judged = of.filter((x) => x.counts);
+      /** the same where not every page counts @param {(x: typeof of[number]) => number} f */
+      const those = (f) => `${pages(judged.length)}: ${of.map((x) => (x.counts ? f(x).toFixed(1) : `(${f(x).toFixed(1)})`)).join(' / ')}${of.length > judged.length ? ` [(): ${SPARED}]` : ''}${busy}`;
+      say('cost.median', worst('cost.median', of.map((x) => x.mid)), `${each((x) => x.mid)}; cold: ${of.map((x) => x.cold.toFixed(1)).join(' / ')}`);
+      say('cost.p95', worst('cost.p95', of.map((x) => x.most)), each((x) => x.most));
+      say('cost.max', worst('cost.max', judged.map((x) => x.max)), `${those((x) => x.max)}; in page code ${max(of.map((x) => x.slow)).toFixed(1)}`);
+      say('gap.max', worst('gap.max', judged.map((x) => x.gap)), those((x) => x.gap));
+      say('later.p95', worst('later.p95', of.map((x) => x.warm95)), each((x) => x.warm95));
+      say('later.max', worst('later.max', judged.map((x) => x.warmMax)), those((x) => x.warmMax));
+      say('later.gap', worst('later.gap', judged.map((x) => x.warmGap)), those((x) => x.warmGap));
+      say('top.max', tries.length ? max(tries.map((a) => top(a.rows.filter((x) => x.gap > 10)))) : NaN, 'real time');
+      const made = tries.flatMap((a) => a.rows.filter((x) => x.heavy));
+      say('first.uploads', tries.length ? max(tries.map((a) => a.rows.reduce((n, x) => n + Object.values(x.heavy ?? {}).reduce((p, q) => p + q, 0), 0))) : NaN, made.slice(0, 3).map((x) => `${x.t.toFixed(0)} ms ${JSON.stringify(x.heavy)}`).join(' '));
+      writeFileSync(join(run.pictures, 'frames.json'), JSON.stringify(tries.map((a) => a.rows.map((x) => ({ t: +x.t.toFixed(1), gap: +x.gap.toFixed(1), wait: x.wait, cpu: +x.cpu.toFixed(2), gpu: x.gpu === null ? null : +x.gpu.toFixed(2), yaw: +x.yaw.toFixed(3), pitch: +x.pitch.toFixed(3), scale: x.scale, painted: x.painted })))));
+    });
     while (of.filter((x) => x.counts).length < 3) {
       const a = await attempt({}, async (s) => {
         const p = await s.empty(0.06, 0.88);
@@ -867,30 +902,12 @@ async function weight(run) {
       const page = { rows: a.rows, later: a.more ?? [] };
       const x = read(page);
       const ok = [x.max, x.gap, x.warmMax, x.warmGap].every((v) => v <= 20);
-      const counts = ok || a.clean || of.length - of.filter((y) => y.counts).length === 3;
+      const counts = ok || a.clean || !!a.broke || of.length - of.filter((y) => y.counts).length === 3;
       if (counts && !ok && !a.clean) busy = BUSY;
       tries.push(page);
       of.push({ ...x, counts });
+      if (a.broke) throw a.broke;
     }
-    for (const x of of) log(`  ${x.n} frames, ${who}: page code ${x.code.toFixed(1)} + card ${x.card.toFixed(1)} ms, 95% ${x.most.toFixed(1)}, longest ${x.max.toFixed(1)}`);
-    /** @param {(x: typeof of[number]) => number} f */
-    const each = (f) => of.map((x) => f(x).toFixed(1)).join(' / ');
-    /** the same where not every page counts @param {(x: typeof of[number]) => number} f */
-    const those = (f) => `three pages: ${of.map((x) => (x.counts ? f(x).toFixed(1) : `(${f(x).toFixed(1)})`)).join(' / ')}${of.length > 3 ? ` [(): ${SPARED}]` : ''}${busy}`;
-    /** @param {number[]} v the worst one; nothing when one of them is not known */
-    const worst = (v) => (v.some(Number.isNaN) ? NaN : max(v));
-    say('cost.median', worst(of.map((x) => x.mid)), `three pages: ${each((x) => x.mid)}; cold: ${each((x) => x.cold)}`);
-    say('cost.p95', worst(of.map((x) => x.most)), `three pages: ${each((x) => x.most)}`);
-    const judged = of.filter((x) => x.counts);
-    say('cost.max', worst(judged.map((x) => x.max)), `${those((x) => x.max)}; in page code ${max(of.map((x) => x.slow)).toFixed(1)}`);
-    say('gap.max', max(judged.map((x) => x.gap)), those((x) => x.gap));
-    say('later.p95', worst(of.map((x) => x.warm95)), `three pages: ${each((x) => x.warm95)}`);
-    say('later.max', max(judged.map((x) => x.warmMax)), those((x) => x.warmMax));
-    say('later.gap', max(judged.map((x) => x.warmGap)), those((x) => x.warmGap));
-    say('top.max', max(tries.map((a) => top(a.rows.filter((x) => x.gap > 10)))), 'real time');
-    const made = tries.flatMap((a) => a.rows.filter((x) => x.heavy));
-    say('first.uploads', max(tries.map((a) => a.rows.reduce((n, x) => n + Object.values(x.heavy ?? {}).reduce((p, q) => p + q, 0), 0))), made.slice(0, 3).map((x) => `${x.t.toFixed(0)} ms ${JSON.stringify(x.heavy)}`).join(' '));
-    writeFileSync(join(run.pictures, 'frames.json'), JSON.stringify(tries.map((a) => a.rows.map((x) => ({ t: +x.t.toFixed(1), gap: +x.gap.toFixed(1), wait: x.wait, cpu: +x.cpu.toFixed(2), gpu: x.gpu === null ? null : +x.gpu.toFixed(2), yaw: +x.yaw.toFixed(3), pitch: +x.pitch.toFixed(3), scale: x.scale, painted: x.painted })))));
   }
   /** @param {Row[]} r */
   const fps = (r) => shown(r, goings(r)).worst;
@@ -898,6 +915,7 @@ async function weight(run) {
     const a = await best({ w: 2560, h: 1400 }, (r) => fps(r) >= 59.4);
     const r = turning(a.rows);
     say('big.fps', fps(a.rows), `longest wait ${shown(a.rows, goings(a.rows)).longest.toFixed(1)} ms, card ${part(r.map((x) => x.gpu ?? 0), 0.5).toFixed(1)} ms, 95% ${part(r.map((x) => x.gpu ?? 0), 0.95).toFixed(1)}${a.note}`);
+    if (a.broke) throw a.broke;
   }
   for (let i = 0; i < 3; i++) {
     const a = await best({ busy: true }, (r) => max(costs(turning(r))) <= 20 && longestWait(r, goings(r)) <= 20);
@@ -905,6 +923,7 @@ async function weight(run) {
     // without a single picture in which it turned nothing was measured
     say('busy.cost', r.length ? max(costs(r)) : NaN, `in page code ${max(r.map((x) => x.cpu)).toFixed(1)}${a.note}`);
     say('busy.gap', longestWait(a.rows, goings(a.rows)), a.note.trim());
+    if (a.broke) throw a.broke;
   }
 }
 
@@ -915,9 +934,12 @@ async function weight(run) {
  * @param {Run} run
  */
 async function guests(run) {
-  const { say, log } = run;
+  const { say, log, atEnd } = run;
   /** @type {{ task: number, what: string, gap: number }[]} */
   const tries = [];
+  atEnd(() => {
+    for (const [id, k] of /** @type {const} */ ([['guests.task', 'task'], ['guests.gap', 'gap']])) say(id, worst(id, tries.map((x) => x[k])), `${pages(tries.length)}: ${tries.map((x) => x[k].toFixed(1)).join(' / ')}`);
+  });
   for (let i = 0; i < 3; i++) {
     const s = await run.open({ live: true });
     const from = await s.empty(0.06, 0.88);
@@ -944,8 +966,6 @@ async function guests(run) {
     log(`  longest piece of work ${tries[i]?.task.toFixed(1)} ms (${tries[i]?.what}), longest wait for a picture ${tries[i]?.gap.toFixed(1)} ms; the thread stood still for up to ${waited.toFixed(1)}`);
     await s.close();
   }
-  say('guests.task', tries.some((x) => Number.isNaN(x.task)) ? NaN : max(tries.map((x) => x.task)), `three pages: ${tries.map((x) => x.task.toFixed(1)).join(' / ')}`);
-  say('guests.gap', tries.some((x) => Number.isNaN(x.gap)) ? NaN : max(tries.map((x) => x.gap)), `three pages: ${tries.map((x) => x.gap.toFixed(1)).join(' / ')}`);
 }
 
 /** @type {Record<string, (run: Run) => Promise<void>>} */

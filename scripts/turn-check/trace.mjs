@@ -2,7 +2,7 @@
  * The browser's own record of the main thread of a page: when each frame was really finished, when it was on
  * the screen, and how long the longest single piece of work was.
  */
-import { max } from './motion.mjs';
+import { max, timed } from './motion.mjs';
 
 /** @typedef {import('./lib.mjs').Row} Row */
 /** @typedef {{ name: string, ph: string, ts: number, dur?: number, pid: number, tid: number, id?: string, id2?: { local?: string }, args?: any }} Raw */
@@ -122,6 +122,26 @@ export function missing(rows, { lost, tasks = false }) {
   if (gone.length) return `${gone.length} of ${all.length} frames, between ${(/** @type {Row} */ (gone[0]).t - from).toFixed(0)} and ${(/** @type {Row} */ (gone[gone.length - 1]).t - from).toFixed(0)} ms`;
   if (painted.length && !painted.some((r) => r.came !== undefined)) return 'the browser does not say when its pictures came on the screen';
   return lost && tasks ? 'some of the work on the thread' : '';
+}
+
+/**
+ * The longest wait that the whole parts of a record with a hole in it show, ms: at least that one there was. The
+ * page kept its own times, so what its thread did is known all the way. Of the screen only what lies between two
+ * pictures of which the browser says when they came, with nothing missing in between: a picture without that news
+ * may have been there all the same. The first one after a hole may carry the name, and so the time, of one before
+ * it, and the last frame of the page the end of a later one, which the page did not write down any more
+ * @param {Row[]} rows as `finished` gives them @param {number} end as for `timed`
+ * @returns {number}
+ */
+export function atLeast(rows, end) {
+  let most = max(timed(rows.map(({ came: _, ...r }) => r)).slice(0, -1).map((r) => r.wait ?? 0));
+  /** pictures without a hole up to here */
+  let sure = 0;
+  for (const r of timed(rows, end).slice(0, -1)) {
+    if (!r.told || (r.painted && r.came === undefined)) sure = 0;
+    else if (r.painted && ++sure > 2) most = Math.max(most, r.wait ?? 0);
+  }
+  return most;
 }
 
 /** when the record of a run began @param {Event[]} log @returns {number} ms on the clock of the page */

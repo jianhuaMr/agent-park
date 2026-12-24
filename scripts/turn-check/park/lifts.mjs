@@ -1,5 +1,6 @@
 /** Somebody in the hand: under the pointer in every picture, the island and the camera at rest, always down again. */
 import { between, longestWait, max, owed, part, reach, shown } from '../motion.mjs';
+import { pages, worst } from '../limits.mjs';
 import { need, Park } from './park.mjs';
 import { SEATED, WAITS } from './steps.mjs';
 
@@ -442,9 +443,16 @@ const sixtieths = (r) => Math.round(r.reduce((t, x) => t + x.gap, 0) / (1000 / 6
 const costs = (/** @type {Row[]} */ r) => r.map((x) => x.cpu + (x.gpu ?? 0));
 const swing = (/** @type {Pt} */ p, /** @type {number} */ far) => (/** @type {number} */ ms) => ({ x: p.x + far * Math.sin(ms / 260), y: p.y + 0.3 * far * Math.sin(ms / 410) });
 
-piece('lift.median lift.p95 lift.max lift.gap', async ({ open, say, log }) => {
+piece('lift.median lift.p95 lift.max lift.gap', async ({ open, say, log, atEnd }) => {
   /** @type {{ mid: number, p95: number, max: number, gap: number, n: number }[]} */
   const all = [];
+  atEnd(() => {
+    const seen = all.length ? Math.min(...all.map((x) => x.n)) : 0;
+    for (const [id, k] of /** @type {const} */ ([['lift.median', 'mid'], ['lift.p95', 'p95'], ['lift.max', 'max'], ['lift.gap', 'gap']])) {
+      const v = all.map((x) => x[k]);
+      say(id, worst(id, v), seen, `${pages(v.length)}: ${v.map((x) => x.toFixed(1)).join(' / ')}`);
+    }
+  });
   for (let i = 0; i < 3; i++) {
     const s = await open({ live: true, fresh: true });
     await seated(s, 15);
@@ -455,6 +463,9 @@ piece('lift.median lift.p95 lift.max lift.gap', async ({ open, say, log }) => {
     const first = await s.stage.live({ ms: 3400, hands: [{ down: 200, up: 3300, path: swing(who.p, 90) }] });
     const cold = carried(first);
     if (!cold.length) need(false, 'nobody can be lifted');
+    const known = (/** @type {Row[]} */ r) => r.length > 60 && r.filter((x) => x.gpu === null).length < r.length * 0.1;
+    const page = { mid: NaN, p95: known(cold) ? part(costs(cold), 0.95) : NaN, max: known(cold) ? max(costs(cold)) : NaN, gap: cold.length > 60 ? longestWait(first, [{ after: owed(first, 'drag'), sure: 3250, end: 3300 }], held) : NaN, n: sixtieths(cold) };
+    all.push(page);
     await s.until(SEATED, 20, 500);
     // three seconds of turning, then to and fro once more: the usual cost
     const from = await s.stage.empty(0.06, 0.88);
@@ -466,15 +477,10 @@ piece('lift.median lift.p95 lift.max lift.gap', async ({ open, say, log }) => {
     if (b) await s.watch(WHO(b.id));
     const warm = b ? carried(await s.stage.live({ ms: 3300, hands: [{ down: 20, up: 3200, path: swing(b.p, 90) }] })) : [];
     await s.watch(null);
-    const known = (/** @type {Row[]} */ r) => r.length > 60 && r.filter((x) => x.gpu === null).length < r.length * 0.1;
-    all.push({ mid: known(warm) ? part(costs(warm), 0.5) : NaN, p95: known(cold) ? part(costs(cold), 0.95) : NaN, max: known(cold) ? max(costs(cold)) : NaN, gap: cold.length > 60 ? longestWait(first, [{ after: owed(first, 'drag'), sure: 3250, end: 3300 }], held) : NaN, n: Math.min(sixtieths(cold), sixtieths(warm)) });
+    if (known(warm)) page.mid = part(costs(warm), 0.5);
+    page.n = Math.min(page.n, sixtieths(warm));
     log(`  ${cold.length} + ${warm.length} frames with somebody in the hand`);
     await s.close();
-  }
-  const seen = Math.min(...all.map((x) => x.n));
-  for (const [id, k] of /** @type {const} */ ([['lift.median', 'mid'], ['lift.p95', 'p95'], ['lift.max', 'max'], ['lift.gap', 'gap']])) {
-    const v = all.map((x) => x[k]);
-    say(id, v.some(Number.isNaN) ? NaN : max(v), seen, `three pages: ${v.map((x) => x.toFixed(1)).join(' / ')}`);
   }
 });
 

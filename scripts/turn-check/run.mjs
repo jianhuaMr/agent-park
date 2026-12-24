@@ -1,6 +1,6 @@
 /** One judgement: all scenes on one page address, the table, the verdict. */
 import { mkdirSync } from 'node:fs';
-import { LIMITS, band, room, within } from './limits.mjs';
+import { LIMITS, band, brokenOff, room, within } from './limits.mjs';
 import { judgePark } from './park/judge.mjs';
 import { ROWS as PARK } from './park/rows.mjs';
 import { SCENES } from './scenes.mjs';
@@ -48,12 +48,16 @@ export async function judge(b, o) {
   mkdirSync(o.pictures, { recursive: true });
   /** @type {Map<string, Found>} */
   const found = new Map();
+  /** the rows the scene that runs has told @type {Set<string>} */
+  const told = new Set();
   /** @param {Id} id @param {number} value @param {string} [note] */
   const say = (id, value, note = '') => {
+    told.add(id);
     const ok = within(id, value);
     const had = found.get(id);
-    // told twice (the top speed of several scenes): the worse one stands, the one with less room to its limit
-    if (!had || (had.ok && !ok) || (had.ok === ok && !(room(id, value) >= room(id, had.value)))) found.set(id, { id, value, note, ok });
+    // told twice (the top speed of several scenes): the worse one stands, the one with less room to its limit. A
+    // reading without a value is a miss as well, but it does not take the place of one that says how much
+    if (!had || (had.ok && !ok) || (had.ok === ok && (Number.isNaN(had.value) || room(id, value) < room(id, had.value)))) found.set(id, { id, value, note, ok });
   };
   const park = o.scenes.flatMap((x) => PARK[x] ?? (Object.values(PARK).some((r) => r.includes(x)) ? [x] : []));
   for (const name of o.scenes) {
@@ -62,12 +66,15 @@ export async function judge(b, o) {
     if (!scene) throw new Error(`no scene and no row ${name}: ${Object.keys(ROWS).join(', ')}`);
     const t = performance.now();
     log(name);
+    told.clear();
     /** @type {Stage[]} */
     const pages = [];
     let why = '';
+    let tell = () => {};
     try {
       await scene({
         say,
+        atEnd: (f) => void (tell = f),
         log,
         pictures: o.pictures,
         machine: () => machine(b),
@@ -83,12 +90,17 @@ export async function judge(b, o) {
       why = err instanceof Incomplete ? err.message : 'the scene broke off';
       for (const p of pages) await p.close().catch(() => undefined);
     }
+    try {
+      tell();
+    } catch (err) {
+      log(`  the scene cannot tell what it read: ${err instanceof Error ? err.message : String(err)}`);
+      why ||= 'the scene broke off';
+    }
     for (const p of pages) for (const e of new Set(p.errors)) log(`  page: ${e}`);
-    // what was not measured is not passed. A scene that broke off may have told a row after the first of its three
-    // pages: what was good until then says nothing of the others. A miss stays the miss it is
+    // what was not measured is not passed. A scene that broke off tells what its pages had shown until then
     for (const id of ROWS[name] ?? []) {
       const had = found.get(id);
-      if (!had || (why && had.ok)) found.set(id, { id, value: NaN, note: `${why || 'not measured'}${had ? `; until then ${Number(had.value.toFixed(2))}` : ''}`, ok: false });
+      if (!had || (why && (had.ok || told.has(id)))) found.set(id, { id, ...brokenOff(id, why || 'not measured', had), ok: false });
     }
     log(`  ${((performance.now() - t) / 1000).toFixed(0)} s`);
   }

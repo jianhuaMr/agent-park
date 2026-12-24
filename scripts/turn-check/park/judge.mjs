@@ -7,7 +7,7 @@ import { LIMITS, SPOILT, spoilSource } from './rows.mjs';
 import { catches, passes, simulate } from './sim.mjs';
 import { Missing, Park } from './park.mjs';
 import { loadPark } from './load.mjs';
-import { room } from '../limits.mjs';
+import { brokenOff, room } from '../limits.mjs';
 import { Incomplete } from '../trace.mjs';
 import * as alive from './alive.mjs';
 import * as flags from './flags.mjs';
@@ -27,6 +27,7 @@ import * as look from './look.mjs';
  * @typedef {object} Ctx
  * @property {(o?: import('./park.mjs').Open) => Promise<Park>} open a page of the park; the same one again for the same wish
  * @property {(id: string, value: number, seen: number, note?: string) => void} say `seen`: how often the witness was there
+ * @property {(tell: () => void) => void} atEnd as in scenes.mjs `Run`
  * @property {(id: string) => boolean} wants somebody asked for this row
  * @property {() => Promise<any>} map the park's own map and shapes, read from the source
  * @property {string} root the sources the page was built from
@@ -80,18 +81,20 @@ export async function judgePark(b, o) {
       const t = performance.now();
       /** @type {Set<Park>} */
       const used = new Set();
-      let why = 'not measured';
+      let why = '';
+      let tell = () => {};
       try {
         await p.run({
           spoilt, log, root: o.root, pictures: o.pictures, map: () => loadPark(o.root),
           wants: (id) => ids.includes(id),
+          atEnd: (f) => void (tell = f),
           say: (id, value, seen, note = '') => {
             if (!p.rows.split(/\s+/).includes(id)) throw new Error(`${id} is not a row of this piece`);
             if (!ids.includes(id)) return;
             const r = { value, seen, note };
             const had = said.get(id);
             // told twice: the worse one stands
-            if (!had || (passes(id, had) && !passes(id, r)) || (passes(id, had) === passes(id, r) && room(id, value) < room(id, had.value))) said.set(id, r);
+            if (!had || (passes(id, had) && !passes(id, r)) || (passes(id, had) === passes(id, r) && (Number.isNaN(had.value) || room(id, value) < room(id, had.value)))) said.set(id, r);
           },
           open: async (x = {}) => {
             const key = JSON.stringify(x);
@@ -111,8 +114,16 @@ export async function judgePark(b, o) {
         // whatever state the page is in: the next piece gets a new one
         for (const [k, s] of pages) if (used.has(s)) pages.delete(k), await s.close().catch(() => undefined);
       }
+      try {
+        tell();
+      } catch (err) {
+        why ||= `broke off: ${err instanceof Error ? err.message : String(err)}`;
+      }
       for (const s of used) for (const e of s.told()) log(`  page: ${e}`);
-      for (const id of ids) /** @type {Record<string, Read>} */ (halves.get(id)).page = said.get(id) ?? { value: NaN, seen: 0, note: why };
+      for (const id of ids) {
+        const had = said.get(id);
+        /** @type {Record<string, Read>} */ (halves.get(id)).page = had && !why ? had : { seen: had?.seen ?? 0, ...brokenOff(id, why || 'not measured', had) };
+      }
       log(`  ${ids.join(' ')}: ${((performance.now() - t) / 1000).toFixed(0)} s`);
     }
   } finally {

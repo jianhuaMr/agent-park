@@ -1,6 +1,7 @@
 /** The park with everything going on at once: what is amber, what it costs, and what comes to rest again. */
 import { readFileSync } from 'node:fs';
 import { longestWait, max, owed, part, reach, tug } from '../motion.mjs';
+import { pages, worst } from '../limits.mjs';
 import { longestTask } from '../trace.mjs';
 import { need, Park } from './park.mjs';
 
@@ -81,9 +82,19 @@ const turning = (r) => r.filter((x, i) => i && x.yaw !== /** @type {Row} */ (r[i
 /** @param {Row[]} r */
 const costs = (r) => r.map((x) => x.cpu + (x.gpu ?? 0));
 
-piece('alive.median alive.p95 alive.max alive.gap', async ({ open, say, log }) => {
-  /** @type {{ mid: number, p95: number, max: number, gap: number, kinds: number, rows: number, note: string }[]} */
+piece('alive.median alive.p95 alive.max alive.gap', async ({ open, say, log, atEnd }) => {
+  /** `kinds`, `rows`: what was in the picture, NaN as long as nobody has looked @type {{ mid: number, p95: number, max: number, gap: number, kinds: number, rows: number }[]} */
   const all = [];
+  atEnd(() => {
+    // the three who bring something have finished their list
+    const looked = all.filter((x) => !Number.isNaN(x.kinds));
+    const seen = looked.length ? Math.min(...looked.map((x) => (x.rows >= 12 ? x.kinds : 0))) : 0;
+    const why = seen < 5 && looked.length ? `; drawn: ${Math.min(...looked.map((x) => x.kinds))} of five kinds, ${Math.min(...looked.map((x) => x.rows))} of 12 rows of flags` : '';
+    for (const [id, k] of /** @type {const} */ ([['alive.median', 'mid'], ['alive.p95', 'p95'], ['alive.max', 'max'], ['alive.gap', 'gap']])) {
+      const v = all.map((x) => x[k]);
+      say(id, worst(id, v), seen, `${pages(v.length)}: ${v.map((x) => x.toFixed(1)).join(' / ')}${why}`);
+    }
+  });
   for (let i = 0; i < 3; i++) {
     const s = await open({ live: true, fresh: true });
     await fifteen(s);
@@ -92,8 +103,14 @@ piece('alive.median alive.p95 alive.max alive.gap', async ({ open, say, log }) =
     const wide = (await s.stage.box()).w * 0.62;
     // the first drag after opening, as it comes; then 3 s of turning, and the usual cost
     const cold = await s.stage.live({ ms: 3400, at: everything(s, 3000), hands: [{ down: 250, up: 3250, path: (ms) => ({ x: from.x + (wide * (1 - Math.cos(ms / 480))) / 2, y: from.y }) }] });
+    const c = turning(cold);
+    const known = (/** @type {Row[]} */ r) => r.length > 60 && r.filter((x) => x.gpu === null).length < r.length * 0.1;
+    const page = { mid: NaN, p95: known(c) ? part(costs(c), 0.95) : NaN, max: known(c) ? max(costs(c)) : NaN, gap: c.length > 60 ? longestWait(cold, [{ after: owed(cold, 'px'), sure: 3200 }]) : NaN, kinds: NaN, rows: NaN };
+    all.push(page);
     const p = await s.stage.empty(0.06, 0.88);
     const warm = await s.stage.live({ ms: 6200, at: everything(s, 6000), hands: [{ down: 0, up: 6100, path: (ms) => ({ x: p.x + (wide * (1 - Math.cos(ms / 480))) / 2, y: p.y }) }] });
+    const w = turning(warm.filter((x) => x.t > 3000));
+    if (known(w)) page.mid = part(costs(w), 0.5);
     // what was in the picture is read now, while it still goes on
     await s.stage.freeze();
     const px = await inPicture(s);
@@ -112,28 +129,26 @@ piece('alive.median alive.p95 alive.max alive.gap', async ({ open, say, log }) =
       for (const q of KINDS) if (!px[q]) px[q] = (await s.drawn(q)).n;
     }
     const n = KINDS.filter((k) => (px[k] ?? 0) > 0).length;
-    const c = turning(cold);
-    const w = turning(warm.filter((x) => x.t > 3000));
-    const known = (/** @type {Row[]} */ r) => r.length > 60 && r.filter((x) => x.gpu === null).length < r.length * 0.1;
-    all.push({ mid: known(w) ? part(costs(w), 0.5) : NaN, p95: known(c) ? part(costs(c), 0.95) : NaN, max: known(c) ? max(costs(c)) : NaN, gap: c.length > 60 ? longestWait(cold, [{ after: owed(cold, 'px'), sure: 3200 }]) : NaN, kinds: n, rows: flags, note: '' });
+    [page.kinds, page.rows] = [n, flags];
     log(`  ${c.length} + ${w.length} frames; ${KINDS.map((k) => `${k} ${px[k]} px`).join(', ')}; ${flags} rows of flags`);
     if (n < 5) log('  not everything that plays is drawn');
     await s.close();
-  }
-  // the three who bring something have finished their list
-  const seen = Math.min(...all.map((x) => (x.rows >= 12 ? x.kinds : 0)));
-  const why = seen < 5 ? `; drawn: ${Math.min(...all.map((x) => x.kinds))} of five kinds, ${Math.min(...all.map((x) => x.rows))} of 12 rows of flags` : '';
-  for (const [id, k] of /** @type {const} */ ([['alive.median', 'mid'], ['alive.p95', 'p95'], ['alive.max', 'max'], ['alive.gap', 'gap']])) {
-    const v = all.map((x) => x[k]);
-    say(id, v.some(Number.isNaN) ? NaN : max(v), seen, `three pages: ${v.map((x) => x.toFixed(1)).join(' / ')}${why}`);
   }
 });
 
 /** ms into the drag of 3 s: when the ten are told to the page */
 const NEWS = 1500;
-piece('crowd.task crowd.gap', async ({ open, say }) => {
-  /** @type {{ task: number, what: string, gap: number, there: number, turned: number }[]} */
+piece('crowd.task crowd.gap', async ({ open, say, atEnd }) => {
+  /** `there`: NaN as long as nobody has looked @type {{ task: number, what: string, gap: number, there: number, turned: number }[]} */
   const tries = [];
+  atEnd(() => {
+    const there = Math.min(...tries.map((x) => x.there).filter((x) => !Number.isNaN(x)));
+    const turned = Math.min(...tries.map((x) => x.turned));
+    const seen = turned >= 1 && Number.isFinite(there) ? there : 0;
+    const why = `${there < 10 ? `; only ${Math.max(0, there)} of ten with their flags in the picture` : ''}; the island turned for ${turned.toFixed(1)} s after they came`;
+    say('crowd.task', worst('crowd.task', tries.map((x) => x.task)), seen, `${pages(tries.length)}: ${tries.map((x) => `${x.task.toFixed(1)} ${x.what}`).join(' / ')}${why}`);
+    say('crowd.gap', worst('crowd.gap', tries.map((x) => x.gap)), seen, `${pages(tries.length)}: ${tries.map((x) => x.gap.toFixed(1)).join(' / ')}${why}`);
+  });
   for (let i = 0; i < 3; i++) {
     const s = await open({ live: true, fresh: true });
     await s.many(5, { todos: Park.todos(4, 8) });
@@ -149,23 +164,18 @@ piece('crowd.task crowd.gap', async ({ open, say }) => {
       at: [{ ms: NEWS, do: () => s.send() }]
     });
     const { task, what } = longestTask(s.stage.log, 200, 3190);
+    // the island turned when they came, and went on turning: s of it from then on
+    const moved = turning(rows);
+    const turned = moved.some((x) => x.t < NEWS) ? moved.filter((x) => x.t > NEWS).reduce((n, x) => n + x.gap, 0) / 1000 : 0;
+    const page = { task, what, gap: longestWait(rows, [{ after: owed(rows, 'px'), sure: 2850 }]), there: NaN, turned };
+    tries.push(page);
     // … and they are really there in the end, with their flags
     await s.stage.freeze();
     await s.skip(25_000);
     await s.until(`__park.actors().filter((a) => a.id.startsWith('n${i}') && !a.outside && a.spot && a.spot === a.goal).length === 10`, 10, 1000);
-    const there = Math.min((await flagsUp(s)).length, 15) - 5;
-    // … and the island turned when they came, and went on turning: s of it from then on
-    const moved = turning(rows);
-    const turned = moved.some((x) => x.t < NEWS) ? moved.filter((x) => x.t > NEWS).reduce((n, x) => n + x.gap, 0) / 1000 : 0;
-    tries.push({ task, what, gap: longestWait(rows, [{ after: owed(rows, 'px'), sure: 2850 }]), there, turned });
+    page.there = Math.min((await flagsUp(s)).length, 15) - 5;
     await s.close();
   }
-  const there = Math.min(...tries.map((x) => x.there));
-  const turned = Math.min(...tries.map((x) => x.turned));
-  const seen = turned >= 1 ? there : 0;
-  const why = `${there < 10 ? `; only ${Math.max(0, there)} of ten with their flags in the picture` : ''}; the island turned for ${turned.toFixed(1)} s after they came`;
-  say('crowd.task', tries.some((x) => Number.isNaN(x.task)) ? NaN : max(tries.map((x) => x.task)), seen, `three pages: ${tries.map((x) => `${x.task.toFixed(1)} ${x.what}`).join(' / ')}${why}`);
-  say('crowd.gap', max(tries.map((x) => x.gap)), seen, `three pages: ${tries.map((x) => x.gap.toFixed(1)).join(' / ')}${why}`);
 });
 
 /** points in the amber of "waits for you" (shared/legend.ts), also when light and paper have changed it a little */
