@@ -2,7 +2,7 @@
  * Settings dialog with tabs: General, Office, Claude, Precise mode (hooks), Desktop widget,
  * About. Every change goes through `updateSettings` (text/number inputs debounced).
  */
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { DeepPartial } from '@shared/ipc';
 import type { Locale, LocaleSetting, Settings } from '@shared/types';
 import { formatRelativeTime } from '../../i18n/format';
@@ -18,7 +18,7 @@ import { SelfCheck } from './SelfCheck';
 import { Icon, LogoMark, type IconName } from './Icon';
 import { Modal } from './Modal';
 import { PROVIDER_PRODUCT, PROVIDERS, type Provider } from '@shared/provider';
-import { defaultSourceSettings } from '@shared/settings';
+import { DEFAULT_PARK_LEAVE_MINUTES, defaultSourceSettings, PARK_LEAVE_MINUTES } from '@shared/settings';
 import { BoardSettingsGroup } from '../board/BoardSettings';
 import { MeTab } from './MeSettings';
 
@@ -249,7 +249,59 @@ function OfficeTab(): React.JSX.Element {
           ]}
         />
       </SettingRow>
+      {/* (v0.1.2) how long somebody with nothing to do stays; what the park remembers */}
+      <SettingRow label={t('settings.parkLeave')} description={t('settings.parkLeave.desc')}>
+        <Segmented<number>
+          label={t('settings.parkLeave')}
+          size="sm"
+          value={s.parkLeaveMinutes ?? DEFAULT_PARK_LEAVE_MINUTES}
+          onChange={(v) => set({ parkLeaveMinutes: v })}
+          options={PARK_LEAVE_MINUTES.map((m) => ({ value: m, label: t(`settings.parkLeave.${m}` as MessageKey) }))}
+        />
+      </SettingRow>
+      <ParkMemoryRow />
     </Group>
+  );
+}
+
+/** (v0.1.2) "清空公园的记忆": one button, asked once more; not there when the app cannot forget */
+function ParkMemoryRow(): React.JSX.Element | null {
+  const t = useT();
+  const locale = useOffice((st) => st.locale);
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const clear = window.office.clearParkMemory?.bind(window.office);
+  if (!clear) return null;
+  const run = async (): Promise<void> => {
+    setBusy(true);
+    try {
+      await clear();
+      officeActions().pushToast({ level: 'success', text: t('settings.parkMemory.cleared') });
+    } catch (err) {
+      officeActions().pushToast({ level: 'error', text: localizeError(err, locale) });
+    } finally {
+      setBusy(false);
+      setAsking(false);
+    }
+  };
+  return (
+    <SettingRow label={t('settings.parkMemory')} description={t('settings.parkMemory.desc')}>
+      {asking ? (
+        <div className="ao-confirm-row" data-testid="park-memory-confirm">
+          <button type="button" className="ao-btn sm danger" disabled={busy} onClick={() => void run()} data-testid="park-memory-yes">
+            {t('settings.parkMemory.confirm')}
+          </button>
+          <button type="button" className="ao-btn sm" disabled={busy} onClick={() => setAsking(false)} data-autofocus>
+            {t('common.cancel')}
+          </button>
+        </div>
+      ) : (
+        <button type="button" className="ao-btn sm" onClick={() => setAsking(true)} data-testid="park-memory-clear">
+          <Icon name="trash" size={14} />
+          {t('settings.parkMemory.clear')}
+        </button>
+      )}
+    </SettingRow>
   );
 }
 

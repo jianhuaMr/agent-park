@@ -7,6 +7,7 @@
  * `installOfficeApiMock()` only installs when `window.office` is undefined, so it is a
  * no-op inside Electron.
  */
+import { emptyParkMemory } from '@shared/parkMemory';
 import type { EventChannel, IpcEvents, OfficeAPI, Unsubscribe, WindowKind } from '@shared/ipc';
 import { defaultSettings, sanitizeSettings } from '@shared/settings';
 import type { AgentSnapshot, BoardDisplayOption, BoardStatus, ClaudeEnvInfo, Locale, Settings, UpdateStatus } from '@shared/types';
@@ -253,6 +254,8 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
     openExternal: async (url) => {
       if (/^https?:\/\//.test(url)) window.open(url, '_blank', 'noopener');
     },
+    // (v0.1.2) the browser mock keeps no memory: forgetting gives the empty one back
+    clearParkMemory: async () => emptyParkMemory(),
     copyText: async (text) => {
       await navigator.clipboard?.writeText(text).catch(() => undefined);
     },
