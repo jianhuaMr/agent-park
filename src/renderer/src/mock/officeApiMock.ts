@@ -8,6 +8,7 @@
  * no-op inside Electron.
  */
 import type { EventChannel, IpcEvents, OfficeAPI, Unsubscribe, WindowKind } from '@shared/ipc';
+import { addPhoto, applyNotes, decay, emptyParkMemory, isThumb, type ParkMemory } from '@shared/parkMemory';
 import { defaultSettings, sanitizeSettings } from '@shared/settings';
 import type { AgentSnapshot, BoardDisplayOption, BoardStatus, ClaudeEnvInfo, Locale, Settings, UpdateStatus } from '@shared/types';
 import { providerOf } from '@shared/provider';
@@ -85,6 +86,12 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
   const cliFound = opts.cliFound ?? true;
   const listeners = new Map<EventChannel, Set<(payload: never) => void>>();
   const originalNames = new Map<string, string>();
+
+  // (v0.1.2) what the island remembers, for as long as the page lives: the same adding up as the main process
+  let memory: ParkMemory = decay(emptyParkMemory(), Date.now());
+  const photos = new Map<string, Uint8Array>();
+  let photoCount = 0;
+  const isPng = (v: unknown): v is Uint8Array => v instanceof Uint8Array && v.length > 8 && v[0] === 0x89 && v[1] === 0x50 && v[2] === 0x4e && v[3] === 0x47;
 
   // (WP10/WP12) set right after the simulation exists (before anything is emitted)
   let staff: StaffMock | null = null;
@@ -325,7 +332,34 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
     boardDisplays: async () => MOCK_DISPLAYS.map((d) => ({ ...d, current: boardStatus.display?.id === d.id })),
     setBoard: async (on, displayId, opts) => setBoard(on, displayId, opts),
     boardStatus: async () => boardStatus,
-    onBoardStatus: (cb) => on('board:status', cb)
+    onBoardStatus: (cb) => on('board:status', cb),
+
+    parkMemory: async () => memory,
+    noteParkMemory: (notes) => {
+      const next = applyNotes(memory, notes, Date.now());
+      if (next === memory) return;
+      memory = next;
+      emit('park:memory', memory);
+    },
+    addParkPhoto: async (png, thumb) => {
+      if (!isPng(png) || !isThumb(thumb)) throw new Error('INVALID_ARGS: not a picture to keep');
+      const at = Date.now();
+      const id = `${at.toString(36).padStart(8, '0')}-${(++photoCount).toString(16).padStart(8, '0')}`;
+      const kept = addPhoto(decay(memory, at), { id, at, thumb });
+      memory = kept.memory;
+      photos.set(id, Uint8Array.from(png));
+      for (const gone of kept.dropped) photos.delete(gone);
+      emit('park:memory', memory);
+      return memory;
+    },
+    parkPhoto: async (id) => photos.get(id) ?? null,
+    clearParkMemory: async () => {
+      memory = decay(emptyParkMemory(), Date.now());
+      photos.clear();
+      emit('park:memory', memory);
+      return memory;
+    },
+    onParkMemory: (cb) => on('park:memory', cb)
   };
 }
 

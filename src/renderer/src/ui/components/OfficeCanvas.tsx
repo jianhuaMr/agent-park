@@ -4,7 +4,7 @@
  * the store (agents, stats, selection, follow, locale, options). Handles resize/dpr,
  * visibility pause, camera commands, floating zoom/fit/follow controls and the empty strip.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentSnapshot } from '@shared/types';
 import type { OfficeEngine } from '../../engine/api';
 import { createSceneEngine } from '../../engine/scene';
@@ -17,8 +17,11 @@ import { watchDevicePixelRatio } from '../lib/dpr';
 import { openAgentDelivery } from '../lib/deliveries';
 import { exposeForE2E } from '../lib/e2e';
 import { useMeView } from '../lib/me';
+import { linkParkMemory, type KeptPhoto as KeptPhotoShown } from '../lib/parkMemoryLink';
+import { photoName } from '../lib/photoCard';
 import { GroupPhoto } from './GroupPhoto';
 import { Icon } from './Icon';
+import { KeptPhoto } from './PhotoPreview';
 import { patchSettings } from './SettingsDialog';
 import { Toasts } from './Toasts';
 
@@ -44,6 +47,9 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
   const engineRef = useRef<OfficeEngine | null>(null);
   const homeRef = useRef<HTMLButtonElement>(null);
   const [engineError, setEngineError] = useState<string | null>(null);
+  // (v0.1.2) a photo from the line between the flags, looked at again
+  const [kept, setKept] = useState<KeptPhotoShown | null>(null);
+  const closeKept = useCallback(() => setKept(null), []);
 
   const agentsMap = useOffice((s) => s.agents);
   const order = useOffice((s) => s.order);
@@ -145,7 +151,9 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
       // (WP10/WP12) the desk object, a department sign, a person's name tag
       engine.on('openDelivery', (id) => void openAgentDelivery(id)),
       engine.on('openDepartment', (departmentId) => officeActions().openPanel({ kind: 'department', departmentId })),
-      engine.on('openStaff', (staffId) => officeActions().openPanel({ kind: 'profile', staffId }))
+      engine.on('openStaff', (staffId) => officeActions().openPanel({ kind: 'profile', staffId })),
+      // (v0.1.2) what the island remembers, both ways; the photos on the line open in the photo window
+      linkParkMemory(engine, window.office, setKept)
     ];
     // push current state immediately (effects below only fire on change)
     const s = officeActions();
@@ -257,6 +265,7 @@ export function OfficeCanvas({ narrow }: { narrow: boolean }): React.JSX.Element
       </div>
 
       <GroupPhoto engineRef={engineRef} />
+      {kept ? <KeptPhoto blob={kept.blob} name={photoName(locale, kept.at)} onClose={closeKept} /> : null}
 
       {/* narrow layouts: the drawer covers the right edge, toasts move next to it */}
       <Toasts besideDrawer={narrow && drawerOpen} />

@@ -106,7 +106,14 @@ const api: OfficeAPI = {
   boardStatus: () => invoke('board:status'),
   onBoardStatus: (cb) => subscribe('board:status', cb),
   getMeState: () => invoke('me:get'),
-  onMeState: (cb) => subscribe('me:state', cb)
+  onMeState: (cb) => subscribe('me:state', cb),
+
+  parkMemory: () => invoke('park:memory'),
+  noteParkMemory: (notes) => send('park:note', notes),
+  addParkPhoto: (png, thumb) => invoke('park:addPhoto', png, thumb),
+  parkPhoto: (id) => invoke('park:photo', id),
+  clearParkMemory: () => invoke('park:clear'),
+  onParkMemory: (cb) => subscribe('park:memory', cb)
 };
 
 if (process.contextIsolated) {

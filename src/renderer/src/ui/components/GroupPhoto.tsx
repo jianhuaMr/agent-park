@@ -8,6 +8,7 @@ import type { OfficeEngine } from '../../engine/api';
 import { translate } from '../../i18n';
 import { officeActions, useOffice } from '../../store/store';
 import { useT } from '../hooks';
+import { keepParkPhoto } from '../lib/parkMemoryLink';
 import { cardText, photoName } from '../lib/photoCard';
 import { shoot } from '../lib/photoShot';
 import { startShutter } from '../lib/shutter';
@@ -108,7 +109,11 @@ function PosingBar({ engineRef, ready }: { engineRef: RefObject<OfficeEngine | n
     if (!alive.current) return; // cancelled meanwhile
     busyRef.current = false;
     setBusy(false);
-    if (blob) s.photo({ type: 'taken', blob, name: photoName(s.locale, at) });
+    if (blob) {
+      s.photo({ type: 'taken', blob, name: photoName(s.locale, at) });
+      // (v0.1.2) the island keeps it, saved or not: once for every picture that was really taken
+      void keepParkPhoto(blob, window.office);
+    }
     else s.pushToast({ id: 'photo-failed', level: 'error', text: translate(s.locale, 'photo.failed') });
   };
 

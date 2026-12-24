@@ -1,4 +1,4 @@
-/** The finished card of the group photo: save it, take another one, done. */
+/** The finished card of the group photo: save it, take another one, done. `KeptPhoto`: one from the line, looked at again. */
 import { useEffect, useState, type ReactNode } from 'react';
 import { officeActions, useOffice } from '../../store/store';
 import { useT } from '../hooks';
@@ -24,7 +24,22 @@ export function PhotoWindow({ url, footer, onClose }: { url: string | null; foot
   );
 }
 
-function Preview({ blob, name }: { blob: Blob; name: string }): React.JSX.Element {
+/** (v0.1.2) a photo the island kept: the same window, without "another one"; Esc closes it and nothing behind it */
+export function KeptPhoto({ blob, name, onClose }: { blob: Blob; name: string; onClose: () => void }): React.JSX.Element {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      onClose();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [onClose]);
+  return <Preview blob={blob} name={name} onClose={onClose} />;
+}
+
+function Preview({ blob, name, onClose }: { blob: Blob; name: string; onClose?: () => void }): React.JSX.Element {
   const t = useT();
   const [url, setUrl] = useState<string | null>(null);
   const [saving, setSaving] = useState<Saving>('idle');
@@ -47,16 +62,19 @@ function Preview({ blob, name }: { blob: Blob; name: string }): React.JSX.Elemen
     }
   };
   const step = (type: 'retake' | 'close') => (): void => officeActions().photo({ type });
+  const close = onClose ?? step('close');
 
   return (
     <PhotoWindow
       url={url}
-      onClose={step('close')}
+      onClose={close}
       footer={
         <>
-          <button type="button" className="ao-btn" onClick={step('retake')} data-testid="photo-again">
-            {t('photo.again')}
-          </button>
+          {onClose ? null : (
+            <button type="button" className="ao-btn" onClick={step('retake')} data-testid="photo-again">
+              {t('photo.again')}
+            </button>
+          )}
           <span className="ao-photo-note" role="status" data-testid="photo-note">
             {saving === 'failed' ? <span className="is-failed">{t('photo.saveFailed')}</span> : null}
             {saving === 'saved' ? (
@@ -66,7 +84,7 @@ function Preview({ blob, name }: { blob: Blob; name: string }): React.JSX.Elemen
               </span>
             ) : null}
           </span>
-          <button type="button" className="ao-btn" onClick={step('close')} data-testid="photo-done">
+          <button type="button" className="ao-btn" onClick={close} data-testid="photo-done">
             {t('photo.done')}
           </button>
           {save ? (

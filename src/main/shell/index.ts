@@ -21,6 +21,7 @@ import { resourcePath } from '../paths';
 import { t } from './i18n';
 import { openPathAction } from './openPath';
 import { savePhoto } from './savePhoto';
+import { createParkMemoryStore } from '../core/parkMemory';
 import { FeedNotifier } from './notifications';
 import { osNotifications } from './osNotification';
 import { meState, onMeState, setMeOverride, type MeState } from './meSource';
@@ -298,9 +299,33 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
     log
   });
 
+  /* ------------------------- the island's memory (v0.1.2) ------------------------- */
+
+  // read once; whatever cannot be read counts as empty and stays on disk until there is something new to write
+  const memory = await createParkMemoryStore({ dir: app.getPath('userData'), log: (m) => log(`park memory: ${m}`) });
+  const offMemory = memory.onChange((m) => sendTo(windows.mainWindow?.webContents, 'park:memory', m));
+  /** main windows whose hiding writes the memory at once */
+  const memoryWindows = new WeakSet<BrowserWindow>();
+  /** the main window, or an error: no other page has a reason to read or change what the island remembers */
+  function memoryCaller(sender: Electron.WebContents | null): BrowserWindow {
+    const win = sender ? BrowserWindow.fromWebContents(sender) : null;
+    if (!win || win !== windows.mainWindow) throw new Error('park-memory:not-allowed');
+    if (!memoryWindows.has(win)) {
+      memoryWindows.add(win);
+      const write = (): void => void memory.flush();
+      win.on('hide', write);
+      win.on('minimize', write);
+      win.on('close', write);
+      // Windows log off / shut down: windows close without before-quit
+      win.on('session-end', () => memory.flushSync());
+    }
+    return win;
+  }
+
   const onBeforeQuit = (): void => {
     windows.markQuitting();
     board.markQuitting();
+    memory.flushSync();
   };
   app.on('before-quit', onBeforeQuit);
 
@@ -560,6 +585,23 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
         remove: (path) => rm(path, { force: true })
       });
     }),
+    // (v0.1.2) what the island remembers: the main window only; every argument is checked in core/parkMemory.ts
+    handle('park:memory', (event) => {
+      memoryCaller(event.sender);
+      return memory.get();
+    }),
+    handle('park:addPhoto', (event, png, thumb) => {
+      memoryCaller(event.sender);
+      return memory.addPhoto(png, thumb);
+    }),
+    handle('park:photo', (event, id) => {
+      memoryCaller(event.sender);
+      return memory.photo(id);
+    }),
+    handle('park:clear', (event) => {
+      memoryCaller(event.sender);
+      return memory.clear();
+    }),
     handle('shell:openPath', async (_e, path) => {
       const p = requireString(path, 'path', 4096);
       if (!existsSync(p)) throw new Error(`NOT_FOUND: ${p} does not exist`);
@@ -630,6 +672,10 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
     }),
     onSend('shell:widgetDragEnd', (event) => windows.endWidgetDrag(event.sender)),
     onSend('shell:widgetResize', (event, width, height) => windows.resizeWidget(event.sender, width, height)),
+    onSend('park:note', (event, notes) => {
+      memoryCaller(event.sender);
+      memory.note(notes);
+    }),
     // (v0.3.0) the widget's and the board's pages are alive (rendererGuard.ts)
     onSend('shell:heartbeat', (event) => rendererHeartbeat(event.sender)),
     // (v0.3.0) a page caught an error (RootErrorBoundary): its type only, into the local log
@@ -690,6 +736,8 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       disposed = true;
       app.off('before-quit', onBeforeQuit);
       disposeIpc();
+      offMemory();
+      await memory.dispose();
       disposeSubs();
       disposeShortcut();
       disposeAppMenu();

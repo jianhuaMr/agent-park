@@ -154,6 +154,15 @@ export interface IpcInvoke {
   'diagnostics:openLogFolder': { args: []; ret: void };
   /** (v0.3.0) "me": whether the computer is in use, do-not-disturb (src/shared/me.ts) */
   'me:get': { args: []; ret: import('./me').MeState };
+  /**
+   * (v0.1.2) what the island remembers (src/shared/parkMemory.ts): main window only, kept in the app's own
+   * data folder. `park:addPhoto` takes a whole PNG and its small picture (base64 of 48×32 RGB), the main
+   * process names it; `park:photo` takes such a name only, never a path; null: that photo is gone
+   */
+  'park:memory': { args: []; ret: import('./parkMemory').ParkMemory };
+  'park:addPhoto': { args: [png: Uint8Array, thumb: string]; ret: import('./parkMemory').ParkMemory };
+  'park:photo': { args: [id: string]; ret: Uint8Array | null };
+  'park:clear': { args: []; ret: import('./parkMemory').ParkMemory };
 }
 
 /** (v0.3.0) where a renderer error was caught: a React render, `window.onerror`, an unhandled rejection */
@@ -183,6 +192,8 @@ export interface IpcSend {
    * main process restarts a page that stops beating (shell/rendererGuard.ts)
    */
   'shell:heartbeat': [];
+  /** (v0.1.2) the park tells what is new to remember (main window only; added up in the main process) */
+  'park:note': [notes: import('./parkMemory').MemoryNote[]];
 }
 
 /** (v0.3.0) how often the widget and the board send 'shell:heartbeat' */
@@ -209,6 +220,8 @@ export interface IpcEvents {
   'board:status': BoardStatus;
   /** (v0.3.0) "me" changed: presence, do-not-disturb (src/shared/me.ts) */
   'me:state': import('./me').MeState;
+  /** (v0.1.2) the island's memory changed (to the main window; after notes at most once a second) */
+  'park:memory': import('./parkMemory').ParkMemory;
 }
 
 /** (WP9) settings tabs another window may open in the main window */
@@ -256,7 +269,11 @@ export const INVOKE_CHANNELS: InvokeChannel[] = [
   'diagnostics:selfCheck',
   'office:pastSessions',
   'diagnostics:openLogFolder',
-  'me:get'
+  'me:get',
+  'park:memory',
+  'park:addPhoto',
+  'park:photo',
+  'park:clear'
 ];
 export const SEND_CHANNELS: SendChannel[] = [
   'shell:widgetInteractive',
@@ -265,7 +282,8 @@ export const SEND_CHANNELS: SendChannel[] = [
   'shell:widgetDragEnd',
   'shell:widgetResize',
   'diagnostics:rendererError',
-  'shell:heartbeat'
+  'shell:heartbeat',
+  'park:note'
 ];
 export const EVENT_CHANNELS: EventChannel[] = [
   'agents:update',
@@ -279,7 +297,8 @@ export const EVENT_CHANNELS: EventChannel[] = [
   'widget:anchor',
   'staff:update',
   'board:status',
-  'me:state'
+  'me:state',
+  'park:memory'
 ];
 
 export type Unsubscribe = () => void;
