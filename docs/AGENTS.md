@@ -1,8 +1,8 @@
 # 实现者守则（给每个子代理）
 
-1. **先读** `docs/DESIGN.md`，再读契约：`src/shared/*.ts`、`src/main/contracts.ts`、`src/renderer/src/engine/api.ts`。契约由架构师维护：不要改动已有字段/签名；确需新增可选字段时，可以加，但必须在交付报告里列出。
+1. **先读** `docs/PARK.md`（公园画面）和 `docs/DESIGN.md`（进程、数据、安全），再读契约：`src/shared/*.ts`、`src/main/contracts.ts`、`src/renderer/src/engine/api.ts`。契约由架构师维护：不要改动已有字段/签名；确需新增可选字段时，可以加，但必须在交付报告里列出。
 2. **只改自己工作包拥有的目录**（见各自任务说明）。需要别的模块配合时，在报告里写清楚，不要越界修改别人的文件。
-3. **依赖**：WP0 已一次性装好依赖。不要随意 `npm install` 新包（并行工作会造成 lockfile 冲突）。确有必要时只能用 `npm install --no-audit --no-fund <pkg>` 且在报告中说明。
+3. **依赖**：依赖已经装好。不要随意 `npm install` 新包（并行工作会造成 lockfile 冲突）。确有必要时只能用 `npm install --no-audit --no-fund <pkg>` 且在报告中说明。
 4. **质量门槛**（每次交付前必须全部通过）：
    - `npm run typecheck`
    - `npm test`（vitest）
@@ -10,7 +10,7 @@
 5. TypeScript `strict`，不要用 `any` 糊弄核心逻辑（边界解析处用 `unknown` + 收窄）。纯逻辑与 Electron 解耦，方便单测。
 6. 所有面向用户的文案走 i18n（`zh-CN` 默认，`en` 备选）。
 7. 不得在日志中打印 API key/令牌；对文件系统的写操作必须限定在：应用 userData 目录、用户明确确认过的 `~/.claude/settings.json`（仅 hooks 安装器）、测试临时目录。唯一的例外是合影：写到使用者当场在系统“另存为”里选的那个位置，只此一张图；路径由主进程从对话框拿到，界面给不了，已有的文件要系统问过才替换，先在同一文件夹里把新图写完整再换上，失败时旧文件原样不动（`src/main/shell/savePhoto.ts`）。
-8. **Git**：在交给你的分支上工作，完成一个有意义的阶段就 `git add -A && git commit`（commit message 用英文，前缀 `[WPx]`）。永远不直接向 `main` 提交或推送：改动只通过 PR 进入 `main`，按 `docs/APPROVALS.md` 审批（不得自己加 `人工已批` 标签）。不要改写历史，不要 `git reset --hard`/`git checkout .` 别人的改动。提交前 `git status` 确认只包含你负责的文件（共享文件如 package.json 的改动需在报告说明）。
+8. **Git**：在交给你的分支上工作，完成一个有意义的阶段就 `git add -A && git commit`（commit message 用英文，前缀 `[Park]`、`[Test]` 或 `[Docs]`）。永远不直接向 `main` 提交或推送：改动只通过 PR 进入 `main`，按 `docs/APPROVALS.md` 审批（不得自己加 `人工已批` 标签）。不要改写历史，不要 `git reset --hard`/`git checkout .` 别人的改动。提交前 `git status` 确认只包含你负责的文件（共享文件如 package.json 的改动需在报告说明）。
 9. 交付报告（最终回复）格式：
    - 完成了什么（按功能点列）
    - 文件清单（新增/修改）
