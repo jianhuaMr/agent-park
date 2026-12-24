@@ -367,6 +367,18 @@ export interface OfficeAPI {
   /** (v0.3.0) "me" (presence, do-not-disturb); optional: absent in the renderer mock */
   getMeState?(): Promise<import('./me').MeState>;
   onMeState?(cb: (s: import('./me').MeState) => void): Unsubscribe;
+  /**
+   * (v0.1.2) What the island remembers (src/shared/parkMemory.ts, main window only); optional: absent from
+   * older preloads and from the widget. `parkMemory` reads it, `noteParkMemory` adds what is new,
+   * `addParkPhoto` keeps a group photo (its PNG and the small picture, base64 RGB) and answers the memory
+   * with it, `parkPhoto` gives a kept photo's PNG back (null: gone), `clearParkMemory` empties everything.
+   */
+  parkMemory?(): Promise<import('./parkMemory').ParkMemory>;
+  noteParkMemory?(notes: import('./parkMemory').MemoryNote[]): void;
+  addParkPhoto?(png: Uint8Array, thumb: string): Promise<import('./parkMemory').ParkMemory>;
+  parkPhoto?(id: string): Promise<Uint8Array | null>;
+  clearParkMemory?(): Promise<import('./parkMemory').ParkMemory>;
+  onParkMemory?(cb: (m: import('./parkMemory').ParkMemory) => void): Unsubscribe;
 }
 
 declare global {
