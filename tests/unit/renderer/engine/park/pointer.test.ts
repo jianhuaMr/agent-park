@@ -26,7 +26,10 @@ const card = vi.hoisted(() => ({
   parts: [] as string[],
   freed: [] as unknown[],
   ended: 0,
-  breaks: false
+  breaks: false,
+  /** somebody looked whether it had finished a picture of the window so many times, and heard yes, no, or yes when it was too late to say anything */
+  looks: 0,
+  spare: 'yes' as 'yes' | 'no' | 'late'
 }));
 vi.mock('../../../../../src/renderer/src/engine/park/render/gpu', () => ({
   Gpu: class {
@@ -54,6 +57,13 @@ vi.mock('../../../../../src/renderer/src/engine/park/render/gpu', () => ({
         card.ended++;
       }
     }
+    mark(): () => boolean {
+      return () => {
+        card.looks++;
+        if (card.spare === 'late') vi.spyOn(performance, 'now').mockReturnValueOnce(performance.now() + 4);
+        return card.spare !== 'no';
+      };
+    }
     setStill(): void {}
     destroy(): void {}
     render(w: number, h: number, v: { x: number; y: number; scale: number; dpr: number }, _: unknown, how: { unseen?: boolean }): { w: number; h: number } {
@@ -78,8 +88,9 @@ beforeEach(() => {
   dom = installFakeDom();
   vi.setSystemTime(new Date(2026, 5, 10, 11, 0, 0));
   Object.assign(window, { innerWidth: 1424 });
-  card.pictures = card.ended = 0;
+  card.pictures = card.ended = card.looks = 0;
   card.lost = card.breaks = false;
+  card.spare = 'yes';
   card.parts = [];
   card.freed = [];
   vi.stubGlobal('ImageData', class {});
@@ -2730,13 +2741,15 @@ describe('the group photo', () => {
       await expect(developed(p)).resolves.toBe(true);
       await p.run(3);
       expect(card.pictures).toBe(n);
+      // … and nothing on the island moves: the card has all the time there is
+      expect(card.looks).toBe(0);
     });
 
     /** the photo as the page takes it, while `each` happens with every picture of the display */
-    async function developed(p: Park, each: () => void = () => undefined, got: (s: { y: number; h: number }) => void = () => undefined): Promise<boolean> {
+    async function developed(p: Park, each: () => void = () => undefined, got: (s: { y: number; h: number }) => void = () => undefined, most = 40): Promise<boolean> {
       let end: boolean | null = null;
       void p.e.develop(W, H, got).then((r) => (end = r));
-      for (let i = 0; i < 40 && end === null; i++) {
+      for (let i = 0; i < most && end === null; i++) {
         each();
         await p.run(1 / 60);
       }
@@ -2762,7 +2775,8 @@ describe('the group photo', () => {
       };
       await expect(developed(p, hand, (s) => from.push(s.y, s.h))).resolves.toBe(true);
       expect(from).toEqual([0, 360, 360, 360, 720, 360, 1080, 360]);
-      expect(each.slice(0, 5)).toEqual([0, 1, 2, 3, 4]);
+      // the first one waits until a picture of the turning island has shown that there is room beside it
+      expect(each.slice(0, 6)).toEqual([0, 0, 1, 2, 3, 4]);
       expect(card.parts).toEqual([moment, moment, moment, moment]);
       // the island has gone on in the hand, a picture of it with each picture of the display, and so have they
       expect([p.e.orbit.view.x, p.e.orbit.view.y]).not.toEqual([x, y]);
@@ -2772,6 +2786,82 @@ describe('the group photo', () => {
       card.parts = [];
       shot(p);
       expect(card.parts[0]).not.toBe(moment);
+    });
+
+    it.each(['no', 'late'] as const)('waits while the card has no time beside the island that is turned (%s), and is of the moment it was asked for all the same', async (spare) => {
+      const p = await sized(15, 1424, 773);
+      shot(p);
+      const [moment] = card.parts;
+      card.parts = [];
+      p.move([700, 30]);
+      p.press();
+      card.spare = spare;
+      const each: number[] = [];
+      let n = card.pictures;
+      let i = 0;
+      const end = await developed(p, () => {
+        // the window has a picture of its own with every one of the display, whether or not a part of the photo is painted
+        if (i > 1) expect(card.pictures).toBe(n + 1);
+        n = card.pictures;
+        each.push(card.parts.length);
+        // one quick picture in between is only luck
+        card.spare = i === 8 || i >= 20 ? 'yes' : spare;
+        p.move([700 + ++i * 20, 30], 1);
+      });
+      expect(end).toBe(true);
+      // a tenth of a second with time to spare, then one with each picture
+      const first = each.indexOf(1);
+      expect(first - 20).toBeGreaterThanOrEqual(6);
+      expect(first - 20).toBeLessThanOrEqual(7);
+      expect(each.slice(first, first + 4)).toEqual([1, 2, 3, 4]);
+      expect(card.parts).toEqual([moment, moment, moment, moment]);
+      // nobody looks any longer
+      card.looks = 0;
+      await p.run(0.2, () => p.move([700 + ++i * 20, 30], 1));
+      expect(card.looks).toBeLessThanOrEqual(1);
+    });
+
+    it('comes also when the card never has time to spare: after a good second, a part with one picture in four; and at once when the island comes to rest', async () => {
+      for (const rests of [false, true]) {
+        const p = await sized(15, 1424, 773);
+        card.parts = [];
+        card.spare = 'no';
+        p.move([700, 30]);
+        p.press();
+        if (rests) {
+          // it is on its way there when the shutter is pressed
+          for (let i = 1; i < 6; i++) {
+            p.move([700 + i * 15, 30], 1);
+            await p.run(1 / 60);
+          }
+          p.letGo();
+          await p.run(0.6);
+        }
+        const at: number[] = [];
+        let last = 0;
+        let i = 0;
+        const end = await developed(p, () => {
+          while (at.length < card.parts.length) at.push(i);
+          if (!at.length) last = card.looks;
+          i++;
+          if (!rests) p.move([700 + 300 * Math.sin(i / 20), 30], 1);
+        }, undefined, 120);
+        expect(end).toBe(true);
+        while (at.length < card.parts.length) at.push(i);
+        const steps = at.slice(1).map((n, k) => n - at[k]!);
+        // somebody has looked after every picture until then
+        expect(last).toBeGreaterThan(5);
+        if (rests) {
+          expect(at[0]).toBeGreaterThan(5);
+          expect(at[0]).toBeLessThan(60);
+          expect(steps).toEqual([1, 1, 1]);
+        } else {
+          expect(at[0]).toBeGreaterThanOrEqual(72);
+          expect(at[0]).toBeLessThanOrEqual(76);
+          expect(steps).toEqual([4, 4, 4]);
+        }
+        p.e.destroy();
+      }
     });
 
     it('needs the clothes of whoever is on it until it is painted, and no longer', async () => {

@@ -1448,6 +1448,18 @@ export class Gpu {
     if (washed) for (let i = 0; i < this.crowns.length; i++) if (Math.floor(washed / 2 ** i) % 2) this.veil(this.crowns[i]!, thin![i]!);
   }
 
+  /** a mark behind everything the card was given so far. Whoever asks later, once, hears whether it has got there, and never waits for it */
+  mark(): () => boolean {
+    const { gl } = this;
+    const at = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    return () => {
+      const there = at !== null && gl.getSyncParameter(at, gl.SYNC_STATUS) === gl.SIGNALED;
+      gl.deleteSync(at);
+      return there;
+    };
+  }
+
   /**
    * Draws one picture (w × h device px) into `this.canvas`. What of the canvas it fills, from its
    * lower left corner: less than all only with `how.share`; null: there is no picture.
@@ -1535,9 +1547,9 @@ export class Gpu {
 
   /**
    * A large picture beside the one of the window, whose canvas and buffers stay as they are: painted in
-   * stripes from the top, into buffers of their own. `soon`: each step paints one of them or looks
-   * whether the card has finished one, and never waits for it; `v`, `all` and `how` must stay the same
-   * until the end. Otherwise all of it is there after the first step. In the end: whether it was painted.
+   * stripes from the top, into buffers of their own. `soon`: each step looks whether the card has
+   * finished one, never waits for it, and only then paints the next; `v`, `all` and `how` must stay the
+   * same until the end. Otherwise all of it is there after the first step. In the end: whether it was painted.
    */
   *stripes(w: number, h: number, v: ViewState, all: readonly Drawable[], how: Pick<Shown, 'thin' | 'paper'>, got: (s: PhotoStripe) => void, soon: boolean): Generator<void, boolean> {
     if (this.lost || !this.still || w < 1 || h < 1) return false;
@@ -1562,12 +1574,12 @@ export class Gpu {
       for (let i = 0; i < n; i++) pixels.set(rows.subarray((n - 1 - i) * w * 4, (n - i) * w * 4), i * w * 4);
       got({ y, h: n, pixels });
     };
-    /** painted, and on their way from the card */
-    const due: { y: number; h: number; from: WebGLBuffer; done: WebGLSync }[] = [];
+    /** painted, and on its way from the card. One at a time: a card that is behind gets no more to do */
+    let due: { y: number; h: number; from: WebGLBuffer; done: WebGLSync } | null = null;
     try {
-      for (let y = 0; y < h || due.length; ) {
+      for (let y = 0; y < h || due; ) {
         if (gone()) return false;
-        if (y < h) {
+        if (!due) {
           const n = Math.min(most, h - y);
           this.stripe(w, h, v, all, how, y, n, ms, one);
           if (soon) {
@@ -1576,7 +1588,7 @@ export class Gpu {
             gl.bufferData(gl.PIXEL_PACK_BUFFER, w * n * 4, gl.STREAM_READ);
             gl.readPixels(0, 0, w, n, gl.RGBA, gl.UNSIGNED_BYTE, 0);
             gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-            due.push({ y, h: n, from, done: gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)! });
+            due = { y, h: n, from, done: gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)! };
             gl.flush();
           } else {
             gl.readPixels(0, 0, w, n, gl.RGBA, gl.UNSIGNED_BYTE, rows);
@@ -1585,23 +1597,23 @@ export class Gpu {
           y += n;
         }
         if (soon) yield;
-        const s = due[0];
-        if (!s || gone() || gl.getSyncParameter(s.done, gl.SYNC_STATUS) !== gl.SIGNALED) continue;
-        due.shift();
+        if (!due || gone() || gl.getSyncParameter(due.done, gl.SYNC_STATUS) !== gl.SIGNALED) continue;
         // whatever goes wrong now leaves nothing, not the rows of the stripe before
         rows.fill(0);
-        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, s.from);
-        gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, rows, 0, w * s.h * 4);
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, due.from);
+        gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, rows, 0, w * due.h * 4);
         gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-        gl.deleteBuffer(s.from);
-        gl.deleteSync(s.done);
-        give(s.y, s.h);
+        const { from, done, ...at } = due;
+        due = null;
+        gl.deleteBuffer(from);
+        gl.deleteSync(done);
+        give(at.y, at.h);
       }
       return !gone();
     } finally {
-      for (const s of due) {
-        gl.deleteBuffer(s.from);
-        gl.deleteSync(s.done);
+      if (due) {
+        gl.deleteBuffer(due.from);
+        gl.deleteSync(due.done);
       }
       for (const b of store) gl.deleteRenderbuffer(b);
       gl.deleteFramebuffer(ms);

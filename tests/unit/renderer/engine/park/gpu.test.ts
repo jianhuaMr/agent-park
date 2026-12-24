@@ -278,7 +278,7 @@ describe('a large picture beside the one of the window', () => {
     }
   }
 
-  it('is painted a stripe a step, from the top, and nobody ever waits for the card', () => {
+  it('is painted a stripe a step, from the top, the next one only when the card has finished the last, and nobody ever waits for it', () => {
     const s = shot();
     finished = false;
     const work = s.go(true);
@@ -287,14 +287,15 @@ describe('a large picture beside the one of the window', () => {
       expect(work.next().done).toBe(false);
       painted.push(s.says('fenceSync').length);
     }
-    // the card has not said that it is ready: nothing was read, and nothing asked that would hold everything up
-    expect(painted).toEqual([1, 2, 3, 3, 3, 3]);
+    // the card has not said that it is ready: it gets no more to do, nothing was read, and nothing asked that would hold everything up
+    expect(painted).toEqual([1, 1, 1, 1, 1, 1]);
     expect(s.got).toEqual([]);
     expect(s.says('getBufferSubData')).toEqual([]);
     finished = true;
     for (let i = 0; i < 3; i++) {
       expect(work.next()).toEqual(i < 2 ? { done: false, value: undefined } : { done: true, value: true });
       expect(s.got).toHaveLength(i + 1);
+      expect(s.says('fenceSync')).toHaveLength(Math.min(i + 2, 3));
     }
     expect(s.got.map((q) => [q.y, q.h])).toEqual([[0, 180], [180, 180], [360, 40]]);
     // upright: the first row of each is its highest one
@@ -302,6 +303,19 @@ describe('a large picture beside the one of the window', () => {
     expect(s.says('readPixels').every((a) => a[6] === 0)).toBe(true);
     for (const never of ['finish', 'clientWaitSync']) expect(s.says(never)).toEqual([]);
     clean(s);
+  });
+
+  it('the card says whether it has got as far as a mark, once, and nobody waits for it', () => {
+    const s = shot();
+    const [early, late] = [s.gpu.mark(), s.gpu.mark()];
+    finished = false;
+    expect(early()).toBe(false);
+    finished = true;
+    expect(late()).toBe(true);
+    // on its way at once, and nothing of it stays
+    expect(s.says('flush')).toHaveLength(2);
+    expect(s.says('deleteSync').map((a) => a[0])).toEqual(s.says('fenceSync').map((a) => a[0]));
+    for (const never of ['finish', 'clientWaitSync']) expect(s.says(never)).toEqual([]);
   });
 
   it('leaves the canvas and the buffers of the window as they are', () => {
