@@ -310,6 +310,22 @@ describe('going', () => {
     for (let i = 1; i < washed.length; i++) expect(washed[i]! - washed[i - 1]!).toBeLessThan(0.1);
     expect(w.sim.moving).toBe(false);
   });
+  it('is by the way out also for who was on their last steps to somewhere: nobody vanishes where they stand', () => {
+    const w = settled(crew('a', 2));
+    w.set([...crew('a', 2), of('a', 'n')]);
+    const a = w.a('n');
+    w.until(() => a.to !== null && a.to === a.home && a.v > 0 && dist(a, a.to) < 0.1, 40);
+    // less of the way is left than they need to stop
+    a.way = [[a.x + 0.005, a.z]];
+    w.set(crew('a', 2));
+    let last = { x: a.x, z: a.z };
+    w.until(() => {
+      if (!all(w).includes(a)) return true;
+      last = { x: a.x, z: a.z };
+      return false;
+    }, 40);
+    expect(Math.hypot(last.x - WAY_OUT.outside[0], last.z - WAY_OUT.outside[1])).toBeLessThan(0.15);
+  });
   it('looks back at the island: the head turns over the shoulder toward the middle', () => {
     const w = settled(crew('a', 2));
     const a = w.a('a1');

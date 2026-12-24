@@ -606,6 +606,8 @@ export class Plays {
   /** at the way out: they stop for a last look back; false: they are through */
   looksBack(a: Actor): boolean {
     const p = a.play;
+    // the way they were on ended while they still wave: they have not set out yet
+    if (p?.kind === 'leave' && p.part === 0) return true;
     if (p?.kind !== 'leave' || p.part !== 1) return false;
     p.part = 2;
     p.at = this.h.t;
