@@ -13,7 +13,7 @@ import { AFAR, INK, Mesher, VERT, type MeshData } from '../render/mesher';
 import { apply, cross, dot, mul, norm, sub, trs, type M4, type V3 } from '../render/math';
 import { HELD, MAX_BONES } from '../render/bones';
 import { atOnce } from '../later';
-import { folderOn, PROP_TINTS, sandwichOn } from './props';
+import { appleOn, cookieOn, folderOn, melonOn, PROP_TINTS, riceBallOn, sandwichOn } from './props';
 
 export const B = { hip: 0, torso: 1, head: 2, eyes: 3, armL: 4, foreL: 5, armR: 6, foreR: 7, thighL: 8, shinL: 9, thighR: 10, shinR: 11, laptop: 12, paper: 13, mug: HELD, thing: 15 } as const;
 
@@ -41,10 +41,28 @@ export const P = {
   /** one of these at a time: a folder in both hands, an open book, a sandwich in the right hand */
   folder: 27, book: 28, food: 29,
   /** 1 = the sheet of paper is in the left hand alone */
-  one: 30, size: 31
+  one: 30,
+  /** headphones on the head (who wears a pair anyway keeps their own) */
+  phones: 31,
+  /** in the right hand instead of the sandwich (`eatOf`) */
+  apple: 32, riceBall: 33, cookie: 34, melon: 35, size: 36
 } as const;
 export type Pose = Float32Array;
 export const newPose = (): Pose => new Float32Array(P.size);
+
+/** what a picnic basket gives: each has a model among the things (props.ts) and a place in the right hand */
+export type Food = 'sandwich' | 'apple' | 'riceBall' | 'cookie' | 'melon';
+const FOOD: Record<Food, number> = { sandwich: P.food, apple: P.apple, riceBall: P.riceBall, cookie: P.cookie, melon: P.melon };
+/** whoever eats in this pose eats that: the sandwich of `eat` becomes another thing, as much of it as there was */
+export function eatOf(p: Pose, food: Food): Pose {
+  let most = 0;
+  for (const i of Object.values(FOOD)) {
+    most = Math.max(most, p[i]!);
+    p[i] = 0;
+  }
+  p[FOOD[food]] = most;
+  return p;
+}
 
 export type PoseName =
   | 'stand' | 'walk' | 'type' | 'think' | 'read' | 'raise' | 'error' | 'hold' | 'still' | 'rest' | 'nap' | 'mug'
@@ -62,40 +80,50 @@ export type PoseName =
   | 'photoA' | 'photoB' | 'photoC' | 'photoD' // cheerful, on their feet, looking up to the camera
   | 'bookRead'
   | 'eat' // a sandwich in the right hand
-  // ---- v0.1.2 (docs/tasks/V012.md). Until each is made it stands in as the pose STAND_IN names
-  | 'music' // headphones on (P.phones), the head nods, a foot taps
-  | 'stretch' // arms up and back, a yawn; over after about 1.6 s (it begins when the caller's `ph` is 0)
-  | 'sky' // on the back in the grass, hands behind the head
-  | 'crouch' // squats and looks at something low in front
+  // ---- v0.1.2 (docs/tasks/V012.md). Those of `ONCE` are played once: `ph` is the time since they began (s)
+  | 'music' // headphones on (P.phones), the head nods, a hand and a foot tap
+  | 'stretch' // arms up and back, a yawn
+  | 'sky' // on the back in the grass, hands behind the head: whatever the seat
+  | 'crouch' // squats and looks at something low in front: whatever the seat
   | 'point' // shows something ahead with the right arm; the head is the caller's (it looks at me)
   | 'talk' // says something with the hands
   | 'listen' // nods now and then
   | 'ponder' // chin on the hand, no laptop: over a chess board
-  | 'chessMove' // reaches over the table and back
-  | 'offer' // holds out the right hand with a cup in it
+  | 'chessMove' // reaches over the table and back; only at a table, `ponder` elsewhere
+  | 'offer' // holds out the right hand with a cup in it (P.mug)
   | 'akimbo' // hands on the hips, the head up to the viewer
   | 'pluck' // takes something off somebody's head with the right hand
-  | 'tiptoe' // walks on the toes, small steps, arms a little out
-  | 'cheer' // a small fist, once
-  | 'relief' // wipes the forehead, once
+  | 'tiptoe' // walks on the toes, small steps, arms a little out; `ph` is the walking phase
+  | 'cheer' // a small fist
+  | 'relief' // wipes the forehead
   | 'lookUp' // hands behind the back, the head far up
-  | 'toss' // throws something small ahead with the right hand
+  | 'toss' // throws something small ahead with the right hand, from low down
   | 'waveBig' // the whole arm
   | 'highFive' // the right hand up and forward to meet another one
-  | 'scoot' // shuffles a little to the side while sitting
-  | 'sitBack'; // sits and looks around at ease: me on a bench
+  | 'scoot' // shuffles a little to the side while sitting; `stand` on the feet
+  | 'sitBack'; // sits and looks around at ease: me on a bench; `stand` on the feet
 export type SeatKind = 'stand' | 'bench' | 'table' | 'ground';
 
 const S = Math.sin;
 
-/** the wanted pose at time t (s); `ph` = walking phase (rad), `k` = the person's own rhythm */
-const STAND_IN: Partial<Record<PoseName, PoseName>> = {
-  music: 'rest', stretch: 'catch', sky: 'nap', crouch: 'rest', point: 'wave', talk: 'wave', listen: 'rest', ponder: 'think', chessMove: 'rest', offer: 'hold', akimbo: 'stand',
-  pluck: 'wave', tiptoe: 'walk', cheer: 'catch', relief: 'error', lookUp: 'stand', toss: 'wave', waveBig: 'wave', highFive: 'wave', scoot: 'rest', sitBack: 'rest'
-};
+/** what is played once, and how long it takes (s): before 0 and after that the person just stands or sits */
+export const ONCE = { stretch: 1.6, chessMove: 1.4, pluck: 1.0, cheer: 0.9, relief: 1.3, toss: 0.9, highFive: 0.8, scoot: 0.7 } as const satisfies Partial<Record<PoseName, number>>;
+/** when in it the hand is where it is meant to be (s): the stone leaves it, the hands meet, the leaf is taken, the piece is set down */
+export const MOMENT = { toss: 0.42, highFive: 0.36, pluck: 0.45, chessMove: 0.7 } as const;
+/** … and where that is, for somebody of scale 1 who stands at the origin and looks along +z (at a table for the chess piece) */
+export const HAND_AT = { toss: [-0.2, 0.86, 0.4], highFive: [-0.15, 1.3, 0.34], pluck: [-0.18, 1.24, 0.4], chessMove: [-0.08, 0.83, 0.68], offer: [-0.15, 0.93, 0.38] } as const satisfies Record<string, V3>;
 
+/** 0 … 1, slow at both ends */
+const ease = (u: number): number => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u));
+/** up from `a` to `b`, there until `c`, down until `d` */
+const there = (x: number, a: number, b: number, c: number, d: number): number => ease((x - a) / (b - a)) * (1 - ease((x - c) / (d - c)));
+
+/** the wanted pose at time t (s); `ph` = walking phase (rad), or the time since a movement of `ONCE` began (s); `k` = the person's own rhythm */
 export function poseAt(out: Pose, name: PoseName, seat: SeatKind, t: number, ph: number, k: number): Pose {
-  name = STAND_IN[name] ?? name;
+  if (name === 'chessMove' && seat !== 'table') name = 'ponder';
+  if ((name === 'scoot' || name === 'sitBack') && seat === 'stand') name = 'stand';
+  if (name === 'sky') seat = 'ground';
+  if (name === 'tiptoe' || name === 'crouch') seat = 'stand';
   out.fill(0);
   const p = out;
   if (name === 'waitSit') seat = 'ground';
@@ -132,6 +160,17 @@ export function poseAt(out: Pose, name: PoseName, seat: SeatKind, t: number, ph:
   p[P.laptopY] = deskY;
   p[P.laptopZ] = deskZ;
   switch (name) {
+    case 'tiptoe': {
+      // short, careful steps, the weight high and forward, the hands out for balance
+      const a = S(ph);
+      const c = Math.cos(ph);
+      p[P.hipY] = 0.615 + Math.abs(c) * 0.012;
+      p[P.flz] = a * 0.12; p[P.fly] = 0.06 + Math.max(0, c) * 0.13;
+      p[P.frz] = -a * 0.12; p[P.fry] = 0.06 + Math.max(0, -c) * 0.13;
+      hand([0.34, 0.74 + a * 0.02, 0.07 - a * 0.06], [-0.34, 0.74 - a * 0.02, 0.07 + a * 0.06]);
+      p[P.torsoX] = 0.13; p[P.torsoY] = -a * 0.05; p[P.torsoZ] = a * 0.035; p[P.headX] = 0.0; p[P.headY] = a * 0.04;
+      break;
+    }
     case 'walk':
     case 'bring':
     case 'carry': {
@@ -312,6 +351,208 @@ export function poseAt(out: Pose, name: PoseName, seat: SeatKind, t: number, ph:
       hand([p[P.hlx]!, p[P.hly]!, p[P.hlz]!], [-0.13 + bite * 0.05, hy + 0.3 + bite * 0.13, 0.32]);
       break;
     }
+    case 'music': {
+      const beat = t * 4.6 + k * 20;
+      const nod = S(beat);
+      p[P.phones] = 1;
+      p[P.headX] = 0.07 + nod * 0.055; p[P.headZ] = S(beat / 2) * 0.05; p[P.headY] = S(t * 0.21 + k * 5) * 0.16;
+      p[P.torsoZ] = S(beat / 2) * 0.018; p[P.blink] = (t * 0.09 + k) % 1 < 0.45 ? 0.1 : p[P.blink]!;
+      // the right hand keeps time on the leg, the right toes on the ground
+      const tap = Math.max(0, S(beat + 0.5)) * 0.035;
+      if (seat === 'stand') hand([0.25, hy, 0.05], [-0.24, hy + 0.02 + tap, 0.1]);
+      else hand([0.1, hy + 0.1, 0.24], [-0.12, hy + 0.11 + tap, 0.27]);
+      p[P.fry]! += Math.max(0, -nod) * 0.03;
+      break;
+    }
+    case 'stretch': {
+      const u = there(ph, 0, 0.5, 1.0, ONCE.stretch);
+      const rest: V3 = seat === 'stand' ? [0.25, hy, 0.05] : [0.1, hy + 0.1, 0.24];
+      const up: V3 = [0.31 + S(t * 5) * 0.006, hy + 0.79, -0.07];
+      const at = (i: 0 | 1 | 2): number => rest[i] + (up[i] - rest[i]) * u;
+      // the hands go out sideways on the way up, not through the face
+      const out = S(Math.min(1, u) * Math.PI) * 0.1;
+      hand([at(0) + out, at(1), at(2)], [-at(0) - out, at(1), at(2)]);
+      p[P.torsoX] = -0.13 * u; p[P.headX] = -0.24 * u; p[P.hipZ] = 0.02 * u;
+      if (u > 0.3) p[P.blink] = 0.1;
+      break;
+    }
+    case 'sky': {
+      const sway = S(t * 0.23 + k * 6);
+      p[P.hipY] = 0.165; p[P.kneeOut] = 0;
+      p[P.flx] = 0.1; p[P.fly] = 0.07; p[P.flz] = 0.555;
+      // one knee up, the foot flat
+      p[P.frx] = -0.12; p[P.fry] = 0.065; p[P.frz] = 0.3;
+      p[P.torsoX] = -1.45 + breathe * 2; p[P.headX] = 0.22 + sway * 0.03; p[P.headY] = sway * 0.12;
+      hand([0.19, 0.25, -0.6], [-0.19, 0.25, -0.6]);
+      break;
+    }
+    case 'crouch': {
+      const look = S(t * 0.4 + k * 6);
+      p[P.hipY] = 0.285; p[P.hipZ] = -0.15;
+      p[P.flx] = 0.13; p[P.frx] = -0.13; p[P.flz] = 0.03; p[P.frz] = 0.0;
+      p[P.fly] = p[P.fry] = 0.05;
+      p[P.torsoX] = 0.46 + breathe; p[P.headX] = 0.12 + look * 0.03; p[P.headY] = look * 0.1; p[P.headZ] = 0.06;
+      // the arms lie over the knees
+      hand([0.09, 0.36, 0.25], [-0.14, 0.35, 0.24]);
+      break;
+    }
+    case 'point': {
+      const a = S(t * 2.2 + k * 3) * 0.012;
+      p[P.torsoY] = 0.1; p[P.torsoX] = 0.04; p[P.headY] = 0;
+      hand([p[P.hlx]!, p[P.hly]!, p[P.hlz]!], [-0.2, hy + 0.4 + a, 0.42]);
+      break;
+    }
+    case 'talk': {
+      // two hands that say something: one leads, the other follows, never in step
+      const a = t * 2.6 + k * 20;
+      const lead = S(a) * 0.5 + S(a * 0.37 + 1) * 0.5;
+      const lap = seat === 'stand' ? 0.24 : 0.2;
+      p[P.torsoX] = 0.03; p[P.headX] = -0.02 + S(a * 0.5) * 0.03; p[P.headZ] = S(a * 0.31) * 0.05; p[P.headY] = S(a * 0.23) * 0.08;
+      hand([0.17 + S(a * 0.6 + 2) * 0.02, hy + lap + S(a * 0.6 + 2) * 0.02, 0.27], [-0.2 - lead * 0.04, hy + lap + 0.08 + lead * 0.05, 0.3 + Math.cos(a) * 0.02]);
+      break;
+    }
+    case 'listen': {
+      // two small nods, then a long while none
+      const u = (t * 0.19 + k * 3) % 1;
+      const nod = u < 0.16 ? S((u / 0.16) * Math.PI * 2) ** 2 * S((u / 0.16) * Math.PI) : 0;
+      p[P.headX] = 0.02 + nod * 0.1; p[P.headZ] = -0.07; p[P.headY] = S(t * 0.27 + k * 4) * 0.04;
+      p[P.torsoX] = 0.03;
+      if (seat === 'stand') hand([0.1, hy + 0.06, 0.16], [-0.09, hy + 0.05, 0.17]);
+      break;
+    }
+    case 'ponder': {
+      const sway = S(t * 0.33 + k * 5);
+      p[P.torsoX] = seat === 'stand' ? 0.05 : 0.14; p[P.headX] = 0.17 + sway * 0.02; p[P.headZ] = 0.1; p[P.headY] = sway * 0.06;
+      // the chin in the right hand, the left arm under its elbow, or on the table
+      const z = seat === 'stand' ? 0.24 : 0.28;
+      const left: V3 = seat === 'table' ? [0.1, deskY + 0.03, deskZ - 0.1] : seat === 'stand' ? [-0.04, hy + 0.24, 0.18] : [0.1, hy + 0.1, 0.24];
+      hand(left, [-0.09, hy + 0.5, z]);
+      break;
+    }
+    case 'chessMove': {
+      // out to the board, the piece up and a little further, down, and back
+      const out = there(ph, 0, 0.5, 0.85, ONCE.chessMove);
+      const lift = there(ph, 0.3, 0.5, 0.58, MOMENT.chessMove) * 0.05;
+      const [gx, gy, gz] = HAND_AT.chessMove;
+      const from: V3 = [-0.1, hy + 0.1, 0.24];
+      p[P.torsoX] = 0.14 + 0.36 * out; p[P.hipZ] = 0.04 * out; p[P.headX] = 0.17 - 0.2 * out; p[P.torsoY] = 0.1 * out;
+      hand([0.1, deskY + 0.03, deskZ - 0.1], [from[0] + (gx - from[0]) * out, from[1] + (gy - from[1]) * out + lift + S(out * Math.PI) * 0.06, from[2] + (gz - from[2]) * out]);
+      break;
+    }
+    case 'offer': {
+      const a = S(t * 1.3 + k * 4) * 0.008;
+      const [gx, gy, gz] = HAND_AT.offer;
+      p[P.mug] = 1;
+      p[P.torsoX] = 0.07; p[P.headX] = -0.03; p[P.headZ] = -0.06; p[P.headY] = 0;
+      // the other hand has a cup of its own to hold
+      hand([0.16, hy + 0.24, 0.25], [gx, gy - 0.6 + hy + a, gz]);
+      break;
+    }
+    case 'akimbo': {
+      p[P.headX] = -0.3; p[P.headZ] = 0.1 + S(t * 1.1 + k) * 0.015; p[P.headY] = 0; p[P.torsoX] = -0.03; p[P.torsoZ] = -0.03;
+      if (seat === 'stand') {
+        p[P.flx] = 0.15; p[P.frx] = -0.15;
+      }
+      hand([0.25, hy + 0.09, 0.03], [-0.25, hy + 0.09, 0.03]);
+      break;
+    }
+    case 'pluck': {
+      // up on the toes to the other one's hair, a pinch, and down again
+      const up = there(ph, 0, MOMENT.pluck - 0.05, 0.6, ONCE.pluck);
+      const [gx, gy, gz] = HAND_AT.pluck;
+      const from: V3 = seat === 'stand' ? [-0.25, hy, 0.05] : [-0.1, hy + 0.1, 0.24];
+      p[P.torsoX] = 0.16 * up; p[P.headX] = -0.14 * up; p[P.headY] = 0; p[P.torsoY] = 0.12 * up;
+      if (seat === 'stand') p[P.hipY] = hy + 0.035 * up;
+      hand([p[P.hlx]!, p[P.hly]!, p[P.hlz]!], [from[0] + (gx - from[0]) * up, from[1] + (gy - 0.6 + hy - from[1]) * up, from[2] + (gz - from[2]) * up]);
+      break;
+    }
+    case 'cheer': {
+      // the fist comes up beside the chest and is pulled down a little: yes
+      const up = there(ph, 0, 0.26, 0.56, ONCE.cheer);
+      const pull = there(ph, 0.26, 0.38, 0.56, 0.8);
+      const from: V3 = seat === 'stand' ? [-0.25, hy, 0.05] : [-0.1, hy + 0.1, 0.24];
+      const to: V3 = [-0.31, hy + 0.47 - pull * 0.11, 0.19];
+      p[P.torsoX] = 0.02 + pull * 0.07; p[P.headX] = pull * 0.12; p[P.torsoZ] = -0.03 * up;
+      if (pull > 0.4) p[P.blink] = 0.12;
+      hand([p[P.hlx]!, p[P.hly]!, p[P.hlz]!], [from[0] + (to[0] - from[0]) * up, from[1] + (to[1] - from[1]) * up, from[2] + (to[2] - from[2]) * up]);
+      break;
+    }
+    case 'relief': {
+      // the back of the hand over the brow, from the eye out to the temple: the head comes to meet it (the arm is
+      // short). Then the shoulders come down
+      const up = there(ph, 0, 0.36, 0.86, ONCE.relief);
+      const wipe = ease((ph - 0.36) / 0.5);
+      const from: V3 = seat === 'stand' ? [-0.25, hy, 0.05] : [-0.1, hy + 0.1, 0.24];
+      const to: V3 = [-0.215 - wipe * 0.1, hy + 0.67, 0.275 - wipe * 0.2];
+      p[P.headX] = 0.14 * up; p[P.headY] = -0.32 * up; p[P.headZ] = 0.09 * up;
+      p[P.torsoX] = 0.04 + 0.05 * there(ph, 0.7, 1.0, 1.1, ONCE.relief);
+      if (up > 0.5) p[P.blink] = 0.1;
+      hand([p[P.hlx]!, p[P.hly]!, p[P.hlz]!], [from[0] + (to[0] - from[0]) * up, from[1] + (to[1] - from[1]) * up, from[2] + (to[2] - from[2]) * up]);
+      break;
+    }
+    case 'lookUp': {
+      const sway = S(t * 0.27 + k * 6);
+      p[P.headX] = -0.56 + S(t * 0.4 + k) * 0.03; p[P.headY] = sway * 0.16; p[P.headZ] = sway * 0.04; p[P.torsoX] = -0.06;
+      if (seat === 'stand') hand([0.07, hy + 0.03, -0.17], [-0.07, hy + 0.03, -0.17]);
+      break;
+    }
+    case 'toss': {
+      // back and low, then forward and open: the hand lets go at MOMENT.toss
+      const back = there(ph, 0, 0.2, 0.24, MOMENT.toss);
+      const fwd = there(ph, 0.2, MOMENT.toss, 0.56, ONCE.toss);
+      const [gx, gy, gz] = HAND_AT.toss;
+      const from: V3 = seat === 'stand' ? [-0.25, hy, 0.05] : [-0.1, hy + 0.1, 0.24];
+      const wind: V3 = [-0.31, hy + 0.1, -0.2];
+      const at = (i: 0 | 1 | 2, g: number): number => from[i] + (wind[i] - from[i]) * back + (g - from[i]) * fwd;
+      p[P.torsoY] = -0.22 * back + 0.16 * fwd; p[P.torsoX] = 0.05 + 0.1 * fwd; p[P.headX] = -0.04 * fwd; p[P.headY] = 0;
+      if (seat === 'stand') {
+        p[P.flz] = 0.1; p[P.frz] = -0.08;
+      }
+      hand([p[P.hlx]!, p[P.hly]!, p[P.hlz]!], [at(0, gx), at(1, gy - 0.6 + hy), at(2, gz)]);
+      break;
+    }
+    case 'waveBig': {
+      const a = S(t * 6.2 + k);
+      p[P.torsoZ] = 0.05 + a * 0.035; p[P.headZ] = -0.08; p[P.headX] = -0.1;
+      if (seat === 'stand') p[P.hipY] = hy + Math.abs(a) * 0.012;
+      hand([p[P.hlx]!, p[P.hly]!, p[P.hlz]!], [-0.36 + a * 0.2, hy + SHOULDER[1] + 0.38 - Math.abs(a) * 0.05, 0.1]);
+      break;
+    }
+    case 'highFive': {
+      const up = there(ph, 0, MOMENT.highFive, MOMENT.highFive + 0.06, ONCE.highFive);
+      const [gx, gy, gz] = HAND_AT.highFive;
+      const from: V3 = seat === 'stand' ? [-0.25, hy, 0.05] : [-0.1, hy + 0.1, 0.24];
+      p[P.torsoX] = 0.07 * up; p[P.torsoY] = 0.1 * up; p[P.headX] = -0.1 * up; p[P.headY] = 0;
+      hand([p[P.hlx]!, p[P.hly]!, p[P.hlz]!], [from[0] + (gx - from[0]) * up, from[1] + (gy - 0.6 + hy - from[1]) * up, from[2] + (gz - from[2]) * up]);
+      break;
+    }
+    case 'scoot': {
+      // both hands on the seat, the weight off it for a moment, twice
+      const on = there(ph, 0, 0.12, 0.58, ONCE.scoot);
+      const hop = Math.abs(S((Math.min(Math.max(ph, 0), ONCE.scoot) / ONCE.scoot) * Math.PI * 2)) * on;
+      p[P.hipY] = hy + hop * 0.03; p[P.torsoX] = 0.1 * on; p[P.headX] = 0.1 * on;
+      const lap: V3 = [0.1, hy + 0.1, 0.24];
+      const down: V3 = [0.27, hy - 0.04, 0.03];
+      const at = (i: 0 | 1 | 2): number => lap[i] + (down[i] - lap[i]) * on;
+      hand([at(0), at(1), at(2)], [-at(0), at(1), at(2)]);
+      break;
+    }
+    case 'sitBack': {
+      // at ease: leaning back, an arm along the back rest (on the grass: on both hands), looking around and up into the trees
+      const a = t * 0.22 + k * 5;
+      p[P.headY] = S(a) * 0.5 + S(a * 2.3 + 1) * 0.1; p[P.headX] = -0.06 - Math.max(0, S(a * 0.6 + 2)) * 0.16;
+      if (seat === 'ground') {
+        p[P.torsoX] = -0.3 + breathe; p[P.headX]! += 0.14;
+        p[P.flz] = 0.42; p[P.frz] = 0.47; p[P.flx] = -0.04; p[P.frx] = 0.05; p[P.kneeOut] = 0.5;
+        hand([0.24, 0.07, -0.25], [-0.24, 0.07, -0.25]);
+      } else {
+        p[P.torsoX] = (seat === 'bench' ? -0.1 : -0.05) + breathe; p[P.hipZ] = 0.02;
+        p[P.flz] = 0.38; p[P.frz] = 0.3;
+        // a table has no back to lay an arm on: that hand lies on the table
+        hand(seat === 'bench' ? [0.37, hy + 0.3, -0.1] : [0.12, deskY + 0.03, deskZ - 0.12], [-0.11, hy + 0.1, 0.25]);
+      }
+      break;
+    }
     case 'rest':
     case 'stand':
       p[P.headY] = S(t * 0.33 + k * 5) * 0.32;
@@ -355,10 +596,13 @@ function reach(bones: Float32Array, i: number, s: V3, t: V3, a: number, b: numbe
 }
 
 /**
- * There is one bone for the folder, the book and the sandwich: they lie `FAR` from each other, and
- * the bone brings the one that is wanted to the hands. The others stay far outside of any picture.
+ * There is one bone for the folder, the book, what is eaten and the headphones: they lie `FAR` from
+ * each other, and the bone brings the one that is wanted to the hands or onto the head. The others stay
+ * far outside of any picture.
  */
 const FAR = 400;
+/** the sandwich first, then the rest of the basket: they lie at 2, then 4, 5, 6, 7 times `FAR`; the headphones at 3 */
+const FOODS = [P.food, P.apple, P.riceBall, P.cookie, P.melon] as const;
 const GONE = trs(0, -50, 0, 0, 0, 0, 0.0001);
 
 /** worked in again and again: everybody gets new bones in every picture */
@@ -393,12 +637,20 @@ export function setBones(bones: Float32Array, p: Pose): void {
   const mid = (i: 0 | 1 | 2): number => hl[i] * q + hr[i] * (1 - q);
   put(B.paper, p[P.paper]! > 0.03 ? trs(mid(0), mid(1) + 0.07, mid(2) + 0.03, 0, -0.35, p[P.one]! * -0.12, s(p[P.paper]!), undefined, one) : GONE);
   put(B.mug, p[P.mug]! > 0.03 ? trs(p[P.hrx]!, p[P.hry]! + 0.02, p[P.hrz]! + 0.06, 0, 0, 0, s(p[P.mug]!), undefined, one) : GONE);
-  const [folder, book, food] = [p[P.folder]!, p[P.book]!, p[P.food]!];
-  const most = Math.max(folder, book, food);
+  const [folder, book, phones] = [p[P.folder]!, p[P.book]!, p[P.phones]!];
+  let food = 0;
+  let which = 0;
+  for (let i = 0; i < FOODS.length; i++) {
+    if (p[FOODS[i]!]! <= food) continue;
+    food = p[FOODS[i]!]!;
+    which = i;
+  }
+  const most = Math.max(folder, book, food, phones);
   if (most <= 0.03) put(B.thing, GONE);
   else if (folder === most) put(B.thing, trs(mid(0), mid(1) + 0.035, mid(2) + 0.025, 0, Math.max(0, 1.05 - p[P.torsoX]! * 1.9), 0, s(most)));
   else if (book === most) put(B.thing, mul(trs(0, hl[1] + 0.05, hl[2] + 0.02, 0, -1.1, 0, s(most)), trs(-FAR, 0, 0)));
-  else put(B.thing, mul(trs(hr[0] + 0.03, hr[1] + 0.08, hr[2] + 0.04, 0.2, 0, 0, s(most)), trs(-2 * FAR, 0, 0)));
+  else if (food === most) put(B.thing, mul(trs(hr[0] + 0.03, hr[1] + 0.08, hr[2] + 0.04, 0.2, 0, 0, s(most)), trs(-(which ? 3 + which : 2) * FAR, 0, 0)));
+  else put(B.thing, mul(head, mul(trs(0, 0, 0, 0, 0, 0, s(most), undefined, one), trs(-3 * FAR, 0, 0), both), both));
   for (let i = B.thing + 1; i < MAX_BONES; i++) put(i, GONE);
 }
 
@@ -520,6 +772,26 @@ function accessory(m: Mesher, a: Appearance, acc: string): void {
     }
     default:
   }
+}
+
+/** a small pair over the head, whatever is on it: in the head's own space */
+function phones(m: Mesher, a: Appearance): void {
+  const hat = a.accessory === 'cap' || a.accessory === 'beanie';
+  const curly = a.hairStyle === 'curly' && !hat;
+  // over the hair and the hat, the cups on the ears
+  const x = curly ? 0.335 : a.hairStyle === 'bob' ? 0.315 : hat ? 0.312 : 0.298;
+  const top = curly ? 0.375 : a.accessory === 'beanie' ? 0.35 : hat || a.hairStyle === 'bob' ? 0.335 : 0.318;
+  // a bun sits where the band would: the band goes in front of it
+  const lean = a.hairStyle === 'bun' && !hat ? 0.3 : 0.06;
+  const [band, cup, pad] = ['#7d8ea3', '#8fa1b5', '#f1ebdf'];
+  m.at(0, 0.235, 0, () => {
+    const arc = Array.from({ length: 13 }, (_, i): V3 => [Math.cos((i / 12) * Math.PI) * x, Math.sin((i / 12) * Math.PI) * top, 0]);
+    m.hose(arc, arc.map(() => 0.017), band, 7);
+    for (const s of [1, -1]) {
+      m.ball(s * (x - 0.012), 0, 0, 0.03, 0.07, 0.062, pad, { nLon: 10, nLat: 7 });
+      m.ball(s * (x + 0.012), 0, 0, 0.03, 0.078, 0.07, cup, { nLon: 10, nLat: 7 });
+    }
+  }, 0, lean);
 }
 
 /** lying open, the reader at -z */
@@ -660,5 +932,11 @@ function* shape(a: Appearance, bend: number): Generator<void, MeshData> {
   folderOn(m, PROP_TINTS.folder[0]!);
   m.at(FAR, 0, 0, () => openBook(m, mixHex(mixHex(acc, '#8a7f8c', 0.35), '#ffffff', 0.3)));
   m.at(2 * FAR, -0.06, 0, () => sandwichOn(m, PROP_TINTS.sandwich[0]!), 0, 0.35, 0, 0.85);
+  if (a.accessory !== 'headphones') m.at(3 * FAR, 0, 0, () => phones(m, a));
+  // each in the fingers the way it is eaten: the apple and the rice ball upright, the cookie on its edge, the melon by its rind
+  m.at(4 * FAR, -0.065, 0, () => appleOn(m, PROP_TINTS.apple[0]!), 0, 0, 0, 0.85);
+  m.at(5 * FAR, -0.07, 0, () => riceBallOn(m, PROP_TINTS.riceBall[0]!), 0, 0, 0, 0.85);
+  m.at(6 * FAR, -0.02, 0.01, () => cookieOn(m, PROP_TINTS.cookie[0]!), 0, 1.25, 0, 0.85);
+  m.at(7 * FAR, -0.03, 0, () => melonOn(m, PROP_TINTS.melon[0]!), Math.PI / 2, 0, 0.5, 0.85);
   return m.build();
 }
