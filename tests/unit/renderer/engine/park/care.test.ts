@@ -338,6 +338,17 @@ describe('what their work does to them', () => {
     w.run(1.5);
     expect(pose(w, 'a')).toBeNull();
   });
+  it('… but no laptop is open while their next task is still in the air', () => {
+    const w = new World([agent('a', { staffId: 'a', ...failed })]);
+    w.sim.settle();
+    w.run(1);
+    w.now_('a', {});
+    expect(w.sim.play('handover', 'a')).toBe(true);
+    w.run(0.7);
+    expect(pose(w, 'a')).toBe('relief');
+    expect(w.props('plane')).toHaveLength(1);
+    expect(w.a('a').pose[P.laptop]).toBeLessThan(0.15);
+  });
   it('a long piece of work on my table: a small cheer before they go; a short one: none', () => {
     for (const [durationSec, want] of [[900, true], [100, false]] as const) {
       const w = new World([agent('a', { staffId: 'a' })]);

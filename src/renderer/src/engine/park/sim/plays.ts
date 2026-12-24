@@ -814,9 +814,9 @@ export class Plays {
   adjust(a: Actor, want: Pose, name: PoseName): void {
     this.cups.hold(a, want, name === 'walk');
     if (name === 'eat') eatOf(want, a.play?.food ?? a.play?.doing?.food ?? 'sandwich');
-    // a feeling at work: the laptop stays open meanwhile
+    // a feeling at work: the laptop stays open meanwhile, unless their task is still in the air
     const g = this.gestures.of(a, this.h.t);
-    if (g?.mood && this.reads(a) && a.spot!.seat !== 'stand') want[P.laptop] = 1;
+    if (g?.mood && this.reads(a) && a.spot!.seat !== 'stand' && !this.planes.some((q) => q.a === a)) want[P.laptop] = 1;
   }
   /** they lie down or get up: no faster than somebody does that */
   slow(a: Actor): boolean {
