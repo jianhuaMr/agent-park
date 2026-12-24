@@ -1,7 +1,9 @@
 /** The small picture of a kept photo: 48×32 squares, each the average of what lies in it, from the middle of the picture. */
 import { describe, expect, it } from 'vitest';
 import { isThumb, THUMB_H, THUMB_W } from '@shared/parkMemory';
-import { thumbOf, thumbOfPng } from '../../../../src/renderer/src/ui/lib/photoThumb';
+import { cardPicture } from '../../../../src/renderer/src/ui/lib/parkMemoryLink';
+import { PHOTO_H, PHOTO_W } from '../../../../src/renderer/src/ui/lib/photoCard';
+import { partPixels, thumbOf, thumbOfPng } from '../../../../src/renderer/src/ui/lib/photoThumb';
 
 type Rgb = [number, number, number];
 /** a picture painted by a rule, RGBA */
@@ -73,6 +75,23 @@ describe('thumbOf', () => {
     const px = picture(4, 4, () => [1, 2, 3]);
     for (const [w, h] of [[4, 5], [0, 4], [4, 0], [-4, -4], [2.5, 4], [Number.NaN, 4]] as const) expect(thumbOf(px, w, h)).toBe('');
     expect(thumbOf(new Uint8ClampedArray(0), 0, 0)).toBe('');
+  });
+
+  it('a part of a picture: whole pixels inside it, never none', () => {
+    expect(partPixels({ x: 0, y: 0, w: 1, h: 1 }, 480, 320)).toEqual({ x: 0, y: 0, w: 480, h: 320 });
+    expect(partPixels({ x: 0.1, y: 0.1, w: 0.5, h: 0.5 }, 105, 55)).toEqual({ x: 11, y: 6, w: 52, h: 27 });
+    expect(partPixels({ x: 0.999, y: 2, w: 0.0001, h: -1 }, 10, 10)).toEqual({ x: 9, y: 9, w: 1, h: 1 });
+  });
+
+  it('the picture on its card: the paper around it is left out, and it has the proportions of the squares', () => {
+    const part = cardPicture();
+    expect(part.x).toBeGreaterThan(0.03);
+    expect(part.y).toBeGreaterThan(0.03);
+    expect(part.x + part.w).toBeLessThan(0.97);
+    expect(part.y + part.h).toBeLessThan(0.9); // the foot with the date
+    const cardW = PHOTO_W / part.w;
+    const cardH = PHOTO_H / part.h;
+    expect((part.w * cardW) / (part.h * cardH)).toBeCloseTo(THUMB_W / THUMB_H, 6);
   });
 
   it("where a PNG cannot be unpacked there is none: ''", async () => {

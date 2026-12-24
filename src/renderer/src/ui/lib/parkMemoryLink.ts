@@ -7,7 +7,8 @@
 import type { OfficeAPI } from '@shared/ipc';
 import type { ParkMemory } from '@shared/parkMemory';
 import type { OfficeEngine } from '../../engine/api';
-import { thumbOfPng } from './photoThumb';
+import { layoutCard, PHOTO_H, PHOTO_W } from './photoCard';
+import { thumbOfPng, type PicturePart } from './photoThumb';
 
 export type MemoryApi = Pick<OfficeAPI, 'parkMemory' | 'noteParkMemory' | 'addParkPhoto' | 'parkPhoto' | 'onParkMemory'>;
 
@@ -59,8 +60,18 @@ export function linkParkMemory(engine: Pick<OfficeEngine, 'on' | 'setOptions'>, 
   };
 }
 
-/** keep a group photo that was just taken; whatever goes wrong, the photo in view is not touched */
-export async function keepParkPhoto(blob: Blob, api: Pick<OfficeAPI, 'addParkPhoto'>, thumbOfBlob: (png: Blob) => Promise<string> = thumbOfPng): Promise<boolean> {
+/** where the picture is on its card: the small picture shows the park, not the paper around it */
+export function cardPicture(): PicturePart {
+  const card = layoutCard(PHOTO_W, PHOTO_H, { date: '', count: null }, () => 0);
+  return { x: card.photo.x / card.w, y: card.photo.y / card.h, w: card.photo.w / card.w, h: card.photo.h / card.h };
+}
+
+/** keep a group photo that was just taken (the finished card); whatever goes wrong, the photo in view is not touched */
+export async function keepParkPhoto(
+  blob: Blob,
+  api: Pick<OfficeAPI, 'addParkPhoto'>,
+  thumbOfBlob: (png: Blob) => Promise<string> = (png) => thumbOfPng(png, cardPicture())
+): Promise<boolean> {
   if (!api.addParkPhoto) return false;
   try {
     const thumb = await thumbOfBlob(blob);

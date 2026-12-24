@@ -6,7 +6,7 @@
 import { THUMB_H, THUMB_W } from '@shared/parkMemory';
 
 /** the picture is unpacked this wide for the squares: enough for an even average, little to hold */
-const UNPACK_W = THUMB_W * 8;
+const UNPACK_W = THUMB_W * 10;
 
 /**
  * A picture (RGBA, rows from the top) as THUMB_W × THUMB_H × 3 bytes of RGB in base64: the middle of it in
@@ -45,8 +45,25 @@ export function thumbOf(pixels: Uint8ClampedArray, width: number, height: number
   return btoa(bytes);
 }
 
-/** the small picture of a PNG; '': it could not be unpacked here */
-export async function thumbOfPng(png: Blob): Promise<string> {
+/** a part of a picture, in fractions of its width and height */
+export interface PicturePart {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** the pixels of `part` in a picture of that size: whole ones, inside the part, at least one */
+export function partPixels(part: PicturePart, width: number, height: number): { x: number; y: number; w: number; h: number } {
+  const x = Math.min(width - 1, Math.max(0, Math.ceil(part.x * width)));
+  const y = Math.min(height - 1, Math.max(0, Math.ceil(part.y * height)));
+  const right = Math.min(width, Math.floor((part.x + part.w) * width));
+  const bottom = Math.min(height, Math.floor((part.y + part.h) * height));
+  return { x, y, w: Math.max(1, right - x), h: Math.max(1, bottom - y) };
+}
+
+/** the small picture of a PNG, or of a part of it (the photo on its card); '': it could not be unpacked here */
+export async function thumbOfPng(png: Blob, part: PicturePart = { x: 0, y: 0, w: 1, h: 1 }): Promise<string> {
   if (typeof createImageBitmap !== 'function' || typeof OffscreenCanvas !== 'function') return '';
   let bitmap: ImageBitmap | null = null;
   try {
@@ -55,7 +72,8 @@ export async function thumbOfPng(png: Blob): Promise<string> {
     const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d', { willReadFrequently: true });
     if (!ctx) return '';
     ctx.drawImage(bitmap, 0, 0);
-    return thumbOf(ctx.getImageData(0, 0, bitmap.width, bitmap.height).data, bitmap.width, bitmap.height);
+    const p = partPixels(part, bitmap.width, bitmap.height);
+    return thumbOf(ctx.getImageData(p.x, p.y, p.w, p.h).data, p.w, p.h);
   } catch {
     return '';
   } finally {
