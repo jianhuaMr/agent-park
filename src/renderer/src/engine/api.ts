@@ -57,10 +57,15 @@ export interface EngineOptions {
   /** (v0.3.0) office scene: draw everyone's name tag, not only the hovered / selected one (board) */
   tagsAlways?: boolean;
   /**
-   * (v0.3.0) false: the canvas gets no pointer, wheel or context-menu listeners at all (the
-   * read-only board); default true
+   * (v0.3.0) false: the canvas gets no pointer, wheel or context-menu listeners at all; default true.
+   * (v0.1.2) no window asks for it any more: the board is used with the pointer too
    */
   pointerInput?: boolean;
+  /**
+   * (v0.1.2, park) true: a window that is looked at without being in front (the board on a second display):
+   * its people go on while it has no focus. Default: they come to rest a few seconds after it lost it
+   */
+  playsUnfocused?: boolean;
   /**
    * (v0.1.2, park, macOS) wheel events are told apart: two fingers on a touchpad turn the island, a pinch
    * makes it larger or smaller, a double tap goes to the main view; a mouse wheel does what it always does
