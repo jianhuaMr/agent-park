@@ -10,9 +10,9 @@
  */
 import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import type { ElectronApplication, Page } from '@playwright/test';
 import type { MeState } from '../../src/shared/me';
-import { agentsOf, collectPageErrors, launchApp, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
+import { agentsOf, collectPageErrors, expect, hideMainWindow, launchApp, test, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
 let app: LaunchedApp | undefined;
 
@@ -275,8 +275,13 @@ test('switching the form 20 times leaves no GPU context and no loop behind', asy
     g.requestAnimationFrame = (cb) => raf((t) => (probe.frames++, cb(t)));
   });
   const live = (): Promise<number> => widget.evaluate(() => (globalThis as unknown as { __probe: Probe }).__probe.gls.filter((c) => !c.isContextLost()).length);
+  // the widget alone, as on a working day: the park behind it would paint at the same time
+  await hideMainWindow(app, main);
   const setForm = async (form: 'queue' | 'office' | 'pill'): Promise<void> => {
-    await main.evaluate((f) => (globalThis as unknown as OfficeWindow).office.updateSettings({ widget: { form: f } }), form);
+    // the main process has it (and has told the windows) …
+    const next = await main.evaluate((f) => (globalThis as unknown as OfficeWindow).office.updateSettings({ widget: { form: f } }), form);
+    expect(next.widget.form).toBe(form);
+    // … and the widget shows it
     await expect(widget.getByTestId('widget')).toHaveAttribute('data-form', form);
   };
   for (let i = 0; i < 20; i++) await setForm((['office', 'pill', 'queue'] as const)[i % 3]!);

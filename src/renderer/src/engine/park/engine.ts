@@ -1,71 +1,223 @@
 /**
  * The park: the same people, states and words as the pixel office (../api.ts), as a small painted
- * island. Owns the picture (render/gpu.ts), the simulation (sim/sim.ts), camera, input and frames.
+ * island. Owns the picture (render/gpu.ts), the simulation (sim/sim.ts), the camera (view/orbit.ts),
+ * input and frames.
+ *
+ * The pointer: drag = pull the island around / on a person: lift them, right drag or Shift + drag =
+ * move it aside, wheel = closer, click = choose a person / set off what is there (a tree, the pond, a
+ * duck, a basket) / open the newest folder on my table / on the lawn: I walk there (view/click.ts),
+ * double click = close to a person / on the lawn or beside the island back to the front. How that
+ * feels: view/feel.ts. While all of them stand for the photo (`gather`) the camera goes on as ever, and
+ * a click only finds who waits for the user.
+ *
+ * Frames: while something moves that the eye follows (the camera, a glide), every picture of the
+ * display, with one paint in each; people who walk, about 60 a second; people who only work, 12;
+ * and when nothing moves, none.
  *
  * The WebGL picture is copied into the page canvas' 2D context and names / bubbles are drawn over
  * it, so the office can take over the same canvas when WebGL is not there.
  */
 import { needsMe } from '../../../../shared/attention';
 import type { StaffDirectory, StaffInfo } from '../../../../shared/staff';
-import { statusLabel } from '../../../../shared/tools';
 import type { AgentId, AgentSnapshot, AgentStatus, Locale, OfficeStats } from '../../../../shared/types';
-import type { EngineEvents, EngineOptions, MeView, OfficeBeat, OfficeEngine } from '../api';
-import { appearanceFor, appearanceKey, type Appearance } from '../core/appearance';
+import type { EngineEvents, EngineOptions, MeView, OfficeBeat, OfficeEngine, PhotoStripe } from '../api';
+import { appearanceFor, type Appearance } from '../core/appearance';
 import { localHour } from '../core/daynight';
 import { ME_ID, ME_SEED, meLook, meSnapshot, residentId, residentPresence, residentSnapshot, staffIdOfResident } from '../sim/presence';
 import { SoundFx } from '../sound';
-import { clipUnits, engineStrings, levelLine } from '../text';
-import { personMesh, HEAD_TOP, P, setBones } from './art/person';
-import { duckMesh, sceneryMesh } from './art/scenery';
+import { P, setBones } from './art/person';
+import { PROP_TINTS, propMesh } from './art/props';
+import { crownMeshes, joined, sceneryMesh, shutMesh } from './art/scenery';
+import { atOnce, later, nextPicture, whenIdle, type Chore } from './later';
+import { lookKey, personModel, personNow } from './people';
+import { parkAvatar, onPeople } from './portrait';
 import { MAX_BONES } from './render/bones';
-import { Gpu, type Drawable, type GpuMesh, type ViewState } from './render/gpu';
-import { drawBubble, drawMark, drawName, measureBubble, type LabelBox } from './render/labels';
-import { clamp, fromPicture, toPicture, trs } from './render/math';
+import { Gpu, type Drawable, type GpuMesh, type Shown, type ViewState } from './render/gpu';
+import { clamp, trs, turn, type M4 } from './render/math';
 import type { MeshData } from './render/mesher';
+import type { Packed } from './render/pack';
+import { PHOTO_PITCH_MIN } from './sim/photo';
 import { ParkSim, type Actor, type Resident } from './sim/sim';
-import { edge, PARK_MAP, POND, WIDGET_MAP } from './world/map';
+import type { Prop, PropKind, Touch } from './sim/stage';
+import { GroundClick } from './view/click';
+import { KEY_AHEAD, KEY_TURN, Spring, WHEEL } from './view/feel';
+import { Pace } from './view/pace';
+import { reach } from './view/reach';
+import { Less } from './view/less';
+import { Orbit, outlineOf, PITCH_MIN, UNIT, type ViewPose } from './view/orbit';
+import { allIn, photoFrame, photoPose } from './view/photo';
+import { Shape } from './view/shape';
+import { FACE, Tags, type Hit } from './view/tags';
+import { Veils } from './view/veil';
+import { edge, PARK_MAP, POND, TO_VIEWER, TREE, WIDGET_MAP, type Spot } from './world/map';
 
 type Handler = (...args: never[]) => void;
-/** getScale() unit: CSS px per this many metres⁻¹ (a "world pixel" of the office is about 1/20 m) */
-const UNIT = 20;
 const PAPER = '#fbf8f1';
+const DEG = Math.PI / 180;
+/** px the pointer goes before a press is a drag and no click */
 const DRAG = 4;
 const AMBIENT_FPS = 12;
+const WALK_FPS = 60;
+/** the small island on the desktop, whatever moves there by itself */
+const WIDGET_FPS = 15;
+/** the longest step of what moves by itself (s) */
+const LONGEST = 0.1;
 /** the painted picture never has more pixels than this; larger windows scale it up (names stay sharp) */
 const MAX_PIXELS = 4.2e6;
+/** ms after its last movement until the camera counts as resting (and the kept picture is made);
+ *  longer while a hand still holds it */
+const REST_MS = 120;
+const HELD_MS = 600;
+/**
+ * A photo beside an island that moves: a part of it goes to the card only when that had finished the last
+ * picture of the window after this share of the time between two. A card that comes from rest is slow at
+ * first, and in a large window has nothing to spare then
+ */
+const ROOM = 0.8;
+/** who looks for it later than this (ms) learns nothing */
+const LOOK_LATE = 2;
+/** once it had no time to spare, it must have had some for so long (ms): a single quick picture on its way out of its rest is only luck */
+const CALM_MS = 100;
+/**
+ * A card that never has time to spare gets a part all the same after so many ms, longer than one needs to
+ * come out of its rest, and another one after so many more: the photo comes in any case
+ */
+const PATIENCE_MS = 1200;
+const SPARSE_MS = 60;
+/** s the sharp picture takes to come through where the ones in motion had fewer pixels */
+const SHARPEN = 0.25;
+/** after a pause the first step is no longer than one picture; and a hitch is not made up for (s) */
+const HITCH = 0.05;
+/** the size chosen by a button of the page, per second */
+const STEP_RATE = 15;
+/** … of the way after the group of the photo while the island comes to rest: it is over soon after that, and the shutter opens */
+const AFTER_RATE = 12;
+/** a thing that could not be shown at first comes through, per second */
+const COME = 11;
+/** ms: whoever taps again that soon where they tapped a duck means the duck */
+const TAPS_MS = 900;
+/** so often the answer to who is under a resting pointer may change because of the answer before */
+const ANSWERS = 3;
+/** turned by less than this (radians) the camera of the photo still looks from the same side: a click pulls a few px */
+const SAME_SIDE = 1 * DEG;
+const apart = (a: { yaw: number; pitch: number }, b: { yaw: number; pitch: number }): boolean => Math.max(Math.abs(a.yaw - b.yaw), Math.abs(a.pitch - b.pitch)) > SAME_SIDE;
+/**
+ * A hand that comes while the camera is still on its way to all of them has moved the island aside with a
+ * purpose when it is this far from where it went down, CSS px: at once, or when it was there for longer
+ * than a grab in passing, ms. Anything less only held the camera up
+ */
+const ASIDE_FAR = 120;
+const ASIDE = 40;
+const BRIEF_MS = 800;
+/** the height the camera looks at when it comes close */
+const LOOK_AT = 0.8;
+/** what throws a shadow on the ground */
+const CASTS: ReadonlySet<PropKind> = new Set<PropKind>(['plane', 'bird', 'flag', 'stick', 'duckWalk', 'leaf']);
+/** the trunk of the big tree: the one still thing that hides a whole head */
+const TRUNK = { r: 0.34, top: 2.7 };
+/** the lowest and the highest point somebody is held at, above their feet (m) */
+const HOLDS = [0.2, 1.6] as const;
 /** hidden for longer than this: everyone is where they belong when the window shows again */
 const AWAY_MS = 3000;
 
-interface Hit extends LabelBox {
-  id: AgentId;
-  bubble: boolean;
-  delivered: boolean;
-  depth: number;
+/** what is under the pointer */
+export type Picked =
+  | { kind: 'person'; id: AgentId; bubble: boolean; delivered: boolean }
+  /** … and the point of it that was touched, on the ground: of the pond the one under the pointer, else its own middle */
+  | { kind: 'touch'; touch: Touch; x: number; z: number }
+  | { kind: 'ground'; x: number; z: number };
+/**
+ * Somebody as they were when they were pressed: the point under the hand was `up` m above their feet, and
+ * on the ground plane they stood `x`, `z` from it. That point stays under the hand; whoever has walked on
+ * since then comes back to it.
+ */
+interface Grip {
+  a: Actor;
+  up: number;
+  x: number;
+  z: number;
 }
+/** what a click met; null: the press was none */
+type Met = Picked['kind'] | 'beside' | null;
+interface Grab {
+  id: number;
+  /** where it was last, and where it went down */
+  x: number;
+  y: number;
+  x0: number;
+  y0: number;
+  /** ms, as `Event.timeStamp` */
+  at: number;
+  button: number;
+  /** moves the island aside instead of around */
+  pan: boolean;
+  /** it went down on somebody who can be lifted: what it is shows only when it moves */
+  on: Grip | null;
+  drag: boolean;
+  /** they are in the hand; the island stands still */
+  lifts: boolean;
+}
+/** somebody as the renderer takes them, kept from picture to picture */
+interface Figure extends Drawable {
+  mesh: GpuMesh;
+  model: M4;
+  bones: Float32Array;
+  /** the clothes it was made for (`dressed`) */
+  look: number;
+}
+
+/** neither somebody nor something: the lawn, or beside the island */
+const bare = (on: Met): boolean => on === 'ground' || on === 'beside';
 
 export class ParkEngine implements OfficeEngine {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly gpu: Gpu;
-  private readonly widget: boolean;
+  readonly widget: boolean;
   readonly sim: ParkSim;
   private readonly world: MeshData;
-  private readonly duck: MeshData;
-  private duckGpu!: GpuMesh;
+  private readonly crowns: MeshData[];
+  readonly orbit: Orbit;
+  private readonly veils: Veils;
+  private readonly tags: Tags;
+  /** models of the small things, by kind and colour */
+  private readonly propGpu = new Map<Prop['kind'], GpuMesh[]>();
+  private readonly props: Prop[] = [];
+  private readonly propDraw: (Drawable & { model: M4 })[] = [];
+  private readonly touchList: Touch[] = [];
+  /** the trees as the hand finds them, by their number in `Touch` */
+  private readonly trees: Shape[];
+  /** painted heads for the edge of the picture, by address */
+  private readonly faces = new Map<string, HTMLImageElement>();
   /** models by look; the ones nobody wears any more are dropped (helpers come and go all day) */
-  private readonly meshes = new Map<string, { data: MeshData; gpu: GpuMesh }>();
-  private readonly bones = new Map<AgentId, Float32Array>();
-  /** where each bubble went last time (column, row of the search): it moves only for a clear gain */
-  private readonly bubbleAt = new Map<AgentId, string>();
+  private readonly meshes = new Map<string, { data: Packed; gpu: GpuMesh }>();
+  /** by the body, not by the id: who goes on under another id is the same figure */
+  private readonly figures = new Map<Actor, Figure>();
+  /** who came in while the island turns: made between the pictures (`meshOf`) */
+  private readonly making = new Set<string>();
+  /** goes up when somebody may look different */
+  private dressed = 0;
+  /** everything that moves by itself, for one picture */
+  private readonly list: Drawable[] = [];
   private readonly handlers = new Map<keyof EngineEvents, Set<Handler>>();
   private readonly offs: (() => void)[] = [];
-  private readonly now: () => number;
-  private locale: Locale;
+  readonly now: () => number;
+  locale: Locale;
+  private readonly less: Less;
   private reduced: boolean;
   private focusMode: boolean;
   private maxFps: number | undefined;
   private scaleOpt: number | 'auto';
-  private readonly tagsAlways: boolean;
+  /** when the camera last moved, and whether the last picture was made in passing */
+  private movedAt = -1e9;
+  private passing = false;
+  private readonly seen: ViewState = { x: 0, y: 0, scale: 0, dpr: 0 };
+  private readonly how: Shown & { thin: Veils['thin'] };
+  /** how fast this display is, and how many pixels a picture in motion gets */
+  private readonly rate = new Pace();
+  /** whether the last picture was one of a movement */
+  private flowing = false;
+  readonly always: boolean;
 
   private agents: AgentSnapshot[] = [];
   private readonly staff = new Map<string, StaffInfo>();
@@ -74,14 +226,44 @@ export class ParkEngine implements OfficeEngine {
 
   private w = 1;
   private h = 1;
-  private readonly view: ViewState = { x: 0, y: 0, scale: 40, dpr: 1 };
-  private target: { x: number; y: number } | null = null;
+  /** the camera as the renderer takes it (owned by `orbit`) */
+  private readonly view: Orbit['view'];
   private followId: AgentId | null = null;
-  private selected: AgentId | null = null;
-  private hovered: AgentId | null = null;
+  selected: AgentId | null = null;
+  hovered: AgentId | null = null;
+  /** something that answers a click is under the pointer, and it is not somebody */
+  private overThing = false;
+  /** where the pointer is, CSS px of the page; null: not on the canvas */
+  private pointer: { clientX: number; clientY: number } | null = null;
+  /** the picture has moved under it since somebody was last looked for there */
+  private slid = false;
+  /** … or it stands, but what is there may change yet: words are on their way, also because of the last answer, or the pile has come or gone */
+  private unsure = false;
+  /** … and so often it may be another one before that is the last word */
+  private answers = 0;
+  /** something lies on my table */
+  private pile = false;
   private over = false;
-  private readonly hits: Hit[] = [];
-  private down: { x: number; y: number; cx: number; cy: number; drag: boolean } | null = null;
+  /** at the main view, as told to the page */
+  private home: boolean | null = null;
+  private down: Grab | null = null;
+  /** a right click opens the menu, the end of a right drag does not */
+  private menu: { x: number; y: number } | null = null;
+  private noMenu = false;
+  /**
+   * What the last two presses met, once each was let go of as a click; null: it was none (it pulled, it
+   * was broken off, it was not for the park). A double click is both of them, and is judged by what each
+   * met then: the picture has moved on since.
+   */
+  private met: readonly [Met, Met] = [null, null];
+  /** the duck that was tapped last; where the hand was, device px, how far from there it is still that duck, and when, ms */
+  private tapped: { index: number; x: number; y: number; r: number; at: number } | null = null;
+  /** I look at the ground that is pressed, and walk there when it was a click */
+  private readonly sent = new GroundClick({
+    look: (x, z) => this.shown(this.sim.lookMe(x, z)),
+    walk: (x, z) => this.shown(this.sim.walkMe(x, z)),
+    back: () => this.shown(this.sim.recallMe())
+  });
 
   private paused = false;
   private destroyed = false;
@@ -93,9 +275,15 @@ export class ParkEngine implements OfficeEngine {
   private heard: Map<AgentId, AgentStatus> | null = null;
   private ready = false;
   private paintedAt = 0;
+  /** the picture of the display it was painted for, on the clock of the frames */
+  private shownAt = 0;
   private paintedMinute = 0;
   private hiddenAt = 0;
+  /** a picture is wanted; and there may be something new to say on it */
   private asked = true;
+  /** … because the island itself moves, or a hand with somebody in it */
+  private island = false;
+  private news = true;
 
   constructor(opts: EngineOptions) {
     this.canvas = opts.canvas;
@@ -109,32 +297,59 @@ export class ParkEngine implements OfficeEngine {
     this.widget = opts.scene === 'widget';
     this.locale = opts.locale;
     this.sound = new SoundFx(opts.sound ?? false);
-    this.reduced = opts.reducedMotion ?? false;
+    this.less = new Less(opts.reducedMotion ?? false, () => this.settle());
+    this.offs.push(() => this.less.destroy());
+    this.reduced = this.less.on;
     this.focusMode = opts.focusMode ?? false;
     this.maxFps = opts.maxFps;
     this.scaleOpt = opts.scale ?? 'auto';
-    this.tagsAlways = opts.tagsAlways === true;
+    this.always = opts.tagsAlways === true;
     this.now = opts.now ?? (() => Date.now());
     const map = this.widget ? WIDGET_MAP : PARK_MAP;
     this.sim = new ParkSim(map, opts.seed ?? 1);
     this.world = sceneryMesh(map);
-    this.duck = duckMesh();
+    const crowns = crownMeshes(map);
+    // what hangs in a crown goes thin with it, but only its leaves hide somebody
+    this.crowns = crowns.map((c) => joined(c.mesh, c.hang));
+    this.trees = this.widget ? [] : this.crowns.map((c) => new Shape(c));
+    this.veils = new Veils(crowns.map((c) => c.mesh));
+    this.orbit = new Orbit(map.bounds, outlineOf([this.world.verts, ...this.crowns.map((c) => c.verts)]), this.widget);
+    this.orbit.calm = this.reduced;
+    this.view = this.orbit.view;
+    this.tags = new Tags(this, ctx);
+    this.how = { moving: false, thin: this.veils.thin, paper: this.widget ? undefined : PAPER };
     this.upload();
     this.gpu.onRestored = () => {
       this.upload();
       for (const m of this.meshes.values()) m.gpu = this.gpu.mesh(m.data);
+      this.dressed++;
+      this.warmed = false;
       this.wake();
     };
-    this.gpu.onFailed = () => opts.onFailed?.();
+    this.gpu.onFailed = () => {
+      this.sent.cancel();
+      this.putDown();
+      this.gather(false);
+      opts.onFailed?.();
+    };
     if (opts.pointerInput !== false) this.bindInput();
-    this.listen(document, 'visibilitychange', () => this.wake());
+    if (!this.widget) this.offs.push(onPeople(() => this.tags.anyAway && this.wake()));
+    this.listen(document, 'visibilitychange', () => {
+      if (document.hidden) {
+        // as when it is paused: I have not set out yet, so I stay
+        this.sent.cancel();
+        this.putDown();
+      }
+      this.wake();
+    });
     this.resize();
+    if (typeof this.scaleOpt === 'number') this.orbit.pose = { ...this.orbit.pose, scale: this.scaleOpt };
   }
 
   private upload(): void {
     const { A, B, e } = this.sim.map;
-    this.gpu.setStill(this.world, this.widget ? 5 : 14.5, [A, B, 2 / e]);
-    this.duckGpu = this.gpu.mesh(this.duck);
+    this.gpu.setStill(this.world, this.widget ? 5 : 14.5, [A, B, 2 / e], this.crowns, shutMesh(this.sim.map));
+    this.propGpu.clear();
   }
 
   // ------------------------------------------------------------------ data
@@ -168,9 +383,13 @@ export class ParkEngine implements OfficeEngine {
     this.me = me;
     this.sync();
   }
-  /** the park shows states; who waits walks over to me because of the state, not of the moment */
-  beat(_: OfficeBeat): boolean {
-    return false;
+  /**
+   * A moment of the record, as long as it is live and goes with what is there now: a task flies over as a
+   * paper plane. Everything else the states say by themselves: who asks me something walks over because of
+   * the wait, and who has something for me brings it.
+   */
+  beat(b: OfficeBeat): boolean {
+    return this.shown(b.live && this.sim.play(b.kind, b.agentId));
   }
 
   private sync(): void {
@@ -190,19 +409,28 @@ export class ParkEngine implements OfficeEngine {
     const me = this.me?.present && !this.widget ? { id: ME_ID, snap: meSnapshot({ name: this.me.name, seed: this.me.seed ?? ME_SEED, present: true }) } : null;
     this.sim.set(this.agents, residents, me, now, this.ready);
     if (this.reduced) this.sim.settle();
-    for (const id of [...this.bones.keys()]) if (!this.sim.actors.has(id)) {
-      this.bones.delete(id);
-      this.bubbleAt.delete(id);
-    }
-    if (this.followId && !this.sim.actors.has(this.followId)) this.followId = null;
-    if (this.meshes.size > this.sim.actors.size + 24) this.dropMeshes();
+    for (const a of this.figures.keys()) if (this.sim.actors.get(a.id) !== a) this.figures.delete(a);
+    this.dressed++;
+    if (this.followId && !this.sim.actors.has(this.followId)) this.letGo(true);
+    this.tidy();
     this.wake();
   }
 
-  private dropMeshes(): void {
-    const used = new Set([...this.sim.actors.values()].map((a) => this.meshOf(a)));
+  /** models nobody wears any more go, once the island is at rest */
+  private tidy(): void {
+    if (this.untidy || this.meshes.size <= this.sim.actors.size + 24) return;
+    this.untidy = true;
+    later.add(this.dropMeshes());
+  }
+  private untidy = false;
+  private *dropMeshes(): Chore {
+    this.untidy = false;
+    if (this.destroyed || this.gpu.lost) return;
+    const looks = new Set([...this.sim.actors.values()].map((a) => lookKey(this.lookOf(a))));
+    // somebody may still wear their old clothes until the new ones are made
+    const worn = new Set([...this.figures.values(), ...this.portrayed].map((f) => f.mesh));
     for (const [k, m] of this.meshes) {
-      if (used.has(m.gpu)) continue;
+      if (looks.has(k) || worn.has(m.gpu)) continue;
       this.gpu.free(m.gpu);
       this.meshes.delete(k);
     }
@@ -212,16 +440,37 @@ export class ParkEngine implements OfficeEngine {
     const st = this.staff.get(a.snap.staffId ?? staffIdOfResident(a.id) ?? '');
     return appearanceFor(a.snap.avatarSeed, a.snap.kind, st?.appearance);
   }
-  private meshOf(a: Actor): GpuMesh {
+  /** `soon`: a new one is made in the free time between the pictures of a movement; null until then */
+  private meshOf(a: Actor): GpuMesh;
+  private meshOf(a: Actor, soon: boolean): GpuMesh | null;
+  private meshOf(a: Actor, soon = false): GpuMesh | null {
     const look = this.lookOf(a);
-    const key = `${appearanceKey(look)}|${look.seed}`;
-    let m = this.meshes.get(key);
-    if (!m) {
-      const data = personMesh(look);
-      m = { data, gpu: this.gpu.mesh(data) };
-      this.meshes.set(key, m);
+    const key = lookKey(look);
+    const m = this.meshes.get(key);
+    if (m) return m.gpu;
+    if (soon) {
+      if (!this.making.has(key)) {
+        this.making.add(key);
+        later.add(this.dress(key, look), true);
+      }
+      return null;
     }
-    return m.gpu;
+    const data = personNow(look);
+    const gpu = this.gpu.mesh(data);
+    this.meshes.set(key, { data, gpu });
+    return gpu;
+  }
+  /** the shape piece by piece, and in another free moment its way to the graphics card */
+  private *dress(key: string, look: Appearance): Chore {
+    try {
+      const data = yield* personModel(look);
+      yield;
+      if (this.meshes.has(key) || this.destroyed || this.gpu.lost) return;
+      this.meshes.set(key, { data, gpu: this.gpu.mesh(data) });
+    } finally {
+      this.making.delete(key);
+    }
+    this.wake();
   }
 
   // ------------------------------------------------------------------ view
@@ -234,93 +483,458 @@ export class ParkEngine implements OfficeEngine {
     if (this.canvas.width !== w) this.canvas.width = w;
     if (this.canvas.height !== h) this.canvas.height = h;
     this.w = w;
+    // nothing is on the canvas now that could fade
+    this.how.share = 1;
+    this.softLeft = 0;
     this.h = h;
-    this.view.dpr = dpr;
-    this.applyScale();
-    this.paint();
+    this.orbit.resize(w, h, dpr);
+    this.refit();
+    this.paint(true);
     this.wake();
   }
 
-  private fit(): number {
-    const [l, b, r, t] = this.sim.map.bounds;
-    return Math.min(this.w / (r - l), this.h / (t - b));
-  }
-  private applyScale(): void {
-    const auto = this.scaleOpt === 'auto' || this.widget;
-    if (auto) {
-      this.view.scale = this.fit();
-    } else this.view.scale = clamp((this.scaleOpt as number) * UNIT * this.view.dpr, this.fit() * 0.8, 260 * this.view.dpr);
-    this.clampView();
-  }
-  /** the nearest place the camera may look at: the park never leaves the window, and is centred when all of it fits */
-  private inside(x: number, y: number): { x: number; y: number } {
-    const [l, b, r, t] = this.sim.map.bounds;
-    const at = (v: number, lo: number, hi: number, px: number): number => {
-      const half = px / this.view.scale / 2;
-      return hi - lo <= half * 2 + 1e-6 ? (lo + hi) / 2 : clamp(v, lo + half, hi - half);
-    };
-    return { x: at(x, l, r, this.w), y: at(y, b, t, this.h) };
-  }
-  private clampView(): void {
-    Object.assign(this.view, this.inside(this.view.x, this.view.y));
-    if (this.target) this.target = this.inside(this.target.x, this.target.y);
-  }
   getScale(): number {
-    return this.view.scale / this.view.dpr / UNIT;
+    // a flight that has not begun has a size as well
+    const { wish } = this;
+    return typeof wish?.scale === 'number' ? wish.scale : this.orbit.scale;
   }
+  /** the main view: the front, all of the island, nobody followed; for the photo the front of all of them */
   resetView(): void {
-    this.followId = null;
-    this.scaleOpt = 'auto';
-    this.applyScale();
-    this.wake();
+    this.sent.cancel();
+    this.letGo(true);
+    if (this.former) {
+      this.shot = 'front';
+      this.bound = true;
+      this.broken = this.placed = false;
+      this.sized = null;
+      this.orbit.fly(this.photoView(this.orbit.nearest(0)));
+    } else this.orbit.goHome();
+    this.flow();
   }
   setOptions(o: Partial<Pick<EngineOptions, 'reducedMotion' | 'sound' | 'maxFps' | 'scale' | 'focusMode'>>): void {
-    if (o.reducedMotion !== undefined) this.reduced = o.reducedMotion;
+    if (o.reducedMotion !== undefined) {
+      this.less.chosen = o.reducedMotion;
+      this.settle();
+    }
     if (o.sound !== undefined) this.sound.enabled = o.sound;
     if (o.focusMode !== undefined) this.focusMode = o.focusMode;
     if (o.maxFps !== undefined) this.maxFps = o.maxFps;
     if (o.scale !== undefined) {
       this.scaleOpt = o.scale;
-      this.applyScale();
+      this.aimed(o.scale);
+      if (this.wish) this.wish = { ...this.wish, scale: o.scale };
+      else this.orbit.fly({ scale: o.scale }, STEP_RATE);
+      this.flow();
     }
     if (this.reduced) this.sim.settle();
     this.wake();
   }
+
+  /** with less motion everything is where it belongs at once */
+  private settle(): void {
+    this.orbit.calm = this.reduced = this.less.on;
+    if (this.reduced) this.sim.settle();
+    this.wake();
+  }
+
+  // the camera for others (the widget's handle, the photo)
+
+  /** turn it on by so much (radians), with its own weight; presses add up */
+  turnBy(yaw: number, pitch = 0): void {
+    this.orbit.turnBy(yaw, pitch);
+    this.flow();
+  }
+  /** a hand takes hold of the island … */
+  grab(): void {
+    this.held = true;
+    this.breakOff();
+    this.wish = null;
+    this.orbit.grab();
+    this.flow();
+  }
+  /** … pulls (CSS px since the last time; `across`: px of half a turn, default: the window) … */
+  pull(dx: number, dy = 0, across = this.across()): void {
+    this.orbit.drag(dx, dy, across);
+    this.flow();
+  }
+  /** … and lets go; `at`: when (ms, as `Event.timeStamp`) */
+  release(at = performance.now()): void {
+    this.held = false;
+    this.orbit.release(this.last ? clamp((at - this.last) / 1000, 0, HITCH) : 0);
+    this.flow();
+  }
+  private across(): number {
+    return this.widget ? Math.max(120, this.canvas.clientWidth) : Math.max(640, window.innerWidth);
+  }
+  /** radians from the front, unlimited */
+  getYaw(): number {
+    return this.orbit.yaw;
+  }
+  getPose(): ViewPose {
+    return this.orbit.pose;
+  }
+  /** go to a pose (what is left out stays); ms = 0: at once, else on springs */
+  setPose(p: Partial<ViewPose>, ms = 0): void {
+    if (p.scale !== undefined || p.x !== undefined || p.y !== undefined || p.z !== undefined) this.aimed();
+    if (ms > 0) this.orbit.fly(p);
+    else this.orbit.pose = { ...this.orbit.pose, ...p };
+    this.flow();
+  }
+  /** where the camera goes back to when the group photo is over; null: there is none */
+  private former: ViewPose | null = null;
+  /** the side from which their faces were looked at last; null: not since the camera went elsewhere */
+  private faced: { yaw: number; pitch: number } | null = null;
+  /** the side for which they took their places last */
+  private stands = 0;
+  /**
+   * Whose picture of them it is: the camera is where it belongs before them (`ours`), or on its way to the
+   * front, to be put right once they stand there (`front`); a hand has just moved it closer or aside
+   * (`moved`), and then all of them are in it (`all`), or that hand left somebody out, and so it stays (`some`).
+   */
+  private shot: 'ours' | 'front' | 'moved' | 'all' | 'some' = 'ours';
+  /** where the turn was going to end when it was last looked at whether all of them are in the picture there */
+  private foreseen: { yaw: number; pitch: number } | null = null;
+  /** the camera goes after them: the shutter waits for it */
+  private after = false;
+  /** the camera was sent before all of them from elsewhere, and is not there yet … */
+  private bound = false;
+  /** … and a hand broke that off when it was still far: the picture is nobody's, and the camera goes on once the hand is off … */
+  private broken = false;
+  /** … unless the hand has moved the island aside with a purpose: then the picture is its own */
+  private placed = false;
+  /** a size that was chosen since the camera was sent, as `ViewPose.scale`: it goes on to them with that. null: with the one they need */
+  private sized: number | null = null;
+  /** all of them stand, and nobody is asked to stand elsewhere: as told to the page */
+  private together = false;
+  /** the group photo: all of them come to the big tree and the camera before them, or everything goes back to where it was */
+  gather(on: boolean): void {
+    if (this.destroyed || this.widget || on === (this.former !== null)) return;
+    const { orbit, sim } = this;
+    // where all of them go, and what the page shows with it, take a part of this picture: the flight begins in one of its own
+    if (on) {
+      this.sent.cancel();
+      this.putDown();
+      this.letGo(true);
+      this.choose(null);
+      const { yaw } = (this.former = orbit.goal);
+      orbit.lowest(PHOTO_PITCH_MIN);
+      // they look to where the camera is going to stand, should it still turn
+      this.place(yaw);
+      this.shot = 'ours';
+      this.bound = true;
+      this.sized = null;
+      this.opens = 2;
+      const { yaw: _, ...there } = this.photoView(yaw);
+      this.fly(there);
+    } else {
+      const back = this.former!;
+      this.former = this.faced = this.foreseen = null;
+      this.together = this.after = this.bound = this.broken = this.placed = false;
+      sim.gather(false);
+      orbit.lowest(PITCH_MIN);
+      this.opens = 2;
+      this.fly({ ...back, yaw: orbit.nearest(back.yaw) });
+    }
+    this.cursor();
+    this.wake();
+  }
+  /**
+   * Once for every side the camera has come to rest on, and never on its way: whose face is hidden there
+   * by more than half? Then all of them take new places, else they only look here. Where somebody stays
+   * hidden all the same it is not tried again: there is no better place for them. The camera goes after
+   * them when somebody would not be in the picture any more.
+   * `turned`, `went`: the island turned further with this picture, the camera went on at all. In the last
+   * one of that nobody sets out yet
+   */
+  private pose(turned: boolean, went: boolean): void {
+    if (!this.former) return;
+    const { orbit, sim } = this;
+    if (this.broken && !this.held) {
+      this.broken = false;
+      if (this.placed) {
+        this.placed = this.bound = false;
+        this.shot = 'moved';
+      } else {
+        // (`moved` by a step of the wheel before that hand)
+        if (this.shot === 'moved' || this.sized !== null) this.shot = this.sized === null ? 'ours' : 'moved';
+        this.goAfter();
+        this.bound = true;
+      }
+    }
+    const { yaw, pitch } = orbit.pose;
+    const rests = !went && !orbit.busy;
+    if (this.faced && apart(this.faced, orbit.pose)) this.faced = null;
+    if (this.held) this.foreseen = null;
+    else if (sim.gathered && !this.wish && (rests || !this.faced)) {
+      if (turned || orbit.turning) this.foresee();
+      else {
+        const anew = !this.faced && sim.hiddenFaces(yaw + TO_VIEWER, pitch) > 0;
+        // only to look here they need not wait for a camera that is on its way to where they stand
+        if (rests || (!anew && this.after)) this.face(yaw, pitch, anew);
+      }
+    }
+    if (rests && !orbit.busy) this.after = false;
+    // (a hand that rests has not brought it there)
+    if (rests && !orbit.busy && !this.wish && !this.broken) this.bound = false;
+    if (!this.bound) this.sized = null;
+    const together = this.faced !== null && sim.gathered && !this.after;
+    if (together === this.together) return;
+    this.together = together;
+    this.emit('gathered', together);
+  }
+  /** the island stands: it is seen to it that they do so for this side, `anew` = at other places, and that all of them are in the picture */
+  private face(yaw: number, pitch: number, anew: boolean): void {
+    if (this.shot === 'moved') this.shot = this.allIn(this.orbit.busy ? this.orbit.ahead : this.view) ? 'all' : 'some';
+    if (!this.faced) {
+      this.faced = { yaw, pitch };
+      if (anew) this.place(yaw);
+      else this.sim.lookTo(yaw + TO_VIEWER);
+      if (this.shot === 'front' || (this.shot === 'ours' && anew) || (this.shot !== 'some' && !this.allIn(this.orbit.busy ? this.orbit.ahead : this.view))) this.goAfter();
+    }
+    if (this.shot === 'front') this.shot = 'ours';
+  }
+  /**
+   * The island still turns by itself, and where it will stand is known: if they can stay where they are
+   * then, but somebody not in the picture, the camera goes there meanwhile, not only afterwards.
+   */
+  private foresee(): void {
+    const { goal } = this.orbit;
+    if ((this.shot !== 'ours' && this.shot !== 'all') || (this.foreseen && !apart(this.foreseen, goal))) return;
+    // a face just at the half may still come out: bodies sway a little for a moment after a turn
+    if (this.sim.hiddenFaces(goal.yaw + TO_VIEWER, goal.pitch)) return;
+    this.foreseen = { yaw: goal.yaw, pitch: goal.pitch };
+    if (!this.allIn()) this.goAfter(AFTER_RATE);
+  }
+  /** all of them take places from which they are seen from this side */
+  private place(yaw: number): void {
+    this.stands = yaw;
+    this.sim.gather(true, yaw + TO_VIEWER);
+  }
+  /** a hand moves the camera closer or aside: from now on the picture is its own. Not one that was only on its way to them: of that the size alone, `size` */
+  private aimed(size?: number | 'auto'): void {
+    if (!this.former) return;
+    if (!this.broken) this.shot = 'moved';
+    if (this.bound && size !== undefined) this.sized = size === 'auto' ? null : size;
+  }
+  /** the camera is on its way to all of them, and not yet nearly there */
+  private get setOut(): boolean {
+    return this.bound && (this.wish !== null || this.orbit.far);
+  }
+  /** a hand stops the camera. A size that was chosen on the way is reached all the same, under that hand: what it sees when it lets go is what stays */
+  private breakOff(): void {
+    if (!this.setOut) return;
+    this.broken = true;
+    if (this.sized === null || !this.down) return;
+    const [x, y] = this.at(this.down.x, this.down.y);
+    this.wish = null;
+    this.orbit.sizeTo(this.sized, x - this.w / 2, this.h / 2 - y);
+  }
+  /** the camera goes to where all of them are in the picture, and turns no further for it; never closer than a hand has put it. `rate`: as for `Orbit.fly` */
+  private goAfter(rate?: number): void {
+    const { yaw, pitch } = this.orbit.goal;
+    const { yaw: _, pitch: __, ...there } = this.photoView(yaw, pitch);
+    if (this.sized !== null) there.scale = this.sized;
+    else if (this.shot === 'all') there.scale = Math.min(there.scale as number, this.orbit.scale);
+    // a flight that has not begun ends there as well
+    if (this.wish) this.wish = { ...this.wish, ...there };
+    else this.orbit.fly(there, rate);
+    this.after = true;
+    this.flow();
+  }
+  /** the window has another size: the group fits it as it did the old one. At rest it does so at once, as the whole island does */
+  private refit(): void {
+    if (!this.former || this.shot === 'moved' || this.shot === 'some' || (this.shot === 'all' && this.allIn(this.view))) return;
+    const rests = !this.wish && !this.orbit.busy;
+    this.goAfter();
+    if (rests) this.orbit.arrive();
+  }
+  /** everybody who stands for the photo, or is on the way there */
+  private get group(): Actor[] {
+    return [...this.sim.actors.values()].filter((a) => a.play?.kind === 'photo');
+  }
+  /** … and where */
+  private get spots(): Spot[] {
+    return this.group.flatMap((a) => (a.play?.spot ? [a.play.spot] : []));
+  }
+  /** in this picture; without one: in the one there will be when the island has come to rest, and for sure */
+  private allIn(v?: Orbit['view']): boolean {
+    return allIn(this.spots, v ?? this.orbit.ahead, this.w, this.h, !v);
+  }
+  /** all of them from this side: where they stand, or, if somebody is hidden from there, where they are going to */
+  private photoView(yaw: number, pitch?: number): ViewPose {
+    const { dpr } = this.view;
+    // for every side they stand before the trunk in the same way, as far as there is room
+    const by = turn(this.stands, yaw);
+    const stay = Math.abs(by) < SAME_SIDE || !this.sim.hiddenFaces(yaw + TO_VIEWER, pitch ?? PHOTO_PITCH_MIN);
+    const [sin, cos] = stay ? [0, 1] : [Math.sin(by), Math.cos(by)];
+    const at = this.spots.map(({ x, z }) => ({ x: TREE.x + (x - TREE.x) * cos + (z - TREE.z) * sin, z: TREE.z + (z - TREE.z) * cos - (x - TREE.x) * sin }));
+    return { yaw, ...photoPose(at, yaw + TO_VIEWER, this.w / dpr, this.h / dpr, pitch) };
+  }
+  /** the park as it stands there now, without names and bubbles, all of the group on it: how a picture of w × h px of it is painted */
+  private portrait(w: number, h: number): { view: ViewState; list: readonly Drawable[]; how: Shown } {
+    // who waits outside the gate is nowhere yet
+    const there = this.group.filter((a) => !a.outside);
+    // while the whole island is in the window it is whole on the card as well; a little closer that is over
+    const most = this.orbit.fitOn(w, h) * Math.max(1, this.view.scale / this.orbit.fit()) ** 3;
+    return { view: photoFrame(there, this.view, this.w, this.h, w, h, most), list: this.things(), how: { thin: this.veils.thin, paper: PAPER } };
+  }
+  photo(w: number, h: number): HTMLCanvasElement | null {
+    if (this.gpu.lost) return null;
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d');
+    if (!ctx) return null;
+    const { view, list, how } = this.portrait(w, h);
+    const put = (s: PhotoStripe): void => ctx.putImageData(new ImageData(s.pixels, w, s.h), 0, s.y);
+    return atOnce(this.gpu.stripes(w, h, view, list, how, put, false)) ? c : null;
+  }
+  develop(w: number, h: number, got: (s: PhotoStripe) => void): Promise<boolean> {
+    if (this.gpu.lost) return Promise.resolve(false);
+    const { view, list, how } = this.portrait(w, h);
+    // people go on breathing between the parts of it, but not on it
+    const still = list.map((d): Drawable => ({ ...d, model: d.model.slice(), bones: d.bones?.slice() }));
+    const thin = how.thin!.map((t) => ({ n: t.n, holes: t.holes.slice() }));
+    const work = this.gpu.stripes(w, h, view, still, { ...how, thin }, got, true);
+    this.portrayed = still;
+    this.tight = null;
+    this.weighs = true;
+    let patient = performance.now() + PATIENCE_MS;
+    return new Promise((done) => {
+      const go = (): void => {
+        const now = performance.now();
+        if (this.crowded() && now < patient) return nextPicture(go);
+        patient = Math.max(patient, now + SPARSE_MS);
+        let r: IteratorResult<void, boolean>;
+        try {
+          r = this.destroyed ? work.return(false) : work.next();
+        } catch (err) {
+          console.error('[park] the photo failed', err);
+          r = { done: true, value: false };
+        }
+        if (!r.done) return nextPicture(go);
+        this.weighs = false;
+        this.portrayed = [];
+        done(r.value);
+      };
+      nextPicture(go);
+    });
+  }
+  /** a photo is being painted: is there room for it beside the island in motion? */
+  private weighs = false;
+  /** … when the card last had no time to spare after a picture, ms; null: nobody has looked yet */
+  private tight: number | null = null;
+  /** the window needs the card for itself. A picture nobody has looked at yet counts as one that fills all its time */
+  private crowded(): boolean {
+    if (this.tight !== null && performance.now() - this.tight >= CALM_MS) return false;
+    return (this.passing || this.orbit.busy) && !(this.destroyed || this.paused || document.hidden || this.gpu.lost);
+  }
+  /** looks, before the next one, how the card gets on with the picture of the window that has just gone to it */
+  private weigh(): void {
+    const there = this.gpu.mark();
+    const due = this.last + ROOM * this.rate.refresh * 1000;
+    const look = (): void => {
+      const done = there();
+      const now = performance.now();
+      if (!done || now > due + LOOK_LATE) this.tight = now;
+      else this.tight ??= -Infinity;
+    };
+    setTimeout(look, Math.max(0, due - performance.now()));
+  }
+  /** whoever is on a photo that is being painted: their models are still needed */
+  private portrayed: readonly Drawable[] = [];
+
   setLocale(locale: Locale): void {
     this.locale = locale;
     this.wake();
   }
   select(id: AgentId | null): void {
-    this.selected = id;
+    this.choose(id);
     this.wake();
+  }
+  private choose(id: AgentId | null): void {
+    if (id !== this.selected) this.opens = 2;
+    this.selected = id;
+  }
+  /** pictures until the page has opened what belongs to a new choice */
+  private opens = 0;
+  private wish: Partial<ViewPose> | null = null;
+  /** there, on springs. Not before the page stands: to lay out its panel takes longer than a picture, and the second one of the flight would be late */
+  private fly(p: Partial<ViewPose>): void {
+    if (this.opens && !this.reduced) this.wish = { ...this.wish, ...p };
+    else this.orbit.fly(p);
+    this.flow();
+  }
+  /** who has this id, if they can be seen: who waits outside the gate is nowhere yet */
+  private inside(id: AgentId): Actor | undefined {
+    const a = this.sim.actors.get(id);
+    return a?.outside ? undefined : a;
   }
   focus(id: AgentId): void {
-    const a = this.sim.actors.get(id);
-    if (!a || this.widget) return;
-    const [x, y] = toPicture(a.x, 0.8, a.z);
-    this.target = this.inside(x, y);
-    if (this.reduced) Object.assign(this.view, this.target);
-    this.wake();
+    const a = this.inside(id);
+    if (!a || this.widget || this.former) return;
+    this.fly({ x: a.x, y: LOOK_AT, z: a.z });
   }
   follow(id: AgentId | null): void {
+    // the camera stands before all of them, and goes along with nobody
+    if (this.former) return;
+    if (!id || this.widget) {
+      this.letGo();
+      return;
+    }
+    // coming close (a double click) is on its way there already
+    const same = id === this.followId;
+    // whoever waits outside is gone to when they come in (`advance`)
     this.followId = id;
-    if (id) this.focus(id);
+    if (!same) this.focus(id);
+    this.wake();
   }
-  private toScreen(x: number, y: number, z: number): [number, number] {
-    const [px, py] = toPicture(x, y, z);
-    return [this.w / 2 + (px - this.view.x) * this.view.scale, this.h / 2 - (py - this.view.y) * this.view.scale];
+  /** nobody is followed; `tell`: the page does not know yet */
+  private letGo(tell = false): void {
+    const was = this.followId;
+    this.followId = this.wish = null;
+    this.orbit.leave();
+    if (tell && was) this.emit('follow', null);
   }
-  /** device-px box of a person */
-  private boxOf(a: Actor): LabelBox {
-    const [x, y1] = this.toScreen(a.x, 0, a.z);
-    const y0 = this.toScreen(a.x, (a.pose[P.hipY]! + HEAD_TOP) * a.scale, a.z)[1];
-    const w = 0.68 * this.view.scale;
-    return { x: x - w / 2, y: y0, w, h: y1 - y0 + 0.12 * this.view.scale };
+  /** close to somebody, and with them wherever they go */
+  private approach(id: AgentId): void {
+    const a = this.inside(id);
+    if (!a || this.widget) return;
+    this.followId = id;
+    const close = Math.max(this.orbit.fit() * 1.7, Math.min(this.h / 6.4, 190 * this.view.dpr)) / this.view.dpr / UNIT;
+    this.fly({ x: a.x, y: LOOK_AT, z: a.z, scale: Math.max(close, this.orbit.scale) });
+  }
+  /** turn and move so that somebody who is out of sight is in the picture */
+  private goTo(id: AgentId): void {
+    const a = this.inside(id);
+    if (!a) return;
+    this.letGo(true);
+    const { yaw } = this.orbit;
+    let best = yaw;
+    for (let i = 0; i < 12; i++) {
+      // from the nearest side without the trunk in between
+      best = yaw + ((i % 2 ? 1 : -1) * Math.ceil(i / 2) * Math.PI) / 9;
+      if (!this.behindTrunk(a, best)) break;
+    }
+    this.fly({ yaw: best, x: a.x, y: LOOK_AT, z: a.z });
+  }
+  /** the whole face is behind the trunk of the big tree, seen from `yaw` */
+  private behindTrunk(a: Actor, yaw = this.orbit.yaw): boolean {
+    if (this.widget) return false;
+    const f = yaw + Math.PI / 4;
+    const [s, c] = [Math.sin(f), Math.cos(f)];
+    const [dx, dz] = [TREE.x - a.x, TREE.z - a.z];
+    const far = dx * s + dz * c;
+    const aside = Math.abs(dx * c - dz * s);
+    return far > 0.3 && aside < TRUNK.r - 0.18 && (a.pose[P.hipY]! + FACE) * a.scale + far * Math.tan(this.view.cam.pitch) < TRUNK.top;
+  }
+  hidden(a: Actor): boolean {
+    return this.behindTrunk(a);
   }
   agentScreenRect(id: AgentId): { x: number; y: number; width: number; height: number } | null {
-    const a = this.sim.actors.get(id);
+    const a = this.inside(id);
     if (!a) return null;
-    const b = this.boxOf(a);
+    const b = this.tags.boxOf(a);
     const d = this.view.dpr;
     return { x: b.x / d, y: b.y / d, width: b.w / d, height: b.h / d };
   }
@@ -329,12 +943,27 @@ export class ParkEngine implements OfficeEngine {
 
   setPaused(paused: boolean): void {
     this.paused = paused;
+    if (paused) {
+      this.sent.cancel();
+      this.putDown();
+    }
     this.wake();
   }
-  /** something shown changed: paint soon, but never more often than about 60 times a second */
+  /** pictures a second that whatever moves by itself never goes beyond on the widget and the second screen; the island itself may. The main window has no such number */
+  private get cap(): number | undefined {
+    return this.maxFps ?? (this.widget ? WIDGET_FPS : undefined);
+  }
+  /** something shown changed: paint soon, but never more often than about 60 times a second, or than `cap` allows */
   private wake(): void {
-    this.asked = true;
-    this.schedule(Math.max(0, 15 - (performance.now() - this.paintedAt)));
+    this.asked = this.news = true;
+    this.schedule(Math.max(0, (this.cap ? 1000 / this.cap : 15) - (performance.now() - this.paintedAt)));
+  }
+  /** something moves: the very next picture of the display */
+  private flow(): void {
+    this.asked = this.island = true;
+    later.moves(this, true);
+    if (!this.flowing) this.wishedAt ||= performance.now();
+    this.schedule(0);
   }
   private schedule(ms: number): void {
     if (this.destroyed || this.paused || document.hidden) {
@@ -342,6 +971,7 @@ export class ParkEngine implements OfficeEngine {
       this.timer = null;
       this.last = 0;
       this.hiddenAt ||= performance.now();
+      later.moves(this, false);
       return;
     }
     if (this.raf) return;
@@ -357,233 +987,366 @@ export class ParkEngine implements OfficeEngine {
   private tick(ts: number): void {
     this.raf = 0;
     if (this.destroyed || this.paused || document.hidden) return;
-    const dt = this.last ? Math.min(0.1, (ts - this.last) / 1000) : 1 / 30;
+    if (!this.held && this.early(ts)) {
+      this.raf = requestAnimationFrame((t) => this.tick(t));
+      return;
+    }
+    const gap = this.last ? (ts - this.last) / 1000 : 0;
     this.last = ts;
     if (this.hiddenAt && performance.now() - this.hiddenAt > AWAY_MS) this.sim.settle();
     this.hiddenAt = 0;
+    const { refresh } = this.rate;
+    // a movement that begins now did not begin with the last picture, which may be long ago, but with the wish
+    const begun = this.wishedAt ? Math.max((ts - this.wishedAt) / 1000, refresh / 2) : refresh;
+    // what is on its way at a slower rate goes on by the time that passed, or it would come late
+    const flow = Math.min(gap || refresh, this.flowing ? HITCH : this.slowly && !this.wishedAt ? LONGEST : Math.min(begun, HITCH));
+    // whoever sets out now did not begin with the last picture either: their first step is one picture long
+    const first = !this.flowing && !this.slowly && (this.rested || this.sim.moving);
+    if (this.flowing) this.rate.next(gap, !this.drew ? 'nothing' : this.passing ? 'park' : 'people');
+    this.wishedAt = 0;
+    if (this.opens) this.opens--;
+    if (this.wish && !this.opens) {
+      this.orbit.fly(this.wish);
+      this.wish = null;
+    }
     try {
-      this.advance(dt);
+      const { turning, busy } = this.orbit;
+      this.advance(first ? refresh : Math.min(gap || refresh, LONGEST), flow);
+      this.pose(turning, busy);
       // at rest nothing is drawn: this is only the look at the clock, once a second
       const now = this.now();
       const minute = Math.floor(now / 60_000);
-      if (this.asked || this.pace(now) || minute !== this.paintedMinute) this.paint();
-      this.paintedMinute = minute;
+      const fps = this.pace(now);
+      const due = fps > 0 && (!this.held || performance.now() - this.paintedAt > 1000 / fps - 4);
+      // some words count the minutes
+      const older = minute !== this.paintedMinute && this.tags.speaking;
+      this.drew = this.lively() || ((this.asked || due || older) && !this.early(ts));
+      if (this.drew) {
+        this.paint();
+        this.shownAt = ts;
+      }
+      if (this.drew || !older) this.paintedMinute = minute;
+      this.tell();
     } catch (err) {
       console.error('[park] frame failed', err);
       this.schedule(1000);
       return;
     }
-    this.schedule(1000 / (this.pace(this.now()) || 1));
+    // under a hand the clock runs with the display, painted or not: the first pull knows its time
+    this.flowing = this.held || this.wish !== null || this.lively();
+    this.slowly = !this.flowing && this.stirs();
+    later.moves(this, this.held || (!this.gpu.lost && (this.orbit.busy || this.softLeft > 0)));
+    const fps = this.pace(this.now());
+    this.rested = !this.flowing && fps === 0;
+    this.schedule(this.flowing ? 0 : 1000 / (fps || 1));
+    this.lookAgain();
   }
-  /** frames per second this moment is worth; 0: nothing moves */
+  /**
+   * Less than `cap` allows has passed since the last picture, and the island does not move. The timer
+   * ends a little before its time, and a quick display has pictures in between: those are let go by,
+   * so the pictures come evenly, a little fewer rather than more. The ms is for the unsteady clock.
+   */
+  private early(ts: number): boolean {
+    const { cap } = this;
+    return cap !== undefined && !this.island && !this.passing && !this.wish && !this.lively() && ts - this.shownAt < 1000 / cap - 1;
+  }
+  /** a hand is on the island, still or not */
+  private held = false;
+  /** when a movement was asked for that no picture shows yet, ms */
+  private wishedAt = 0;
+  /** after the last picture something was still on its way, at the rate of `cap` */
+  private slowly = false;
+  /** … or nothing at all moved: the clock is looked at once a second */
+  private rested = false;
+  /** the last tick painted something */
+  private drew = false;
+  /** something moves by itself: people, crowns, words */
+  private stirs(): boolean {
+    return this.fading || this.gliding || this.sim.moving;
+  }
+  /**
+   * Something moves that the eye follows: every picture of the display counts. That is the island
+   * everywhere; what moves by itself only where no `cap` slows it down (with a step in every second
+   * picture somebody who walks would jerk).
+   */
+  private lively(): boolean {
+    return !this.gpu.lost && (this.orbit.busy || this.softLeft > 0 || (this.cap === undefined && this.stirs()));
+  }
+  /** frames per second this moment is worth besides that; 0: nothing moves */
   private pace(now: number): number {
     if (this.gpu.lost) return 0;
-    const cap = this.maxFps ?? (this.widget ? 15 : 30);
-    if (this.sim.moving || this.target) return cap;
+    const { cap } = this;
+    if (cap && this.stirs()) return cap;
+    if (this.sim.moving) return WALK_FPS;
+    // one more picture when the camera has come to rest, or for a thing that waits for it
+    if (this.passing || this.coming.size) return 30;
     if (this.reduced) return 0;
     const life = this.sim.life(now);
     if (life === 'none') return 0;
-    const slow = life === 'slow' || (this.focusMode && ![...this.sim.actors.values()].some((a) => needsMe(a.level)));
-    if (slow) return life === 'slow' ? (this.widget ? 2 : 4) : 0;
-    return Math.min(cap, this.widget ? 8 : AMBIENT_FPS);
+    if (life === 'slow') return this.widget ? 2 : 4;
+    if (this.focusMode && !this.someoneWaits()) return 0;
+    return Math.min(cap ?? 30, this.widget ? 8 : AMBIENT_FPS);
+  }
+  private someoneWaits(): boolean {
+    for (const a of this.sim.actors.values()) if (needsMe(a.level)) return true;
+    return false;
+  }
+  /** the page shows whether this is the main view */
+  private tell(): void {
+    const { home } = this.orbit;
+    if (home === this.home) return;
+    this.home = home;
+    this.emit('view', home);
   }
   private quiet(): boolean {
     return this.reduced || this.focusMode;
   }
-  private advance(dt: number): void {
+  /** a crown becomes thin or whole again, a thing comes through; words glide */
+  private fading = false;
+  private gliding = false;
+  /** `dt` s for the people, `flow` s for everything the eye follows */
+  private advance(dt: number, flow = dt): void {
     const now = this.now();
     if (Math.floor(localHour(now)) !== this.presenceHour) this.sync();
+    // the park lets go of somebody itself, as when their session ends: they are on their way down, and out of the hand
+    if (this.down?.lifts && this.down.on!.a.air?.to !== null) this.putDown();
+    const hand = this.down?.lifts ? this.at(this.down.x, this.down.y) : null;
+    // the hand is where it is on the picture that comes now: that one first, if the wheel turns or the island still comes to rest
+    if (hand) {
+      this.orbit.step(flow);
+      this.carry(...hand);
+    }
     this.sim.step(dt, now, this.quiet());
     if (this.reduced) this.sim.settle();
-    if (this.followId) {
-      const a = this.sim.actors.get(this.followId);
-      if (a) {
-        const [x, y] = toPicture(a.x, 0.8, a.z);
-        const to = this.inside(x, y);
-        if (Math.hypot(to.x - this.view.x, to.y - this.view.y) > 0.01) this.target = to;
-      }
+    // … and they are at another height now
+    if (hand) this.carry(...hand);
+    else {
+      // whoever is still in the air is not followed: first they come down
+      const f = this.followId ? this.inside(this.followId) : undefined;
+      if (f && !f.air) this.orbit.follow(f.x, LOOK_AT, f.z, dt);
+      this.orbit.step(flow);
     }
-    if (this.target) {
-      const f = Math.min(1, dt * 6);
-      this.view.x += (this.target.x - this.view.x) * f;
-      this.view.y += (this.target.y - this.view.y) * f;
-      if (Math.hypot(this.target.x - this.view.x, this.target.y - this.view.y) < 0.01) this.target = null;
+    this.fading = false;
+    this.veils.start();
+    for (const a of this.sim.actors.values())
+      if (!a.outside && this.veils.add(a, flow, this.view.cam, a.x, a.y + (a.pose[P.hipY]! + FACE) * a.scale, a.z, this.reduced)) this.fading = true;
+    this.veils.end();
+    for (const [key, s] of this.coming) {
+      if (s.step(flow, 0.01)) this.fading = true;
+      else if (s.goal === 0) this.coming.delete(key);
     }
+    this.flowBy += flow;
+    this.softLeft = Math.max(0, this.softLeft - flow);
   }
+  /** s since the words were last put in their places */
+  private flowBy = 0;
   step(ms: number): void {
     for (let left = ms / 1000; left > 1e-6; left -= 1 / 30) this.advance(Math.min(left, 1 / 30));
-    this.paint();
+    this.paint(true);
+    this.tell();
   }
 
-  private paint(): void {
+  /** whether the camera moved since the last picture, or a moment ago; `rest`: take it as resting */
+  private underWay(rest: boolean): boolean {
+    const v = this.view;
+    const s = this.seen;
+    const now = performance.now();
+    const other = v.x !== s.x || v.y !== s.y || v.scale !== s.scale || v.cam !== s.cam;
+    if (other) this.slid = true;
+    if (rest) this.movedAt = -1e9;
+    else if (other) this.movedAt = now;
+    s.x = v.x;
+    s.y = v.y;
+    s.scale = v.scale;
+    s.cam = v.cam;
+    return now - this.movedAt < (this.down ? HELD_MS : REST_MS);
+  }
+  /** the model of a small thing; null: it is not there yet, and nothing is made while the island moves */
+  private propOf(kind: PropKind, tint: number, make = true): GpuMesh | null {
+    let all = this.propGpu.get(kind);
+    if (!all) this.propGpu.set(kind, (all = []));
+    const i = Math.abs(Math.trunc(tint) || 0) % PROP_TINTS[kind].length;
+    if (!make) return all[i] ?? null;
+    return (all[i] ??= this.gpu.mesh(propMesh(kind, i)));
+  }
+  /** things that had no model in a movement, by kind and colour: how much of them is still missing, 1 … 0 */
+  private readonly coming = new Map<string, Spring>();
+  /** how much of this thing is missing in this picture, 0 … 1; `there`: it has a model */
+  private missing(p: Prop, there: boolean): number {
+    if (there && !this.coming.size) return p.fade;
+    const key = `${p.kind} ${p.tint}`;
+    let s = this.coming.get(key);
+    if (!there) {
+      if (!s) this.coming.set(key, new Spring(1, COME));
+      return 1;
+    }
+    if (!s) return p.fade;
+    if (this.reduced) s.set(0);
+    else s.go(0);
+    if (s.busy) this.fading = true;
+    return Math.max(p.fade, s.at);
+  }
+  /** everything that moves by itself, small things included */
+  private things(): Drawable[] {
+    const { list } = this;
+    list.length = 0;
+    for (const a of this.sim.actors.values()) {
+      if (a.outside) {
+        // all of them would stand in one spot; what they look like is made while they wait
+        this.meshOf(a, true);
+        continue;
+      }
+      let f = this.figures.get(a);
+      if (!f || f.look !== this.dressed) {
+        const mesh = this.meshOf(a, this.flowing);
+        if (mesh) {
+          if (!f) this.figures.set(a, (f = { mesh, model: new Float32Array(16), bones: new Float32Array(16 * MAX_BONES), shadow: true, look: this.dressed }));
+          f.mesh = mesh;
+          f.look = this.dressed;
+        } else if (!f) continue;
+      }
+      setBones(f.bones, a.pose);
+      trs(a.x, a.y, a.z, a.yaw, 0, 0, a.scale, a.scale, f.model);
+      f.ghost = a.level === 'unconfirmed' ? 1 : 0;
+      list.push(f);
+    }
+    this.props.length = 0;
+    this.sim.props(this.props);
+    let i = 0;
+    for (const p of this.props) {
+      if (p.fade >= 1) continue;
+      const mesh = this.propOf(p.kind, p.tint, !this.flowing);
+      const fade = this.missing(p, mesh !== null);
+      if (!mesh || fade >= 1) continue;
+      let d = this.propDraw[i];
+      if (!d) this.propDraw.push((d = { mesh, model: new Float32Array(16) }));
+      i++;
+      d.mesh = mesh;
+      // a flag is thin cloth: from its own side it would be a line, so it turns on its stick with whoever looks
+      const yaw = p.kind === 'flag' ? p.yaw + this.orbit.yaw : p.yaw;
+      trs(p.x, p.y, p.z, yaw, p.pitch, p.roll, p.scale, p.scale, d.model);
+      d.shadow = CASTS.has(p.kind);
+      d.fade = fade;
+      list.push(d);
+    }
+    // at rest everything has its model: whoever still waits is a thing that has gone
+    if (!this.flowing) for (const [key, s] of this.coming) if (s.goal === 1) this.coming.delete(key);
+    return list;
+  }
+
+  /** `rest`: a finished picture, wherever the camera is on its way to */
+  private paint(rest = false): void {
     if (this.destroyed) return;
     this.paintedAt = performance.now();
-    this.asked = false;
-    const list: Drawable[] = [];
-    for (const a of this.sim.actors.values()) {
-      let b = this.bones.get(a.id);
-      if (!b) this.bones.set(a.id, (b = new Float32Array(16 * MAX_BONES)));
-      setBones(b, a.pose);
-      list.push({ mesh: this.meshOf(a), model: trs(a.x, 0, a.z, a.yaw, 0, 0, a.scale), bones: b, shadow: true, ghost: a.level === 'unconfirmed' ? 1 : 0 });
-    }
-    if (!this.widget) {
-      const t = this.quiet() ? 0 : this.sim.t;
-      for (const [k, r, s] of [[0, 0.72, 1], [2.1, 0.95, 0.85]] as const) {
-        const u = t * 0.11 + k;
-        list.push({ mesh: this.duckGpu, model: trs(POND.x + Math.sin(u) * r, -0.03 + Math.sin(t * 1.6 + k) * 0.008, POND.z + Math.cos(u) * r, u + Math.PI / 2, 0, 0, s) });
-      }
-    }
+    const list = this.things();
+    const moving = this.underWay(rest);
+    if (moving && !this.passing) this.rate.begin();
+    // where everything stands now is where the words belong
+    if (!moving && this.passing) this.news = true;
+    if (moving || rest) this.softLeft = 0;
+    else if (this.passing && this.how.share! < 0.995) this.keepSoft();
+    this.passing = this.how.moving = moving;
     const k = Math.min(1, Math.sqrt(MAX_PIXELS / (this.w * this.h)));
+    this.how.share = moving ? this.rate.share : 1;
     const [gw, gh] = [Math.max(1, Math.round(this.w * k)), Math.max(1, Math.round(this.h * k))];
-    this.gpu.render(gw, gh, { ...this.view, scale: this.view.scale * k, dpr: this.view.dpr * k }, list);
+    const v = this.view;
+    const o = this.scaled;
+    o.x = v.x;
+    o.y = v.y;
+    o.cam = v.cam;
+    o.scale = v.scale * k;
+    o.dpr = v.dpr * k;
+    const part = this.gpu.render(gw, gh, o, list, this.how);
+    // before the page canvas takes it over: the card does not change its work once more for the mark
+    if (this.weighs && moving) this.weigh();
     const c = this.ctx;
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.globalAlpha = 1;
-    c.clearRect(0, 0, this.w, this.h);
-    if (!this.widget) {
-      c.fillStyle = PAPER;
-      c.fillRect(0, 0, this.w, this.h);
+    if (part) {
+      // the whole picture is replaced, also where it is empty
+      c.globalCompositeOperation = 'copy';
+      c.drawImage(this.gpu.canvas, 0, gh - part.h, part.w, part.h, 0, 0, this.w, this.h);
+      c.globalCompositeOperation = 'source-over';
+    } else {
+      c.clearRect(0, 0, this.w, this.h);
+      if (!this.widget) {
+        c.fillStyle = PAPER;
+        c.fillRect(0, 0, this.w, this.h);
+      }
     }
-    if (!this.gpu.lost) c.drawImage(this.gpu.canvas, 0, 0, this.w, this.h);
-    this.labels();
-  }
-
-  private labels(): void {
-    const c = this.ctx;
     // the largest widget is read from further away
-    const d = this.view.dpr * (this.widget && typeof this.scaleOpt === 'number' && this.scaleOpt >= 3 ? 1.2 : 1);
-    const now = this.now();
-    this.hits.length = 0;
-    const boxes: LabelBox[] = [];
-    const meets = (a: LabelBox, b: LabelBox, p: number): boolean => a.x < b.x + b.w + p && b.x < a.x + a.w + p && a.y < b.y + b.h + p && b.y < a.y + a.h + p;
-    const all = [...this.sim.actors.values()].sort((p, q) => p.x + p.z - q.x - q.z);
-    const person = new Map(all.map((a) => [a, this.boxOf(a)]));
-    for (const a of all) if (a.kind !== 'me' && !a.leaving) this.hits.push({ id: a.id, ...person.get(a)!, bubble: false, delivered: false, depth: a.x + a.z });
-    // a helper's own request is shown by the lead (one bubble per request)
-    const speak = this.sim.roster
-      .filter((e) => needsMe(e.level) || e.level === 'delivered' || e.level === 'unconfirmed' || e.agent.id === this.hovered || e.agent.id === this.selected)
-      .map((e) => this.sim.actors.get(e.agent.id))
-      .filter((a): a is Actor => a !== undefined)
-      .sort((a, b) => Number(b.id === this.hovered) - Number(a.id === this.hovered));
-    const speaking = new Set<Actor>();
-    // drawn last in the widget: they step out of the way of every bubble
-    const short: [Actor, LabelBox][] = [];
-    const draw: { y: number; f: () => void }[] = [];
-    let room = this.widget ? 2 : 14;
-    // the short form: who needs the user is never only a gesture
-    const sign = (a: Actor, p: LabelBox): void => {
-      if (!needsMe(a.level)) return;
-      let b: LabelBox;
-      if (this.widget) {
-        // a round mark on the head's corner, never on the face and under everybody's bubbles
-        const w = clamp(0.24 * this.view.scale, 13 * d, 20 * d);
-        b = { x: Math.min(p.x + p.w - w * 0.55, this.w - w - 2 * d), y: Math.max(2 * d, p.y - w * 0.3), w, h: w };
-        for (const q of boxes) if (meets(b, q, 1 * d)) b.y = Math.max(b.y, q.y + q.h + 2 * d);
-        drawMark(c, b, a.level, d);
-      } else {
-        const name = a.snap.displayName;
-        const s = measureBubble(c, name, '', a.level, d, true);
-        b = { x: p.x + p.w / 2 - s.w / 2, y: Math.max(2 * d, p.y - s.h * 1.1), ...s };
-        drawBubble(c, b, 0, 0, name, '', a.level, d, true);
-      }
-      this.hits.push({ id: a.id, ...b, bubble: true, delivered: false, depth: 1e3 });
-      speaking.add(a);
-    };
-    // my own name keeps its place: bubbles of the people around me go above it
-    const mine = this.sim.actors.get(ME_ID);
-    if (mine) {
-      const p = person.get(mine)!;
-      boxes.push(drawName(c, mine.snap.displayName, p.x + p.w / 2, p.y - 8 * d, d, { bold: true }));
+    const d = v.dpr * (this.widget && typeof this.scaleOpt === 'number' && this.scaleOpt >= 3 ? 1.2 : 1);
+    this.gliding = this.tags.step(this.flowBy, d, this.news, rest || this.reduced, rest);
+    this.tags.draw();
+    if (this.softLeft > 0) {
+      const u = this.softLeft / SHARPEN;
+      c.globalAlpha = u * u * (3 - 2 * u);
+      c.drawImage(this.soft!, 0, 0);
+      c.globalAlpha = 1;
     }
-    for (const a of speak) {
-      const p = person.get(a)!;
-      if (room <= 0) {
-        if (this.widget) short.push([a, p]);
-        else sign(a, p);
-        continue;
-      }
-      const hot = needsMe(a.level) || a.id === this.hovered || a.id === this.selected;
-      const line = a.level === 'delivered' && !hot ? engineStrings(this.locale).toReview : a.level === 'unconfirmed' && !hot ? '' : a.level === 'calm' ? a.snap.status === 'resting' ? statusLabel('resting', this.locale) : engineStrings(this.locale).idle : levelLine(a.level, a.who, now, this.locale).replace(/ · /g, ' ');
-      let name = this.widget ? clipUnits(a.snap.displayName, 14) : a.snap.displayName;
-      // the widget says only what it is ("等你授权"); what exactly is on the hover card
-      const say = this.widget && needsMe(a.level) ? line.split(/[：:]/)[0]! : line;
-      let text = clipUnits(say, this.widget ? 24 : 34);
-      let m = measureBubble(c, name, text, a.level, d, this.widget);
-      // too wide for the smallest widget: the name gives way first, the state last
-      for (let n = 12; this.widget && n >= 6 && m.w > this.w - 10 * d; n -= 2) m = measureBubble(c, (name = clipUnits(a.snap.displayName, n)), text, a.level, d, true);
-      for (let n = 22; this.widget && n >= 6 && m.w > this.w - 10 * d; n -= 2) m = measureBubble(c, name, (text = clipUnits(say, n)), a.level, d, true);
-      const b: LabelBox = { x: clamp(p.x + p.w / 2 - m.w / 2, 4 * d, Math.max(4 * d, this.w - m.w - 6 * d)), y: p.y - m.h - 9 * d, ...m };
-      if (a.level === 'waiting' || a.level === 'maybeWaiting') b.y -= 0.1 * this.view.scale;
-      const free = this.widget ? null : this.freePlace(a, b, person, boxes, d);
-      if (free) Object.assign(b, free);
-      else for (let i = 0; i < 12; i++) {
-        const o = boxes.find((q) => meets(b, q, 3 * d));
-        if (!o) break;
-        b.y = o.y - b.h - 5 * d;
-      }
-      b.y = Math.max(4 * d, b.y);
-      // no room left above (the widget): better one bubble less than one over another
-      if (boxes.some((q) => meets(b, q, 0))) {
-        if (this.widget) {
-          short.push([a, p]);
-          continue;
-        }
-        b.y = p.y + p.h + 4 * d;
-      }
-      boxes.push(b);
-      room--;
-      speaking.add(a);
-      const [say1, say2] = [name, text];
-      draw.push({ y: b.y, f: () => drawBubble(c, b, p.x + p.w / 2, p.y - 1 * d, say1, say2, a.level, d, this.widget) });
-      this.hits.push({ id: a.id, ...b, bubble: true, delivered: a.level === 'delivered', depth: 1e3 });
+    this.flowBy = 0;
+    this.asked = this.news = this.island = false;
+    if (!this.refining && this.tags.coarse) {
+      this.refining = true;
+      later.add(this.refine(), true);
     }
-    // from the top down, so that no tail runs over somebody's words
-    for (const q of draw.sort((q, r) => q.y - r.y)) q.f();
-    for (const [a, p] of short) sign(a, p);
-    // the widget has no names, and the folded people are a chip of its page (ui/widget/forms.tsx)
-    if (this.widget) return;
-    for (const a of all) {
-      if (speaking.has(a) || a.kind === 'me') continue;
-      const near = a.id === this.hovered || a.id === this.selected;
-      if (a.kind === 'resident' && !near && !this.tagsAlways) continue;
-      if (a.helper && !near) continue;
-      const p = person.get(a)!;
-      const x = p.x + p.w / 2;
-      const y = p.y - 8 * d;
-      const w = a.snap.displayName.length * 12 * d;
-      const box = { x: x - w / 2, y: y - 6 * d, w, h: 12 * d };
-      if (!near && boxes.some((q) => meets(box, q, 0))) continue;
-      boxes.push(drawName(c, a.snap.displayName, x, y, d, { muted: a.kind === 'resident' }));
+    if (part && !this.warmed) {
+      this.warmed = true;
+      whenIdle(() => this.warm());
     }
   }
+  /** the words as they are on their way: painted before the first gesture, and new ones as they come */
+  private *refine(): Chore {
+    if (!this.destroyed) yield* this.tags.refining();
+    this.refining = false;
+  }
+  private refining = false;
+  /** the last picture in motion, over the sharp one until that has come through */
+  private soft: HTMLCanvasElement | null = null;
+  private softLeft = 0;
+  private keepSoft(): void {
+    const s = (this.soft ??= document.createElement('canvas'));
+    if (s.width !== this.w || s.height !== this.h) [s.width, s.height] = [this.w, this.h];
+    const c = s.getContext('2d');
+    if (!c) return;
+    c.globalCompositeOperation = 'copy';
+    c.drawImage(this.canvas, 0, 0);
+    this.softLeft = SHARPEN;
+  }
+  /** what a movement needs has been made, or is about to be */
+  private warmed = false;
+  /** the first gesture finds everything made: a picture in motion, drawn once unseen, and all small things */
+  private warm(): void {
+    if (this.destroyed || this.gpu.lost) return;
+    const list = this.things();
+    if (list[0]) list.push({ ...list[0], fade: 0.5 });
+    const thin = this.veils.thin.map((t) => ({ n: 1, holes: t.holes }));
+    this.gpu.render(this.gpu.canvas.width, this.gpu.canvas.height, this.scaled, list, { moving: true, thin, paper: this.how.paper, unseen: true });
+    const kinds = Object.keys(PROP_TINTS) as Prop['kind'][];
+    const next = (): void => {
+      if (this.destroyed || this.gpu.lost) return;
+      const kind = kinds.pop();
+      if (!kind) return;
+      for (let tint = 0; tint < PROP_TINTS[kind].length; tint++) this.propOf(kind, tint);
+      whenIdle(next);
+    };
+    next();
+  }
+  private readonly scaled: ViewState = { x: 0, y: 0, scale: 1, dpr: 1 };
 
-  /** the nearest free place for a bubble that hides nobody's face; null when all are taken */
-  private freePlace(a: Actor, b: LabelBox, person: Map<Actor, LabelBox>, boxes: LabelBox[], d: number): { x: number; y: number } | null {
-    const heads = [...person].filter(([q]) => q !== a && !q.leaving).map(([q, p]) => ({ x: p.x, y: p.y, w: p.w, h: p.h * 0.5, weight: q.kind === 'resident' ? 2.5 : 4 }));
-    const last = this.bubbleAt.get(a.id);
-    let best: { x: number; y: number; key: string; cost: number } | null = null;
-    for (let row = 0; row <= 16; row++) {
-      const y = b.y - row * 0.25 * (b.h + 5 * d);
-      if (y < 4 * d) break;
-      for (const col of [0, -0.15, 0.15, -0.3, 0.3, -0.45, 0.45]) {
-        const x = clamp(b.x + col * b.w, 4 * d, Math.max(4 * d, this.w - b.w - 6 * d));
-        if (boxes.some((q) => x < q.x + q.w + 3 * d && q.x < x + b.w + 3 * d && y < q.y + q.h + 3 * d && q.y < y + b.h + 3 * d)) continue;
-        const key = `${col},${row}`;
-        let cost = row * 0.22 + Math.abs(col) * 1.6 - (key === last ? 0.7 : 0);
-        const tail = clamp(b.x + b.w / 2, x + 12 * d, x + b.w - 12 * d);
-        for (const q of heads) {
-          // right above somebody else's head it would read as their words
-          const gap = q.y - (y + b.h);
-          if (tail > q.x - 6 * d && tail < q.x + q.w + 6 * d && gap > -4 * d && gap < 34 * d && row > 0) cost += 5;
-          const ox = Math.min(x + b.w, q.x + q.w) - Math.max(x, q.x);
-          const oy = Math.min(y + b.h, q.y + q.h) - Math.max(y, q.y);
-          if (ox > 0 && oy > 0) cost += (q.weight * ox * oy) / (q.w * Math.min(q.h, b.h));
-        }
-        if (!best || cost < best.cost) best = { x, y, key, cost };
-      }
+  /** the painted head of somebody; null until it is there */
+  faceOf(a: Actor): HTMLImageElement | null {
+    const url = parkAvatar(a.snap.avatarSeed, 32, { kind: a.snap.kind, appearance: this.staff.get(a.snap.staffId ?? '')?.appearance });
+    if (!url) return null;
+    let img = this.faces.get(url);
+    if (!img) {
+      if (this.faces.size > 24) this.faces.clear();
+      img = new Image();
+      img.onload = () => this.wake();
+      img.src = url;
+      this.faces.set(url, img);
     }
-    if (best) this.bubbleAt.set(a.id, best.key);
-    return best && { x: best.x, y: best.y };
+    return img.complete && img.naturalWidth > 0 ? img : null;
   }
 
   // ------------------------------------------------------------------ input
@@ -592,117 +1355,438 @@ export class ParkEngine implements OfficeEngine {
     el.addEventListener(type, fn as EventListener, o);
     this.offs.push(() => el.removeEventListener(type, fn as EventListener, o));
   }
-  private hit(e: MouseEvent): Hit | null {
+  /** device px of the picture under the pointer */
+  private at(clientX: number, clientY: number): [number, number] {
     const r = this.canvas.getBoundingClientRect();
-    const x = (e.clientX - r.left) * this.view.dpr;
-    const y = (e.clientY - r.top) * this.view.dpr;
-    let best: Hit | null = null;
-    for (const h of this.hits) if (x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h && (!best || h.depth >= best.depth)) best = h;
-    return best;
+    return [(clientX - r.left) * this.view.dpr, (clientY - r.top) * this.view.dpr];
   }
-  private onIsland(e: MouseEvent): boolean {
-    const r = this.canvas.getBoundingClientRect();
-    const px = ((e.clientX - r.left) * this.view.dpr - this.w / 2) / this.view.scale + this.view.x;
-    const py = (this.h / 2 - (e.clientY - r.top) * this.view.dpr) / this.view.scale + this.view.y;
-    const [x, z] = fromPicture(px, py);
+  private hit(e: { clientX: number; clientY: number }): Hit | null {
+    const [x, y] = this.at(e.clientX, e.clientY);
+    return this.tags.at(x, y);
+  }
+  /** the ground plane where the point under a device px is `up` m above it */
+  private under(sx: number, sy: number, up: number): [number, number] {
+    return this.orbit.ground(sx, sy + up * this.view.cam.u[1] * this.view.scale);
+  }
+  /** somebody whose body is pressed, and where; null: this press lifts nobody */
+  private grip(e: PointerEvent): Grip | null {
+    if (this.widget || this.former || e.button !== 0 || e.shiftKey) return null;
+    const [sx, sy] = this.at(e.clientX, e.clientY);
+    const h = this.tags.at(sx, sy);
+    const a = h && !h.bubble && !h.away ? this.inside(h.id) : undefined;
+    if (!a) return null;
+    const feet = this.orbit.toScreen(a.x, a.y, a.z)[1];
+    const up = clamp((feet - sy) / this.view.cam.u[1] / this.view.scale, ...HOLDS);
+    const [x, z] = this.under(sx, sy, a.y + up);
+    return { a, up, x: a.x - x, z: a.z - z };
+  }
+  /** whoever is in the hand is under it, at the height they have now, also where they hang out over the edge */
+  private carry(sx: number, sy: number): void {
+    const on = this.down?.on;
+    if (!on) return;
+    const [x, z] = this.under(sx, sy, on.a.y + on.up);
+    this.sim.carry(...reach(this.sim.map, this.view.cam, this.orbit.ground(sx, sy), [x + on.x, z + on.z]), true);
+  }
+  /** the drag began on somebody, and up they go; whoever cannot be lifted leaves it to the island */
+  private lift(g: Grab): void {
+    const a = g.on?.a;
+    if (!a || this.sim.actors.get(a.id) !== a || !this.sim.lift(a.id)) return;
+    g.lifts = true;
+    // the island was only touched, and whoever the camera goes along with has to wait
+    this.orbit.forget();
+    this.orbit.pause();
+  }
+  /**
+   * Whoever is in the hand comes down, whatever has ended it; false: nobody is. The island had no part
+   * in it: it does not roll on. Nor does it turn if the button is still down: the rest of that press is
+   * for nobody.
+   */
+  private putDown(): boolean {
+    const g = this.down;
+    if (!g?.lifts) return false;
+    this.down = null;
+    this.held = false;
+    this.sim.drop();
+    if (this.canvas.hasPointerCapture?.(g.id)) this.canvas.releasePointerCapture(g.id);
+    this.cursor();
+    this.wake();
+    return true;
+  }
+  private onIsland(e: { clientX: number; clientY: number }): boolean {
+    const [x, z] = this.orbit.ground(...this.at(e.clientX, e.clientY));
     return edge(this.sim.map, x, z) <= 1.02;
+  }
+  /** what is under the pointer: a person or their bubble, a thing that can be touched, the ground; null beside the island */
+  pick(clientX: number, clientY: number): Picked | null {
+    return this.find(clientX, clientY, false);
+  }
+  /** `rests`: … that does not move: words that only pass there do not count */
+  private find(clientX: number, clientY: number, rests: boolean): Picked | null {
+    const [sx, sy] = this.at(clientX, clientY);
+    const h = this.tags.at(sx, sy, rests);
+    if (h) return { kind: 'person', id: h.id, bubble: h.bubble, delivered: h.delivered };
+    this.touchList.length = 0;
+    this.sim.touches(this.touchList);
+    const { cam } = this.view;
+    const [x, z] = this.orbit.ground(sx, sy);
+    let best: Touch | null = null;
+    let nearest = -Infinity;
+    let water: Touch | null = null;
+    for (const t of this.touchList) {
+      if (t.kind === 'pond') {
+        water = t;
+        continue;
+      }
+      let near: number;
+      if (t.kind === 'tree') {
+        const y = this.trees[t.index]!.meets(cam, x, z);
+        if (y === null) continue;
+        near = this.orbit.near(x + (cam.f[0] / cam.f[1]) * y, z + (cam.f[2] / cam.f[1]) * y, y);
+      } else {
+        if (!this.inBall(t, sx, sy)) continue;
+        near = this.orbit.near(t.x, t.z, t.y);
+      }
+      if (near <= nearest) continue;
+      nearest = near;
+      best = t;
+    }
+    if (best) return { kind: 'touch', touch: best, x: best.x, z: best.z };
+    // the water lies under everything else, and ends where the bank begins
+    if (water && Math.hypot((x - POND.x) / POND.rx, (z - POND.z) / POND.rz) <= 1) return { kind: 'touch', touch: water, x, z };
+    return edge(this.sim.map, x, z) <= 1 ? { kind: 'ground', x, z } : null;
+  }
+  /** a point of the picture is on the ball around a thing */
+  private inBall(t: Touch, sx: number, sy: number): boolean {
+    const [px, py] = this.orbit.toScreen(t.x, t.y, t.z);
+    return Math.hypot(px - sx, py - sy) <= t.r * this.view.scale;
+  }
+  /**
+   * What a click is for: what `pick()` finds. Only a duck swims on between two taps of a hand that stays
+   * where it is: what is there now, the water, the bank or the other duck, is still the first one.
+   */
+  private meant(e: PointerEvent): Picked | null {
+    const on = this.pick(e.clientX, e.clientY);
+    const was = this.tapped;
+    if (!was || on?.kind === 'person' || performance.now() - was.at > TAPS_MS) return on;
+    const [x, y] = this.at(e.clientX, e.clientY);
+    if (Math.hypot(x - was.x, y - was.y) > was.r) return on;
+    const duck = this.touchList.find((t) => t.kind === 'duck' && t.index === was.index);
+    return duck ? { kind: 'touch', touch: duck, x: duck.x, z: duck.z } : on;
+  }
+  /** a click on a thing: it answers, or nothing happens. The page hears only of the pile, and whoever is chosen stays chosen */
+  private touch({ touch, x, z }: Extract<Picked, { kind: 'touch' }>, e: PointerEvent): void {
+    if (touch.kind === 'folders') {
+      // the page opens it, and it has been looked at: the next state takes the folder away
+      const id = this.sim.topFolder;
+      if (id) this.emit('openDelivery', id);
+      return;
+    }
+    if (touch.kind === 'duck') {
+      const [sx, sy] = this.at(e.clientX, e.clientY);
+      this.tapped = { index: touch.index, x: sx, y: sy, r: touch.r * this.view.scale, at: performance.now() };
+    }
+    this.shown(this.sim.touch(touch.kind, touch.index, x, z));
+  }
+  /** `yes`: something came of it, and the next picture shows it */
+  private shown(yes: boolean): boolean {
+    if (yes) this.wake();
+    return yes;
+  }
+  /**
+   * The ground this press may send me to. None while somebody is chosen (it only lets go of them) or the
+   * island moves (it only stops it), none while I stand for the photo, and none for the hand that moves it
+   * aside.
+   */
+  private wayTo(e: PointerEvent): { x: number; z: number } | null {
+    if (this.widget || this.former || this.down || e.button !== 0 || e.shiftKey || this.selected || this.orbit.rolling) return null;
+    const on = this.pick(e.clientX, e.clientY);
+    return on?.kind === 'ground' ? on : null;
+  }
+  /** during the photo only this answers a click: the words, or the head at the edge, of somebody who waits for the user */
+  private asks(h: Hit | null): h is Hit {
+    return h !== null && (h.bubble || h.away) && this.sim.actors.get(h.id)?.level === 'waiting';
   }
   private setOver(over: boolean): void {
     if (over === this.over) return;
     this.over = over;
     this.emit('pointerOverContent', over);
   }
-  private setHover(id: AgentId | null): void {
-    if (id === this.hovered) return;
+  /** `again`: they are told also when it is who it was */
+  private setHover(id: AgentId | null, again = false): void {
+    const same = id === this.hovered;
+    if (same && !(again && id)) return;
     this.hovered = id;
-    this.canvas.style.cursor = id ? 'pointer' : '';
+    this.cursor();
     this.emit('hover', id && this.agentId(id));
-    this.wake();
+    if (!same) this.wake();
+  }
+  /** where the pointer is on the picture, for the words */
+  hand(): readonly [number, number] | null {
+    const p = this.pointer;
+    return p && this.at(p.clientX, p.clientY);
+  }
+  /**
+   * The pointer has not moved, but what is under it may be somebody else: asked once the island stands,
+   * and from then on until all words hang where they belong. Whoever is pointed at says more, and the
+   * others make room: that is asked about as well, but only so often, or it could go on for ever.
+   */
+  private lookAgain(): void {
+    const pile = this.sim.topFolder !== null;
+    if (pile !== this.pile) this.doubt();
+    this.pile = pile;
+    if (this.passing || this.held || !(this.slid || this.unsure)) return;
+    const at = this.hand();
+    if (this.slid) {
+      this.slid = false;
+      this.doubt();
+      this.look('stands');
+    } else if (at && this.gliding && this.tags.soonAt(...at)) return;
+    else if (this.look('settled') && --this.answers === 0) this.unsure = false;
+    else if (!this.gliding && !this.asked && !this.goesOn()) this.unsure = false;
+  }
+  /** whoever is pointed at is there for a moment only: they walk, or will, as after they were put down */
+  private goesOn(): boolean {
+    const a = this.hovered && this.inside(this.hovered);
+    return !!a && (a.v > 0 || !a.spot);
+  }
+  private doubt(): void {
+    this.unsure = true;
+    this.answers = ANSWERS;
+  }
+  /** who and what is under the pointer: it has moved; or the picture under it has come to rest, or the words have. True: somebody else */
+  private look(why: 'moved' | 'stands' | 'settled' = 'moved'): boolean {
+    const p = this.pointer;
+    if (!p) return false;
+    const was = this.hovered;
+    const again = why === 'stands';
+    const rests = why !== 'moved';
+    // a hand that let go beside the canvas, or a card that opened over it: no word of that comes before the next move
+    if (rests && document.elementFromPoint(p.clientX, p.clientY) !== this.canvas) this.leave();
+    else if (this.widget) {
+      const [x, y] = this.at(p.clientX, p.clientY);
+      const h = this.tags.at(x, y, rests);
+      this.setHover(h?.id ?? null, again);
+      this.setOver(h !== null || this.onIsland(p));
+    } else {
+      const on = this.find(p.clientX, p.clientY, rests);
+      this.overThing = this.former ? this.asks(this.tags.at(...this.at(p.clientX, p.clientY), rests)) : on?.kind === 'touch';
+      this.setHover(on?.kind === 'person' ? on.id : null, again);
+      this.cursor();
+    }
+    const other = this.hovered !== was;
+    if (other && !rests) this.doubt();
+    return other;
+  }
+  private leave(): void {
+    this.pointer = null;
+    this.overThing = false;
+    this.setHover(null);
+    this.cursor();
+    if (this.widget) this.setOver(false);
+  }
+  private cursor(): void {
+    const as = this.down?.drag && !this.widget ? 'grabbing' : (this.hovered && !this.former) || this.overThing ? 'pointer' : '';
+    if (this.canvas.style.cursor !== as) this.canvas.style.cursor = as;
   }
   private agentId(id: AgentId): AgentId | null {
     return id === ME_ID || staffIdOfResident(id) !== null ? null : id;
   }
   private bindInput(): void {
     const el = this.canvas;
+    if (!this.widget && el.tabIndex < 0) el.tabIndex = 0;
     this.listen<PointerEvent>(el, 'pointermove', (e) => {
+      this.pointer = { clientX: e.clientX, clientY: e.clientY };
       const g = this.down;
-      if (g) {
-        const dx = e.clientX - g.x;
-        const dy = e.clientY - g.y;
-        if (!g.drag && Math.hypot(dx, dy) > DRAG) {
-          g.drag = true;
-          this.followId = null;
-          this.target = null;
-          if (!this.widget) el.setPointerCapture?.(e.pointerId);
-        }
-        if (g.drag && !this.widget) {
-          const k = this.view.dpr / this.view.scale;
-          this.view.x = g.cx - dx * k;
-          this.view.y = g.cy + dy * k;
-          this.clampView();
-          this.wake();
-        }
-        if (g.drag) return;
+      if (g && g.id === e.pointerId) {
+        // the button went up where nobody told us, or while another one stays down: that is no `pointerup`
+        if (!(e.buttons & (g.button === 2 ? 2 : 1))) {
+          // the menu of a right button comes after it, and only if it did not pull
+          if (g.button === 2) this.noMenu = g.drag;
+          this.menu = null;
+          this.letDown(e.timeStamp);
+        } else if (this.dragged(g, e)) return;
       }
-      const h = this.hit(e);
-      this.setHover(h?.id ?? null);
-      if (this.widget) this.setOver(h !== null || this.onIsland(e));
+      this.look();
     });
-    this.listen<PointerEvent>(el, 'pointerleave', () => {
-      this.setHover(null);
-      if (this.widget) this.setOver(false);
-    });
+    this.listen<PointerEvent>(el, 'pointerleave', () => this.leave());
+    // wherever it goes down: a press on a card over the park is not the first half of a double click on the lawn
+    this.listen<PointerEvent>(window, 'pointerdown', () => (this.met = [this.met[1], null]), { capture: true });
     this.listen<PointerEvent>(el, 'pointerdown', (e) => {
-      if (e.button === 0) this.down = { x: e.clientX, y: e.clientY, cx: this.view.x, cy: this.view.y, drag: false };
+      this.noMenu = false;
+      this.sent.press(this.wayTo(e));
+      if (this.down || (e.button !== 0 && (e.button !== 2 || this.widget))) return;
+      const [x, y] = [e.clientX, e.clientY];
+      this.down = { id: e.pointerId, x, y, x0: x, y0: y, at: e.timeStamp, pan: e.button === 2 || e.shiftKey, on: this.grip(e), button: e.button, drag: false, lifts: false };
+      // the hand is on it: whatever it was doing, it comes to rest in it
+      if (!this.widget) this.grab();
     });
-    this.listen<PointerEvent>(window, 'pointercancel', () => (this.down = null));
+    // right after it, and only this one is told whether it is the second of two
+    this.listen<MouseEvent>(el, 'mousedown', (e) => this.sent.counted(e.detail));
+    this.listen<PointerEvent>(window, 'pointercancel', (e) => {
+      this.menu = null;
+      this.letDown(e.timeStamp);
+    });
+    this.listen<PointerEvent>(el, 'lostpointercapture', (e) => {
+      if (e.pointerId === this.down?.id) this.putDown();
+    });
+    this.listen<Event>(window, 'blur', (e) => {
+      // in the park also a press that has not moved yet: nobody is to be lifted by it later
+      if (this.down && (this.down.drag || !this.widget)) this.letDown(e.timeStamp);
+      this.held = false;
+    });
     this.listen<PointerEvent>(window, 'pointerup', (e) => {
       const g = this.down;
-      if (!g || e.button !== 0) return;
-      this.down = null;
+      if (!g || e.button !== g.button) return;
+      this.letDown(e.timeStamp);
+      if (g.button === 2) {
+        this.noMenu = g.drag;
+        if (this.menu && !g.drag) this.openMenu(this.menu.x, this.menu.y);
+        this.menu = null;
+        return;
+      }
       if (g.drag) return;
       const h = this.hit(e);
+      const on = this.meant(e);
+      this.met = [this.met[0], on?.kind ?? 'beside'];
+      this.sent.letGo(on?.kind === 'ground' && e.target === el ? on : null);
+      if (this.former) {
+        // the page ends the photo with it
+        if (this.asks(h)) this.emit('select', h.id);
+        return;
+      }
+      if (h?.away) {
+        this.goTo(h.id);
+        return;
+      }
+      if (on?.kind === 'touch') {
+        this.touch(on, e);
+        return;
+      }
       const staff = h ? staffIdOfResident(h.id) : null;
       if (staff !== null) this.emit('openStaff', staff);
       else if (h?.bubble && h.delivered) this.emit('openDelivery', h.id);
       else {
-        this.selected = h ? this.agentId(h.id) : null;
-        this.emit('select', this.selected);
+        const had = this.selected;
+        this.choose(h ? this.agentId(h.id) : null);
+        // nobody was chosen and nobody is: that is no news. The widget is told all the same, its cards close with it
+        if (had || this.selected || this.widget) this.emit('select', this.selected);
       }
-      this.wake();
     });
     this.listen<MouseEvent>(el, 'dblclick', (e) => {
+      const [first, second] = this.met;
+      if (!this.widget && !(first && second)) return;
       const h = this.hit(e);
+      if (h?.away) return;
       const id = h && this.agentId(h.id);
-      if (id) this.emit('activate', id);
+      if (id && !this.former) {
+        this.approach(id);
+        this.emit('activate', id);
+      } else if (this.widget ? !h && this.onIsland(e) : bare(first) && bare(second)) this.resetView();
     });
     this.listen<MouseEvent>(el, 'contextmenu', (e) => {
       e.preventDefault();
-      const h = this.hit(e);
-      this.emit('contextMenu', h && this.agentId(h.id), e.clientX, e.clientY);
+      // where the menu comes with the press, it waits for the release: it may become a drag
+      if (this.down?.button === 2) this.menu = { x: e.clientX, y: e.clientY };
+      else if (!this.noMenu) this.openMenu(e.clientX, e.clientY);
+      this.noMenu = false;
     });
     this.listen<WheelEvent>(
       el,
       'wheel',
       (e) => {
-        if (this.widget) return;
         e.preventDefault();
-        const r = el.getBoundingClientRect();
-        const ox = (e.clientX - r.left) * this.view.dpr - this.w / 2;
-        const oy = this.h / 2 - (e.clientY - r.top) * this.view.dpr;
-        const before = this.view.scale;
-        const { x, y } = this.view;
-        this.scaleOpt = this.getScale() * Math.exp(-clamp(e.deltaY, -240, 240) * 0.001);
-        this.applyScale();
-        const k = 1 / before - 1 / this.view.scale;
-        this.view.x = x + ox * k;
-        this.view.y = y + oy * k;
-        this.target = null;
-        this.clampView();
-        this.wake();
+        // lines and pages of an old wheel, as px
+        const by = clamp(e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 240 : 1), -240, 240);
+        if (this.widget) {
+          // the small island has one size: its wheel turns it
+          this.turnBy(by * WHEEL.turn * DEG);
+          return;
+        }
+        const k = Math.exp(-by * (e.ctrlKey ? WHEEL.pinch : WHEEL.size));
+        const [x, y] = this.at(e.clientX, e.clientY);
+        // on the way to all of them it is a step from the size they are going to have, as with the button
+        if (this.setOut && !this.broken) this.fly({ scale: this.getScale() * k });
+        // a touchpad sends many small steps: they are the movement itself
+        else this.orbit.zoomBy(k, x - this.w / 2, this.h / 2 - y, Math.abs(by) < WHEEL.fine);
+        this.scaleOpt = this.getScale();
+        this.aimed(this.scaleOpt);
+        this.flow();
       },
       { passive: false }
     );
+    if (this.widget) return;
+    // also when nothing has the focus: then nobody else wants the arrows
+    this.listen<KeyboardEvent>(window, 'keydown', (e) => {
+      if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented) return;
+      if (e.target !== el && e.target !== document.body) return;
+      e.preventDefault();
+      this.orbit.turnBy((e.key === 'ArrowRight' ? -KEY_TURN : KEY_TURN) * DEG, 0, e.repeat ? KEY_AHEAD * DEG : Infinity);
+      this.flow();
+    });
+  }
+  /** the pointer moves with its button down; true: it is on its way with the island */
+  private dragged(g: Grab, e: PointerEvent): boolean {
+    if (!g.drag && Math.hypot(e.clientX - g.x0, e.clientY - g.y0) > DRAG) {
+      g.drag = true;
+      this.sent.pulled();
+      if (!this.widget) {
+        if (g.pan) {
+          this.breakOff();
+          this.letGo(true);
+          // the few px that made it a drag are not caught up on
+          [g.x, g.y] = [e.clientX, e.clientY];
+        }
+        // who and what is under it afterwards is looked for once the hand is off and the island stands
+        this.slid = true;
+        this.overThing = false;
+        this.canvas.setPointerCapture?.(e.pointerId);
+        this.lift(g);
+        // nobody is under a hand that pulls; whoever is in it stays the one pointed at, and the page has nothing to hear
+        if (!g.lifts) this.setHover(null);
+      }
+      this.cursor();
+    }
+    if (this.widget) return g.drag;
+    if (g.lifts) {
+      // where they are is worked out for the picture itself (`advance`)
+      [g.x, g.y] = [e.clientX, e.clientY];
+      this.flow();
+      return true;
+    }
+    // the island feels the very first px; whether it was only a click shows later
+    if (!g.drag && (g.pan || g.on)) return false;
+    const [dx, dy] = [e.clientX - g.x, e.clientY - g.y];
+    [g.x, g.y] = [e.clientX, e.clientY];
+    if (g.pan) {
+      this.breakOff();
+      this.orbit.pan(dx * this.view.dpr, dy * this.view.dpr);
+      this.aimed();
+    } else this.orbit.drag(dx, dy, this.across());
+    this.flow();
+    return true;
+  }
+  /** the hand is gone, `at` ms */
+  private letDown(at: number): void {
+    if (this.putDown()) return;
+    const g = this.down;
+    this.down = null;
+    this.held = false;
+    this.cursor();
+    if (!g || this.widget) return;
+    if (!g.drag) this.orbit.forget();
+    else {
+      this.release(at);
+      if (g.pan) {
+        this.orbit.panned();
+        const far = Math.hypot(g.x - g.x0, g.y - g.y0);
+        this.placed = this.broken && (far > ASIDE_FAR || (far > ASIDE && at - g.at > BRIEF_MS));
+      }
+    }
+    this.wake();
+  }
+  private openMenu(x: number, y: number): void {
+    const h = this.hit({ clientX: x, clientY: y });
+    this.emit('contextMenu', h && this.agentId(h.id), x, y);
   }
 
   on<E extends keyof EngineEvents>(event: E, cb: EngineEvents[E]): () => void {
@@ -717,7 +1801,10 @@ export class ParkEngine implements OfficeEngine {
 
   destroy(): void {
     if (this.destroyed) return;
+    this.putDown();
     this.destroyed = true;
+    this.sent.cancel();
+    later.moves(this, false);
     if (this.raf) cancelAnimationFrame(this.raf);
     if (this.timer) clearTimeout(this.timer);
     for (const off of this.offs) off();
@@ -727,3 +1814,4 @@ export class ParkEngine implements OfficeEngine {
     this.gpu.destroy();
   }
 }
+

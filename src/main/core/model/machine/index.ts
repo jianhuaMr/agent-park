@@ -53,6 +53,9 @@ export class SessionMachine extends LifecycleLayer {
       case 'user.prompt':
         this.onPrompt(a, ev, live);
         break;
+      case 'user.command':
+        this.onCommand(a, ev);
+        break;
       case 'assistant.thinking':
       case 'assistant.text':
         this.onAssistant(a, ev, live);

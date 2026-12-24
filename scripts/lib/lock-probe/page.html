@@ -1,0 +1,38 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Agent Park window probe</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  canvas { width: 100%; height: 100%; display: block; }
+</style>
+<canvas id="c" tabindex="0"></canvas>
+<script>
+  // as the park does it: WebGL 2 on a canvas of its own, copied into the canvas of the page in every picture
+  const c = document.getElementById('c');
+  c.width = innerWidth;
+  c.height = innerHeight;
+  const page = c.getContext('2d');
+  const off = document.createElement('canvas');
+  [off.width, off.height] = [c.width, c.height];
+  const gl = off.getContext('webgl2', { powerPreference: 'low-power' });
+  const seen = (window.__seen = { pictures: 0, webgl: !!gl, lost: false, events: {} });
+  off.addEventListener('webglcontextlost', () => (seen.lost = true));
+  const paint = () => {
+    seen.pictures++;
+    if (gl) {
+      gl.enable(gl.SCISSOR_TEST);
+      for (let i = 0; i < 12; i++) {
+        const t = seen.pictures / 20 + i;
+        gl.scissor((i % 4) * (off.width / 4), Math.floor(i / 4) * (off.height / 3), off.width / 4, off.height / 3);
+        gl.clearColor(0.5 + 0.5 * Math.sin(t), 0.5 + 0.5 * Math.sin(t + 2), 0.5 + 0.5 * Math.sin(t + 4), 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+      }
+      page.globalCompositeOperation = 'copy';
+      page.drawImage(off, 0, 0);
+    }
+    requestAnimationFrame(paint);
+  };
+  requestAnimationFrame(paint);
+  for (const name of ['pointermove', 'pointerdown', 'pointerup', 'dblclick', 'wheel', 'contextmenu', 'keydown'])
+    addEventListener(name, () => (seen.events[name] = (seen.events[name] ?? 0) + 1), { passive: true });
+</script>

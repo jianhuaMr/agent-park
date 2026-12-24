@@ -74,6 +74,12 @@ export interface EngineEvents {
   openDepartment: (departmentId: string) => void;
   /** (WP12) the user clicked the desk of a person who is not in the office */
   openStaff: (staffId: string) => void;
+  /** (v0.1.1, park) the camera came to its main view (front, everything in the picture) or left it */
+  view: (home: boolean) => void;
+  /** (v0.1.1, park) the user let go of whom the camera followed, on the canvas itself */
+  follow: (id: AgentId | null) => void;
+  /** (v0.1.1) the group photo: everybody stands and the camera is there (true), or not any more */
+  gathered: (ready: boolean) => void;
 }
 
 export interface OfficeEngine {
@@ -122,6 +128,34 @@ export interface OfficeEngine {
    * none (it shows states only).
    */
   setCollab?(state: CollabState | null): void;
+  /**
+   * (v0.1.1) The group photo: everybody comes to the big tree and the camera in front of them;
+   * false: back to their seats, the camera to where it was. The same value again changes nothing.
+   * Optional: without it people are photographed where they are.
+   */
+  gather?(on: boolean): void;
+  /**
+   * (v0.1.1) The park as it stands there now, on a new canvas of w × h px: no names, no bubbles, no
+   * marks, no pointer. null: no picture now. Optional: engines without it take none.
+   */
+  photo?(w: number, h: number): HTMLCanvasElement | null;
+  /**
+   * (v0.1.1) The same picture without holding up the one on the screen: it is painted in parts, one
+   * with each picture of the display, all of them of this very moment. `got` hears of each, from the
+   * top; in the end true, or false when there is no picture (a part may be missing or empty then).
+   */
+  develop?(w: number, h: number, got: (part: PhotoStripe) => void): Promise<boolean>;
+  /**
+   * (v0.1.1) The scene in a hand outside the canvas (the widget's small handle): take hold of it,
+   * pull it (CSS px since the last time, to the right and down), let go (`at`: ms, as
+   * `Event.timeStamp`). It has its own weight, and less motion is the engine's matter.
+   * Optional: a scene that does not turn has none of them, and then there is no handle.
+   */
+  grab?(): void;
+  pull?(dx: number, dy?: number): void;
+  release?(at?: number): void;
+  /** (v0.1.1) how far the scene is turned from its front, radians; optional like the hand above */
+  getYaw?(): number;
   /** current scale in CSS px per world px, the unit `setOptions({ scale })` accepts (also after
    *  an 'auto' fit); any float (snapped as described at `EngineOptions.scale`). The UI zooms by
    *  multiplying it: `setOptions({ scale: getScale() * 1.2 })` (or `/ 1.2`); the engine clamps.
@@ -133,6 +167,14 @@ export interface OfficeEngine {
   /** screen-space bounding box of an agent in CSS px (for UI anchoring), or null */
   agentScreenRect(id: AgentId): { x: number; y: number; width: number; height: number } | null;
   destroy(): void;
+}
+
+/** (v0.1.1) `h` rows of the group photo from its row `y` on, counted from the top (`OfficeEngine.develop`) */
+export interface PhotoStripe {
+  y: number;
+  h: number;
+  /** RGBA, as `ImageData` has them */
+  pixels: Uint8ClampedArray<ArrayBuffer>;
 }
 
 export type CreateOfficeEngine = (opts: EngineOptions) => OfficeEngine;

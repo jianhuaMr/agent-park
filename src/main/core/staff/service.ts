@@ -50,6 +50,7 @@ import {
   type MigrationAgent
 } from './logic';
 import type { StaffStore } from './store';
+import { countToday, handedInToday, mergeToday, wantsToday } from './today';
 
 /** what the service needs from the registry */
 export interface StaffRegistryPort {
@@ -187,10 +188,21 @@ export class StaffService implements StaffHooks {
   }
 
   wantsTurn(id: AgentId, endedAt: number): boolean {
-    return turnCountable(this.file, id, endedAt);
+    return turnCountable(this.file, id, endedAt) || wantsToday(this.file, id, endedAt, this.clock());
+  }
+
+  /** (v0.1.1) pieces of work handed in today, for the group photo */
+  handedInToday(): number {
+    return handedInToday(this.file, this.clock());
   }
 
   turnDone(o: TurnOutcome): void {
+    if (o.kind === 'main' && countToday(this.file, { ...o, files: o.handedIn ?? !!o.items?.length }, this.clock())) {
+      this.store.changed();
+    }
+    if (o.countOnly) return;
+    // looked at for the day's count only: the person's record has it, or began later
+    if (!o.revision && !turnCountable(this.file, o.agentId, o.endedAt)) return;
     const sid = this.bound.get(o.agentId);
     if (sid) return this.applyTurn(sid, o);
     const q = this.pendingTurns.get(o.agentId) ?? [];
@@ -392,8 +404,10 @@ export class StaffService implements StaffHooks {
         if (!ok || this.disposed) return false;
         if (this.recoverTimer) clearTimeout(this.recoverTimer);
         this.recoverTimer = undefined;
+        const meanwhile = this.file.handedIn;
         this.file = this.store.data;
         this.tidyFile();
+        if (mergeToday(this.file, meanwhile, this.clock())) this.store.changed();
         if (this.ready && this.registry) {
           const all = this.registry.presence().filter((a) => a.origin !== 'demo' && a.cwd);
           await Promise.all([...new Set(all.map((a) => a.cwd))].map((cwd) => this.resolveKey(cwd).catch(() => undefined)));

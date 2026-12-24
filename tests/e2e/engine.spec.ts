@@ -1,31 +1,35 @@
 /**
  * The real park inside the real app (demo people): the picture is not blank and all of the park
  * is in the window, selection works both ways (list and picture), hover, double-click → follow,
- * zoom in / out (buttons and wheel) and fit, reduced motion; nothing is painted while nothing
- * moves or while the window is hidden; the widget draws an island over transparent corners and
+ * zoom in / out (buttons and wheel) and back to the main view, reduced motion; nothing is painted
+ * while nothing moves or while the window is hidden; the widget draws an island over transparent corners and
  * toggles click-through as the pointer crosses it. The scene is read with `sceneState`
  * (helpers.ts), which works in E2E runs only.
  */
 import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import {
-  FIXTURES,
   agentsOf,
   closeRosterDrawer,
   collectPageErrors,
+  expect,
+  FIXTURES,
   launchApp,
   personOf,
   personPoint,
   replay,
   sceneState,
+  setPageHidden,
   setWindowSize,
   shot,
   showRoster,
+  test,
   waitForLog,
   waitForUi,
   type LaunchedApp,
   type OfficeWindow
 } from './helpers';
+import { atRest, backHome, notch, paints, waitForStillness } from './hand';
 
 let app: LaunchedApp | undefined;
 
@@ -94,32 +98,6 @@ function allInPicture(page: Page): Promise<boolean> {
   });
 }
 
-/** Simulate the page being hidden / shown (a page Playwright is attached to always reports 'visible'). */
-function setPageHidden(page: Page, hidden: boolean): Promise<void> {
-  return page.evaluate((h) => {
-    const doc = (globalThis as unknown as { document: { dispatchEvent(e: unknown): boolean } }).document;
-    Object.defineProperty(doc, 'hidden', { configurable: true, get: () => h });
-    Object.defineProperty(doc, 'visibilityState', { configurable: true, get: () => (h ? 'hidden' : 'visible') });
-    doc.dispatchEvent(new (globalThis as unknown as { Event: new (t: string) => unknown }).Event('visibilitychange'));
-  }, hidden);
-}
-
-const paints = async (page: Page): Promise<number> => (await sceneState(page))!.paints;
-
-/** nothing has been painted for a second and a half */
-async function waitForStillness(page: Page): Promise<void> {
-  await expect
-    .poll(
-      async () => {
-        const before = await paints(page);
-        await page.waitForTimeout(1500);
-        return (await paints(page)) - before;
-      },
-      { timeout: 30_000 }
-    )
-    .toBeLessThanOrEqual(1);
-}
-
 test('the park: fitted, selection both ways, hover, follow, zoom, reduced motion, asleep while hidden', async () => {
   test.setTimeout(150_000);
   app = await launchApp({ settings: { demoMode: 'on' } });
@@ -172,12 +150,15 @@ test('the park: fitted, selection both ways, hover, follow, zoom, reduced motion
   await expect(page.locator('.ao-follow-chip')).toBeVisible();
   await page.locator('.ao-follow-chip button').click();
   await expect.poll(async () => (await sceneState(page))?.followId).toBeNull();
+  // nobody is followed any more, but the picture stays where it was: back to the whole park
+  await page.getByRole('button', { name: '回到主视角' }).click();
+  await backHome(page);
 
   // empty space → deselect
   await page.mouse.click(canvas.x + 4, canvas.y + canvas.height - 4);
   await expect.poll(async () => (await sceneState(page))?.selected).toBeNull();
 
-  // +/− change the zoom by a fifth, the wheel by about a tenth per notch; then fit again
+  // +/− change the zoom by a fifth, the wheel by an eighth for 100 px, a notch; then back to the main view
   const z0 = (await sceneState(page))!.zoom;
   const near = (z: number | undefined, want: number): boolean => z !== undefined && Math.abs(z - want) <= want * 0.02;
   const zoom = async (): Promise<number | undefined> => (await sceneState(page))?.zoom;
@@ -189,10 +170,17 @@ test('the park: fitted, selection both ways, hover, follow, zoom, reduced motion
   await page.getByRole('button', { name: '缩小' }).click();
   await expect.poll(async () => near(await zoom(), z0 * 1.2)).toBe(true);
   await page.mouse.move(canvas.x + canvas.width / 2, canvas.y + canvas.height / 2);
-  await page.mouse.wheel(0, -100);
-  await expect.poll(async () => near(await zoom(), z0 * 1.2 * Math.exp(0.1))).toBe(true);
-  await page.getByRole('button', { name: '适应窗口' }).click();
+  // the wheel takes the picture as it finds it: turned while a button's way is not over, it ends that way
+  // where it is. A picture at rest becomes larger by exactly the notch
+  await atRest(page);
+  const from = (await zoom())!;
+  expect(near(from, z0 * 1.2)).toBe(true);
+  const px = await notch(page, -100);
+  await atRest(page);
+  expect((await zoom())! / from).toBeCloseTo(Math.exp(-px * 0.0012), 4);
+  await page.getByRole('button', { name: '回到主视角' }).click();
   await expect.poll(async () => (await sceneState(page))?.auto).toBe(true);
+  await backHome(page);
   expect(await zoom()).toBeCloseTo(z0, 6);
 
   // settings reach the engine
@@ -225,7 +213,7 @@ test('the park: fitted, selection both ways, hover, follow, zoom, reduced motion
   expect(pageErrors).toEqual([]);
 });
 
-test('a quiet park paints nothing, a change is painted at once, walking is capped, hidden sleeps', async () => {
+test('a quiet park paints nothing, a change is painted at once, walking keeps to the display, hidden sleeps', async () => {
   test.setTimeout(120_000);
   // nobody connected: only I am in the park (no demo)
   app = await launchApp();
@@ -249,13 +237,14 @@ test('a quiet park paints nothing, a change is painted at once, walking is cappe
   // (one may fall on a new minute)
   expect((await paints(page)) - s1).toBeLessThanOrEqual(2);
 
-  // a change from outside is painted on the next frame: zoom in, fit again, a new size
+  // a change from outside is painted on the next frame: zoom in, the main view again, a new size
   const p0 = await paints(page);
   await page.getByRole('button', { name: '放大' }).click();
   await expect.poll(() => paints(page), { timeout: 2000 }).toBeGreaterThan(p0);
   await expect.poll(async () => (await sceneState(page))?.auto, { timeout: 2000 }).toBe(false);
-  await page.getByRole('button', { name: '适应窗口' }).click();
+  await page.getByRole('button', { name: '回到主视角' }).click();
   await expect.poll(async () => (await sceneState(page))?.auto).toBe(true);
+  await backHome(page);
   const p1 = await paints(page);
   // on a small display two large requests can be cut to the same size
   await setWindowSize(app, page, Math.max(960, size.width - 80), Math.max(600, size.height - 40));
@@ -263,7 +252,13 @@ test('a quiet park paints nothing, a change is painted at once, walking is cappe
   await expect.poll(canvasSized, { timeout: 2000 }).toBe(true);
   await waitForStillness(page);
 
-  // somebody arrives through the gate: the walk is painted, at 30 pictures a second at most
+  // somebody arrives through the gate: the walk is painted, never more often than the display shows
+  // (docs/tasks/V011.md D1, E9: a step in every picture, or a fast display shows them jerk)
+  const hz = await app.electronApp.evaluate(({ BrowserWindow, screen }) => {
+    const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.webContents.getURL().includes('index.html'));
+    // 0: the system does not say
+    return (win ? screen.getDisplayMatching(win.getBounds()) : screen.getPrimaryDisplay()).displayFrequency || 60;
+  });
   const before = await paints(page);
   const t0 = Date.now();
   const replayed = replay(app, join(FIXTURES, 'basic-cli.jsonl'), ['--speed', '4', '--max-gap', '1.5']);
@@ -272,7 +267,7 @@ test('a quiet park paints nothing, a change is painted at once, walking is cappe
   await replayed;
   const seconds = (Date.now() - t0) / 1000;
   // a few more for changes from outside, which are painted at once
-  expect((await paints(page)) - before).toBeLessThanOrEqual(Math.ceil(seconds * 31) + 30);
+  expect((await paints(page)) - before).toBeLessThanOrEqual(Math.ceil(seconds * (hz + 1)) + 30);
 
   // hidden: no picture at all; shown again: painted at once
   await setPageHidden(page, true);

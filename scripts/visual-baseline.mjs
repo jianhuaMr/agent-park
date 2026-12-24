@@ -26,11 +26,11 @@
  * listing what changed on purpose.
  */
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { endProcess, makeRoot, needBuild, openSandbox, removeRoot } from './lib/app-sandbox.mjs';
 import { decodePng, diffImages, encodePng } from './lib/png.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -61,8 +61,10 @@ if (v.update && scale !== 1) {
   console.error('[visual] --update takes the 1x pictures only');
   process.exit(2);
 }
-if (!existsSync(join(root, 'out', 'main', 'index.js'))) {
-  console.error('[visual] no build in out/: run `npm run build` first');
+try {
+  needBuild(root);
+} catch (err) {
+  console.error(`[visual] ${err instanceof Error ? err.message : err}`);
   process.exit(2);
 }
 
@@ -142,22 +144,10 @@ async function capture(page, engineKey, canvasSel, st) {
 async function runState(stateName) {
   const st = VISUAL_STATES[stateName];
   if (!st) throw new Error(`no state ${stateName}`);
-  const tmp = mkdtempSync(join(tmpdir(), 'agent-park-visual-'));
-  const userData = join(tmp, 'userData');
-  const claude = join(tmp, 'claude');
-  mkdirSync(join(claude, 'projects'), { recursive: true });
-  mkdirSync(userData, { recursive: true });
+  // folders, home and port of its own (lib/app-sandbox.mjs)
+  const tmp = makeRoot('visual');
+  const { userData, env } = await openSandbox(tmp);
   writeFileSync(join(userData, 'settings.json'), JSON.stringify({ onboardingDone: true, demoMode: 'off', locale: 'zh-CN', sound: false }, null, 2));
-  /** @type {Record<string, string>} */
-  const env = {};
-  for (const [k, val] of Object.entries(process.env)) if (val !== undefined) env[k] = val;
-  delete env.ELECTRON_RENDERER_URL;
-  delete env.ELECTRON_RUN_AS_NODE;
-  delete env.NODE_OPTIONS;
-  // folders of other tools on this computer are not part of the run
-  delete env.CODEX_HOME;
-  delete env.AGENT_PARK_AGY_HOME;
-  Object.assign(env, { AGENT_OFFICE_E2E: '1', AGENT_OFFICE_USER_DATA: userData, CLAUDE_CONFIG_DIR: claude });
   const app = await electron.launch({
     args: [root, '--no-sandbox', `--force-device-scale-factor=${scale}`],
     cwd: root,
@@ -204,8 +194,8 @@ async function runState(stateName) {
       shots.set(name, await capture(page, key, sel, st));
     }
   } finally {
-    await app.close().catch(() => {});
-    rmSync(tmp, { recursive: true, force: true });
+    await endProcess(app.process(), () => app.close());
+    if (!removeRoot(tmp)) console.error(`left behind: ${tmp}`);
   }
   return shots;
 }

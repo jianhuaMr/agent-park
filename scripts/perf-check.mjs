@@ -12,12 +12,12 @@
  * Never touches ~/.claude: only the temp config dir is watched (E2E mode).
  */
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { _electron as electron } from '@playwright/test';
+import { endProcess, killTree, makeRoot, needBuild, openSandbox, removeRoot } from './lib/app-sandbox.mjs';
 
 /** @typedef {import('@playwright/test').ElectronApplication} ElectronApplication */
 /** @typedef {import('@playwright/test').Page} Page */
@@ -34,24 +34,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** `globalThis` inside page.evaluate callbacks @returns {PerfWindow} */
 const win = () => /** @type {PerfWindow} */ (/** @type {unknown} */ (globalThis));
 
-const tmp = mkdtempSync(join(tmpdir(), 'agent-park-perf-'));
-const userData = join(tmp, 'userData');
-const configDir = join(tmp, 'claude');
-mkdirSync(join(configDir, 'projects'), { recursive: true });
-mkdirSync(userData, { recursive: true });
+needBuild(ROOT);
+// folders, home and port of its own (lib/app-sandbox.mjs)
+const tmp = makeRoot('perf');
+const { userData, claude: configDir, env } = await openSandbox(tmp);
 writeFileSync(join(userData, 'settings.json'), JSON.stringify({ onboardingDone: true, demoMode: 'on', locale: 'zh-CN' }));
-
-/** @type {Record<string, string>} */
-const env = {};
-for (const [k, val] of Object.entries(process.env)) if (val !== undefined) env[k] = val;
-// never pick up a dev server or node-mode leftovers (same as tests/e2e/helpers.ts)
-delete env.ELECTRON_RENDERER_URL;
-delete env.ELECTRON_RUN_AS_NODE;
-delete env.NODE_OPTIONS;
-// folders of other tools on this computer are not part of the run
-delete env.CODEX_HOME;
-delete env.AGENT_PARK_AGY_HOME;
-Object.assign(env, { AGENT_OFFICE_E2E: '1', AGENT_OFFICE_USER_DATA: userData, CLAUDE_CONFIG_DIR: configDir });
 
 /** @type {import('node:child_process').ChildProcess[]} */
 const replays = [];
@@ -148,9 +135,9 @@ try {
   result.hidden.snapshotsPerSec = +(ch.snapshots / SECONDS).toFixed(1);
   result.hidden.feedPerSec = +(ch.feed / SECONDS).toFixed(2);
 } finally {
-  for (const r of replays) r.kill();
-  await app.close().catch(() => undefined);
-  rmSync(tmp, { recursive: true, force: true });
+  for (const r of replays) killTree(r);
+  await endProcess(app.process(), () => app.close());
+  if (!removeRoot(tmp)) console.error(`left behind: ${tmp}`);
 }
 
 if (v.json) {

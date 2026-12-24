@@ -1,7 +1,7 @@
 # CI: typecheck, unit tests, build and the Electron E2E suite on Linux (Xvfb), Windows and macOS.
 # Windows also makes the installer, installs it, starts the installed app, takes pictures of its
-# window and uninstalls it (scripts/check-installer.ps1). That installer is the artifact
-# `installer-windows`, the very file that beta-release.yml publishes.
+# window, upgrades to it from the version before and uninstalls it (scripts/check-installer.ps1).
+# That installer is the artifact `installer-windows`, the very file that beta-release.yml publishes.
 # E2E runs in E2E mode: temp userData + temp CLAUDE_CONFIG_DIR; no Claude Code, no network,
 # nothing outside the runner's temp dirs. No secrets are used.
 name: CI
@@ -87,7 +87,7 @@ jobs:
   windows:
     name: Windows — unit tests, installer, installed app
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     defaults:
       run:
         shell: bash
@@ -119,11 +119,28 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
+      # What people upgrade from. v0.1.0 has no GitHub release, so its installer is made again from
+      # its commit; the first version after a published one can take that release's file instead.
+      - name: Make the installer of the version before (v0.1.0)
+        id: previous
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth 1 origin 78cec8468c4eddd788b5445b68975e60c2e1a415
+          git worktree add --detach "$RUNNER_TEMP/previous" FETCH_HEAD
+          cd "$RUNNER_TEMP/previous"
+          npm ci
+          node node_modules/electron/install.js
+          npm run build
+          npx electron-builder --win nsis --x64 --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
       - name: Install, start, look, upgrade, uninstall
         id: installer
-        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.previous.outcome == 'success' }}
         shell: pwsh
-        run: ./scripts/check-installer.ps1 -Pictures artifacts/screenshots/windows
+        run: ./scripts/check-installer.ps1 -Pictures artifacts/screenshots/windows -From "$env:RUNNER_TEMP/previous/release/Agent-Park-0.1.0-setup.exe"
 
       - name: Upload the tested installer
         if: ${{ !cancelled() && steps.installer.outcome == 'success' }}

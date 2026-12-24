@@ -20,7 +20,12 @@ export function toggleShortcutTaken(): boolean {
   return toggleTaken;
 }
 
+/**
+ * The shortcut is the whole computer's: a build under test (AGENT_OFFICE_E2E=1) leaves it alone, or it
+ * would take it away from the app installed there, or answer the user's keys itself.
+ */
 export function registerToggleShortcut(toggle: () => void, log: (line: string) => void): Disposer {
+  if (process.env.AGENT_OFFICE_E2E === '1') return () => undefined;
   let registered = false;
   try {
     registered = globalShortcut.register(TOGGLE_SHORTCUT, toggle);
@@ -54,8 +59,13 @@ export function loginItemArgs(platform: NodeJS.Platform): string[] | undefined {
   return platform === 'win32' ? [LOGIN_ITEM_ARG] : undefined;
 }
 
-/** Applies settings.launchAtLogin (no-op on Linux and in unpackaged dev/E2E builds). */
+/**
+ * Applies settings.launchAtLogin (no-op on Linux and in unpackaged builds). The entry belongs to the
+ * app's id, not to a data folder: a packaged build under test (AGENT_OFFICE_E2E=1, settings of its
+ * own) must not touch the one of the app installed on the same computer.
+ */
 export function applyLaunchAtLogin(enabled: boolean, log: (line: string) => void): void {
+  if (process.env.AGENT_OFFICE_E2E === '1') return;
   if (process.platform !== 'darwin' && process.platform !== 'win32') return;
   if (!app.isPackaged) {
     if (enabled) log('launch at login is only applied in packaged builds');

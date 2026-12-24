@@ -8,18 +8,21 @@
  */
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import type { FeedItem } from '../../src/shared/types';
 import {
   agentLog,
   agentsOf,
   collectPageErrors,
+  expect,
+  HTTP_HOOKS,
   launchApp,
   postJson,
   recordAgents,
   SCREENSHOT_DIR,
   showRoster,
   statusHistory,
+  test,
   waitForUi,
   type LaunchedApp,
   type OfficeWindow
@@ -32,7 +35,6 @@ test.afterEach(async () => {
   app = undefined;
 });
 
-const HTTP_HOOKS = { enabled: false, port: 47831, token: '', transport: 'http' as const };
 const SESSION = '7a0e5e55-0000-4000-8000-00000000e2e4';
 
 async function recordFeed(page: Page): Promise<void> {

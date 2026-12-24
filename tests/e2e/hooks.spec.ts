@@ -7,13 +7,11 @@
  *   JSON on stdin (as Claude Code runs async command hooks), so the whole chain is exercised;
  *   switching transports in the settings page previews and reinstalls in one write.
  */
-import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test } from '@playwright/test';
-import { agentsOf, collectPageErrors, launchApp, postJson, showRoster, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
+import { HTTP_HOOKS, agentsOf, collectPageErrors, expect, launchApp, postJson, showRoster, startProgram, test, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
 let app: LaunchedApp | undefined;
 
@@ -28,22 +26,20 @@ const USER_SETTINGS = {
   hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo done' }] }] }
 };
 
-const HTTP_HOOKS = { enabled: false, port: 47831, token: '', transport: 'http' as const };
-
 /** The shell Claude Code runs hook commands in: /bin/sh; on Windows the one of Git for Windows. */
 const SH = process.platform === 'win32' ? join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Git', 'bin', 'sh.exe') : '/bin/sh';
 
 /** Run a hook command the way Claude Code does: `sh -c <command>`, hook JSON on stdin. */
 function runHookCommand(command: string, body: unknown): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(SH, ['-c', command], { stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = startProgram(SH, ['-c', command], { stdio: ['pipe', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
-    child.stdout.on('data', (c: Buffer) => (stdout += c.toString()));
-    child.stderr.on('data', (c: Buffer) => (stderr += c.toString()));
+    child.stdout?.on('data', (c: Buffer) => (stdout += c.toString()));
+    child.stderr?.on('data', (c: Buffer) => (stderr += c.toString()));
     child.on('error', reject);
     child.on('close', (code) => resolve({ code, stdout, stderr }));
-    child.stdin.end(JSON.stringify(body));
+    child.stdin?.end(JSON.stringify(body));
   });
 }
 
@@ -306,12 +302,12 @@ test('"彻底移除…": entries an earlier token left behind are listed, previe
   app = await launchApp({ settings: { hooks: HTTP_HOOKS } });
   const settingsPath = join(app.claudeConfigDir, 'settings.json');
   const oldToken = 'an-earlier-token_0123456789';
-  const oldCommand = `curl -s --noproxy '*' -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:47831/park-hooks/${oldToken}' >/dev/null 2>&1 || true`;
+  const oldCommand = `curl -s --noproxy '*' -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:40001/park-hooks/${oldToken}' >/dev/null 2>&1 || true`;
   const userOnly = '{\n\t"model": "sonnet",\n\t"hooks": {\n\t\t"Stop": [ { "hooks": [ { "type": "command", "command": "echo done" } ] } ]\n\t}\n}';
   const withLeftovers =
     '{\n\t"model": "sonnet",\n\t"hooks": {\n\t\t"Stop": [ { "hooks": [ { "type": "command", "command": "echo done" } ] }, ' +
     `{ "hooks": [ { "type": "command", "command": ${JSON.stringify(oldCommand)}, "async": true, "timeout": 5 } ] } ],\n` +
-    `\t\t"SessionStart": [ { "hooks": [ { "type": "http", "url": "http://localhost:47831/park-hooks/${oldToken}", "timeout": 2 } ] } ]\n\t}\n}`;
+    `\t\t"SessionStart": [ { "hooks": [ { "type": "http", "url": "http://localhost:40001/park-hooks/${oldToken}", "timeout": 2 } ] } ]\n\t}\n}`;
   writeFileSync(settingsPath, withLeftovers);
 
   const page = await app.mainWindow();

@@ -8,8 +8,9 @@
  * second display, ./boardController.ts, docs/BOARD.md).
  */
 import { existsSync, mkdirSync, statSync } from 'node:fs';
+import { rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { app, BrowserWindow, Notification, clipboard, dialog, powerMonitor, session, shell as electronShell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, powerMonitor, session, shell as electronShell } from 'electron';
 import { buildRoster, countAttention } from '@shared/attention';
 import { awayDigestIds } from '@shared/collab';
 import { SHOW_MAIN_SETTINGS_TABS, type IpcEvents, type ResumeResult, type ShowMainSettingsTab } from '@shared/ipc';
@@ -19,7 +20,9 @@ import { combineDisposers, errorMessage, handle, invokeLocal, onSend, sendTo } f
 import { resourcePath } from '../paths';
 import { t } from './i18n';
 import { openPathAction } from './openPath';
-import { FeedNotifier, notificationFailureLine } from './notifications';
+import { savePhoto } from './savePhoto';
+import { FeedNotifier } from './notifications';
+import { osNotifications } from './osNotification';
 import { meState, onMeState, setMeOverride, type MeState } from './meSource';
 import { applyLaunchAtLogin, registerToggleShortcut, setDockBadge, shortcutLabel, toggleShortcutTaken } from './shortcuts';
 import { buildResumeCommand, clearResumeScripts, isSafeSessionId, launchInTerminal, resumeScriptDir, SCRIPT_DISPOSE_GRACE_MS, terminalLaunchCandidates } from './terminal';
@@ -45,10 +48,20 @@ const log = (line: string): void => console.log(`[shell] ${line}`);
  * E2E mode never launches external programs (terminal running `claude --resume`, file
  * manager, browser) and never opens a native folder picker: those calls are validated as
  * usual, logged, and reported as successful. `AGENT_OFFICE_E2E_REAL_SHELL=1` opts back in.
- * `AGENT_OFFICE_E2E_PICK_DIR=<dir>` is what pickDirectory returns in E2E mode (else null).
+ * `AGENT_OFFICE_E2E_PICK_DIR=<dir>` is what pickDirectory returns in E2E mode (else null);
+ * `AGENT_OFFICE_E2E_SAVE_DIR=<dir>` is where savePhoto "was asked" to put the picture (else cancelled).
  */
 const E2E = process.env.AGENT_OFFICE_E2E === '1';
 const E2E_NO_EXTERNAL = E2E && process.env.AGENT_OFFICE_E2E_REAL_SHELL !== '1';
+
+/** where the save dialog opens; a computer may have no pictures folder */
+function picturesFolder(): string {
+  try {
+    return app.getPath('pictures');
+  } catch {
+    return app.getPath('home');
+  }
+}
 
 function isHttpUrl(url: string): boolean {
   try {
@@ -79,10 +92,9 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
 
   /* ------------------------------ notifications ------------------------------ */
 
-  const liveNotifications = new Set<Notification>();
-  const appIcon = resourcePath('icon.png');
+  const system = osNotifications(resourcePath('icon.png'), log);
 
-  /** (E2E) every notification asked for, in order (tests cannot read the OS notification centre) */
+  /** (E2E) every notification asked for, in order; the system never gets to see one (./osNotification.ts) */
   const e2eNotified: Array<{ title: string; body: string }> = [];
   if (E2E) {
     const g = globalThis as unknown as Record<string, unknown>;
@@ -93,32 +105,7 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
   function notify(opts: { title: string; body: string; agentId?: AgentId; silent?: boolean }): void {
     if (disposed) return;
     if (E2E) e2eNotified.push({ title: opts.title, body: opts.body });
-    if (!Notification.isSupported()) return;
-    try {
-      const n = new Notification({
-        title: opts.title,
-        body: opts.body,
-        silent: opts.silent ?? false,
-        ...(process.platform !== 'darwin' && existsSync(appIcon) ? { icon: appIcon } : {})
-      });
-      liveNotifications.add(n); // keep a reference so click handlers survive GC
-      const drop = (): void => {
-        liveNotifications.delete(n);
-      };
-      n.on('click', () => {
-        drop();
-        showMain(opts.agentId);
-      });
-      n.on('close', drop);
-      n.on('failed', (_e, error) => {
-        log(notificationFailureLine(error));
-        drop();
-      });
-      setTimeout(drop, 120_000).unref();
-      n.show();
-    } catch (err) {
-      log(`notification failed: ${err instanceof Error ? err.message : String(err)}`);
-    }
+    system.show({ ...opts, onClick: () => showMain(opts.agentId) });
   }
 
   /* --------------------------------- windows --------------------------------- */
@@ -548,6 +535,31 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       const res = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
       return res.canceled ? null : (res.filePaths[0] ?? null);
     }),
+    handle('shell:savePhoto', async (event, png, name) => {
+      // the main window shows the photo; no other page has a reason to ask for a file
+      const parent = BrowserWindow.fromWebContents(event.sender);
+      if (!parent || parent !== windows.mainWindow) throw new Error('photo:not-allowed');
+      return savePhoto(png, name, {
+        folder: () => (E2E_NO_EXTERNAL ? process.env.AGENT_OFFICE_E2E_SAVE_DIR || app.getPath('temp') : picturesFolder()),
+        ask: async (defaultPath) => {
+          if (E2E_NO_EXTERNAL) {
+            log('E2E mode: save dialog skipped');
+            return process.env.AGENT_OFFICE_E2E_SAVE_DIR ? { canceled: false, filePath: defaultPath } : { canceled: true };
+          }
+          return dialog.showSaveDialog(parent, {
+            defaultPath,
+            filters: [{ name: 'PNG', extensions: ['png'] }],
+            // Windows and macOS ask by themselves before a file is replaced; Linux only when told to
+            properties: ['createDirectory', 'showOverwriteConfirmation']
+          });
+        },
+        exists: existsSync,
+        // flush: a full disk or a lost drive is noticed here, before an older file is replaced
+        create: (path, data) => writeFile(path, data, { flag: 'wx', flush: true }),
+        replace: rename,
+        remove: (path) => rm(path, { force: true })
+      });
+    }),
     handle('shell:openPath', async (_e, path) => {
       const p = requireString(path, 'path', 4096);
       if (!existsSync(p)) throw new Error(`NOT_FOUND: ${p} does not exist`);
@@ -691,8 +703,7 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       notifier.dispose();
       tray?.dispose();
       tray = null;
-      for (const n of liveNotifications) n.close();
-      liveNotifications.clear();
+      system.closeAll();
       board.dispose();
       windows.dispose();
       // not a script Terminal may not have run yet (a quit right after "continue in terminal");

@@ -1,0 +1,111 @@
+import { describe, expect, it } from 'vitest';
+import { Pace } from '../../../../../src/renderer/src/engine/park/view/pace';
+
+/** a card that needs `fix + full * share²` ms a picture, on a display of `hz`; the shares and gaps seen */
+function run(p: Pace, hz: number, fix: number, full: number, n: number): { gaps: number[]; shares: number[] } {
+  const [gaps, shares] = [[] as number[], [] as number[]];
+  const v = 1000 / hz;
+  for (let i = 0; i < n; i++) {
+    const cost = fix + full * p.share ** 2;
+    const gap = Math.max(1, Math.ceil(cost / v - 1e-9)) * v;
+    p.next(gap / 1000, 'park');
+    gaps.push(gap);
+    shares.push(p.share);
+  }
+  return { gaps, shares };
+}
+const late = (g: number[], hz: number): number => g.filter((x) => x > 1100 / hz).length;
+
+describe('the pace of the pictures', () => {
+  it('leaves the picture alone as long as it is on time, on every display', () => {
+    for (const hz of [60, 75, 120, 144, 240]) {
+      const p = new Pace();
+      const { shares } = run(p, hz, 1, 2, 400);
+      expect(Math.min(...shares)).toBe(1);
+      expect(p.refresh).toBeCloseTo(1 / hz, 4);
+    }
+  });
+
+  it('is not alarmed by a late picture now and then', () => {
+    const p = new Pace();
+    for (let i = 0; i < 600; i++) p.next(i % 12 ? 1 / 60 : 2 / 60, 'park');
+    expect(p.share).toBe(1);
+  });
+
+  it('does something about it when one picture in six or seven is late, for as long as that lasts', () => {
+    // a card that is at its limit, and has something else to do now and then
+    const p = new Pace();
+    let late = 0;
+    for (let i = 0; i < 240; i++) {
+      const cost = 15.5 * p.share ** 2 + (i % 13 === 5 || i % 13 === 11 ? 2 : 0);
+      const gap = Math.ceil(cost / (1000 / 60));
+      if (gap > 1) late++;
+      p.next(gap / 60, 'park');
+    }
+    // without: 37
+    expect(late).toBeLessThan(12);
+    // so little that nobody sees it
+    expect(p.share).toBeGreaterThan(0.9);
+  });
+
+  it('takes no single short time for the display', () => {
+    const p = new Pace();
+    let least = 1;
+    // a stumble: one picture late, the next right after it; and times no display has
+    for (let i = 0; i < 1200; i++) {
+      p.next(i % 9 === 3 ? 1 / 38 : i % 9 === 4 ? 1 / 140 : 1 / 60, 'park');
+      if (i % 50 === 0) for (let k = 0; k < 8; k++) p.next(1e-6, 'park');
+      least = Math.min(least, p.share);
+    }
+    expect(least).toBe(1);
+    expect(p.refresh).toBeCloseTo(1 / 60, 3);
+  });
+
+  it('gives up pixels when it is really too slow, a little at a time, and then stays on time', () => {
+    const p = new Pace();
+    const { shares, gaps } = run(p, 60, 6, 16, 1800);
+    let last = 1;
+    for (const s of shares) {
+      expect(Math.abs(s / last - 1)).toBeLessThan(0.0151);
+      last = s;
+    }
+    expect(p.share).toBeGreaterThan(0.6);
+    expect(p.share).toBeLessThan(0.85);
+    // it does not keep trying what was too much
+    expect(late(gaps.slice(600), 60)).toBeLessThan(0.03 * 1200);
+  });
+
+  it('comes back to all pixels when the trouble is over', () => {
+    const p = new Pace();
+    run(p, 60, 6, 24, 200);
+    expect(p.share).toBeLessThan(0.8);
+    run(p, 60, 3, 4, 900);
+    expect(p.share).toBe(1);
+  });
+
+  it('never goes further down than it may, less so when the display is a fast one', () => {
+    const p = new Pace();
+    run(p, 60, 30, 30, 600);
+    expect(p.share).toBeCloseTo(0.4, 6);
+    const q = new Pace();
+    run(q, 240, 1, 2, 60);
+    let least = 1;
+    for (const s of run(q, 240, 8, 3, 900).shares) least = Math.min(least, s);
+    expect(least).toBeGreaterThanOrEqual(0.7);
+  });
+
+  it('takes the display as it is after the window went to a slower one', () => {
+    const p = new Pace();
+    run(p, 144, 1, 2, 200);
+    // a hand that only holds it, for a moment: nothing is drawn, and the display shows its own time
+    for (let i = 0; i < 3; i++) p.next(1 / 60, 'nothing');
+    expect(p.refresh).toBeCloseTo(1 / 60, 6);
+    expect(Math.min(...run(p, 60, 1, 2, 600).shares)).toBe(1);
+    // without that it takes a while, and loses nothing for good
+    const q = new Pace();
+    run(q, 144, 1, 2, 200);
+    run(q, 60, 1, 2, 2400);
+    expect(q.refresh).toBeCloseTo(1 / 60, 3);
+    expect(q.share).toBe(1);
+  });
+});

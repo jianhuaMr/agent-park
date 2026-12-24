@@ -8,6 +8,9 @@
  * - A tool that is switched off is not read at all, and events still under way (also live signals
  *   from Claude Code's hooks) are dropped by the gate of `sink`.
  * - Demo people pass the gate always: they belong to no tool on this computer.
+ * - Each time a tool is switched on it gets a reader of its own, which starts at once. The one
+ *   before is out from the moment of the switch: whatever it still finds is dropped, and how long
+ *   it takes to finish (a slow disk, a call that never answers) holds up nobody.
  */
 import { existsSync } from 'node:fs';
 import type { NormalizedEvent } from '@shared/events';
@@ -57,8 +60,10 @@ export class AllSources {
   private readonly windows: SourceWindows;
   private readonly on: Record<Provider, boolean>;
   private readonly sources = new Map<Provider, ToolSource>();
-  /** starts and stops of one tool never overlap */
-  private readonly chains = new Map<Provider, Promise<void>>();
+  /** the pass of each tool's current reader; a reader that was replaced or switched off has lost its own */
+  private readonly passesOf = new Map<Provider, { valid: boolean }>();
+  /** starts and stops still under way: the end of the app waits for them (within its limit) */
+  private readonly pending = new Map<Provider, Set<Promise<void>>>(PROVIDERS.map((p) => [p, new Set()]));
   private started = false;
   private stopped = false;
 
@@ -66,15 +71,7 @@ export class AllSources {
     this.opts = opts;
     this.windows = { ...opts.windows };
     this.on = { ...opts.enabled };
-    this.sink = {
-      emit: (e) => {
-        if (this.passes(e)) opts.sink.emit(e);
-      },
-      emitMany: (es) => {
-        const kept = es.every((e) => this.passes(e)) ? es : es.filter((e) => this.passes(e));
-        if (kept.length) opts.sink.emitMany(kept);
-      }
-    };
+    this.sink = this.gate((e) => this.passes(e));
     for (const p of PROVIDERS) this.build(p);
   }
 
@@ -89,7 +86,12 @@ export class AllSources {
 
   async stop(): Promise<void> {
     this.stopped = true;
-    await Promise.all(PROVIDERS.map((p) => this.within(p, this.run(p, () => this.stopOne(p)))));
+    await Promise.all(
+      PROVIDERS.map((p) => {
+        void this.run(p, () => this.stopOne(p));
+        return this.within(p, Promise.all(this.pending.get(p)!).then(() => undefined));
+      })
+    );
   }
 
   setWindows(w: Partial<SourceWindows>): void {
@@ -103,17 +105,14 @@ export class AllSources {
     for (const p of PROVIDERS) {
       if (next[p] === this.on[p]) continue;
       this.on[p] = next[p];
+      const reading = this.started && !this.stopped;
+      if (reading) this.revoke(p);
       if (!next[p]) this.opts.onRemoved(p);
-      if (!this.started || this.stopped) continue;
-      jobs.push(
-        this.run(p, async () => {
-          await this.stopOne(p);
-          // switched back meanwhile: the last job of the chain has the last word
-          if (!this.on[p] || this.stopped) return;
-          this.build(p);
-          await this.startOne(p);
-        })
-      );
+      if (!reading) continue;
+      if (next[p]) {
+        this.build(p);
+        jobs.push(this.run(p, () => this.startOne(p)));
+      } else jobs.push(this.run(p, () => this.stopOne(p)));
     }
     await Promise.all(jobs);
   }
@@ -137,9 +136,30 @@ export class AllSources {
     return e.source === 'demo' || this.on[providerOf(e.ref.sessionId)];
   }
 
+  private gate(open: (e: NormalizedEvent) => boolean): EventSink {
+    const { sink } = this.opts;
+    return {
+      emit: (e) => {
+        if (open(e)) sink.emit(e);
+      },
+      emitMany: (es) => {
+        const kept = es.every(open) ? es : es.filter(open);
+        if (kept.length) sink.emitMany(kept);
+      }
+    };
+  }
+
+  private revoke(p: Provider): void {
+    const pass = this.passesOf.get(p);
+    if (pass) pass.valid = false;
+  }
+
   private build(p: Provider): void {
+    this.revoke(p);
     this.sources.delete(p);
-    const s = this.guard(p, () => this.opts.factories[p](this.sink, { ...this.windows }));
+    const pass = { valid: true };
+    this.passesOf.set(p, pass);
+    const s = this.guard(p, () => this.opts.factories[p](this.gate((e) => pass.valid && this.passes(e)), { ...this.windows }));
     if (s) this.sources.set(p, s);
   }
 
@@ -152,9 +172,12 @@ export class AllSources {
   }
 
   private run(p: Provider, job: () => Promise<void>): Promise<void> {
-    const next = (this.chains.get(p) ?? Promise.resolve()).then(job).catch((err: unknown) => this.fail(p, err));
-    this.chains.set(p, next);
-    return next;
+    const running = this.pending.get(p)!;
+    const done: Promise<void> = job()
+      .catch((err: unknown) => this.fail(p, err))
+      .finally(() => running.delete(done));
+    running.add(done);
+    return done;
   }
 
   private within(p: Provider, job: Promise<void>): Promise<void> {

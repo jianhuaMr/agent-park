@@ -17,6 +17,10 @@ export interface BodyHandlers {
   drag(dx: number, dy: number): void;
   dragEnd(): void;
   dragStart(): void;
+  /** (v0.1.1) a hand turns the island, or let go at x, y (CSS px of the page, maybe outside) */
+  turn(on: boolean, x: number, y: number): void;
+  /** (v0.1.1) the wheel turns the island */
+  wheel(): void;
 }
 
 export interface BodyProps {

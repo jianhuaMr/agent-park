@@ -1,13 +1,15 @@
 /**
- * Small matrix / view helpers of the park (pure). The camera direction never changes: the world
- * is seen from one corner, looking down, without perspective, so the picture plane has one fixed
- * right (`VR`) and up (`VU`) vector and `VF` points into the picture.
+ * Small matrix / view helpers of the park (pure). The world is seen without perspective, so a
+ * camera is only a direction: the picture plane has a right and an up vector, and the third one
+ * points into the picture. `VR`, `VU`, `VF` are the front view (from the +x +z corner, looking
+ * down): small pictures of people use only that one. `cameraOf` turns it around the island.
  */
 export type V3 = readonly [number, number, number];
 /** column-major 4x4 */
 export type M4 = Float32Array;
 
-const ELEV = (34 * Math.PI) / 180;
+/** how far the front view looks down */
+export const ELEV = (34 * Math.PI) / 180;
 const ce = Math.cos(ELEV);
 const se = Math.sin(ELEV);
 const Q = Math.SQRT1_2;
@@ -47,6 +49,44 @@ export function fromPicture(px: number, py: number): [number, number] {
   return [(s + t) / 2, (t - s) / 2];
 }
 
+/** a direction to look from; the light turns with it, so every side is lit like the front */
+export interface Camera {
+  /** radians from the front view: the viewer walks around the island, to their right */
+  yaw: number;
+  /** radians the view looks down */
+  pitch: number;
+  r: V3;
+  u: V3;
+  f: V3;
+  /** toward the sun */
+  sun: V3;
+}
+export function cameraOf(yaw: number, pitch: number): Camera {
+  const cy = Math.cos(yaw);
+  const sy = Math.sin(yaw);
+  // where the viewer stands on the ground: the front corner, turned
+  const hx = (cy + sy) * Q;
+  const hz = (cy - sy) * Q;
+  const cp = Math.cos(pitch);
+  const sp = Math.sin(pitch);
+  return {
+    yaw,
+    pitch,
+    r: [hz, 0, -hx],
+    u: [-sp * hx, cp, -sp * hz],
+    f: [-cp * hx, -sp, -cp * hz],
+    sun: [SUN[0] * cy + SUN[2] * sy, SUN[1], SUN[2] * cy - SUN[0] * sy]
+  };
+}
+export const FRONT: Camera = cameraOf(0, ELEV);
+/** the ground point (y = 0) under a picture-plane point of a camera */
+export function onGround(c: Camera, px: number, py: number): [number, number] {
+  const cp = c.u[1];
+  // along the ground, away from the viewer
+  const d = py / Math.max(1e-3, -c.f[1]);
+  return [c.r[0] * px + (c.f[0] / cp) * d, c.r[2] * px + (c.f[2] / cp) * d];
+}
+
 export function ident(out: M4 = new Float32Array(16)): M4 {
   out.fill(0);
   out[0] = out[5] = out[10] = out[15] = 1;
@@ -63,14 +103,13 @@ export function mul(a: M4, b: M4, out: M4 = new Float32Array(16)): M4 {
   return out;
 }
 /** translate, then rotate y, x, z (applied to a point: z first), then scale */
-export function trs(x: number, y: number, z: number, ry = 0, rx = 0, rz = 0, s = 1, sy = s): M4 {
+export function trs(x: number, y: number, z: number, ry = 0, rx = 0, rz = 0, s = 1, sy = s, o: M4 = new Float32Array(16)): M4 {
   const cy = Math.cos(ry);
   const sny = Math.sin(ry);
   const cx = Math.cos(rx);
   const snx = Math.sin(rx);
   const cz = Math.cos(rz);
   const snz = Math.sin(rz);
-  const o = new Float32Array(16);
   o[0] = (cy * cz + sny * snx * snz) * s;
   o[1] = cx * snz * s;
   o[2] = (-sny * cz + cy * snx * snz) * s;

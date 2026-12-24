@@ -239,6 +239,10 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
       emit('env:changed', env());
       return env().hooks;
     },
+    savePhoto: async () => {
+      await delay(150);
+      return 'saved';
+    },
     pickDirectory: async (defaultPath) => {
       await delay(200);
       return defaultPath && defaultPath !== PROJECTS.shop.cwd ? defaultPath : `${HOME}/code/new-idea`;

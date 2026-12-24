@@ -7,8 +7,7 @@
  */
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test } from '@playwright/test';
-import { agentsOf, atDaytime, collectPageErrors, launchApp, personOf, postJson, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
+import { HTTP_HOOKS, agentsOf, atDaytime, collectPageErrors, expect, launchApp, personOf, postJson, test, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
 let app: LaunchedApp | undefined;
 
@@ -17,7 +16,6 @@ test.afterEach(async () => {
   app = undefined;
 });
 
-const HTTP_HOOKS = { enabled: false, port: 47823, token: '', transport: 'http' as const };
 const SESSION = '7a0e5e55-0000-4000-8000-00000000e2e8';
 const CWD = '/work/demo-presence';
 

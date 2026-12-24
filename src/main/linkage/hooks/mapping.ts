@@ -6,6 +6,7 @@
  *   SessionStart        → session.meta (sessionStart, cwd, permissionMode, model, title)
  *   UserPromptSubmit    → session.meta (cwd, permissionMode) + user.prompt when the person typed it
  *                         (`classifyPrompt`, docs/STATE-TABLE.md §4); otherwise heartbeat('alive'),
+ *                         after user.command when it is a slash command the person typed,
  *                         or heartbeat('unknown') for a source we do not recognise
  *   PreToolUse          → tool.start (+ todos for TodoWrite)
  *   PostToolUse         → tool.end
@@ -28,7 +29,7 @@
 import type { AgentRef, NormalizedEvent, NormalizedEventBody } from '@shared/events';
 import { isDeniedToolResult, isInterruptedToolResult, summarizeToolInput } from '@shared/tools';
 import type { TodoItem, WaitingReason } from '@shared/types';
-import { classifyPrompt } from '../../core/transcript/promptKind';
+import { classifyPrompt, isTypedCommand, type PromptSignal } from '../../core/transcript/promptKind';
 
 type Obj = Record<string, unknown>;
 
@@ -139,10 +140,12 @@ export function mapHookInput(input: unknown, now: number): NormalizedEvent[] {
       // command proves the session is alive and nothing more; a prompt from a source we do not
       // recognise is not even evidence of work (docs/STATE-TABLE.md §4 row unknown), so it
       // carries no session details either (any event but an unknown one counts as activity)
-      const kind = prompt ? classifyPrompt({ via: 'hook', text: prompt, ...(source ? { hookSource: source } : {}) }) : undefined;
+      const signal: PromptSignal = { via: 'hook', text: prompt ?? '', ...(source ? { hookSource: source } : {}) };
+      const kind = prompt ? classifyPrompt(signal) : undefined;
       if (kind !== 'unknown' && !agentId && (cwd || permissionMode)) {
         push({ type: 'session.meta', ...(cwd ? { cwd } : {}), ...(permissionMode ? { permissionMode } : {}) });
       }
+      if (isTypedCommand(signal) && !agentId) push({ type: 'user.command' });
       if (kind === 'human') push({ type: 'user.prompt', text: prompt! });
       else push({ type: 'heartbeat', signal: kind === 'unknown' ? 'unknown' : 'alive' });
       break;

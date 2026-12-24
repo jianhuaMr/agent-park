@@ -3,7 +3,470 @@
 每个版本的改动。格式：给使用者看的说明在前，“开发记录”列出每个提交和原因。
 分家之前的历史见 Agent Office 的 CHANGELOG（本仓库 git 历史中也保留着）。
 
-## v0.1.0 — 开发中
+## v0.1.1 — 2026-12-24
+
+公园变成一座可以转着看的小岛。岛上的人和东西会回应你的鼠标，你交代的事、做到哪一步、交了什么，都看得见过程。
+
+### 新功能
+
+- 转岛：按住空地拖动，整座岛跟着转。左右可以一直转，上下可以抬高或压低。每一面都是画完整的。
+- 回到主视角：双击空地、按 `Home` 或 `0`，或者点画面角上的“回到主视角”。
+- 双击一个有会话的人，镜头靠近并跟着他，同时还能绕着他转。
+- 大树挡住人时，挡住的那一块树冠变淡。
+- 有人确定在等你、却不在画面里时，画面边上出现他的头像，点一下就转过去。
+- 点草地，你走过去，等你的人会到你身边来等。正选中着一个人时，第一下只是取消选中。一分钟没有再点，你回到自己的位子。
+- 你走近空闲的人时，他会转头挥手。正在打盹的不理你。
+- 按住一个人拖动，可以把他拎起来。松手后他拍拍衣服，走回该在的地方。
+- 每个人空闲时有一个自己的小习惯：看鸭子、打盹、喝水、散步或看书。
+- 树、池塘、鸭子和野餐篮都可以点。
+- 你交代一件事，一只纸飞机飞到他手里，他看过再开工。同时最多飞三只，多出来的直接开工。
+- 对话里列了步骤的，座位旁边做完一步插一面小旗，没做的是空杆。最多 8 根，步骤更多时按比例。
+- 出错时，他的电脑上冒小团烟，恢复后散掉。
+- 做完了，他把文件夹送到你的桌上。桌上那摞就是你还没看的交付，每人一份，最多画 6 份。点它打开最新的一份，看过就少一份。
+- 合影：点顶栏的“合影”，大家到大树下站好，角度可以自己转。拍出来的图有纸边、日期和“今天完成 N 件”，可以保存。图上没有名字和项目。
+- 桌面挂件的小岛也能转：用滚轮，或者左右拖岛下方的小把手。双击岛上空地回到正面。
+
+### 改进
+
+- 主窗口里转岛、有人走动或东西在飞时，按屏幕自己的刷新率画。大家只在原位干活时每秒最多 12 张，没有东西动时不画。
+- 挂件的小岛每秒最多画 15 张，第二块屏幕 20 张，转岛的时候除外。
+- 确定在等你的人手里拿着一张纸。等满一分钟，他在你旁边坐下继续等。桌边能站下的人从 4 位加到 8 位。
+- 走路有起步和停步，会绕开坐着和站着的人。几个人一起来时，一个一个进门。
+
+### 修复
+
+- 关掉 Codex 或 Antigravity 再打开，如果上一次读取卡住了，它的人不会回来。
+- 双击一份交付时，卡片刚打开就被关掉。
+- 点对话框外面关掉它以后，键盘焦点会丢。
+- 换会话、带帮手的时候，同一个人可能出现两次，或者几个人叠在一起。
+
+### 注意事项
+
+- 按住空地拖动，以前是移动画面，现在是转岛。要移动画面，用右键拖动，或者 Shift + 拖动。
+- 挂件的小岛上，滚轮现在用来转岛。拖动仍然是移动挂件。
+- 画风没有变，但正面和 v0.1.0 不是一点不差：有些细节修过，线条的位置会差一点点。
+- 转过的角度不保存，下次打开还是正面。
+- 打开了“减少动态效果”时，转岛没有惯性，视角直接切换，也没有飞机、小鸟、挥手和散步。
+- 合影最多 16 人，帮手不进来。“今天完成 N 件”只算交出了文件的事；没有或者数不到时，这一行不写。更新后的第一天可能少算。
+- 顺不顺滑只在很少几种显卡和屏幕上量过。
+- 窗口开得很大（例如 2560×1400）时，刚开始转岛或者按快门的那一下，画面偶尔会慢一拍。
+- 从 v0.1.0 更新：下载新的安装包，直接运行。公园开着时，安装程序会先问一句，点“确定”就关掉它再装。设置、名字和精准模式都保留。
+- 只有 Windows 10 / 11（64 位）的安装包，仍然没有代码签名。Windows 可能提示“Windows 已保护你的电脑”：点“更多信息”，再点“仍要运行”。
+
+### 开发记录
+
+- `9465f11` [Park] v0.1.1: the plan and the contract of the turning island
+  - 为什么：多个部分同时改，先把范围、归属和接口写死。
+- `e51b9e0` [Park] The turning island, first draft: camera, models from every side, behaviour
+  - 为什么：三部分的初稿先存成一个可以退回的点，手感和画面另行验收。
+- `e3f3146` [Park] turn-check: the turning island is judged number by number, also while people come and go
+  - 为什么：转岛好不好用，要用真实的鼠标和显卡逐帧量，不达标就报错。
+- `feb7217` [Park] V011: the rules for joining behaviour, picture and page are decided before the wiring
+  - 为什么：任务书里有几处互相矛盾或没写清，先定下来，免得各做一套。
+- `0bfb9f5` [Park] A tool switched on again is read at once, whatever its old reader is still doing
+  - 为什么：旧的读取卡住一次，这个工具的人就回不来。现在每次打开换一个新的读取者，旧的说什么都不算；同类文件一起读。
+- `65b9977` [Park] e2e: the main window is put away where the picture has no part in what is tested
+  - 为什么：没有显卡的机器上，画面会占满处理器。查的不是画面的测试先把主窗口收起，时限没有放宽。
+- `67e236e` [Park] The one-screen condition of the board test uses the form the policy check accepts
+  - 为什么：`test.skip(条件)` 会被审批检查当成关掉的测试，换成允许的写法。
+- `e150ff7` [Park] Settings tests wait for the last write before they remove their folder
+  - 为什么：设置库还欠一次延迟写入时就删文件夹，偶尔报“不为空”。先等写完再删。
+- `026b10b` [Park] A packaged build under test leaves the start-at-login entry alone
+  - 为什么：测试中的程序会改掉已安装程序的开机启动项。
+- `531c188` [Park] e2e runs beside an installed app: every launch gets a free hook port
+  - 为什么：写死的端口会和已安装的程序相撞。
+- `fc852ef` [Park] Ways go around people who sit; eight places to wait at the table
+  - 为什么：原来的路线会从坐着的人身上穿过。桌边的等候位从 4 个加到 8 个。
+- `6bf8755` [Park] Walking starts, stops and turns gently, by time
+  - 为什么：起步、停步、转身一下到位，看上去在滑。
+- `685f8d4` [Park] One place for one person, one at a time through the gate, nobody left in the air
+  - 为什么：几件事同时发生时，人会叠在一起、浮在空中或出现两次。
+- `fcc437f` [Park] Tests for places, ways and states when several things happen at once
+  - 为什么：毛病都出在两件事撞在一起时，单独写成一个文件。
+- `686afdf` [Park] The folder test also asks on the crowded case
+  - 为什么：原来那条只试 8 份，旧代码正好碰不到出错的时刻。
+- `2732ffd` [Park] Installer check: upgrade from the version before, with its settings and names
+  - 为什么：原来的升级检查是同一个包装两遍，看不出跨版本的问题。
+- `d539457` [Park] The list of test switches names the hook port and the login entry
+  - 为什么：新开关要写进入口文件的说明。
+- `2480b62` [Park] A dialog ignores a press on its backdrop in its first 400 ms
+  - 为什么：双击桌上的文件时，第二下会把刚打开的卡片关掉。
+- `9b7aae3` [Park] The day's handed-in work is counted: turns with a verified file, kept over a restart
+  - 为什么：现有的数每答一次都算一件，演示也算，不能写在合影上。
+- `9da3e27` [Park] The group photo is saved through the system's "save as", nowhere else
+  - 为什么：`<a download>` 分不清取消和失败。界面只交图片，路径由系统对话框给。
+- `62112a1` [Park] The card of the group photo: paper border, a small tree, the date, the count when known
+  - 为什么：图会发给别人，所以没有人名和项目名；数不到或是 0 就不写。
+- `ce06f79` [Park] The group photo: a button in the top bar, the posing bar, the flash and the picture
+  - 为什么：步骤是纯函数，不落盘。没有大树的像素办公室里不出现按钮。
+- `3d91494` [Park] Pressing a dialog's backdrop gives the focus back; docs: the photo and its one day count
+  - 为什么：点背景关掉对话框后，键盘焦点会丢。
+- `24453fe` [Park] Whoever arrives counts as still only after sitting down
+  - 为什么：到达那一步被当成停好，人会站着愣一下才坐。
+- `9c88815` [Park] A critically damped spring, and a lifted person on it
+  - 为什么：固定 0.35 秒的放下会让人横着飞出去。
+- `ed3e484` [Park] Count the faces of the photo that cannot be seen
+  - 为什么：要不要重新站位，看有没有脸被挡，不看转了多少度。
+- `9bf63d9` [Park] Hands, planes, folders, photo and quiet follow one contract
+  - 为什么：拎人、飞机、文件夹、合影和安静的规则统一到一份约定。
+- `73e1b47` [Park] A random run that checks every step
+  - 为什么：单个动作的测试看不到几件事碰在一起的问题。
+- `bfdd86c` [Park] One turn is one piece however often it ends: known by its start, not its end
+  - 为什么：结束时间会变，同一轮会多算一件，改用开头来认。
+- `11efce7` [Park] Replacing a saved photo never damages the older file
+  - 为什么：直接在旧文件上写，失败时旧图会坏。先写完整再换上。
+- `c9ffe86` [Park] Places around me keep off helpers who wait
+  - 为什么：等在野餐垫上的帮手不会走开，来找我的人会站进他身体里。
+- `0165c7c` [Park] The shutter never stays shut for good: "not any more" starts the wait again
+  - 为什么：“8 秒后可以按”只算一次，再次说没到齐时快门就一直按不了。
+- `4f32c29` [Park] No new place where somebody stands on a stroll
+  - 为什么：散步停下的地方也算有人。
+- `1ed75f3` [Park] Work asked for with a slash command is a piece of its own in the day's count
+  - 为什么：斜杠命令没有新的开头，连用三次只算一件。
+- `8f2e0bd` [Park] One person stays one actor when sessions and helpers follow each other
+  - 为什么：接连的同类帮手是同一个人，原来会一边走出去、一边又走进来。
+- `7358222` [Park] Nobody is given a place that somebody comes back to
+  - 为什么：人会回来的位子，原来会分给别人。
+- `01c4315` [Park] Requests and errors keep their age when the clock is set back
+  - 为什么：时钟往回调后，已经坐下等的人会重新站起来。
+- `a0073af` [Park] A folder waits until its person is free to bring it
+  - 为什么：帮手在问问题时，文件夹会自己落到桌上。
+- `5af6478` [Park] Tests for people who follow each other, places to come back to and the clock
+  - 为什么：五类问题各有测试，旧代码上都不通过。
+- `9eb8ad3` [Park] Nobody vanishes when it comes out who somebody is
+  - 为什么：认出是同一个人时，先进来的那个会在门里消失。
+- `58f3183` [Park] Tests for people who vanish, at the gate and while the park opens
+  - 为什么：随机长跑的每一步都查没有人凭空消失。
+- `6315b96` [Park] A look at a point is softened on the way as well
+  - 为什么：走着时点新地方，头一帧就转过去。
+- `ce6cc98` [Park] Guests of a picnic keep off the place the lead comes back to
+  - 为什么：客人被请到带队人的位子上，又被请走。
+- `a2a905d` [Park] Nobody stands in a row of flags
+  - 为什么：等我的人会站在旗杆里。
+- `af0f709` [Park] The island turns with weight, looks right from every side and keeps every picture on time
+  - 为什么：拖动按有重量的物体算，每一帧在一次刷新内画完，各个角度都要看得清。
+- `2691ed8` [Park] Merge the repaired behaviour
+- `ce14007` [Park] Merge the group photo, saving, the day count and older faults
+- `5dce61f` [Park] A build under test leaves the system-wide shortcut alone
+  - 为什么：测试中的程序会占住已安装程序的快捷键。
+- `e6db762` [Test] A tool whose reader hangs comes back when it is switched off and on
+  - 为什么：原来的测试在旧代码上也能通过，因为读取从没真的卡住。
+- `6f86500` [Test] Window tests cannot reach an installed copy of the app
+  - 为什么：临时端口和文件夹以前靠每个测试自己记得写，现在由共用的启动函数保证。
+- `85270d0` [Test] The measuring scripts use the same sandbox
+  - 为什么：几个量具各抄一份隔离设置，都漏了端口和用户文件夹。
+- `97b50f9` [Test] Types of the sandbox test
+  - 为什么：上一个提交的参数类型不对。
+- `8119b3a` [Test] The turning island and its picture in the real window
+  - 为什么：改大小、换屏、第一张画面和显卡上下文丢失，只有真窗口里才会出错。
+- `921673b` [Park] The widget's island has a small handle that turns it
+  - 为什么：小岛上的拖动归移动挂件，没有滚轮就转不了岛。
+- `ce5100e` [Test] The handle, taking the pointer, hover cards and the window size while it turns
+  - 为什么：规则放进不依赖页面的小模块，才能逐条查。
+- `e25bff8` [Park] The pulse of "waits for you" paints nothing
+  - 为什么：原来的脉冲改阴影，有人在等时页面每秒重画 60 次。
+- `77cc7a7` [Park] The side panel is laid out ahead, in free moments
+  - 为什么：第一次排侧栏要十几毫秒，正好撞上镜头飞向那个人。
+- `89a2c26` [Test] Window tests for the group photo, and for what is not wired yet
+  - 为什么：还没接上的部分先带理由跳过，由源代码自己回答是否接好。
+- `c508846` [Test] A probe says whether window tests can run on this screen
+  - 为什么：锁屏时窗口可能停止绘制，整批超时看上去像程序坏了。
+- `e29c831` [Test] A notch of the wheel is measured at the page, not assumed
+  - 为什么：系统缩放不同，一格滚轮到页面的像素也不同。
+- `61ce9af` [Park] A pull right after a click on the handle stays where it was pulled
+  - 为什么：点一下再拉，松手会被当成双击而转回正面。
+- `1a890c4` [Park] A click and then a press that moves the widget are no double click
+  - 为什么：同样的毛病出在拖动挂件上，各种形态统一处理。
+- `604a029` [Park] A pointer that rests on the island counts after a turn as well
+  - 为什么：浏览器只在指针移动时才说它在哪里，松手后不动就点，会点到后面的窗口。
+- `a2e8eff` [Park] V011: five more rules decided before the wiring
+  - 为什么：接线图和验收条目的检查找出五处没说清。
+- `c727d43` [Park] Nobody outside the gate is seen, and figures and words belong to the body, not to the id
+  - 为什么：门外排队的人被画在同一点；名牌按会话记，换编号时会丢。
+- `383820d` [Park] A build under test shows no system notification
+  - 为什么：测试通知会在系统里留下条目，用的是已安装程序的标识。
+- `6d8dd5e` [Test] The packaged smoke test refuses an installed app, an older build and a port next to it
+  - 为什么：指向已安装的程序或安装包时，脚本会直接启动它。
+- `2bebab7` [Test] The screen probe is unsure when it could not read whether the screen was locked
+  - 为什么：读不到锁屏状态时，以前写成没有锁。
+- `a4017c9` [Test] Lifting somebody into the group photo waits for both parts
+  - 为什么：拎人和合影分两步接上，测试只等了第一步。
+- `740e9dc` [Park] A foot that is down stays where it was put, and poses begin softly
+  - 为什么：脚写在身体坐标里，身体一转，踩着的脚就滑，最多 0.57 米。
+- `cdd2396` [Park] Whoever cannot be seen in the photo steps aside
+  - 为什么：旁边坐着人时，有的脸仍被挡住一半以上。
+- `cfaadf8` [Test] Feet that stay, soft beginnings, faces in a full park, and who naps sleeps on
+  - 为什么：每一步都查踩着的脚不动，24 个方向查脸。
+- `a1fd4b1` [Park] A build says that it keeps away from an installed app
+  - 为什么：隔离规则分几次加上，只做一半的旧构建会被当成合格。
+- `fefd6cc` [Test] Nothing starts an older build that was left in out/
+  - 为什么：out/ 里的旧构建不认识隔离规则。
+- `772a6c1` [Test] A park test starts when the engine has the size of its window
+  - 为什么：引擎晚一帧才知道窗口大小，测试读到旧尺寸。
+- `62a3e6d` [Test] Turn check: the rows of the park get a place of their own, a fixed clock and an exact lift
+  - 为什么：任务书 B、C、E 的每一条都要有限值、依据和能抓到的坏版本；时钟固定。
+- `4e5f363` [Park] Merge the widget's handle, the quiet pulse and the side panel laid out ahead
+- `52dfb7f` [Park] Bubbles keep off faces, grass has blades from every side, the gate's shadow is whole and moving words stay crisp
+  - 为什么：看图发现气泡挡脸、草丛侧面成一根、门影有光点、慢转时字忽清忽糊。
+- `a964bd5` [Park] Merge the joining so far
+- `05ff7a7` [Park] Who is sent sharply elsewhere slows down first, so the feet keep up
+  - 为什么：一帧里从全速往前变成往旁边，脚跟不上。
+- `3e6285a` [Test] The drawn feet, when somebody is sent sharply elsewhere
+  - 为什么：原来只读姿势里的数字，看不出腿够不着。
+- `4fb4ff5` [Test] Park on the page: everything alive at once, flags, and the steps read from the picture
+  - 为什么：画面上真有才算数：去掉再画一次，比像素。
+- `acc0bbe` [Park] Everything the simulation puts out is drawn: flags, sticks, ducks, lids, planes, folders, leaves
+  - 为什么：行为代码算好的东西，引擎没有画。
+- `53db814` [Park] Merge the joining so far: the engine draws everything the simulation puts out
+- `83109f1` [Test] A main window put away also tells its page, which Playwright keeps on view
+  - 为什么：Playwright 会让隐藏的页面一直当作可见。
+- `0dd7ee1` [Test] A notch of the wheel is measured on a picture at rest
+  - 为什么：镜头还在路上就转滚轮，结果看快慢。
+- `6b79948` [Test] Park on the page: the small island's handle, its 15 pictures a second, the second screen and the queue
+  - 为什么：把手、帧率、副屏和排队小人要在页面上才看得出。
+- `657e2ec` [Test] Park on the page: trees, the pond, the baskets, the ducks and the pile under the hand
+  - 为什么：能碰到的形状从画出来的像素里读。
+- `b703fe1` [Test] Park on the page: I walk where the lawn is clicked, and come back for a second press
+  - 为什么：走路、回正面、刹车抢同一次按下，只有真的指针事件看得出先后。
+- `5652e4e` [Test] Park on the page: somebody in the hand, under the pointer in every picture
+  - 为什么：抓住的那一点按绝对距离量。
+- `d636f03` [Test] Park on the page: paper planes, and folders brought by their own people
+  - 为什么：从记录进来一直看到画面上。
+- `b79def7` [Test] Park on the page: the photo, its faces, its paper, and a drag right after the shutter
+  - 为什么：谁的脸被挡，按有他和没他的像素比。
+- `e3a1b12` [Test] Park on the page: the ways home, heads at the edge, less motion, and the picture itself
+  - 为什么：同样的人用两个版本画，逐像素比。
+- `730d5a9` [Park] Who is sent elsewhere goes on along the old way until they can turn off
+  - 为什么：新路没找到就丢掉旧路，人会一帧停死。
+- `ead6f9d` [Park] The right foot goes first when somebody gets up and sets out backwards
+  - 为什么：先走错脚会拖着踩住的脚滑。
+- `034a1de` [Test] Feet and speed when the photo closes, when there is no room ahead, and at a corner close by
+  - 为什么：四条新情形在旧代码上都不通过。
+- `da7d79d` [Park] Equal things are drawn in one go: 120 flags and sticks cost a few calls instead of 540
+  - 为什么：120 根旗杆逐根画，95% 的帧超过 10 毫秒。
+- `cde310f` [Test] Park on the page: rows that ask that nothing happens first show that something could
+  - 为什么：没接上的功能会让“什么都不发生”的要求白白通过。
+- `d86b83f` [Park] Merge the joining so far: equal things are drawn in one go
+- `5b9bef7` [Park] The words of whoever waits stay in sight when the island is pulled from the front
+  - 为什么：手一拉，正在等人的那个气泡反而先消失。
+- `f643aa3` [Test] Park on the page: every spoilt version has to be caught by what it spoils
+  - 为什么：有的坏版本坏得不够，有的连用来判断的东西也一起消失。
+- `efd6861` [Park] Merge the walking: feet that stay, soft beginnings and faces in the photo
+- `fc8aba7` [Park] People are painted before the ground behind them, and only the sides toward the sun throw shade
+  - 为什么：带 120 根旗时中位数 6.15 毫秒，超过 6。被挡住的草地不再上色。
+- `ab7ae69` [Test] Park on the page: the last spoilt versions are caught, each by its own row
+  - 为什么：朝向和大小两种坏法分开，各由自己的一行抓。
+- `cba87ff` [Park] Merge the joining so far: people are painted before the ground behind them
+- `28a7052` [Park] Merge the turning island, checked by eye and by numbers
+- `48a3e94` [Park] What nobody holds is not drawn, small things have fewer corners for the whole island, and bones are worked out in place
+  - 为什么：空手的人也在画杯子和书；远处的小东西用角更少的模型。
+- `c393ef1` [Park] Merge the joining so far: what nobody holds is not drawn
+- `f5a7e55` [Park] Merge the checked turning, walking, widget handle and window tests into the joining
+- `1da2d94` [Park] Merge the judging rows: every spoilt version is caught by its own row
+- `3f3fe19` [Test] Park on the page: the width of an ink line is read at its halves when something stands before its middle
+  - 为什么：线中间被挡住时，读半条。
+- `64148ea` [Park] Merge the joining so far: the checked turning, walking, widget handle and window tests
+- `ccaa6e6` [Test] Simulation: people who slide without moving their legs are made by their feet, not by the count of their steps
+  - 为什么：脚由单独一步决定后，原来的坏版本不再滑。
+- `0dc589f` [Park] Flags are seen from every side: the cloth turns on its stick with whoever looks
+  - 为什么：薄布从侧面看只剩一条线。
+- `fed7b52` [Park] The widget and the second screen keep to their own rates, for words as well as for people
+  - 为什么：气泡和树冠会绕过 15 和 20 帧的上限。
+- `04d45a8` [Park] Merge the joining so far: flags from every side, the widget at its own rate
+- `4e4f659` [Park] The window test of the widget's handle holds on: it pulls with a pen
+  - 为什么：测试发出的鼠标会被系统收走，改用笔拉，走的是同一段代码。
+- `061f65a` [Test] Park on the page: flags are read on a page of their own, and everybody on the small island changes what they do
+  - 为什么：上一个场景的旗子还在收；小岛上动的画面太少。
+- `36b1f08` [Park] Merge the joining so far: the handle's window test
+- `6401112` [Park] The pointer finds what it is on: trees, water, ducks, baskets and the pile of folders
+  - 为什么：主窗口此前只认得出人。
+- `f7f1faf` [Park] A hand over what can be touched, and a second look once the island stands
+  - 为什么：岛停稳后指针没动，下面的人却可能换了。
+- `c39349b` [Park] Merge the judging rows: flags on a page of their own, more people changing on the small island
+- `347eb18` [Park] On quick displays the widget and the second screen keep to 15 and 20 pictures a second too
+  - 为什么：144 赫兹以上的屏幕会略超上限。
+- `1232bd5` [Test] Turn check: a page whose engine comes late is waited for instead of breaking off
+  - 为什么：引擎来晚时场景中断，算成假的不合格。
+- `7b5daa4` [Test] Park: a spoilt version counts as caught only when the good one passes the same row
+  - 为什么：好版本自己过不了的行，抓住坏版本不算数。
+- `ca9a4cd` [Test] Park on the page: somebody lifted while the camera goes along with them is under the hand
+  - 为什么：跟随中拎人那一条，原来没有哪一行在看。
+- `ea00729` [Test] A second counts as still only when not one picture was made in it
+  - 为什么：原来放过每秒一帧。
+- `96ec7f6` [Test] People who come in the middle of a drag: the island has to have turned, or nothing was measured
+  - 为什么：岛没转时间隔是 0，也算合格。
+- `d20835b` [Park] A click sets off what is there: trees, the pond, ducks and picnic baskets
+  - 为什么：反应早就写好，点击没有交给它们。
+- `56e3a97` [Park] Painted triangles need no extra step on Direct3D: their flat numbers come from the first corner
+  - 为什么：Direct3D 为每个三角形多做一道工序。去掉后画面逐点不变。
+- `c49c1e8` [Park] A double click goes home only from the lawn or beside the island, and only when neither press pulled
+  - 为什么：浏览器只按时间和距离判断双击，连点树会收回视角。
+- `33a6dc1` [Park] A click on the folders on my table opens the newest delivery
+  - 为什么：文件夹只能看，不能点。
+- `fccded1` [Park] Merge the judging rows: a second is still only without a single picture
+- `420a1f4` [Park] Sandwich, leaves, birds, bare sticks and the open book can be told apart at the size they are seen
+  - 为什么：小东西只有十几像素宽，墨线太多就是一团黑。
+- `b19fbda` [Test] Turn check: sources are found wherever the work copy lies, also below a folder called src
+  - 为什么：仓库放在名叫 src 的文件夹下时，脚本找错根目录。
+- `f671788` [Park] Under a resting pointer the words count once they hang in place, and the pile takes its hand away with it
+  - 为什么：岛停稳时气泡还没到位，指针下面常常认错人。
+- `5a6a627` [Park] A click on the ground sends me there; a second press takes it back
+  - 为什么：同一下点击可能是双击的前半下，所以等 240 毫秒，晚来的第二下撤回。
+- `369ccfe` [Park] The first step after a rest is one picture long
+  - 为什么：静止后的第一步按离上一张画的时间算，像被推了一下。
+- `ed74974` [Park] Merge the walk on a click into the redrawn small things
+- `db34eaa` [Park] Merge clicks, hands and small things into the cheaper painting
+- `7a488d9` [Test] Park on the page: what swims is looked for right before its own click
+  - 为什么：鸭子在游，量好的点到点的时候已经过时。
+- `5cfb851` [Park] The birds of the big tree stay in the picture as they fly away
+  - 为什么：大树在画面最上方，小鸟半秒就飞出去了。
+- `fa00825` [Test] Turn check: the time between two pictures is the time between pictures, not between frames of the page
+  - 为什么：画面停住时，原来的读法看不见。
+- `882eb40` [Test] Turn check: the second press of the drag looks for a free place first
+  - 为什么：第二下可能按在走过来的人身上。
+- `1c48f4f` [Park] A resting pointer keeps the words it is on, whatever else moves; three taps stay on one duck
+  - 为什么：指针动一像素就不再看；两只鸭子并排时，连点被分掉。
+- `17f9ce7` [Park] Merge the judging rows: what swims is looked for right before its own click
+- `24d167f` [Test] Photo during a drag: always the first photo of a page, and the hand really turns the island
+  - 为什么：拍照后手还没转岛，卡片就盖住了。
+- `d27e33d` [Park] Merge the judged rows and the resting pointer into the birds
+- `ccfad8f` [Park] A drag that begins on somebody lifts them; the camera waits, and goes along with a walk without falling behind
+  - 为什么：抓住的点始终在指针下面。跟随走动的人，镜头原来落后约 42 像素。
+- `0203e5a` [Test] Merge the wired lifting into the judging rows
+- `35efb66` [Park] The photo button costs less than half: nobody is looked at twice for the places
+  - 为什么：按下合影的时间几乎都花在重复看脸上。站位结果不变。
+- `66ab39e` [Test] Park on the page: for the comparison with v0.1.0 people stand far aside, not below the ground
+  - 为什么：v0.1.0 不看人的高度，放到地下仍会画出来。
+- `1079365` [Test] Park on the page: a tree crown taken out of the picture is really gone
+  - 为什么：空模型只把总数设成 0，大树照样画。
+- `f250f61` [Park] A finger that turns the island after a tap no longer takes back the walk from that tap
+  - 为什么：手指拖动没有按下计数，被当成第二下点击。
+- `a87967c` [Park] Less motion: a click with a trembling hand leaves the island where it stood
+  - 为什么：直接改角度时忘了从哪里按下，手抖的几像素收不回来。
+- `d6ca7dd` [Park] The words under a resting pointer stay where they hang, and all others go round them
+  - 为什么：被指着的人重新排位置，气泡离开指针又回来。
+- `d33ad14` [Park] Merge the birds that stay in the picture
+- `d48abd6` [Park] Merge the newer judging rows
+- `ec9abcc` [Park] The photo card becomes a PNG in a worker: a turn during the shutter loses no picture
+  - 为什么：`toBlob` 占住页面 36 到 43 毫秒，正在转岛会丢画面。
+- `b69a726` [Test] Group photo in the window: the worker loads from the built app, and the page packs nothing
+  - 为什么：worker 起不来时照片照样出现，单看照片发现不了。
+- `1e7e5f6` [Test] Turn check: the photo rows also look at a card that leaves the page as an ImageBitmap
+  - 为什么：编码移走以后，从 `createImageBitmap` 处读卡片。
+- `c06ec02` [Test] Turn check: a picture counts from when it was really there, and the first one from the input
+  - 为什么：浏览器的时间戳看不出晚到的帧。其中 25 毫秒的结论后来在 `c2b4bf2` 更正。
+- `8528503` [Park] However the hand is lost, whoever is in it comes down; over the edge of the island they stay under it
+  - 为什么：指针被拿走、窗口隐藏等情况会把人留在半空；在岛边会落后指针。
+- `ea92c05` [Park] A lift is no news to the page: who is in the hand stays the one pointed at until they have walked away
+  - 为什么：拎人时页面多收到两次“没有人”。
+- `3896143` [Test] Turn check: an input counts from when the page can hear it, not from its way through the browser
+  - 为什么：滚轮在浏览器里走的路，不算页面的。
+- `fb8ef3f` [Park] Somebody lifted while the camera still flies to them: the size counts as well when it runs out
+  - 为什么：画面在放大时，刹车没算放大的速度。
+- `55abae8` [Park] Merge the cheaper places of the group photo
+- `215c44a` [Park] Merge the newer judging rows
+- `a18f1b8` [Test] Turn check: the double click in real time takes as long as a quick hand, 80 ms
+  - 为什么：两下点击之间零毫秒，手做不到。
+- `bca0b57` [Test] Park on the page: somebody lifted at the front rim of the island stays under the pointer (lift.rim)
+  - 为什么：原来只拎中间的人，看不到岛的前沿。
+- `67f6e23` [Test] Park on the page: play.still says at what time in the park it painted although nothing moved
+  - 为什么：整分时会多画一张，记下时刻才分得清。
+- `b256f08` [Test] Turn check: Home is pressed on an island that stands, so that a late answer shows
+  - 为什么：上一个动作的余势盖住了晚到的回应。
+- `e7c86cb` [Park] A task that is given flies over as a paper plane
+  - 为什么：`beat()` 一直返回 false，纸飞机从来看不到。
+- `b940a71` [Park] The photo button gathers everybody, and the camera goes before them
+  - 为什么：页面在调用 `gather`，引擎里没有这个方法。
+- `6e37e87` [Park] In the photo every face is seen, from whichever side the camera stops
+  - 为什么：`gathered` 从没发出，快门每次等满八秒；数脸没算头发，后排被挡。
+- `ea3af31` [Park] Merge the newer judging rows: the double click and the Home key in real time
+- `b2005ca` [Park] Let go in front of the rim they sink on the way back; the button that lifted ends the lift
+  - 为什么：从岛外放手会先飘约一秒再落；另一个键按着时，松手收不到。
+- `30997e4` [Park] Merge the photo card that becomes a PNG in a worker
+- `0db1f73` [Park] The photo is cut to the shape of the card, with all of the group on it
+  - 为什么：窗口越宽，照片里的人越小。
+- `cc2f1f7` [Park] A walk that has not begun is called off when the page is hidden
+  - 为什么：窗口在 240 毫秒内被最小化时，人照样会走。
+- `c4e865f` [Test] Group photo in a drag: the shutter is pressed when it is open again, not after a fixed time
+  - 为什么：固定等 1.8 秒，有时快门还没开。
+- `8c3d27a` [Test] Turn check: the machine is weighed with an empty page, so that a page that stands still at rest is not excused
+  - 为什么：停着也会卡的页面，被当成机器忙而放过。
+- `a897af8` [Park] In the photo nobody is left beside the picture, whichever way it was turned
+  - 为什么：取景只算一次，转过以后有人在画面外。
+- `c2b4bf2` [Test] Turn check: a picture is finished when it is laid out and painted, and the screen itself is the witness
+  - 为什么：回调之后的排版和绘制也会卡住画面，原来读不到。更正 `c06ec02`。
+- `7de0b0e` [Park] The photo comes back to the group after + and -, and a quick hand only holds the camera up
+  - 为什么：界面自己存了一份缩放值，把回正面的大小盖掉。
+- `c6912ac` [Park] Merge the newer judging rows: a picture is finished when it is painted
+- `7600d74` [Test] The window tests of walking, lifting and the photo no longer say that they wait
+  - 为什么：四个部分都已接好，文件开头还写着“先跳过”。只改注释。
+- `ae074c8` [Docs] PARK: the camera, what the pointer does, the course of a task, and how pictures are painted now
+  - 为什么：原文说协作时刻不演、人物 15 块骨骼、画面张数固定，都已经不是事实。
+- `4ba035d` [Docs] WIDGET: how many pictures the small island paints, and what it does not have
+  - 为什么：帧率上限现在也管气泡，转岛时例外；主窗口新加的玩法大多不进挂件。
+- `3161f64` [Docs] README names v0.1.1 and says how to turn the island, walk, watch a task and take the photo
+  - 为什么：空地上的拖动改了意思，画面里没有教程文字，只能写在这里。
+- `7fb03bf` [Docs] The rules name the prefixes in use, and the index lists the task paper of v0.1.1
+  - 为什么：守则里还写着分家前的前缀；V011.md 是现行的要求，不只是记录。
+- `fd04aaa` [Docs] CHANGELOG: v0.1.1
+- `c278e6b` [Docs] README and PARK: a click on a colleague without a session, and on "me", does something else
+  - 为什么：没有会话的同事点开的是档案，镜头不跟；鼠标碰不到“我”。原文说得太宽。
+- `f4bac3b` [Docs] PARK: the camera does not turn for the group photo, the people face it
+  - 为什么：大家按镜头现在的方向站位，镜头只靠过去，原文写反了。
+- `51248da` [Docs] CHANGELOG: only somebody with a session is followed, and the commits of the texts
+  - 为什么：“双击一个人就跟着他”对没有会话的同事不成立。
+- `c80149f` [Test] Board mode: the three one-screen tests run on a computer with two screens as well
+  - 为什么：双屏的电脑上，这三个测试以前整个跳过。
+- `6cf4502` [Test] The widget's handle: what the window does counts from the press on, not from before it
+  - 为什么：真鼠标不在窗口上，系统会先说“鼠标离开了”，再轮到测试的按下。
+- `248075d` [Park] In the photo a deliberate move aside and a chosen size stay, however early the hand comes
+  - 为什么：合影开头 0.7 秒里特意做的拖动和放大，松手后被撤销。
+- `e402ed5` [Park] The photo is painted in stripes beside the picture of the window, and its card is made without the graphics card
+  - 为什么：按快门时画布改成照片大小再改回来，屏幕停 33 毫秒。
+- `7b73840` [Park] The finished photo comes up without holding the screen
+  - 为什么：照片出来时整张大图要解压，屏幕停 50 毫秒。
+- `6c0609b` [Park] A photo of which the graphics card gave back nothing is no photo
+  - 为什么：显卡中途出错时，会显示一张空白照片。
+- `42cd7bd` [Test] Turn check: a picture that the graphics card keeps from the screen counts as late
+  - 为什么：页面准时画完、显卡却没送上屏幕的停顿，原来读不到。
+- `034274d` [Test] Merge the group photo of the join branch, so that the new ruler and the product stand together
+- `7497ebf` [Park] The page tells the photo worker no word that is not on the card
+  - 为什么：结束的信号被当成印在卡片上的一个词。
+- `4f6efea` [Test] The window put away, resized and with less motion while the park is busy
+  - 为什么：窗口藏起来时一张不画，原来只在假装藏起来的页面里查过。
+- `38ca3ad` [Test] Turn check: two frames right behind each other are matched by their beginning and their end
+  - 为什么：两帧紧挨着跑完时，后一帧会配到前一帧上。
+- `b971949` [Docs] Merge the texts of v0.1.1
+- `cd8dd61` [Test] Turn check: a record with a hole in it is told as such, and nothing is read from it
+  - 为什么：浏览器的记录会丢掉一段，丢了的那段被读成停顿。
+- `6f12d83` [Test] Turn check: a scene that breaks off after a good first page does not pass
+  - 为什么：量三页取最差，后面一页中断时，凭第一页就算通过。
+- `599253d` [Test] Turn check: held() also counts a card hold-up that the rows call a loss although the screen lost nothing
+  - 为什么：屏幕没有丢画，行里却读成停顿，这种误报没有算进自测。
+- `5ff4212` [Test] Turn check: photo.steady looks at the faces once the group has turned to the viewer
+  - 为什么：产品按大家转过来以后的样子判断，这一行看的却是转身之前。
+- `fbf15d4` [Test] Turn check: the spoilt version with the image encoded on the thread reaches the new photo worker
+  - 为什么：照片改在后台线程里做以后，坏样本变得和好的一样。
+- `9a3eddd` [Park] A size chosen on the way to the group stays when the hand then moves the picture aside
+  - 为什么：镜头还在飞时选的大小，用右键一拖就没有了。
+- `241b528` [Test] Merge the finished turn check rows
+- `d745a19` [Test] Merge the window tests and the texts of v0.1.1
+- `dedf24d` [Test] The window test that moves the widget by its lawn pulls with a pen
+  - 为什么：真鼠标不在小窗口上时，系统先说“鼠标离开了”，拖动没有开始。
+- `ce68a9f` [Park] A part of the photo goes to the graphics card only when it has time to spare beside a moving island
+  - 为什么：窗口很大时，照片的一条挤进来，正在转的画面就晚到。
+- `158a97b` [Park] The photo's worker starts with the first part and ends when the island rests
+  - 为什么：开和关后台线程，正好落在按快门和照片弹出的时候。
+- `85ce8a8` [Test] Turn check: photo.steady watches the group on, and a wait already read stays when a later record has a hole
+  - 为什么：转身以后又有人被挡住、整群搬家，原来也算通过。
+- `2305598` [Park] Merge the photo that leaves the graphics card its time
+- `3ada2bf` [Test] Merge the last corrections of the turn check
+- `77b1c41` [Docs] CHANGELOG: the last commits of v0.1.1, and what a very large window does
+- `3c2f57f` [Test] A unit test may take 30 s in the cloud before it counts as hanging
+  - 为什么：云端机器慢三四倍，走很多步的测试被当成卡死。只管结束卡死的测试，不判断快慢。
+- （本提交）[Docs] CHANGELOG and README: when a click on the lawn, a wave and the pictures a second are different
+
+## v0.1.0 — 2026-12-22
 
 第一个内测版。Agent Park 把这台电脑上的 Claude Code、Codex 和 Antigravity CLI（反重力 CLI）会话画成公园里的人，谁在忙、谁在等你、谁做完了，抬头就看得见。只有 Windows 10 / 11（64 位）的安装包。
 

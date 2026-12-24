@@ -105,6 +105,15 @@ describe('AntigravitySource', () => {
     expect(h.take()).toEqual([]);
   });
 
+  it('switched off in the middle of the first load: it says nothing any more', async () => {
+    const h = setup();
+    writeSteps(h.home, CONV, [user(0, Date.now() - MIN, 'First'), model(1, Date.now() - MIN + 1000, { text: 'Done one.' })]);
+    const loading = h.source.start();
+    await h.source.stop();
+    await loading;
+    expect(h.take()).toEqual([]);
+  });
+
   it('lines cut anywhere (also inside a character) are read once, whole', async () => {
     const h = setup();
     const now = Date.now();

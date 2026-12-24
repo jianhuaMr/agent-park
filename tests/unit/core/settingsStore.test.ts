@@ -2,14 +2,23 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { defaultSettings } from '@shared/settings';
-import { createSettingsStore, generateHookToken, resolveLocale } from '../../../src/main/core/settingsStore';
+import type { SettingsStore } from '../../../src/main/contracts';
+import { createSettingsStore as create, generateHookToken, resolveLocale } from '../../../src/main/core/settingsStore';
 import { SETTINGS_SCHEMA_KEY, SETTINGS_SCHEMA_VERSION } from '../../../src/main/core/settingsMigrations';
 import { tempDir, waitFor } from './helpers';
 
 const dirs: string[] = [];
-afterEach(() => {
+const stores: SettingsStore[] = [];
+afterEach(async () => {
+  // a loaded store may still be writing its file (migration, new token): done before the folder goes
+  await Promise.all(stores.splice(0).map((s) => s.flush()));
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
+const createSettingsStore: typeof create = async (opts) => {
+  const s = await create(opts);
+  stores.push(s);
+  return s;
+};
 function dir(): string {
   const d = tempDir('ao-settings-');
   dirs.push(d);

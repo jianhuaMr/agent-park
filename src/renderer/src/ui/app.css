@@ -204,6 +204,19 @@
 .ao-tool-btn:disabled {
   opacity: 0.35;
 }
+/* back to the main view: strong while the island is turned, moved or closer, faint while it is there */
+.ao-home-btn {
+  transition:
+    background var(--dur) var(--ease),
+    color var(--dur) var(--ease),
+    opacity var(--dur) var(--ease);
+}
+.ao-home-btn.is-away {
+  color: var(--text);
+}
+.ao-home-btn.is-home:not(:hover, :focus-visible) {
+  opacity: 0.38;
+}
 .ao-tool-btn.is-toggled {
   color: var(--accent-shade);
   background: var(--accent-soft);
@@ -591,6 +604,21 @@ body.is-resizing * {
   min-height: 0;
   border-top: 1px solid var(--border);
   background: var(--surface);
+}
+
+/* a page laid out before anybody opens it (ui/lib/ahead.ts): out of sight, and nothing around it moves */
+.ao-ahead {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: -1;
+  height: 100%;
+  contain: strict;
+  visibility: hidden;
+  pointer-events: none;
+}
+.ao-ahead * {
+  animation: none !important;
 }
 
 /* (v0.3.0) 【今天】 below the list while nobody is selected */

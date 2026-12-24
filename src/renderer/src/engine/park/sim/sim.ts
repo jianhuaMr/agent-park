@@ -4,13 +4,20 @@
  * invents activity: only `working` with fresh evidence types, thinks or reads.
  */
 import { attentionOf, buildRoster, needsMe, type AttentionLevel, type RosterEntry } from '../../../../../shared/attention';
+import type { CollabBeatKind } from '../../../../../shared/collab';
 import type { AgentId, AgentSnapshot } from '../../../../../shared/types';
 import { hash01, hashString } from '../../core/rng';
-import { newPose, poseAt, type Pose, type PoseName, type SeatKind } from '../art/person';
+import { newPose, P, poseAt, type Pose, type PoseName, type SeatKind } from '../art/person';
 import { residentId, staffIdOfResident } from '../../sim/presence';
-import { turn } from '../render/math';
-import type { ParkMap, Pt, Spot } from '../world/map';
-import { PathFinder } from '../world/path';
+import { clamp, turn } from '../render/math';
+import { TO_VIEWER, type ParkMap, type Pt, type Spot } from '../world/map';
+import { PathFinder, WAYS_A_STEP } from '../world/path';
+import { Feet } from './feet';
+import { bend, face, halted, lengthen, pace, until } from './gait';
+import { habitOf, placesFor, type Habit } from './life';
+import type { Flight } from './lift';
+import { Plays, type Host, type Play } from './plays';
+import type { Prop, Stage, Touch, TouchKind } from './stage';
 
 /** idle for this long: off for a stroll (before that they stay where they worked) */
 export const IDLE_LEAVES_MS = 20_000;
@@ -20,7 +27,39 @@ const TEAM_HOLD_MS = 15_000;
 const OPENING_MS = 4000;
 /** a request open for longer than this no longer needs a lively picture */
 const LONG_WAIT_MS = 120_000;
-const SPEED = 1.35;
+/** people come in through the gate one after the other, this far apart (s) */
+const GATE_S = 0.6;
+/** a session whose person is not known yet waits this long outside: they may be in the park already */
+const UNKNOWN_S = 1;
+/** … and a helper while others are inside, at work or on the way out: it takes a moment longer until it is known who that is */
+const UNKNOWN_HELPER_S = 2.5;
+/** the park opens: so long at most (ms) the colleagues are not shown while it is not known who of them is at work … */
+const WHO_MS = 2500;
+/** … and while there is no session at all: they come a moment after the staff list, or not */
+const NOBODY_MS = 500;
+/** nobody is given a place this close to where somebody stands */
+const FEET = 0.5;
+/** no step for this long: nobody watches, and what happens meanwhile is not played afterwards */
+const AWAY_MS = 3000;
+/** how far a head turns, and the shoulders with it */
+const NECK = 1.15;
+const WAIST = 0.45;
+/** how quickly somebody looks at something, and how quickly they go over into another pose, on the way and in the air faster (1/s) */
+const SOFT = 8.6;
+const POSE = 17;
+const POSE_FAST = 23;
+/** a way turns off as sharply as it does within this far (m) */
+const TURNS = 0.3;
+/** nobody goes back this far to be on their way again (m) */
+const CLOSE = 0.6;
+
+/** the live moments that are played, by the record's own kind (src/shared/collab.ts) */
+const MOMENTS: Readonly<Partial<Record<CollabBeatKind, (p: Plays, id: AgentId) => boolean>>> = {
+  handover: (p, id) => p.handover(id),
+  delivery: (p, id) => p.delivery(id)
+};
+/** which person this is, when that is known */
+const personOf = (a: Actor): string | null | undefined => staffIdOfResident(a.id) ?? a.snap.staffId;
 
 export interface Actor {
   id: AgentId;
@@ -29,14 +68,46 @@ export interface Actor {
   level: AttentionLevel;
   /** the snapshot the level comes from (a helper's, when it needs the user) */
   who: AgentSnapshot;
+  /**
+   * since when that is so (epoch ms): `who.statusSince`, unless the clock was set back since then.
+   * `began` is the time as the snapshot has it
+   */
+  since: number;
+  began: number;
   helper: boolean;
+  /** not through the gate yet, or the park just opens: not drawn, named or picked */
+  outside: boolean;
+  /** outside since this sim time */
+  from: number;
   x: number;
+  /** above the ground: only while `air` */
+  y: number;
   z: number;
   yaw: number;
   way: Pt[];
+  /** the points of it where it goes sharply elsewhere, because they were sent there meanwhile, and how fast they are there at most */
+  bends: { at: Pt; v: number }[];
+  /** the way has to be found yet (a few people at a time): until then they go on along the one they are on */
+  seek: boolean;
+  /** how fast they walk (m/s) and turn (rad/s) right now */
+  v: number;
+  w: number;
+  /** they took a step in the simulation step before: the walking pose goes on from there */
+  gait: boolean;
+  feet: Feet;
+  /** how fast each part of the pose changes, on top of what the pose itself does with time (per second) */
+  drift: Float32Array;
+  /** how far they look at a point, on top of the pose: head up and down, head and shoulders to the side */
+  look: Float32Array;
+  /** the place they are at; null: on the way, or carried */
   spot: Spot | null;
   home: Spot | null;
+  /** where their state wants them */
   goal: Spot | null;
+  /** where they are going or are: the place of what they play, else `goal` */
+  to: Spot | null;
+  /** in the hand, or on the way down from it */
+  air: Flight | null;
   leaving: boolean;
   phase: number;
   k: number;
@@ -44,6 +115,17 @@ export interface Actor {
   settled: boolean;
   /** do-not-disturb etc. are looks, not poses */
   scale: number;
+  /** nothing to do: at a place of their own liking */
+  free: boolean;
+  habit: Habit;
+  /** what they do besides their state, for a while (plays.ts) */
+  play: Play | null;
+  /** last greeting (epoch ms), and until when it lasts (sim time) */
+  waved: number;
+  waveTill: number;
+  /** next stroll (epoch ms; 0: not known yet), and how many there were */
+  strollAt: number;
+  rounds: number;
 }
 
 export interface Resident {
@@ -77,29 +159,52 @@ export function poseFor(a: Pick<Actor, 'level' | 'kind' | 'snap'>, seat: SeatKin
   }
 }
 
-export class ParkSim {
+export class ParkSim implements Stage, Host {
   readonly actors = new Map<AgentId, Actor>();
   t = 0;
   roster: RosterEntry[] = [];
   /** widget: main people not shown */
   folded: RosterEntry[] = [];
-  private readonly paths: PathFinder;
+  readonly paths: PathFinder;
+  private readonly plays: Plays;
+  private readonly liked = new Map<Habit, Spot[]>();
+  private readonly everyLeisure: Spot[];
   private readonly lawnUsed = new Map<AgentId, number>();
   private readonly teamOf = new Map<AgentId, { k: number; until: number }>();
+  /** the last place at a table of everybody, by person (`staffId`), else by session: it stays theirs while it is free */
+  private readonly desks = new Map<string, Spot>();
+  /** nobody comes through the gate before this sim time */
+  private gateAt = 0;
+  /** where people stand for a while besides the places of the map (while planning) */
+  private feet: readonly { x: number; z: number }[] = [];
   private seeded = false;
+  /** the colleagues without a session have not been shown yet */
+  private early: boolean;
+  /** … since when there are any (epoch ms) */
+  private earlyAt: number | null = null;
+  /** they are kept back, or are in place from now on */
+  private colleagues: 'back' | 'now' | null = null;
+  /** how many have walked out who turned out to be nobody */
+  private strangers = 0;
   private openedAt: number | null = null;
+  /** when the last step was (epoch ms) */
+  private steppedAt: number | null = null;
   private meSeen = false;
   private readonly want = newPose();
+  /** the walking pose wanted now, as it was one step ago */
+  private readonly from = newPose();
   /** goals must be looked at again at this time (idle people leave) */
   private replanAt = Infinity;
   private agents: readonly AgentSnapshot[] = [];
-  /** everybody who is here now */
-  private current: ReadonlySet<AgentId> = new Set();
   private residents: readonly Resident[] = [];
   private me: Resident | null = null;
+  private now = 0;
 
   constructor(readonly map: ParkMap, readonly seed: number) {
     this.paths = new PathFinder(map);
+    this.plays = new Plays(this);
+    this.everyLeisure = [...map.leisure];
+    this.early = map.kind === 'park';
   }
 
   /** `ready`: the agents are known (the staff list can come first) */
@@ -107,89 +212,277 @@ export class ParkSim {
     this.agents = agents;
     this.residents = residents;
     this.me = me;
+    this.clock(now);
+    if (this.map.kind === 'park') this.plays.pile.sync(agents, now, this.watched(now) ? this.openedAt : null);
+    if (ready) this.openedAt ??= now;
     this.plan(now);
+    this.plays.flags.work(false);
     if (me) this.meSeen = true;
-    if (!ready) return;
-    this.openedAt ??= now;
-    if (agents.length || now - this.openedAt > OPENING_MS) this.seeded = true;
+    if (ready && (agents.length || now - this.openedAt! > OPENING_MS)) this.seeded = true;
   }
 
-  /** a session starts or ends: the same person stays where they are, under the other id */
-  private adopt(id: AgentId, staffId: string | null | undefined, current: ReadonlySet<AgentId>): Actor | undefined {
-    if (!staffId) return undefined;
-    const from = this.actors.get(residentId(staffId)) ?? [...this.actors.values()].find((o) => o.snap.staffId === staffId && !o.helper && !current.has(o.id));
-    if (!from || current.has(from.id)) return undefined;
-    this.actors.delete(from.id);
-    this.lawnUsed.delete(from.id);
-    this.teamOf.delete(from.id);
-    from.id = id;
-    from.home = null;
-    from.helper = false;
-    if (from.leaving) from.way = [];
-    from.leaving = false;
-    this.actors.set(id, from);
-    return from;
+  /**
+   * The park opens: a colleague at rest on a bench may be the one who sits at work, only that is not
+   * known yet. So they are shown when it is, in place and all at once, and nobody is seen twice.
+   */
+  private opening(now: number): 'back' | 'now' | null {
+    if (!this.early) return null;
+    // colleagues who come this late were not here when it opened
+    if (this.earlyAt === null && this.openedAt !== null && now - this.openedAt > OPENING_MS) this.early = false;
+    if (!this.early || !this.residents.length) return null;
+    this.earlyAt ??= now;
+    const some = this.openedAt === null || this.agents.some((a) => a.kind !== 'subagent' && a.status !== 'offline' && !a.staffId);
+    const till = this.earlyAt + (some ? WHO_MS : this.agents.length ? 0 : NOBODY_MS);
+    if (now < till) {
+      this.replanAt = Math.min(this.replanAt, till);
+      return 'back';
+    }
+    this.early = false;
+    return 'now';
+  }
+  /** a colleague who is not shown yet, because the park just opens */
+  private kept(a: Actor): boolean {
+    return this.colleagues === 'back' && a.kind === 'resident' && a.outside;
+  }
+
+  /** the park is open, and somebody looks at it */
+  private watched(now: number): boolean {
+    return this.seeded && now - (this.steppedAt ?? now) <= AWAY_MS;
+  }
+  /** the clock of the computer was set back: whatever was to happen in a minute still happens in a minute */
+  private clock(now: number): void {
+    const back = this.now - now;
+    if (back > 0) {
+      this.plays.shift(back);
+      this.replanAt -= back;
+      if (this.openedAt !== null) this.openedAt -= back;
+      if (this.steppedAt !== null) this.steppedAt -= back;
+      if (this.earlyAt !== null) this.earlyAt -= back;
+      for (const t of this.teamOf.values()) t.until -= back;
+      for (const a of this.actors.values()) a.since -= back;
+    }
+    this.now = now;
+  }
+
+  /**
+   * One person is one actor, whatever their sessions do. `here` = the ids of everybody who is to be in
+   * the park, and which person each is. Who is there already under another id, or on the way out, goes on
+   * from where they are; the one who had that id until now goes on as themselves. Somebody without a
+   * known person who turns out to be one of those here becomes them: whoever came in for them turns
+   * around and walks out, nobody vanishes from the picture.
+   */
+  private identify(here: ReadonlyMap<AgentId, string | null | undefined>): void {
+    const body = new Map<string, Actor>();
+    for (const a of this.actors.values()) {
+      const p = personOf(a);
+      if (p && (!body.has(p) || here.get(a.id) === p)) body.set(p, a);
+    }
+    const ids = new Map<Actor, AgentId>();
+    for (const [id, p] of here) {
+      const b = p ? body.get(p) : undefined;
+      const now = this.actors.get(id);
+      // two sessions may say for a moment that they are the same person: each stays who it is
+      if (!b || b === now || (now && personOf(now) === p) || here.get(b.id) === p || ids.has(b)) continue;
+      // whoever is in the hand stays in it, and nobody vanishes for somebody who is not even inside
+      if (now && !personOf(now) && (this.plays.held?.a === now || (b.outside && !now.outside))) this.gone(b);
+      else ids.set(b, id);
+    }
+    if (!ids.size) return;
+
+    const homes = new Map<Actor, Spot | null>();
+    for (const [b, id] of [...ids]) {
+      const was = this.actors.get(id);
+      if (!was || ids.has(was)) continue;
+      const p = personOf(was);
+      if (p && !this.actors.has(residentId(p))) {
+        ids.set(was, residentId(p));
+        continue;
+      }
+      // they were this person all along: the seat they took is theirs
+      if (!p) homes.set(b, was.home);
+      this.desks.delete(id);
+      this.plays.instead(was, b);
+      if (was.outside) this.actors.delete(id);
+      else {
+        // nothing to say any more: that is said by who they turned out to be
+        this.says(was, 'calm', was.snap);
+        ids.set(was, `gone:${++this.strangers}`);
+      }
+    }
+    const lawn = new Map<AgentId, number>();
+    for (const [b, id] of ids) {
+      const n = this.lawnUsed.get(homes.has(b) ? id : b.id);
+      if (n !== undefined && here.has(id) && (b.helper || homes.has(b))) lawn.set(id, n);
+    }
+    for (const [b, id] of ids) {
+      this.actors.delete(b.id);
+      if (!here.has(b.id)) this.teamOf.delete(b.id);
+      this.lawnUsed.delete(b.id);
+      this.lawnUsed.delete(id);
+    }
+    for (const [id, n] of lawn) this.lawnUsed.set(id, n);
+    this.plays.rename(new Map([...ids].map(([b, id]) => [b.id, id])));
+    for (const [b, id] of ids) {
+      b.id = id;
+      b.home = homes.get(b) ?? null;
+      if (b.leaving) {
+        b.to = null;
+        b.leaving = false;
+      }
+      this.actors.set(id, b);
+    }
+    this.plays.aim();
   }
 
   private actor(id: AgentId, kind: Actor['kind'], snap: AgentSnapshot): Actor {
-    let a = this.actors.get(id) ?? this.adopt(id, staffIdOfResident(id) ?? snap.staffId, this.current);
+    let a = this.actors.get(id);
     if (!a) {
       const g = this.map.gate;
       const k = hash01(hashString(id), this.seed);
       a = {
-        id, kind, snap, level: 'calm', who: snap, helper: false, x: g ? g.outside[0] : 0, z: g ? g.outside[1] : 0, yaw: g ? Math.PI : Math.PI / 4,
-        way: [], spot: null, home: null, goal: null, leaving: false, phase: 0, k, pose: newPose(), settled: false, scale: 1
+        id, kind, snap, level: 'calm', who: snap, since: 0, began: NaN, helper: false, outside: g !== null, from: this.t, x: g ? g.outside[0] : 0, y: 0, z: g ? g.outside[1] : 0, yaw: g ? Math.PI : Math.PI / 4,
+        way: [], bends: [], seek: false, v: 0, w: 0, gait: false, feet: new Feet(), drift: newPose(), look: new Float32Array(3), spot: null, home: null, goal: null, to: null, air: null, leaving: false, phase: 0, k, pose: newPose(), settled: false, scale: 1,
+        free: false, habit: habitOf(snap.staffId ?? id), play: null, waved: -Infinity, waveTill: 0, strollAt: 0, rounds: 0
       };
       this.actors.set(id, a);
     }
+    if (snap.staffId !== a.snap.staffId) a.habit = habitOf(snap.staffId ?? id);
     a.snap = snap;
     a.kind = kind;
     return a;
   }
 
-  /** a free place out of a list, never one that belongs to somebody else */
+  /** what they have to say, because of whom, and since when */
+  private says(a: Actor, level: AttentionLevel, who: AgentSnapshot): void {
+    a.level = level;
+    a.who = who;
+    if (a.began === who.statusSince) return;
+    a.began = who.statusSince;
+    // a time to come: from before the clock was set back, so long ago
+    a.since = a.began > this.now + 5000 ? -Infinity : a.began;
+  }
+
+  /** out of the park */
+  private gone(a: Actor): void {
+    this.actors.delete(a.id);
+    this.lawnUsed.delete(a.id);
+    if (!a.snap.staffId) this.desks.delete(a.id);
+    this.plays.forget(a);
+  }
+
+  /** the place they have already */
   private keep(a: Actor, list: readonly Spot[], used: Set<string>, held: Set<Actor>): void {
     if (!a.goal || used.has(a.goal.id) || !list.includes(a.goal)) return;
     used.add(a.goal.id);
     held.add(a);
   }
-  private take(list: readonly Spot[], used: Set<string>): Spot | null {
+  private onFeet(s: { x: number; z: number }): boolean {
+    for (const q of this.feet) if (Math.hypot(q.x - s.x, q.z - s.z) < FEET) return true;
+    return false;
+  }
+  /** the row of flags of this seat would come up through somebody who stands there for a while */
+  private rowOnFeet(seat: Spot): boolean {
+    return this.feet.some((q) => this.plays.flags.crosses(seat, q.x, q.z));
+  }
+  /** a free place out of a list, never one that belongs to somebody else; `last`: rather not these */
+  private take(list: readonly Spot[], used: Set<string>, last?: ReadonlySet<string>): Spot | null {
+    let some: Spot | null = null;
     for (const s of list) {
-      if (used.has(s.id)) continue;
-      used.add(s.id);
-      return s;
+      if (used.has(s.id) || this.onFeet(s)) continue;
+      if (last?.has(s.id)) {
+        some ??= s;
+        continue;
+      }
+      some = s;
+      break;
     }
-    return null;
+    if (some) used.add(some.id);
+    return some;
+  }
+  /** somebody else on the lawn has place `n` */
+  private onLawn(n: number, but: AgentId): boolean {
+    for (const [o, k] of this.lawnUsed) if (k === n && o !== but && this.actors.has(o)) return true;
+    return false;
   }
   private lawn(id: AgentId, used: Set<string>): Spot {
     const had = this.lawnUsed.get(id);
     if (had !== undefined && !used.has(`lawn${had}`)) {
-      used.add(`lawn${had}`);
-      return this.map.lawn(had);
+      const s = this.map.lawn(had);
+      // who is there already stays; who was there before may find somebody on it
+      if (this.actors.get(id)?.goal === s || !this.onFeet(s)) {
+        used.add(s.id);
+        return s;
+      }
     }
     let i = 0;
-    while (used.has(`lawn${i}`) || [...this.lawnUsed].some(([o, n]) => o !== id && n === i && this.actors.has(o))) i++;
+    while (used.has(`lawn${i}`) || this.onLawn(i, id) || this.onFeet(this.map.lawn(i))) i++;
     this.lawnUsed.set(id, i);
     used.add(`lawn${i}`);
     return this.map.lawn(i);
   }
 
+  private static deskKey(a: Actor): string {
+    return a.snap.staffId ?? a.id;
+  }
+  /**
+   * Everybody without a place at a table gets the one they had before, if it is free. The others keep off
+   * the rest of those while there is room, and off the seats whose flags would come up through somebody
+   */
+  private seats(people: readonly { a: Actor }[], used: Set<string>): void {
+    const last = new Set<string>();
+    for (const r of this.residents) {
+      const s = this.desks.get(staffIdOfResident(r.id) ?? r.id);
+      if (s) last.add(s.id);
+    }
+    const need: Actor[] = [];
+    for (const { a } of people) {
+      const had = this.desks.get(ParkSim.deskKey(a));
+      if (this.teamOf.has(a.id)) {
+        if (had) last.add(had.id);
+        continue;
+      }
+      if (a.home) continue;
+      const lawn = had?.id.startsWith('lawn') ? Number(had.id.slice(4)) : -1;
+      if (!had || used.has(had.id) || this.onFeet(had) || (lawn >= 0 && this.onLawn(lawn, a.id))) {
+        need.push(a);
+        continue;
+      }
+      if (lawn >= 0) this.lawnUsed.set(a.id, lawn);
+      used.add(had.id);
+      a.home = had;
+    }
+    if (need.length) for (const s of this.map.desks) if (this.rowOnFeet(s)) last.add(s.id);
+    for (const a of need) a.home = this.take(this.map.desks, used, last) ?? this.lawn(a.id, used);
+    for (const { a } of people) if (a.home) this.desks.set(ParkSim.deskKey(a), a.home);
+  }
+
+  /** the leisure places as this person likes them */
+  private likes(a: Actor): readonly Spot[] {
+    let l = this.liked.get(a.habit);
+    if (!l) this.liked.set(a.habit, (l = placesFor(a.habit, this.map.leisure)));
+    return l;
+  }
+
   private plan(now: number): void {
     const widget = this.map.kind === 'widget';
     this.replanAt = Infinity;
+    this.colleagues = this.opening(now);
     this.roster = buildRoster(this.agents);
-    this.current = new Set([...this.roster.flatMap((e) => [e.agent.id, ...e.children.map((c) => c.id)]), ...this.residents.map((r) => r.id)]);
     const seen = new Set<AgentId>();
     const used = new Set<string>();
     const goals = new Map<Actor, Spot>();
     const shown = widget ? this.roster.slice(0, this.map.desks.length) : this.roster;
     this.folded = widget ? this.roster.slice(this.map.desks.length) : [];
 
+    const here = new Map<AgentId, string | null | undefined>();
+    for (const e of shown) for (const s of widget ? [e.agent] : [e.agent, ...e.children]) here.set(s.id, s.staffId);
+    if (!widget) for (const r of this.residents) here.set(r.id, staffIdOfResident(r.id) ?? r.snap.staffId);
+    this.identify(here);
+
     const people: { a: Actor; e: RosterEntry }[] = [];
     for (const e of shown) {
       const a = this.actor(e.agent.id, 'agent', e.agent);
-      a.level = e.level;
-      a.who = e.urgentChild ?? e.agent;
+      this.says(a, e.level, e.urgentChild ?? e.agent);
       a.helper = e.agent.kind === 'subagent';
       a.leaving = false;
       seen.add(a.id);
@@ -204,21 +497,26 @@ export class ParkSim {
       }
     } else {
       const meHere = this.me !== null && this.map.me !== null;
+      const meWalks = this.plays.meAt === 'walk';
+      const ask = this.plays.meAt === 'stand' ? this.plays.ring : meWalks ? [] : this.map.ask;
       if (this.me && this.map.me) {
         const a = this.actor(this.me.id, 'me', this.me.snap);
-        a.level = 'calm';
-        a.who = a.snap;
+        this.says(a, 'calm', a.snap);
         a.leaving = false;
         a.home = this.map.me;
         used.add(this.map.me.id);
-        goals.set(a, this.map.me);
+        goals.set(a, this.plays.mySpot ?? this.map.me);
         seen.add(a.id);
       }
+      // while I stand somewhere, nobody sits down on my feet or on those of who waits there (or stands for the photo)
+      this.feet = this.plays.feet();
       // teams: a person with helpers sits with them on a blanket
       const teamUsed = new Set<number>();
       for (const [id, t] of this.teamOf) {
         const p = people.find((q) => q.a.id === id);
-        if (p?.e.children.length) t.until = now + TEAM_HOLD_MS;
+        // it counts from the moment the last helper is gone
+        if (p?.e.children.length) t.until = Infinity;
+        else if (t.until === Infinity) t.until = now + TEAM_HOLD_MS;
         if (!p || t.until <= now) this.teamOf.delete(id);
         else {
           teamUsed.add(t.k);
@@ -227,56 +525,66 @@ export class ParkSim {
       }
       for (const { a, e } of people) {
         if (!e.children.length || this.teamOf.has(a.id)) continue;
-        const k = this.map.teams.findIndex((_, i) => !teamUsed.has(i));
+        const free = (t: readonly Spot[], i: number): boolean => !teamUsed.has(i) && !t.some((s) => this.onFeet(s));
+        let k = this.map.teams.findIndex((t, i) => free(t, i) && !this.rowOnFeet(t[0]!));
+        if (k < 0) k = this.map.teams.findIndex(free);
         if (k < 0) continue;
         teamUsed.add(k);
-        this.teamOf.set(a.id, { k, until: now + TEAM_HOLD_MS });
+        this.teamOf.set(a.id, { k, until: Infinity });
         // the desk is free for somebody else meanwhile
         a.home = null;
       }
       // everybody else keeps the desk they have
       for (const { a } of people) if (a.home && !this.teamOf.has(a.id)) used.add(a.home.id);
+      this.seats(people, used);
       // whoever has a place that still fits their state keeps it: nobody moves because of others
       const held = new Set<Actor>();
-      const away = (e: RosterEntry): boolean => now - e.agent.statusSince >= IDLE_LEAVES_MS;
+      const away = (a: Actor): boolean => now - a.since >= IDLE_LEAVES_MS;
       for (const { a, e } of people) {
-        if (a.level === 'waiting' && meHere) this.keep(a, this.map.ask, used, held);
+        if (a.level === 'waiting' && meHere) {
+          // nobody runs after me: they come when I stand still again
+          if (meWalks && a.goal?.id.startsWith('ask') && !used.has(a.goal.id)) {
+            used.add(a.goal.id);
+            held.add(a);
+          } else this.keep(a, ask, used, held);
+        }
         else if (a.level === 'calm' && !this.teamOf.has(a.id)) {
           if (e.agent.status === 'resting') this.keep(a, this.map.naps, used, held);
-          else if (away(e)) this.keep(a, this.map.leisure, used, held);
+          else if (away(a)) this.keep(a, this.everyLeisure, used, held);
         }
       }
       for (const r of this.residents) {
         const a = this.actors.get(r.id);
-        if (a) this.keep(a, this.map.leisure, used, held);
+        if (a) this.keep(a, this.everyLeisure, used, held);
       }
       for (const { a, e } of people) {
         const team = this.teamOf.get(a.id);
         const team0 = team ? this.map.teams[team.k]![0]! : null;
-        if (!team0) {
-          a.home ??= this.take(this.map.desks, used) ?? this.lawn(a.id, used);
-          if (a.home.id.startsWith('lawn')) used.add(a.home.id);
-        }
+        // the lead's place is taken like any other: no guest of a picnic stays on it
+        if (team0) used.add(team0.id);
         const place = team0 ?? a.home!;
         let goal = place;
         if (held.has(a)) goal = a.goal!;
-        else if (a.level === 'waiting' && meHere) goal = this.take(this.map.ask, used) ?? place;
+        else if (a.level === 'waiting' && meHere) {
+          // the places around me are made for this
+          const free = ask.find((s) => !used.has(s.id));
+          if (free) used.add((goal = free).id);
+        }
         else if (a.level === 'calm' && !team0) {
           if (e.agent.status === 'resting') goal = this.take(this.map.naps, used) ?? place;
-          else if (away(e)) goal = this.take(this.map.leisure, used) ?? place;
-          else this.replanAt = Math.min(this.replanAt, e.agent.statusSince + IDLE_LEAVES_MS);
+          else if (away(a)) goal = this.take(this.likes(a), used) ?? place;
+          else this.replanAt = Math.min(this.replanAt, a.since + IDLE_LEAVES_MS);
         }
+        a.free = a.level === 'calm' && !team0 && e.agent.status !== 'resting' && away(a);
         goals.set(a, goal);
+        this.plays.flags.sync(a.id, a.snap, a.level === 'calm' ? null : place, this.t);
         const places = team ? this.map.teams[team.k]!.slice(1) : [];
+        for (const c of e.children) this.keep(this.actor(c.id, 'agent', c), places, used, held);
         for (const c of e.children) {
-          const h = this.actors.get(c.id);
-          if (h) this.keep(h, places, used, held);
-        }
-        for (const c of e.children) {
-          const h = this.actor(c.id, 'agent', c);
-          h.level = attentionOf(c);
-          h.who = c;
+          const h = this.actors.get(c.id)!;
+          this.says(h, attentionOf(c), c);
           h.helper = true;
+          h.free = false;
           h.leaving = false;
           h.home = null;
           seen.add(h.id);
@@ -286,66 +594,250 @@ export class ParkSim {
       for (const r of this.residents) {
         if (seen.has(r.id)) continue;
         const a = this.actor(r.id, 'resident', r.snap);
-        a.level = 'calm';
-        a.who = r.snap;
+        this.says(a, 'calm', r.snap);
         a.leaving = false;
         seen.add(a.id);
-        goals.set(a, held.has(a) ? a.goal! : (this.take(this.map.leisure, used) ?? this.lawn(a.id, used)));
+        goals.set(a, held.has(a) ? a.goal! : (this.take(this.likes(a), used) ?? this.lawn(a.id, used)));
+        a.free = true;
       }
+      this.plays.flags.drop((id) => !people.some((p) => p.a.id === id));
     }
     for (const a of this.actors.values()) {
       if (seen.has(a.id)) continue;
-      if (widget || !this.map.gate || !this.seeded) this.actors.delete(a.id);
+      if (widget || !this.map.gate || !this.seeded || a.outside) this.gone(a);
       else if (!a.leaving) {
         a.leaving = true;
         a.goal = null;
         a.spot = null;
         a.home = null;
+        a.to = null;
+        a.free = false;
         this.lawnUsed.delete(a.id);
-        a.way = [...this.paths.find([a.x, a.z], this.map.gate.inside), this.map.gate.outside];
+        // held in the air: they come down first
+        this.plays.leaves(a);
+        if (!a.play && !a.air) this.exit(a);
       }
     }
     for (const [a, goal] of goals) {
       a.scale = (a.helper ? 0.86 : 1) * (widget ? 1.18 : 1);
-      if (a.goal === goal) continue;
       a.goal = goal;
-      if (!this.seeded || widget || (a.kind === 'me' && !this.meSeen)) this.place(a);
-      else {
-        a.spot = null;
-        a.way = this.paths.find([a.x, a.z], [goal.x, goal.z]);
+      if (a.play && !this.plays.fits(a, used)) this.plays.stop(a);
+      // the state has something to say: no more greeting
+      if (!this.plays.idle(a)) a.waveTill = 0;
+      this.head(a);
+    }
+    this.admit();
+  }
+
+  // ------------------------------------------------------------------ the gate
+
+  /** lets the next one in: whoever comes together does not walk in as one. Me first, then who needs me, then in turn */
+  private admit(): void {
+    if (this.t < this.gateAt) return;
+    const rank = (a: Actor): number => (a.kind === 'me' ? 0 : needsMe(a.level) ? 1 : 2);
+    let next: Actor | null = null;
+    for (const a of this.actors.values()) if (a.outside && !this.kept(a) && !this.unknown(a) && (!next || rank(a) < rank(next))) next = a;
+    if (!next) return;
+    next.outside = false;
+    // on their feet from the first picture on
+    poseAt(next.pose, 'stand', 'stand', this.t, 0, next.k);
+    this.gateAt = this.t + GATE_S;
+  }
+  /** they may be somebody who is inside, and it will be known in a moment: they do not come in before that */
+  private unknown(a: Actor): boolean {
+    if (a.kind !== 'agent' || a.snap.staffId) return false;
+    const since = this.t - a.from;
+    if (a.snap.kind !== 'subagent') return since < UNKNOWN_S;
+    if (since < UNKNOWN_HELPER_S) for (const o of this.actors.values()) if (o.helper && !o.outside) return true;
+    return false;
+  }
+  queued(a: Actor): number {
+    let n = 0;
+    for (const o of this.actors.values()) {
+      if (o.outside && !this.kept(o)) n++;
+      if (o === a) break;
+    }
+    return n;
+  }
+
+  // ------------------------------------------------------------------ moving
+
+  myself(): Actor | null {
+    const a = this.me && this.actors.get(this.me.id);
+    return a && !a.leaving ? a : null;
+  }
+  replan(): void {
+    this.replanAt = 0;
+  }
+  own(a: Actor): Spot | null {
+    const team = this.teamOf.get(a.id);
+    return team ? this.map.teams[team.k]![0]! : a.home;
+  }
+  head(a: Actor): void {
+    const to = a.play?.spot ?? a.goal;
+    if (!to || a.leaving || a.air || a.play?.kind === 'dust' || this.kept(a)) return;
+    if (a.to === to) return;
+    a.to = to;
+    a.spot = null;
+    a.settled = false;
+    if (!this.seeded || this.map.kind === 'widget' || (a.kind === 'me' && !this.meSeen) || (a.kind === 'resident' && a.outside && this.colleagues === 'now')) this.place(a);
+    else this.exit(a);
+  }
+  /** they need another way: out of the park, or to where they are sent */
+  exit(a: Actor): void {
+    // whoever walks does not stop dead for it
+    if (!a.v) a.way = [];
+    a.seek = true;
+  }
+
+  /**
+   * What somebody who walks still goes along the way they are on, up to where they can have stopped:
+   * from there the new one begins. It is always open ground, and the feet know of the turn beforehand
+   */
+  private onward(a: Actor): Pt[] {
+    const out: Pt[] = [];
+    const top = this.plays.speed(a);
+    let far = halted(a.v, top);
+    let [px, pz] = [a.x, a.z];
+    for (const p of a.way) {
+      if (far <= 0) break;
+      const d = Math.hypot(p[0] - px, p[1] - pz);
+      out.push(d <= far ? p : [px + ((p[0] - px) * far) / d, pz + ((p[1] - pz) * far) / d]);
+      far -= d;
+      // slower there already
+      for (const b of a.bends) if (b.at === p) far = Math.min(far, halted(b.v, top));
+      [px, pz] = p;
+    }
+    return out;
+  }
+  /** first `on` (onward), then this way: the sharper it turns off there, the slower they are by then */
+  private join(a: Actor, on: readonly Pt[], way: readonly Pt[]): void {
+    a.way = [...on, ...way];
+    a.bends = a.bends.filter((b) => on.includes(b.at));
+    if (!on.length) return;
+    const at = on[on.length - 1]!;
+    const [bx, bz] = on[on.length - 2] ?? [a.x, a.z];
+    const top = this.plays.speed(a);
+    let v = top;
+    for (const [x, z] of way) {
+      const d = Math.hypot(x - at[0], z - at[1]);
+      if (d > 1e-3) v = Math.min(v, bend(top, turn(Math.atan2(at[0] - bx, at[1] - bz), Math.atan2(x - at[0], z - at[1]))));
+      if (d > TURNS) break;
+    }
+    if (v < top) a.bends.push({ at, v });
+  }
+  onto(a: Actor, way: readonly Pt[]): boolean {
+    const on = this.onward(a);
+    const at = on[on.length - 1] ?? [a.x, a.z];
+    if (!this.paths.clear(at, way[0]!)) return false;
+    // not back to its beginning, when that is close by and the next point can be reached as well
+    let i = 0;
+    while (i + 1 < way.length && Math.hypot(way[i]![0] - at[0], way[i]![1] - at[1]) < CLOSE && this.paths.clear(at, way[i + 1]!)) i++;
+    this.join(a, on, way.slice(i));
+    return true;
+  }
+
+  /** the ways of this step: me first, then who is walking already, then the others; no more than a few */
+  private ways(): void {
+    for (const first of [true, false]) {
+      for (const a of this.actors.values()) {
+        if (!a.seek || a.outside || (a.kind === 'me' || a.v > 0) !== first) continue;
+        if (this.paths.left <= 0) return;
+        const on = this.onward(a);
+        const at: Pt = on[on.length - 1] ?? [a.x, a.z];
+        const people = this.sitting(a);
+        let way: Pt[] | null = [];
+        if (a.leaving) way = [...this.paths.find(at, this.map.gate!.inside, people), this.map.gate!.outside];
+        else if (a.play?.kind === 'lap') way = this.plays.lapFrom(at, people);
+        else if (a.to) way = this.paths.find(at, [a.to.x, a.to.z], people);
+        if (!way) continue;
+        this.join(a, on, way);
+        a.seek = false;
       }
     }
   }
+  /** where somebody sits or stands, or will by the time others come by */
+  private sitting(but: Actor): Spot[] {
+    const out: Spot[] = [];
+    for (const o of this.actors.values()) {
+      if (o === but || o.leaving) continue;
+      const s = o.spot ?? (o.play?.kind === 'photo' || o.play?.kind === 'stroll' || o.play?.kind === 'lap' ? null : o.to);
+      if (s) out.push(s);
+    }
+    return out;
+  }
 
   private place(a: Actor): void {
-    const g = a.goal!;
+    const g = a.to!;
     a.x = g.x;
     a.z = g.z;
     a.yaw = g.yaw;
     a.way = [];
+    a.seek = a.outside = false;
+    a.v = a.w = 0;
+    a.gait = false;
+    a.feet.free();
     a.spot = g;
-    poseAt(a.pose, poseFor(a, g.seat), g.seat, this.t, 0, a.k);
+    this.plays.arrived(a, this.now);
+    if (a.to === g) this.still(a, this.t);
+  }
+  /** no way from one pose to the next: they have it. `t` = where in it they are */
+  private still(a: Actor, t: number): void {
+    const [name, seat] = this.poseNow(a);
+    poseAt(a.pose, name, seat, t, 0, a.k);
+    a.look.fill(0);
+    a.drift.fill(0);
+    a.feet.free();
+    if (a.spot) a.yaw = a.spot.yaw;
+    a.w = 0;
     a.settled = true;
   }
 
   /** everyone where they belong, at once (reduced motion, after a long pause) */
   settle(): void {
-    for (const a of [...this.actors.values()]) {
-      if (a.leaving) this.actors.delete(a.id);
-      else if (a.goal && !a.spot) this.place(a);
+    this.plays.finish();
+    for (let round = 0; round < 3; round++) {
+      let again = false;
+      for (const a of this.actors.values()) {
+        if (this.plays.held?.a === a) {
+          this.still(a, this.t);
+          continue;
+        }
+        if (a.leaving) {
+          this.gone(a);
+          continue;
+        }
+        this.head(a);
+        if (a.spot && !a.settled) this.still(a, needsMe(a.level) || a.play ? this.t : a.k * 10);
+        if (!a.to || a.spot) continue;
+        this.place(a);
+        again = true;
+      }
+      // I am there: who waits for me comes along
+      if (this.replanAt === 0) this.plan(this.now);
+      else if (!again) break;
     }
+  }
+
+  /** what a standing or sitting person does now */
+  private poseNow(a: Actor): [PoseName, SeatKind] {
+    const seat = a.air ? 'stand' : (a.spot?.seat ?? 'stand');
+    const own = this.plays.pose(a, this.now);
+    return [own ?? poseFor(a, seat), own === 'waitSit' ? 'ground' : seat];
   }
 
   /** whether somebody walks or changes pose right now */
   get moving(): boolean {
-    for (const a of this.actors.values()) if (a.way.length || !a.settled) return true;
+    if (this.colleagues || this.plays.busy) return true;
+    for (const a of this.actors.values()) if (a.way.length || a.seek || a.outside || !a.settled || a.air || a.waveTill > this.t || (a.play && a.play.kind !== 'photo' && a.play.kind !== 'picnic')) return true;
     return false;
   }
   /** how much moves in place: rest costs no frames, and a request nobody answers for long only a few */
   life(now: number): 'work' | 'slow' | 'none' {
     let life: 'slow' | 'none' = 'none';
     for (const a of this.actors.values()) {
-      if (a.level === 'working' || (needsMe(a.level) && now - a.who.statusSince < LONG_WAIT_MS)) return 'work';
+      if (a.play?.kind === 'photo') continue;
+      if (a.level === 'working' || a.play?.kind === 'picnic' || (needsMe(a.level) && now - a.since < LONG_WAIT_MS && !this.plays.sits(a, now))) return 'work';
       if (needsMe(a.level)) life = 'slow';
     }
     return life;
@@ -353,14 +845,40 @@ export class ParkSim {
 
   /** `calm`: only people who need the user keep moving (focus mode, reduced motion) */
   step(dt: number, now: number, calm: boolean): void {
+    this.clock(now);
+    this.steppedAt = now;
+    this.paths.left = WAYS_A_STEP;
+    if (!this.seeded && this.openedAt !== null && now - this.openedAt > OPENING_MS) this.seeded = true;
+    // they were shown with the step before
+    if (this.colleagues === 'now') this.colleagues = null;
     if (now >= this.replanAt) this.plan(now);
     this.t += dt;
-    for (const a of [...this.actors.values()]) {
-      let seat: SeatKind = a.spot?.seat ?? 'stand';
+    this.admit();
+    this.plays.tick(dt, now, calm);
+    this.ways();
+    for (const a of this.actors.values()) {
+      if (a.outside) continue;
+      let seat: SeatKind;
       let name: PoseName;
-      if (a.way.length) {
-        let left = SPEED * (a.level === 'waiting' ? 1.25 : 1) * dt;
+      const frozen = this.plays.frozen(a);
+      const stepped = a.way.length > 0 && (!frozen || a.v > 0);
+      /** where the body will face */
+      let facing = a.yaw;
+      if (stepped) {
+        // who has to stop on the way takes a step to do it
+        const top = this.plays.speed(a);
+        let far = 0;
+        let most = top;
+        let [px, pz] = [a.x, a.z];
+        for (const p of a.way) {
+          far += Math.hypot(p[0] - px, p[1] - pz);
+          [px, pz] = p;
+          for (const b of a.bends) if (b.at === p) most = Math.min(most, until(b.v, top, far, dt));
+        }
         let want = a.yaw;
+        a.v = pace(a.v, top, far, dt, most, frozen);
+        let left = a.v * dt;
+        const went = Math.min(a.v * dt, 0.3);
         while (left > 0 && a.way.length) {
           const [tx, tz] = a.way[0]!;
           const dx = tx - a.x;
@@ -378,31 +896,170 @@ export class ParkSim {
             left = 0;
           }
         }
-        a.yaw += turn(a.yaw, want) * Math.min(1, dt * 9);
-        a.phase += dt * 8.2;
-        name = 'walk';
+        const was = a.yaw;
+        face(a, want, dt);
+        a.phase = a.feet.walk(a, a.phase, went, turn(was, a.yaw), want, top, a.v, dt);
+        name = this.plays.walkPose(a);
         seat = 'stand';
         if (!a.way.length) {
-          if (a.leaving) {
-            this.actors.delete(a.id);
-            continue;
+          a.v = 0;
+          // where they go now is not found yet
+          if (!a.seek) {
+            if (a.leaving) {
+              this.gone(a);
+              continue;
+            }
+            a.spot = a.to;
+            this.plays.arrived(a, now);
           }
-          a.spot = a.goal;
         }
       } else {
-        name = poseFor(a, seat);
-        if (a.spot) a.yaw += turn(a.yaw, a.spot.yaw) * Math.min(1, dt * 7);
+        a.v = 0;
+        this.plays.progress(a, now);
+        [name, seat] = this.poseNow(a);
+        const gaze = this.plays.gaze(a);
+        if (gaze !== null && a.spot && seat === 'stand') facing += gaze;
+        else if (name === 'wave' && seat === 'stand') facing += this.plays.toMe(a);
+        else if (a.spot && !frozen) facing = a.spot.yaw;
+        else a.w = 0;
+        if (facing !== a.yaw) face(a, facing, dt);
       }
-      const still = calm && !needsMe(a.level) && !a.way.length;
+      const still = calm && !needsMe(a.level) && !a.way.length && !frozen && !a.play;
       poseAt(this.want, name, seat, still ? a.k * 10 : this.t, a.phase, a.k);
-      const f = name === 'walk' ? Math.min(1, dt * 14) : Math.min(1, dt * 8);
+      if (name === 'wave') this.want[P.headY] = this.plays.toMe(a);
+      a.air?.bend(this.want, a.yaw);
+      if (this.plays.empty(a)) this.want[P.folder] = 0;
+      this.unlook(a);
+      const walks = a.v > 0 && (name === 'walk' || name === 'bring' || name === 'carry');
+      if (walks) {
+        const { long } = a.feet;
+        lengthen(this.want, long);
+        // the swing of the steps is not softened, or it would lag behind the feet. That is only what the
+        // walking pose does with time; anything else that changes meanwhile is softened as ever
+        if (a.gait) {
+          poseAt(this.from, name, seat, this.t - dt, a.phase - a.feet.did, a.k);
+          lengthen(this.from, long);
+          for (let i = 0; i < a.pose.length; i++) a.pose[i]! += this.want[i]! - this.from[i]!;
+        }
+      }
+      a.gait = walks;
+      // a critically damped spring for every number: nothing leaps when the pose changes, neither at first nor when it changes again
+      const rate = walks || name === 'lifted' || name === 'land' ? POSE_FAST : POSE;
+      const e = Math.exp(-rate * dt);
+      if (a.air) a.feet.free();
+      else a.feet.unbend(a);
       let far = 0;
       for (let i = 0; i < a.pose.length; i++) {
-        const d = this.want[i]! - a.pose[i]!;
-        a.pose[i] = i === 21 ? this.want[i]! : a.pose[i]! + d * f;
-        if (i !== 21) far = Math.max(far, Math.abs(d));
+        const d = a.pose[i]! - this.want[i]!;
+        if (i === P.blink) {
+          a.pose[i] = this.want[i]!;
+          continue;
+        }
+        // the feet are not where the pose has them, but where they stand
+        if (i >= P.flx && i <= P.frz && !a.air) continue;
+        const c = a.drift[i]! + rate * d;
+        a.pose[i] = this.want[i]! + (d + c * dt) * e;
+        a.drift[i] = (a.drift[i]! - rate * c * dt) * e;
+        far = Math.max(far, Math.abs(d));
       }
-      a.settled = !a.way.length && far < 0.12 && (!a.spot || Math.abs(turn(a.yaw, a.spot.yaw)) < 0.03);
+      if (!a.air) {
+        if (!stepped) a.feet.rest(a, this.want, facing, dt);
+        a.feet.put(a, stepped ? 0.05 : this.want[P.fly]!, 1 - Math.exp(-dt * SOFT), dt);
+      }
+      far = Math.max(far, this.gaze(a, dt));
+      // who arrived in this very step still has to sit down
+      a.settled = !stepped && !a.way.length && !a.seek && !a.feet.busy && far < 0.12 && (!a.spot || (Math.abs(turn(a.yaw, a.spot.yaw)) < 0.03 && Math.abs(a.w) < 0.3));
     }
+    // places for flags take a moment to find: one in a step, those for later while nothing else goes on
+    if (this.map.kind === 'park' && !this.plays.flags.work(!this.moving) && !this.moving) this.plays.prepare();
+  }
+
+  /** the pose without the look at a point */
+  private unlook(a: Actor): void {
+    a.pose[P.headX]! -= a.look[0]!;
+    a.pose[P.headY]! -= a.look[1]!;
+    a.pose[P.torsoY]! -= a.look[2]!;
+  }
+  /** turns head and shoulders to the point they look at, and back: softly and always alike, whatever the rest of the body does. Returns how far that is still */
+  private gaze(a: Actor, dt: number): number {
+    let gaze = this.plays.gaze(a);
+    // behind them on the way: over the shoulder they took, also when the way bends
+    if (gaze !== null && a.v > 0 && Math.abs(gaze) > NECK + WAIST && gaze * a.look[1]! < 0) gaze = -gaze;
+    const f = 1 - Math.exp(-dt * SOFT);
+    let far = 0;
+    const to = (i: number, goal: number): void => {
+      const d = goal - a.look[i]!;
+      far = Math.max(far, Math.abs(d));
+      a.look[i]! += d * f;
+    };
+    const neck = gaze === null ? 0 : clamp(gaze, -NECK, NECK);
+    // the head does what the point asks for, not what the pose does with it
+    to(0, gaze === null ? 0 : -0.1 - this.want[P.headX]!);
+    to(1, gaze === null ? 0 : neck - this.want[P.headY]!);
+    to(2, gaze === null ? 0 : clamp(gaze - neck, -WAIST, WAIST));
+    a.pose[P.headX]! += a.look[0]!;
+    a.pose[P.headY]! += a.look[1]!;
+    a.pose[P.torsoY]! += a.look[2]!;
+    return far;
+  }
+
+  // ------------------------------------------------------------------ Stage (stage.ts)
+
+  props(out: Prop[]): void {
+    this.plays.props(out);
+  }
+  touches(out: Touch[]): void {
+    this.plays.touches(out);
+  }
+  /** the user is already playing: from now on people walk instead of being there */
+  private touched(): void {
+    if (this.openedAt !== null) this.seeded = true;
+  }
+  touch(kind: TouchKind, index: number, x: number, z: number): boolean {
+    this.touched();
+    return this.plays.touch(kind, index, x, z);
+  }
+  lookMe(x: number, z: number): boolean {
+    this.touched();
+    return this.plays.lookMe(x, z);
+  }
+  walkMe(x: number, z: number): boolean {
+    this.touched();
+    return this.plays.walkMe(x, z);
+  }
+  recallMe(): boolean {
+    return this.plays.recallMe();
+  }
+  lift(id: AgentId): boolean {
+    this.touched();
+    return this.plays.lift(id);
+  }
+  carry(x: number, z: number, out = false): void {
+    this.plays.carry(x, z, out);
+  }
+  drop(): void {
+    this.plays.drop();
+  }
+  play(kind: CollabBeatKind, id: AgentId): boolean {
+    return MOMENTS[kind]?.(this.plays, id) ?? false;
+  }
+  gather(on: boolean, yaw = TO_VIEWER): void {
+    this.touched();
+    // the people of the roster first, then who is here without a session
+    const main = this.roster.map((e) => this.actors.get(e.agent.id));
+    const rest = this.residents.map((r) => this.actors.get(r.id));
+    this.plays.gather(on, yaw, [this.myself(), ...main, ...rest].filter((a): a is Actor => !!a));
+  }
+  lookTo(yaw: number): void {
+    this.plays.lookTo(yaw);
+  }
+  hiddenFaces(yaw: number, pitch: number): number {
+    return this.plays.hiddenFaces(yaw, pitch);
+  }
+  get gathered(): boolean {
+    return this.plays.gathered;
+  }
+  get topFolder(): AgentId | null {
+    return this.plays.pile.top;
   }
 }

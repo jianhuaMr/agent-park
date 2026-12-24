@@ -6,8 +6,8 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
-import { agentsOf, collectPageErrors, launchApp, postJson, shot, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
+import type { Page } from '@playwright/test';
+import { HTTP_HOOKS, agentsOf, collectPageErrors, copiedText, expect, launchApp, postJson, shot, test, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
 let app: LaunchedApp | undefined;
 
@@ -16,7 +16,6 @@ test.afterEach(async () => {
   app = undefined;
 });
 
-const HTTP_HOOKS = { enabled: false, port: 47831, token: '', transport: 'http' as const };
 const SESSION = '5e1fc4ec-0000-4000-8000-00000000c0de';
 const PROMPT = 'Placeholder prompt for the self-check';
 
@@ -111,8 +110,8 @@ test('self-check: grey in a fresh profile, counts and lights follow transcripts 
 
   // the copied text: same counts, none of the paths, ids or the prompt
   await page.getByTestId('selfcheck-copy').click();
-  await expect.poll(async () => app!.electronApp.evaluate(({ clipboard }) => clipboard.readText())).toContain('Agent Park 自检结果');
-  const text = await app.electronApp.evaluate(({ clipboard }) => clipboard.readText());
+  await expect.poll(async () => copiedText(app!)).toContain('Agent Park 自检结果');
+  const text = await copiedText(app);
   for (const want of ['分得清入口 = 正常', '收得到“等你”信号 = 正常', 'UserPromptSubmit 1', 'Notification 1', 'bad-token 1', 'claude-desktop', 'sdk 1']) {
     expect(text, want).toContain(want);
   }

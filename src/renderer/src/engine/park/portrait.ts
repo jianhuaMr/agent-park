@@ -5,13 +5,16 @@
  * All of them share ONE small GPU context: made when the first picture is asked for, let go when
  * nothing new was drawn for a while. What is asked for in one go is drawn on one sheet and read
  * back once; the results are kept as ordinary images (bounded), so showing a person again costs
- * nothing. Without WebGL 2 `peopleReady()` is false and the callers draw the pixel people instead.
+ * nothing. It is all work that can wait (later.ts): in small steps, and none while the island moves.
+ * Without WebGL 2 `peopleReady()` is false and the callers draw the pixel people instead.
  */
 import type { AppearanceOverride } from '../../../../shared/staff';
 import type { AgentKind } from '../../../../shared/types';
-import { appearanceFor, appearanceKey, overrideKey, type Appearance } from '../core/appearance';
-import { personMesh, setBones } from './art/person';
+import { appearanceFor, overrideKey, type Appearance } from '../core/appearance';
+import { setBones } from './art/person';
 import { FIGURE_RATIO, figureShots, frameAt, modelOf, portraitShot, tableMesh, type FigureLook, type Framing, type Shot } from './art/shots';
+import { later, type Chore } from './later';
+import { lookKey, personModel } from './people';
 import { MAX_BONES } from './render/bones';
 import { mul, trs } from './render/math';
 import { Gpu, type Drawable, type GpuMesh, type Tile } from './render/gpu';
@@ -26,8 +29,8 @@ export const MAX_H = 320;
 /** kept pictures, px altogether (4 bytes each) */
 const KEEP_PX = 6e6;
 const KEEP_MESHES = 40;
-/** building models may take this long in one go, ms; the rest waits for the next */
-const BUDGET = 10;
+/** drawn px of one sheet, about: the first faces are not to wait for the last */
+const BATCH_PX = 160_000;
 /** nothing new for this long: the context goes */
 const IDLE_MS = 20_000;
 
@@ -60,6 +63,8 @@ export class Studio {
   private readonly subs = new Set<() => void>();
   private planned = false;
   private idle: ReturnType<typeof setTimeout> | undefined;
+  /** the sheet as the graphics card has it, and as the page can read it */
+  private held: CanvasRenderingContext2D | null = null;
   private read: CanvasRenderingContext2D | null = null;
 
   constructor(private readonly make: () => StudioGpu) {}
@@ -86,19 +91,13 @@ export class Studio {
   want(job: Job): void {
     if (!this.ok || this.done.has(job.key) || this.jobs.has(job.key)) return;
     this.jobs.set(job.key, job);
-    this.plan(true);
+    this.plan();
   }
 
-  private plan(soon: boolean): void {
-    if (this.planned || !this.jobs.size) return;
+  private plan(): void {
+    if (this.planned || !this.jobs.size || !this.ok) return;
     this.planned = true;
-    const go = (): void => {
-      this.planned = false;
-      this.flush();
-    };
-    // the first batch before the browser paints, so that a list never shows empty tiles first
-    if (soon && this.gpu) queueMicrotask(go);
-    else setTimeout(go, 0);
+    later.add(this.work());
   }
 
   private open(): StudioGpu {
@@ -107,7 +106,7 @@ export class Studio {
     g.onRestored = () => {
       this.meshes.clear();
       this.table = null;
-      this.plan(false);
+      this.plan();
     };
     g.onFailed = () => this.fail(new Error('the context is gone'));
     this.gpu = g;
@@ -118,7 +117,7 @@ export class Studio {
   private fail(err: unknown): void {
     this.failures++;
     this.close();
-    if (this.ok) this.plan(false);
+    if (this.ok) this.plan();
     else {
       console.warn(`[park] portraits cannot be drawn, showing the pixel people: ${err instanceof Error ? err.message : String(err)}`);
       this.jobs.clear();
@@ -143,111 +142,133 @@ export class Studio {
     for (const cb of [...this.subs]) cb();
   }
 
-  private meshOf(g: StudioGpu, a: Appearance): GpuMesh {
-    const key = `${appearanceKey(a)}|${a.seed}`;
-    let m = this.meshes.get(key);
-    if (m) this.meshes.delete(key);
-    else m = g.mesh(personMesh(a));
-    this.meshes.set(key, m);
-    return m;
-  }
-
-  private flush(): void {
-    if (!this.jobs.size || !this.ok) return;
-    try {
-      const g = this.open();
-      if (g.lost) return; // onRestored or onFailed goes on from here
-      const t0 = performance.now();
-      const tiles: Tile[] = [];
-      const placed: { job: Job; at: { x: number; y: number }[]; k: number }[] = [];
-      let x = 0;
-      let y = 0;
-      let row = 0;
-      for (const job of this.jobs.values()) {
-        if (placed.length && performance.now() - t0 > BUDGET) break;
-        // small ones are drawn at twice their size: fine brush strokes and thin ink stay calm
-        const k = job.h <= 160 ? 2 : 1;
-        const [w, h] = [job.w * k, job.h * k];
-        const at: { x: number; y: number }[] = [];
-        let [nx, ny, nr] = [x, y, row];
-        for (let i = 0; i < job.shots.length; i++) {
-          if (nx + w > SHEET) {
-            nx = 0;
-            ny += nr + GAP;
-            nr = 0;
-          }
-          at.push({ x: nx, y: ny });
-          nr = Math.max(nr, h);
-          nx += w + GAP;
-        }
-        if (ny + nr > SHEET && placed.length) break;
-        [x, y, row] = [nx, ny, nr];
-        const mesh = this.meshOf(g, job.look);
-        job.shots.forEach((s, i) => {
-          const bones = new Float32Array(16 * MAX_BONES);
-          setBones(bones, s.pose);
-          const model = modelOf(s.cam);
-          const list: Drawable[] = [{ mesh, model, bones, ghost: s.ghost }];
-          if (s.table) list.push({ mesh: (this.table ??= g.mesh(tableMesh())), model: mul(modelOf({ ...s.cam, yaw: 0 }), trs(s.cam.x, 0, 0)) });
-          tiles.push({ ...at[i]!, w, h, list, view: { x: s.cam.x, y: s.cam.y * Math.cos(s.cam.elev), scale: h / s.cam.span, dpr: job.dpr * k } });
-        });
-        placed.push({ job, at, k });
-      }
-      const H = Math.min(SHEET, Math.ceil((y + row) / 128) * 128);
-      g.sheet(SHEET, H, tiles);
-      if (g.lost) return;
-      if (!this.keep(g, H, placed)) return;
-      for (const [k, m] of this.meshes) {
-        if (this.meshes.size <= KEEP_MESHES) break;
-        g.free(m);
-        this.meshes.delete(k);
-      }
-    } catch (err) {
-      this.fail(err);
-      return;
-    }
+  /** all that is asked for, sheet by sheet */
+  private *work(): Chore {
     clearTimeout(this.idle);
-    this.idle = setTimeout(() => {
-      this.close();
-      this.read = null;
-      this.plan(false); // asked for while the context was away
-    }, IDLE_MS);
-    this.tell();
-    this.plan(false);
+    try {
+      while (this.jobs.size) if (!(yield* this.sheet())) return;
+    } catch (err) {
+      this.planned = false;
+      this.fail(err);
+    } finally {
+      this.planned = false;
+      clearTimeout(this.idle);
+      this.idle = setTimeout(() => {
+        this.close();
+        this.held = this.read = null;
+      }, IDLE_MS);
+    }
   }
 
-  /** cut the sheet into pictures */
-  private keep(g: StudioGpu, H: number, placed: readonly { job: Job; at: { x: number; y: number }[]; k: number }[]): boolean {
-    let r = this.read;
-    if (!r) {
-      const c = document.createElement('canvas');
-      r = this.read = c.getContext('2d', { willReadFrequently: true });
-      if (!r) throw new Error('2D canvas context unavailable');
+  /** one sheet; false: the context is away, and `onRestored` or `onFailed` goes on from here */
+  private *sheet(): Generator<'card' | void, boolean> {
+    const g = this.open();
+    const gone = (): boolean => this.gpu !== g || g.lost;
+    yield;
+    const placed: { job: Job; at: { x: number; y: number }[]; k: number }[] = [];
+    let [x, y, row, px] = [0, 0, 0, 0];
+    for (const job of [...this.jobs.values()]) {
+      // small ones are drawn at twice their size: fine brush strokes and thin ink stay calm
+      const k = job.h <= 160 ? 2 : 1;
+      const [w, h] = [job.w * k, job.h * k];
+      if (placed.length && px + w * h * job.shots.length > BATCH_PX) break;
+      const at: { x: number; y: number }[] = [];
+      let [nx, ny, nr] = [x, y, row];
+      for (let i = 0; i < job.shots.length; i++) {
+        if (nx + w > SHEET) {
+          nx = 0;
+          ny += nr + GAP;
+          nr = 0;
+        }
+        at.push({ x: nx, y: ny });
+        nr = Math.max(nr, h);
+        nx += w + GAP;
+      }
+      if (ny + nr > SHEET && placed.length) break;
+      [x, y, row] = [nx, ny, nr];
+      px += w * h * job.shots.length;
+      // the models first, one by one
+      const key = lookKey(job.look);
+      let mesh = this.meshes.get(key);
+      if (mesh) this.meshes.delete(key);
+      else {
+        const model = yield* personModel(job.look);
+        yield;
+        if (gone()) return !g.lost;
+        mesh = g.mesh(model);
+        yield;
+      }
+      this.meshes.set(key, mesh);
+      placed.push({ job, at, k });
     }
-    r.canvas.width = SHEET;
-    r.canvas.height = H; // also clears it
-    r.drawImage(g.canvas, 0, 0);
-    if (g.lost) return false; // lost while copying: the sheet is empty, the jobs stay queued
+    if (gone()) return !g.lost;
+    const tiles: Tile[] = [];
     for (const { job, at, k } of placed) {
-      const c = document.createElement('canvas');
-      c.width = job.w * at.length;
-      c.height = job.h;
-      const ctx = c.getContext('2d', { willReadFrequently: true });
-      if (!ctx) throw new Error('2D canvas context unavailable');
-      ctx.imageSmoothingQuality = 'high';
-      at.forEach((p, i) => ctx.drawImage(r.canvas, p.x, p.y, job.w * k, job.h * k, i * job.w, 0, job.w, job.h));
-      const px = c.width * c.height;
-      this.done.set(job.key, { strip: job.url ? null : c, url: job.url ? c.toDataURL('image/png') : '', w: job.w, h: job.h, px });
-      this.px += px;
-      this.jobs.delete(job.key);
+      const mesh = this.meshes.get(lookKey(job.look))!;
+      const [w, h] = [job.w * k, job.h * k];
+      job.shots.forEach((s, i) => {
+        const bones = new Float32Array(16 * MAX_BONES);
+        setBones(bones, s.pose);
+        const list: Drawable[] = [{ mesh, model: modelOf(s.cam), bones, ghost: s.ghost }];
+        if (s.table) list.push({ mesh: (this.table ??= g.mesh(tableMesh())), model: mul(modelOf({ ...s.cam, yaw: 0 }), trs(s.cam.x, 0, 0)) });
+        tiles.push({ ...at[i]!, w, h, list, view: { x: s.cam.x, y: s.cam.y * Math.cos(s.cam.elev), scale: h / s.cam.span, dpr: job.dpr * k } });
+      });
     }
+    yield;
+    if (gone()) return !g.lost;
+    const H = Math.min(SHEET, Math.ceil((y + row) / 128) * 128);
+    g.sheet(SHEET, H, tiles);
+    const held = (this.held ??= paper(false));
+    onto(held, g.canvas, H);
+    if (gone()) return !g.lost; // lost while drawing or copying: the sheet is empty, the jobs stay queued
+    // read at once, it would keep the page waiting until the card has painted it
+    yield 'card';
+    const read = (this.read ??= paper(true));
+    onto(read, held.canvas, H);
+    for (const p of placed) {
+      yield;
+      this.keep(read, p);
+    }
+    for (const [k, m] of this.meshes) {
+      if (this.meshes.size <= KEEP_MESHES) break;
+      if (this.gpu === g) g.free(m);
+      this.meshes.delete(k);
+    }
+    yield;
+    this.tell();
+    return true;
+  }
+
+  /** cut a picture out of the sheet */
+  private keep(sheet: CanvasRenderingContext2D, { job, at, k }: { job: Job; at: { x: number; y: number }[]; k: number }): void {
+    const c = document.createElement('canvas');
+    c.width = job.w * at.length;
+    c.height = job.h;
+    const ctx = context(c, true);
+    ctx.imageSmoothingQuality = 'high';
+    at.forEach((p, i) => ctx.drawImage(sheet.canvas, p.x, p.y, job.w * k, job.h * k, i * job.w, 0, job.w, job.h));
+    const px = c.width * c.height;
+    this.done.set(job.key, { strip: job.url ? null : c, url: job.url ? c.toDataURL('image/png') : '', w: job.w, h: job.h, px });
+    this.px += px;
+    this.jobs.delete(job.key);
     for (const [key, p] of this.done) {
       if (this.px <= KEEP_PX) break;
       this.done.delete(key);
       this.px -= p.px;
     }
-    return true;
   }
+}
+
+function context(c: HTMLCanvasElement, read: boolean): CanvasRenderingContext2D {
+  const ctx = c.getContext('2d', { willReadFrequently: read });
+  if (!ctx) throw new Error('2D canvas context unavailable');
+  return ctx;
+}
+const paper = (read: boolean): CanvasRenderingContext2D => context(document.createElement('canvas'), read);
+function onto(ctx: CanvasRenderingContext2D, from: HTMLCanvasElement, h: number): void {
+  ctx.canvas.width = SHEET;
+  ctx.canvas.height = h; // also clears it
+  ctx.drawImage(from, 0, 0);
 }
 
 const studio = new Studio(() => new Gpu());

@@ -3,22 +3,17 @@
  * errors, watches only the temp CLAUDE_CONFIG_DIR, opens no external network connection and
  * quits cleanly (modules disposed, exit code 0).
  */
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test } from '@playwright/test';
-import { PROJECT_ROOT, collectPageErrors, launchApp, waitForLog, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
+import { PROJECT_ROOT, collectPageErrors, copiedText, expect, launchApp, tempRoot, test, waitForLog, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
 const pkg = JSON.parse(readFileSync(join(PROJECT_ROOT, 'package.json'), 'utf8')) as { version: string };
 
 let app: LaunchedApp | undefined;
-let netDir: string | undefined;
 
 test.afterEach(async () => {
   await app?.close();
   app = undefined;
-  if (netDir) rmSync(netDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
-  netDir = undefined;
 });
 
 /** Hosts of every URL request in a Chromium net log (`--log-net-log`). */
@@ -36,8 +31,7 @@ function netLogHosts(file: string): string[] {
 }
 
 test('boots, exposes window.office, renders without errors, no network, quits cleanly', async () => {
-  netDir = mkdtempSync(join(tmpdir(), 'agent-park-netlog-'));
-  const netLog = join(netDir, 'netlog.json');
+  const netLog = join(tempRoot('netlog'), 'netlog.json');
   app = await launchApp({ args: [`--log-net-log=${netLog}`] });
   const page = await app.mainWindow();
   const pageErrors = collectPageErrors(page);
@@ -109,7 +103,7 @@ test('boots, exposes window.office, renders without errors, no network, quits cl
   });
   expect(perms).toEqual({ current: 'denied', requested: 'denied' });
   await page.evaluate(() => (globalThis as unknown as OfficeWindow).office.copyText('agent-park clipboard check'));
-  expect(await app.electronApp.evaluate(({ clipboard }) => clipboard.readText())).toBe('agent-park clipboard check');
+  expect(await copiedText(app)).toBe('agent-park clipboard check');
 
   // UI rendered
   await waitForUi(page);
