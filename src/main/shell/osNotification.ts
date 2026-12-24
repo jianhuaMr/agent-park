@@ -5,6 +5,9 @@
  * a start menu shortcut and a registry entry, and neither is in a data folder. A build under test
  * (AGENT_OFFICE_E2E=1) shares its id with the app installed there, so it does not so much as ask Electron
  * whether there are notifications; tests read what would have been shown (`__aoNotified`, ./index.ts).
+ *
+ * (v0.1.2) On macOS a notification stays in Notification Center until it is clicked or cleared, hours later
+ * as well, and the click has to find its person: it is kept as long, up to KEPT of them.
  */
 import { existsSync } from 'node:fs';
 import { Notification } from 'electron';
@@ -14,6 +17,9 @@ export interface OsNotifications {
   show(n: { title: string; body: string; silent?: boolean; onClick: () => void }): void;
   closeAll(): void;
 }
+
+/** the most notifications that are remembered on macOS; for an older one a click only brings the app forward */
+const KEPT = 50;
 
 export function osNotifications(icon: string, log: (line: string) => void): OsNotifications {
   const live = new Set<Notification>(); // keeps them from being collected, their click handlers with them
@@ -33,7 +39,8 @@ export function osNotifications(icon: string, log: (line: string) => void): OsNo
           log(notificationFailureLine(error));
           drop();
         });
-        setTimeout(drop, 120_000).unref();
+        if (process.platform !== 'darwin') setTimeout(drop, 120_000).unref();
+        else if (live.size > KEPT) live.delete(live.values().next().value!);
         n.show();
       } catch (err) {
         log(`notification failed: ${err instanceof Error ? err.message : String(err)}`);
