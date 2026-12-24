@@ -1,8 +1,14 @@
 /** scripts/turn-check: how it reads the time of a picture, and from when a gesture counts. */
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Browser } from '@playwright/test';
 import { describe, expect, it } from 'vitest';
 import type { Row } from '../../../scripts/turn-check/lib.mjs';
 import { longestWait, owed, shown, timed, tug } from '../../../scripts/turn-check/motion.mjs';
-import { finished, missing, presented, type Event } from '../../../scripts/turn-check/trace.mjs';
+import { judge } from '../../../scripts/turn-check/run.mjs';
+import { SCENES } from '../../../scripts/turn-check/scenes.mjs';
+import { finished, Incomplete, missing, presented, type Event } from '../../../scripts/turn-check/trace.mjs';
 
 const BEAT = 1000 / 60;
 /** the browser tells the time of a frame in tenths of a ms */
@@ -363,5 +369,40 @@ describe('pictures a second', () => {
   it('takes a movement shorter than a second as a whole', () => {
     const r = frames({ heard: [['px', 95]], turns: (t) => t >= 95 && t < 600 });
     expect(shown(r, [{ after: owed(r, 'px') }]).worst).toBeCloseTo(60, 0);
+  });
+});
+
+describe('a scene that breaks off', () => {
+  /** the row `big.move` of a scene that tells it once for each of its three pages */
+  const told = async (pages: (number | Error)[]) => {
+    const [was, pictures] = [SCENES.large!, mkdtempSync(join(tmpdir(), 'turn-check-'))];
+    SCENES.large = async ({ say }) => {
+      for (const p of pages) if (typeof p === 'number') say('big.move', p, 'a page');
+      else throw p;
+    };
+    try {
+      const found = await judge({} as Browser, { main: '', scenes: ['large'], pictures });
+      expect(found).toHaveLength(1);
+      return found[0]!;
+    } finally {
+      SCENES.large = was;
+      rmSync(pictures, { recursive: true, force: true });
+    }
+  };
+  const hole = new Incomplete('record incomplete: 9 of 58 frames');
+  it('passes with three good pages, and the worst of them stands', async () => {
+    expect(await told([60, 59.9, 60])).toMatchObject({ value: 59.9, ok: true });
+    expect(await told([60, 31, 60])).toMatchObject({ value: 31, ok: false });
+  });
+  it('is not passed on the first page when the record of the second has a hole', async () => {
+    expect(await told([60, hole])).toEqual({ id: 'big.move', value: NaN, note: 'record incomplete: 9 of 58 frames; until then 60', ok: false });
+    expect(await told([hole])).toEqual({ id: 'big.move', value: NaN, note: 'record incomplete: 9 of 58 frames', ok: false });
+  });
+  it('nor when it broke off for another reason, or told nothing at all', async () => {
+    expect(await told([60, new Error('the page is gone')])).toEqual({ id: 'big.move', value: NaN, note: 'the scene broke off; until then 60', ok: false });
+    expect(await told([])).toMatchObject({ value: NaN, note: 'not measured', ok: false });
+  });
+  it('and a loss that was read before stays the loss it was', async () => {
+    expect(await told([31, hole])).toMatchObject({ value: 31, ok: false, note: 'a page' });
   });
 });

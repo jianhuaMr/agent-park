@@ -64,7 +64,7 @@ export async function judge(b, o) {
     log(name);
     /** @type {Stage[]} */
     const pages = [];
-    let why = 'not measured';
+    let why = '';
     try {
       await scene({
         say,
@@ -80,12 +80,16 @@ export async function judge(b, o) {
       });
     } catch (err) {
       log(`  the scene broke off: ${err instanceof Error ? err.message : String(err)}`);
-      if (err instanceof Incomplete) why = err.message;
+      why = err instanceof Incomplete ? err.message : 'the scene broke off';
       for (const p of pages) await p.close().catch(() => undefined);
     }
     for (const p of pages) for (const e of new Set(p.errors)) log(`  page: ${e}`);
-    // what was not measured is not passed
-    for (const id of ROWS[name] ?? []) if (!found.has(id)) say(/** @type {Id} */ (id), NaN, why);
+    // what was not measured is not passed. A scene that broke off may have told a row after the first of its three
+    // pages: what was good until then says nothing of the others. A miss stays the miss it is
+    for (const id of ROWS[name] ?? []) {
+      const had = found.get(id);
+      if (!had || (why && had.ok)) found.set(id, { id, value: NaN, note: `${why || 'not measured'}${had ? `; until then ${Number(had.value.toFixed(2))}` : ''}`, ok: false });
+    }
     log(`  ${((performance.now() - t) / 1000).toFixed(0)} s`);
   }
   if (park.length) {
