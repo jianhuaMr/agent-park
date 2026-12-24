@@ -68,6 +68,22 @@ const MAX_PIXELS = 4.2e6;
  *  longer while a hand still holds it */
 const REST_MS = 120;
 const HELD_MS = 600;
+/**
+ * A photo beside an island that moves: a part of it goes to the card only when that had finished the last
+ * picture of the window after this share of the time between two. A card that comes from rest is slow at
+ * first, and in a large window has nothing to spare then
+ */
+const ROOM = 0.8;
+/** who looks for it later than this (ms) learns nothing */
+const LOOK_LATE = 2;
+/** once it had no time to spare, it must have had some for so long (ms): a single quick picture on its way out of its rest is only luck */
+const CALM_MS = 100;
+/**
+ * A card that never has time to spare gets a part all the same after so many ms, longer than one needs to
+ * come out of its rest, and another one after so many more: the photo comes in any case
+ */
+const PATIENCE_MS = 1200;
+const SPARSE_MS = 60;
 /** s the sharp picture takes to come through where the ones in motion had fewer pixels */
 const SHARPEN = 0.25;
 /** after a pause the first step is no longer than one picture; and a hitch is not made up for (s) */
@@ -781,8 +797,14 @@ export class ParkEngine implements OfficeEngine {
     const thin = how.thin!.map((t) => ({ n: t.n, holes: t.holes.slice() }));
     const work = this.gpu.stripes(w, h, view, still, { ...how, thin }, got, true);
     this.portrayed = still;
+    this.tight = null;
+    this.weighs = true;
+    let patient = performance.now() + PATIENCE_MS;
     return new Promise((done) => {
       const go = (): void => {
+        const now = performance.now();
+        if (this.crowded() && now < patient) return nextPicture(go);
+        patient = Math.max(patient, now + SPARSE_MS);
         let r: IteratorResult<void, boolean>;
         try {
           r = this.destroyed ? work.return(false) : work.next();
@@ -791,11 +813,33 @@ export class ParkEngine implements OfficeEngine {
           r = { done: true, value: false };
         }
         if (!r.done) return nextPicture(go);
+        this.weighs = false;
         this.portrayed = [];
         done(r.value);
       };
       nextPicture(go);
     });
+  }
+  /** a photo is being painted: is there room for it beside the island in motion? */
+  private weighs = false;
+  /** … when the card last had no time to spare after a picture, ms; null: nobody has looked yet */
+  private tight: number | null = null;
+  /** the window needs the card for itself. A picture nobody has looked at yet counts as one that fills all its time */
+  private crowded(): boolean {
+    if (this.tight !== null && performance.now() - this.tight >= CALM_MS) return false;
+    return (this.passing || this.orbit.busy) && !(this.destroyed || this.paused || document.hidden || this.gpu.lost);
+  }
+  /** looks, before the next one, how the card gets on with the picture of the window that has just gone to it */
+  private weigh(): void {
+    const there = this.gpu.mark();
+    const due = this.last + ROOM * this.rate.refresh * 1000;
+    const look = (): void => {
+      const done = there();
+      const now = performance.now();
+      if (!done || now > due + LOOK_LATE) this.tight = now;
+      else this.tight ??= -Infinity;
+    };
+    setTimeout(look, Math.max(0, due - performance.now()));
   }
   /** whoever is on a photo that is being painted: their models are still needed */
   private portrayed: readonly Drawable[] = [];
@@ -1213,6 +1257,8 @@ export class ParkEngine implements OfficeEngine {
     o.scale = v.scale * k;
     o.dpr = v.dpr * k;
     const part = this.gpu.render(gw, gh, o, list, this.how);
+    // before the page canvas takes it over: the card does not change its work once more for the mark
+    if (this.weighs && moving) this.weigh();
     const c = this.ctx;
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.globalAlpha = 1;

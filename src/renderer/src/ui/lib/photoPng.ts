@@ -2,10 +2,11 @@
  * The card and its PNG without stopping the park: to put it together and to pack it takes a tenth of a
  * second, and on the page's own thread that would be a tenth of a second without a picture. So a worker
  * does both, and does it without the graphics card: large pictures that go through it hold up everything
- * on the screen. A worker for each photo, gone with it: it starts while the photo is being painted, and
- * a photo is seldom taken.
+ * on the screen. A worker for each photo: it starts while the photo is being painted, and goes when
+ * the island rests; a photo is seldom taken.
  */
 import type { PhotoStripe } from '../../engine/api';
+import { later, type Chore } from '../../engine/park/later';
 import { Card, type CardText } from './photoCard';
 
 /** no sign of life from the worker: the page does it itself */
@@ -58,7 +59,12 @@ async function here({ w, h, text }: CardPlan, parts: readonly PhotoStripe[]): Pr
   return png;
 }
 
-/** Ask for it before the picture is painted: the worker starts meanwhile. */
+/** the page waits until a worker that ends is really gone, up to two pictures long: not while the island moves */
+function* end(w: Worker): Chore {
+  w.terminate();
+}
+
+/** Ask for it with the first part of the picture: the worker starts while the others are painted. */
 export function startCard(plan: CardPlan): CardMaker {
   let w: Worker | null = null;
   /** what came before the worker was there; only when it has said that it can, the page gives it away */
@@ -71,9 +77,10 @@ export function startCard(plan: CardPlan): CardMaker {
   try {
     w = new Worker(new URL('./photoPng.worker.ts', import.meta.url), { type: 'module' });
     ready = answer<boolean>(w, START_MS).then((can) => {
-      if (!can) return false;
+      // (it may answer when nobody wants its card any more)
+      if (!can || !w) return false;
       given = true;
-      w!.postMessage(plan);
+      w.postMessage(plan);
       give();
       return true;
     });
@@ -95,7 +102,8 @@ export function startCard(plan: CardPlan): CardMaker {
     },
     stop() {
       parts.length = 0;
-      w?.terminate();
+      if (w) later.add(end(w));
+      w = null;
     }
   };
 }
