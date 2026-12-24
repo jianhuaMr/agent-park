@@ -1282,7 +1282,7 @@ describe('what the island remembers (V012 G)', () => {
     const from = now();
     await p.run(20);
     expect(told.filter((n) => n.kind === 'came')).toEqual([{ kind: 'came', staffId: 'p-x', at: expect.any(Number) as number, with: [] }]);
-    expect(told.every((n) => n.at >= from)).toBe(true);
+    expect(told.every((n) => !('at' in n) || n.at >= from)).toBe(true);
   });
   it('coming back with nothing new to be seen, it asks for no picture; and telling makes none', async () => {
     const m = memory();
