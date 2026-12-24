@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import page from '../../../../src/renderer/index.html?raw';
 import type { PhotoStripe } from '../../../../src/renderer/src/engine/api';
+import { later } from '../../../../src/renderer/src/engine/park/later';
 import { Card, painted, PHOTO_H, PHOTO_W, type CardText } from '../../../../src/renderer/src/ui/lib/photoCard';
 import { PACK_MS, START_MS, startCard, type CardPlan } from '../../../../src/renderer/src/ui/lib/photoPng';
 import source from '../../../../src/renderer/src/ui/lib/photoPng.ts?raw';
@@ -53,6 +54,9 @@ class FakeWorker {
     this.ended++;
   }
 }
+
+/** time for what waits for a free moment */
+const gone = (): Promise<unknown> => new Promise((r) => soon(r, 20));
 
 /** what a canvas was asked to do: which pixels were put where, and what was written on it */
 class Sheet {
@@ -133,6 +137,7 @@ describe('the PNG', () => {
     expect(words).toEqual(['d', 'b ', '7', ' a']);
     expect(sheets).toEqual([]);
     card.stop();
+    await gone();
     expect(workers[0]!.ended).toBe(1);
   });
 
@@ -229,20 +234,68 @@ describe('one shot', () => {
     expect([PHOTO_W, PHOTO_H]).toEqual([2160, 1440]);
     expect(workers[0]!.got.map((g) => (g.what as PhotoStripe | null)?.y ?? g.what)).toEqual([{ w: 2160, h: 1440, text }, 0, 720, null]);
     await shoot({ develop }, text);
+    await gone();
     expect(workers.map((w) => w.ended)).toEqual([1, 1]);
   });
 
-  it('no engine, one that takes none, no picture, a throw or no PNG: null, and no worker stays', async () => {
+  it('its worker starts with the first part, not with the shutter: until then the graphics card and the page belong to the island', async () => {
+    let first = (): void => undefined;
+    const begun = new Promise<void>((r) => (first = r));
+    const photo = shoot({ develop: async (w, h, got) => (await begun, develop(w, h, got)) }, text);
+    await new Promise((r) => soon(r, 5));
+    expect(workers).toEqual([]);
+    first();
+    await expect(photo).resolves.toBe(fromWorker);
+    expect(workers).toHaveLength(1);
+  });
+
+  it('no engine, one that takes none, no picture, half of one, a throw or no PNG: null, and no worker stays', async () => {
     await expect(shoot(null, text)).resolves.toBeNull();
     await expect(shoot({}, text)).resolves.toBeNull();
-    expect(workers).toEqual([]);
     await expect(shoot({ develop: async () => false }, text)).resolves.toBeNull();
+    await expect(shoot({ develop: async () => true }, text)).resolves.toBeNull();
     await expect(shoot({ develop: () => Promise.reject(new Error('x')) }, text)).resolves.toBeNull();
+    expect(workers).toEqual([]);
+    await expect(shoot({ develop: async (w, h, got) => (await develop(w, h, got), false) }, text)).resolves.toBeNull();
+    await expect(shoot({ develop: async (w, h, got) => (await develop(w, h, got), Promise.reject(new Error('x'))) }, text)).resolves.toBeNull();
+    // nobody asks for the PNG of a picture there is not
+    for (const w of workers) expect(w.got.map((g) => g.what)).not.toContain(null);
     does.done = (w) => w.say(null);
     await expect(shoot({ develop }, text)).resolves.toBeNull();
+    await gone();
     expect(workers.map((w) => w.ended)).toEqual([1, 1, 1]);
-    // nobody asks for the PNG of a picture there is not
-    expect(workers[0]!.got.map((g) => g.what)).not.toContain(null);
+  });
+
+  it('the page waits for the end of a worker: that comes when the island rests, and the photo does not wait for it', async () => {
+    const island = {};
+    later.moves(island, true);
+    await expect(shoot({ develop }, text)).resolves.toBe(fromWorker);
+    await gone();
+    expect(workers.map((w) => w.ended)).toEqual([0]);
+    // one that has only just started, and hears that nobody wants its card
+    does.start = (w) => soon(() => w.say(true), 5);
+    await expect(shoot({ develop: async (w, h, got) => (await develop(w, h, got), false) }, text)).resolves.toBeNull();
+    await gone();
+    expect(workers[1]!.got).toEqual([]);
+    expect(workers.map((w) => w.ended)).toEqual([0, 0]);
+    later.moves(island, false);
+    await gone();
+    expect(workers.map((w) => w.ended)).toEqual([1, 1]);
+  });
+
+  it('the page has time to put the finished card up: the photo is handed over in a free moment', async () => {
+    const asked: number[] = [];
+    let free = (): void => undefined;
+    vi.stubGlobal('requestIdleCallback', (fn: (d: { timeRemaining(): number }) => void) => {
+      free = () => fn({ timeRemaining: () => asked.push(0) && 12 });
+    });
+    let there = false;
+    const photo = shoot({ develop }, text).then((b) => ((there = true), b));
+    await gone();
+    expect(there).toBe(false);
+    free();
+    await expect(photo).resolves.toBe(fromWorker);
+    expect(asked.length).toBeGreaterThan(0);
   });
 });
 
@@ -266,6 +319,8 @@ describe('the worker itself', () => {
     expect(w.said).toEqual([true, fromWorker]);
     expect(sheets).toHaveLength(1);
     expect(sheets[0]!.packed).toEqual([[{ type: 'image/png' }, 34, 25]]);
+    // it stays a little longer, but none of its 17 MB
+    expect([sheets[0]!.width, sheets[0]!.height]).toEqual([0, 0]);
     expect(sheets[0]!.said).toEqual(['d', 'b ', '7', ' a']);
     expect((await load(undefined)).said).toEqual([false]);
   });

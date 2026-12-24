@@ -6,9 +6,16 @@ let card: Card<OffscreenCanvas> | null = null;
 
 async function png(): Promise<Blob | null> {
   try {
-    return (await card?.finish()?.convertToBlob({ type: 'image/png' })) ?? null;
+    const c = card?.finish();
+    if (!c) return null;
+    const made = await c.convertToBlob({ type: 'image/png' });
+    // 17 MB, at once: the worker itself stays until the island rests
+    c.width = c.height = 0;
+    return made;
   } catch {
     return null;
+  } finally {
+    card = null;
   }
 }
 
