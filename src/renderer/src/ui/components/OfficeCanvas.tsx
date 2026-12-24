@@ -17,6 +17,7 @@ import { watchDevicePixelRatio } from '../lib/dpr';
 import { openAgentDelivery } from '../lib/deliveries';
 import { exposeForE2E } from '../lib/e2e';
 import { useMeView } from '../lib/me';
+import { isMac } from '../lib/platform';
 import { linkParkMemory, type KeptPhoto as KeptPhotoShown } from '../lib/parkMemoryLink';
 import { photoName } from '../lib/photoCard';
 import { GroupPhoto } from './GroupPhoto';
@@ -99,6 +100,7 @@ export function OfficeCanvas(): React.JSX.Element {
         sound: initial.current.sound,
         reducedMotion: initial.current.reducedMotion,
         leaveMinutes: initial.current.leaveMinutes,
+        touchpad: isMac(window.office.platform),
         onFailed: () => {
           giveUpPark();
           toastNoPark();

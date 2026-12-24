@@ -48,6 +48,7 @@ import { Less } from './view/less';
 import { Orbit, outlineOf, PITCH_MIN, UNIT, type ViewPose } from './view/orbit';
 import { allIn, photoFrame, photoPose } from './view/photo';
 import { Shape } from './view/shape';
+import { LIFTED_MS, SMALL_ACROSS, WheelReader } from './view/touchpad';
 import { FACE, Tags, type Hit } from './view/tags';
 import { Veils } from './view/veil';
 import { edge, PARK_MAP, POND, TO_VIEWER, TREE, WIDGET_MAP, type Spot } from './world/map';
@@ -339,6 +340,7 @@ export class ParkEngine implements OfficeEngine {
       this.gather(false);
       opts.onFailed?.();
     };
+    this.reader = opts.touchpad ? new WheelReader() : null;
     if (opts.pointerInput !== false) this.bindInput();
     if (!this.widget) this.offs.push(onPeople(() => this.tags.anyAway && this.wake()));
     this.listen(document, 'visibilitychange', () => {
@@ -1705,6 +1707,7 @@ export class ParkEngine implements OfficeEngine {
     this.listen<PointerEvent>(window, 'pointerdown', () => (this.met = [this.met[1], null]), { capture: true });
     this.listen<PointerEvent>(el, 'pointerdown', (e) => {
       this.noMenu = false;
+      this.endSwipe(e.timeStamp);
       this.sent.press(this.wayTo(e));
       if (this.down || (e.button !== 0 && (e.button !== 2 || this.widget))) return;
       const [x, y] = [e.clientX, e.clientY];
@@ -1787,6 +1790,7 @@ export class ParkEngine implements OfficeEngine {
       'wheel',
       (e) => {
         e.preventDefault();
+        if (this.fingers(e)) return;
         // lines and pages of an old wheel, as px
         const by = clamp(e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 240 : 1), -240, 240);
         if (this.widget) {
@@ -1815,6 +1819,38 @@ export class ParkEngine implements OfficeEngine {
       this.orbit.turnBy((e.key === 'ArrowRight' ? -KEY_TURN : KEY_TURN) * DEG, 0, e.repeat ? KEY_AHEAD * DEG : Infinity);
       this.flow();
     });
+  }
+  /** tells the events of a touchpad from those of a wheel; null: they are all a wheel's (every system but macOS) */
+  private readonly reader: WheelReader | null;
+  /** two fingers are on the island: they leave it when nothing more comes from them */
+  private swipe: ReturnType<typeof setTimeout> | null = null;
+  /** a wheel event that is a touchpad's own and no zoom: the island is taken along and let go of. False: it goes on as a wheel's */
+  private fingers(e: WheelEvent): boolean {
+    const kind = this.reader?.read(e as WheelEvent & { wheelDeltaX: number; wheelDeltaY: number; momentum?: boolean }) ?? 'wheel';
+    // the system's roll is not the island's: it has its own, from the speed it was let go with
+    if (kind !== 'swipe') this.endSwipe(e.timeStamp);
+    if (kind === 'wheel') return false;
+    if (kind === 'pinch') return this.widget;
+    if (kind === 'tap') this.resetView();
+    // a hand is on it already
+    if (kind !== 'swipe' || this.down) return true;
+    if (this.swipe) clearTimeout(this.swipe);
+    else {
+      // who is under the pointer afterwards is looked for once the island stands
+      this.slid = true;
+      if (!this.widget) this.setHover(null);
+      this.grab();
+    }
+    this.swipe = setTimeout(() => this.endSwipe(), LIFTED_MS);
+    this.pull(-e.deltaX, -e.deltaY, this.widget ? SMALL_ACROSS : this.across());
+    return true;
+  }
+  private endSwipe(at?: number): void {
+    if (!this.swipe) return;
+    clearTimeout(this.swipe);
+    this.swipe = null;
+    this.release(at);
+    this.wake();
   }
   /** the pointer moves with its button down; true: it is on its way with the island */
   private dragged(g: Grab, e: PointerEvent): boolean {
@@ -1893,6 +1929,7 @@ export class ParkEngine implements OfficeEngine {
 
   destroy(): void {
     if (this.destroyed) return;
+    if (this.swipe) clearTimeout(this.swipe);
     this.putDown();
     this.destroyed = true;
     this.sent.cancel();

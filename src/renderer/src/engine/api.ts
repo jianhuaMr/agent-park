@@ -62,6 +62,11 @@ export interface EngineOptions {
    */
   pointerInput?: boolean;
   /**
+   * (v0.1.2, park, macOS) wheel events are told apart: two fingers on a touchpad turn the island, a pinch
+   * makes it larger or smaller, a double tap goes to the main view; a mouse wheel does what it always does
+   */
+  touchpad?: boolean;
+  /**
    * (v0.3.0) the scene can no longer be drawn (the park: the graphics context is gone for good);
    * the owner makes another engine on a fresh canvas
    */
