@@ -230,9 +230,11 @@ export class Pastimes {
     a.waveTill = 0;
     a.strollAt = 0;
     a.rounds++;
-    a.play = { kind: 'pastime', spot, at: this.h.t, part: spot ? 0 : 1, until: 0, pts: [], k: 0, pose: null, span: 0, doing: d };
-    if (spot) this.h.head(a);
-    else this.begins(a, d);
+    // (stones and crumbs are thrown from the same places: they may be there already)
+    const there = !spot || a.spot === spot;
+    a.play = { kind: 'pastime', spot, at: this.h.t, part: there ? 1 : 0, until: 0, pts: [], k: 0, pose: null, span: 0, doing: d };
+    if (there) this.begins(a, d);
+    else this.h.head(a);
     return d;
   }
   /** a way of a pastime is over. False: they are home, that was all */
