@@ -773,7 +773,11 @@ export class ParkEngine implements OfficeEngine {
   private get setOut(): boolean {
     return this.bound && (this.wish !== null || this.orbit.far);
   }
-  /** a hand stops the camera. A size that was chosen on the way is reached all the same, under that hand: what it sees when it lets go is what stays */
+  /**
+   * A hand stops the camera. A size that was chosen on the way is reached all the same, around whatever
+   * that hand holds. It takes about as long as it would have without the hand: let go sooner, the rest of
+   * it still comes, around the place where the hand was last
+   */
   private breakOff(): void {
     if (!this.setOut) return;
     this.broken = true;
@@ -1851,7 +1855,8 @@ export class ParkEngine implements OfficeEngine {
     [g.x, g.y] = [e.clientX, e.clientY];
     if (g.pan) {
       this.breakOff();
-      this.orbit.pan(dx * this.view.dpr, dy * this.view.dpr);
+      const [x, y] = this.at(e.clientX, e.clientY);
+      this.orbit.pan(dx * this.view.dpr, dy * this.view.dpr, x - this.w / 2, this.h / 2 - y);
       this.aimed();
     } else this.orbit.drag(dx, dy, this.across());
     this.flow();

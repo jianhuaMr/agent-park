@@ -116,6 +116,39 @@ describe('the orbit', () => {
     same(o.toScreen(p[0], 0, p[1]), [sx + 30, sy - 12], 5);
   });
 
+  it('keeps the place under a hand that moves aside while the size is still on its way, and after that hand is off', () => {
+    for (const dpr of [1, 2])
+      for (const [how, by, frames] of [['chosen', 11, 12], ['chosen', 6, 12], ['chosen', 11, 120], ['wheel', 1.3, 3]] as const) {
+        const o = orbit(1424 * dpr, 861 * dpr, dpr);
+        o.pose = { ...o.pose, yaw: 1.1, scale: 8 };
+        // where the button went down; the hand is taken to pull a few px further on
+        const press = [600 * dpr, 300 * dpr] as const;
+        if (how === 'chosen') o.sizeTo(by, press[0] - o.w / 2, o.h / 2 - press[1]);
+        else o.zoomBy(by, press[0] - o.w / 2, o.h / 2 - press[1]);
+        o.step(1 / 60);
+        let [x, y] = [press[0] + 5, press[1] - 3];
+        const p = o.ground(x, y);
+        const which = `${how} ${by}, ${frames} pictures, ${dpr}`;
+        for (let i = 0; i < frames; i++) {
+          const [dx, dy] = [(200 * dpr) / frames, (90 * dpr) / frames];
+          [x, y] = [x + dx, y + dy];
+          const before = o.view.scale;
+          o.pan(dx, dy, x - o.w / 2, o.h / 2 - y);
+          // to move it aside is no change of the size
+          expect(o.view.scale, which).toBe(before);
+          same(o.toScreen(p[0], 0, p[1]), [x, y], 4);
+          o.step(1 / 60);
+          same(o.toScreen(p[0], 0, p[1]), [x, y], 4);
+        }
+        o.panned();
+        while (o.busy) {
+          o.step(1 / 60);
+          same(o.toScreen(p[0], 0, p[1]), [x, y], 1);
+        }
+        expect(o.scale, which).toBeCloseTo(how === 'chosen' ? by : 8 * by, 6);
+      }
+  });
+
   it('gives a little beyond its closest and furthest, and comes back', () => {
     const o = orbit();
     for (const [k, end] of [[1.5, 260 / UNIT], [1 / 1.5, 0.8 * (o.fit() / UNIT)]] as const) {

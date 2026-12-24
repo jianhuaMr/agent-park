@@ -3386,6 +3386,44 @@ describe('the group photo', () => {
       expect(new Set(seen.map((k) => k.toFixed(1))).size).toBeLessThanOrEqual(4);
     }, 60_000);
 
+    it('… and grows around that hand wherever it goes, also for the rest of the way once it is off', async () => {
+      const { p } = await watched(15);
+      await posed(p);
+      for (const n of [1, -1])
+        for (const px of [-400, 400]) {
+          p.e.gather(false);
+          await p.run(12);
+          p.e.gather(true);
+          await p.run(0.3);
+          for (let i = 0; i < 3; i++) {
+            p.wheel(100 * n);
+            await p.run(0.03);
+          }
+          p.move([700, 300]);
+          p.press(false, { button: 2 });
+          let x = 700;
+          let on: readonly [number, number] = [0, 0];
+          let size = 0;
+          const off = (): number => {
+            const [a, b] = p.to(on[0], 0, on[1]);
+            return Math.hypot(a - x, b - 300);
+          };
+          const which = `${n > 0 ? 'further' : 'closer'}, ${px} px`;
+          for (let i = 1; i <= 30; i++) {
+            x = 700 + (px * i) / 30;
+            p.move([x, 300], 2);
+            await p.run(1 / 60);
+            // (what was left of the flight has run out by then, the size is still on its way)
+            if (i === 24) [on, size] = [p.e.orbit.ground(x, 300), p.e.orbit.view.scale];
+            if (i > 24) expect(off(), `${which}, ${i}`).toBeLessThan(3);
+          }
+          p.letGo({ button: 2 });
+          await p.run(3, () => expect(off(), which).toBeLessThan(3));
+          expect(Math.abs(Math.log(p.e.orbit.view.scale / size)), which).toBeGreaterThan(0.02);
+          expect(p.e.orbit.view.scale / p.e.orbit.view.dpr / 20 / p.e.getScale(), which).toBeCloseTo(1, 3);
+        }
+    }, 30_000);
+
     it('a size chosen while the hand holds it stays as well', async () => {
       const { p } = await watched(15);
       p.e.gather(true);
