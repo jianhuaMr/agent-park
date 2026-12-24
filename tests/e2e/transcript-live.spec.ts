@@ -14,6 +14,7 @@ import {
   recordAgents,
   replay,
   shot,
+  showDetail,
   showRoster,
   statusHistory,
   test,
@@ -56,23 +57,24 @@ test('replayed transcripts become live agents: work → done, todos, subagent co
   await expect
     .poll(async () => (await agentsOf(page)).map((a) => a.id), { timeout: 15_000 })
     .toEqual(expect.arrayContaining([BASIC, LEAD]));
-  const list = await showRoster(page); // a drawer on a narrow window (small display)
+  const list = await showRoster(page);
   await expect(list.locator(`[data-agent-id="${BASIC}"]`)).toBeVisible();
   await expect(list.locator(`[data-agent-id="${LEAD}"]`)).toBeVisible();
 
-  // the subagent appears with its parent, as a child row
+  // the subagent appears with its parent, under their line
   await expect
     .poll(async () => (await agentsOf(page)).find((a) => a.id === SUB)?.parentId, { timeout: 15_000 })
     .toBe(LEAD);
   const subRow = list.locator(`[data-agent-id="${SUB}"]`);
   await expect(subRow).toBeVisible();
-  await expect(subRow).toHaveClass(/is-child/);
+  await expect(list.locator('.ao-person-item', { has: page.locator(`.ao-person[data-agent-id="${LEAD}"]`) }).locator(`.ao-helpers [data-agent-id="${SUB}"]`)).toBeVisible();
 
   // the lead's todo list arrives
   await expect.poll(async () => (await agentsOf(page)).find((a) => a.id === LEAD)?.todos?.length ?? 0).toBeGreaterThan(0);
 
-  await list.locator(`[data-agent-id="${LEAD}"]`).click();
-  await expect(page.getByTestId('agent-detail')).toBeVisible();
+  // and is there in the lead's details, with the steps
+  const detail = await showDetail(page, LEAD);
+  await expect(detail.locator('.ao-todo-list li').first()).toBeVisible();
   await shot(page, 'e2e-transcript.png');
 
   await replays;

@@ -344,6 +344,19 @@ export function setPageHidden(page: Page, hidden: boolean): Promise<void> {
   }, hidden);
 }
 
+/**
+ * Playwright tells Chromium that every page it is attached to has the focus, and such a page is on view
+ * whatever its window does. Only the session that said so can take it back, and that one is Playwright's own:
+ * there is no public way to it. Should it move in another version, the tests that ask for it say so.
+ */
+export async function hearsItsWindow(page: Page): Promise<void> {
+  interface Impl {
+    delegate: { _mainFrameSession: { _client: { send(method: string, params: object): Promise<unknown> } } };
+  }
+  const { _connection } = page as unknown as { _connection: { toImpl(o: unknown): Impl } };
+  await _connection.toImpl(page).delegate._mainFrameSession._client.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+}
+
 /** hides or shows the main window without giving it the keyboard; whether it is on the screen then */
 function putMainWindow(app: LaunchedApp, shown: boolean): Promise<boolean | undefined> {
   return app.electronApp.evaluate(({ BrowserWindow }, show) => {
@@ -545,7 +558,7 @@ export async function mainWindowFacts(app: LaunchedApp): Promise<unknown> {
     const display = screen.getDisplayMatching(bounds);
     const page: unknown = await win.webContents
       .executeJavaScript(
-        `({ innerWidth, innerHeight, devicePixelRatio, visibilityState: document.visibilityState, hasFocus: document.hasFocus(), narrow: matchMedia('(max-width: 1099px)').matches, sidePanel: !!document.querySelector('[data-testid="side-panel"]') })`
+        `({ innerWidth, innerHeight, devicePixelRatio, visibilityState: document.visibilityState, hasFocus: document.hasFocus(), narrow: matchMedia('(max-width: 899px)').matches, sidePanel: !!document.querySelector('[data-testid="side-panel"]') })`
       )
       .catch((err: unknown) => String(err));
     return {
@@ -565,38 +578,42 @@ export async function mainWindowFacts(app: LaunchedApp): Promise<unknown> {
 }
 
 /**
- * The roster (agent list) as a person reaches it at the window's current size: below 1100px
- * wide (e.g. on a small display) the side panel is an overlay drawer, closed until the top bar's
- * side-panel toggle opens it; on wider windows the panel is shown unless it was collapsed.
+ * The panel is closed until it is asked for (docs/tasks/V012.md C3): the 同事 page, with everybody in
+ * it, is behind the button at the top right.
  */
 export async function showRoster(page: Page): Promise<Locator> {
   const list = page.getByTestId('agent-list');
-  if (!(await list.isVisible())) {
-    const toggle = page.getByTestId('toggle-panel');
-    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
-    await toggle.click();
-  }
+  if (!(await list.isVisible())) await page.getByTestId('open-people').click();
   await expect(list).toBeVisible();
   return list;
 }
 
-/**
- * On a small display (the macOS CI runner's 1024×768) the side panel is a drawer, closed until
- * asked for; open it so what lives in the panel (the roster, 【今天】) can be looked at. No-op when
- * the panel is already showing.
- */
-export async function openPanelIfDrawer(page: Page): Promise<void> {
-  if ((await page.locator('.ao-panel').count()) > 0) return;
-  await page.getByTestId('toggle-panel').click();
-  await expect(page.locator('.ao-panel')).toHaveCount(1);
+/** The 动态 page of the panel, behind the button at the bottom left. */
+export async function showFeed(page: Page): Promise<Locator> {
+  const feed = page.getByTestId('today');
+  if (!(await feed.isVisible())) await page.getByTestId('open-feed').click();
+  await expect(feed).toBeVisible();
+  return feed;
 }
 
-/** Close the narrow layout's roster drawer (it and its scrim cover the park); no-op otherwise. */
-export async function closeRosterDrawer(page: Page): Promise<void> {
-  const drawer = page.locator('.ao-panel.is-drawer');
-  if ((await drawer.count()) === 0) return;
-  await page.getByTestId('toggle-panel').click();
-  await expect(drawer).toHaveCount(0);
+/** The panel put away with its own button; nothing to do when it is closed. */
+export async function closePanel(page: Page): Promise<void> {
+  const panel = page.getByTestId('side-panel');
+  if ((await panel.count()) === 0) return;
+  await panel.getByTestId('side-close').click();
+  await expect(panel).toHaveCount(0);
+}
+
+/** Somebody's details as a person reaches them: their line of the 同事 page, their card in the park, 详情. */
+export async function showDetail(page: Page, id: string): Promise<Locator> {
+  await (await showRoster(page)).locator(`[data-agent-id="${id}"]`).click();
+  await expect(page.getByTestId('name-card')).toHaveAttribute('data-agent-id', id);
+  // it cannot take the keyboard before it has its place beside them, and then it goes where they walk
+  await expect(page.getByTestId('name-card')).toHaveClass(/is-placed/, { timeout: 20_000 });
+  await page.getByTestId('card-detail').press('Enter');
+  const detail = page.getByTestId('agent-detail');
+  await expect(detail).toBeVisible();
+  return detail;
 }
 
 /* ----------------------------------- the painted scene ----------------------------------- */

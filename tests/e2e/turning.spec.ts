@@ -29,7 +29,7 @@ import {
   type Point,
   type View
 } from './hand';
-import { collectPageErrors, expect, personOf, personPoint, sceneState, test, type OfficeWindow } from './helpers';
+import { collectPageErrors, expect, personOf, personPoint, sceneState, showRoster, test, type OfficeWindow } from './helpers';
 
 test('a drag on the ground turns the island: with the hand, never too fast, to rest by itself; then nothing is painted', async () => {
   test.setTimeout(120_000);
@@ -156,6 +156,7 @@ test('four ways back to the main view: Home, 0, the button, a double click on th
 
   // in a field the same keys are only letters
   const away = await turnAway(page);
+  await showRoster(page);
   const search = page.locator('#ao-agent-search');
   await search.fill('');
   await search.focus();

@@ -1,13 +1,13 @@
 /**
  * (v0.2.0 UI lane: WP10 / WP12) Deliveries and staff in the real app, with the demo people (demo
  * agents only, demo:// files that are never opened; synthetic paths under /work):
- *  - selecting a person does not open their delivery; 查看成果 does, and acknowledges it
+ *  - selecting a person does not open their delivery; 打开交付 does, and acknowledges it
  *  - renaming a person in the profile renames them in the park and in the list
  *  - a wardrobe change is saved to the directory
  */
 import type { Page } from '@playwright/test';
 import type { StaffDirectory } from '../../src/shared/staff';
-import { agentsOf, collectPageErrors, expect, launchApp, showRoster, test, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
+import { agentsOf, collectPageErrors, expect, launchApp, showDetail, showRoster, test, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
 let app: LaunchedApp | undefined;
 
@@ -30,14 +30,14 @@ async function startDemo(): Promise<Page> {
   return page;
 }
 
-test('selecting a person keeps the delivery unseen; 查看成果 opens the card and acknowledges it', async () => {
+test('selecting a person keeps the delivery unseen; 打开交付 opens the card and acknowledges it', async () => {
   const page = await startDemo();
   const errors = collectPageErrors(page);
   await expect.poll(async () => (await agentsOf(page)).some((a) => a.origin === 'demo' && a.delivery), { timeout: 10_000 }).toBe(true);
   const holder = (await agentsOf(page)).find((a) => a.origin === 'demo' && a.delivery)!;
 
-  // a click on the person only selects; the detail panel's 查看成果 opens the card (OFFICE.md §2.5)
-  await (await showRoster(page)).locator(`[data-agent-id="${holder.id}"]`).click();
+  // a click on the person only selects, and their details only show it; 打开交付 opens the card (OFFICE.md §2.5)
+  await showDetail(page, holder.id);
   const card = page.getByTestId('delivery-card');
   await expect(page.getByTestId('detail-delivery')).toBeVisible();
   await expect(card).toHaveCount(0);
@@ -60,7 +60,7 @@ test('renaming a person in the profile renames them in the park and the list', a
   const dir = await staffOf(page);
   const person = dir.staff.find((s) => s.kind === 'staff' && s.presentAgentId)!;
   const agentId = person.presentAgentId!;
-  const list = await showRoster(page); // a drawer on a narrow window (small display); it stays open
+  const list = await showRoster(page); // it stays open
 
   await page.getByTestId('open-team').click();
   await page.locator(`[data-testid="team-person"][data-staff-id="${person.id}"]`).click();
@@ -71,12 +71,13 @@ test('renaming a person in the profile renames them in the park and the list', a
 
   await expect(page.getByTestId('profile-name')).toHaveText('小新');
   await expect.poll(async () => (await agentsOf(page)).find((a) => a.id === agentId)?.displayName, { timeout: 5_000 }).toBe('小新');
-  await expect(list.locator(`[data-agent-id="${agentId}"] .ao-row-name`)).toHaveText('小新');
+  await expect(list.locator(`[data-agent-id="${agentId}"] .ao-person-name`)).toHaveText('小新');
 });
 
 test('a wardrobe change is saved to the directory', async () => {
   const page = await startDemo();
   const person = (await staffOf(page)).staff.find((s) => s.kind === 'staff' && !s.appearance)!;
+  await showRoster(page);
   await page.getByTestId('open-team').click();
   await page.locator(`[data-testid="team-person"][data-staff-id="${person.id}"]`).click();
   await page.getByTestId('open-wardrobe').click();

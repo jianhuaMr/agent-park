@@ -19,15 +19,16 @@ test('demo mode on → at least 5 demo agents within 10 s', async () => {
   const page = await app.mainWindow();
   const pageErrors = collectPageErrors(page);
   await waitForUi(page);
-  await expect(page.getByTestId('empty-office')).toBeVisible();
+  await expect(page.locator('[data-testid^="counter-"]')).toHaveCount(0);
 
   await page.evaluate(() => (globalThis as unknown as OfficeWindow).office.updateSettings({ demoMode: 'on' }));
   await expect
     .poll(async () => (await agentsOf(page)).filter((a) => a.origin === 'demo').length, { timeout: 10_000 })
     .toBeGreaterThanOrEqual(5);
-  const list = await showRoster(page); // a drawer on a narrow window (small display)
-  await expect.poll(() => list.locator('li.ao-row').count()).toBeGreaterThanOrEqual(5);
-  await expect(page.getByTestId('empty-office')).toHaveCount(0);
+  const list = await showRoster(page);
+  await expect.poll(() => list.locator('.ao-person').count()).toBeGreaterThanOrEqual(5);
+  // they are counted at the top left as everybody is
+  await expect.poll(() => page.locator('[data-testid^="counter-"]').count()).toBeGreaterThan(0);
   const agents = await agentsOf(page);
   expect(agents.every((a) => a.origin === 'demo')).toBe(true);
   // the demo opens with every attention state (waiting, error, deliveries); someone starts working shortly after
@@ -64,7 +65,7 @@ test("(v0.3.0) a 0.2.1 settings file with demo mode 'auto' is migrated to off: t
   // 'auto' started the demo at once when the office was empty; off: nobody shows up
   await page.waitForTimeout(4000);
   expect((await agentsOf(page)).filter((a) => a.origin === 'demo')).toEqual([]);
-  await expect(page.getByTestId('empty-office')).toBeVisible();
+  await expect(page.locator('[data-testid^="counter-"]')).toHaveCount(0);
   await expect(page.getByTestId('demo-indicator')).toHaveCount(0);
   expect(pageErrors).toEqual([]);
 });
