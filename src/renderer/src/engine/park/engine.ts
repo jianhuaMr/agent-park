@@ -1189,6 +1189,9 @@ export class ParkEngine implements OfficeEngine {
     for (const a of this.sim.actors.values())
       if (!a.outside && this.veils.add(a, flow, this.view.cam, a.x, a.y + (a.pose[P.hipY]! + FACE) * a.scale, a.z, this.reduced)) this.fading = true;
     this.veils.end();
+    this.unsigned.go(this.posing ? 1 : 0);
+    if (this.reduced) this.unsigned.set(this.unsigned.goal);
+    if (this.unsigned.step(flow, 0.01)) this.fading = true;
     for (const [key, s] of this.coming) {
       if (s.step(flow, 0.01)) this.fading = true;
       else if (s.goal === 0) this.coming.delete(key);
@@ -1229,6 +1232,8 @@ export class ParkEngine implements OfficeEngine {
   }
   /** things that had no model in a movement, by kind and colour: how much of them is still missing, 1 … 0 */
   private readonly coming = new Map<string, Spring>();
+  /** the boards of the projects are gone (1) while all stand for the photo: a bare one would stand before their legs */
+  private readonly unsigned = new Spring(0, COME);
   /** how much of this thing is missing in this picture, 0 … 1; `there`: it has a model */
   private missing(p: Prop, there: boolean): number {
     if (there && !this.coming.size) return p.fade;
@@ -1276,7 +1281,7 @@ export class ParkEngine implements OfficeEngine {
     for (const p of this.props) {
       if (p.fade >= 1) continue;
       const mesh = this.propOf(p.kind, p.tint, !this.flowing);
-      const fade = this.missing(p, mesh !== null);
+      const fade = Math.max(this.missing(p, mesh !== null), p.kind === 'sign' ? this.unsigned.at : 0);
       if (!mesh || fade >= 1) continue;
       let d = this.propDraw[i];
       if (!d) this.propDraw.push((d = { mesh, model: new Float32Array(16) }));
