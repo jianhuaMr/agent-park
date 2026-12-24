@@ -1,38 +1,35 @@
 /**
- * Board page (docs/BOARD.md): the office, full size and read-only, on a second display.
+ * Board page (docs/BOARD.md): the park, full size, on a second display.
  *
  * - Its own store instance (`persistUi: false`): the main window's saved UI preferences are never
- *   read or written from here.
- * - One engine of the chosen place (v0.3.0, `settings.place`: the pixel office or the park) at the
- *   largest whole number of device pixels per art pixel that fits (`autoMinFill: 0`), everyone's
- *   name tag drawn, no sound, 20 fps (15 with reduced motion), no pointer listeners and no engine
- *   event subscriptions: nothing here selects, opens or acknowledges anything. The canvas also has
- *   `pointer-events: none`.
+ *   read or written from here, and who is chosen here is chosen here only.
+ * - One engine of the chosen place (v0.3.0, `settings.place`: the pixel office or the park), the pixel
+ *   office at the largest whole number of device pixels per art pixel that fits (`autoMinFill: 0`), with
+ *   everyone's name tag. No sound; what moves by itself at 20 fps (15 with reduced motion).
+ * - (v0.1.2) The mouse and the touchpad do what they do in the main window: the canvas is the same one
+ *   (components/useScene.ts), and so is the card next to a chosen person. The board has no panels: what a
+ *   click opens beyond the card opens in the main window. It never acknowledges a delivery itself.
+ * - The pointer that has rested for a while is not drawn: it would lie on the picture all day.
  * - Esc turns board mode off (main also catches it before the page does).
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useStore } from 'zustand';
-import type { AgentSnapshot, Place } from '@shared/types';
-import type { OfficeEngine } from '../../engine/api';
-import { createSceneEngine } from '../../engine/scene';
+import type { OpenInMain } from '@shared/ipc';
+import type { AgentId, AgentSnapshot } from '@shared/types';
 import { connectOffice } from '../../store/bridge';
-import { BeatFeed, feedBeats } from '../../store/beats';
-import { collabRecord, createOfficeStore, type OfficeStore } from '../../store/store';
+import { createOfficeStore, StoreContext, useOffice } from '../../store/store';
+import { NameCard } from '../components/NameCard';
+import { useScene } from '../components/useScene';
 import { watchDevicePixelRatio } from '../lib/dpr';
-import { useDrawnPlace } from '../hooks';
-import { exposeForE2E } from '../lib/e2e';
-import { useMeView } from '../lib/me';
 import { makeT } from '../../i18n';
-import { boardLayout } from './layout';
+import { boardLayout, cardArea } from './layout';
 import { BoardStrip } from './BoardStrip';
+import { hideRestingPointer } from './restingPointer';
 import { demoCount } from './strip';
+import '../app.css';
+import '../canvas.css';
 import './board.css';
 
 export const boardStore = createOfficeStore({ persistUi: false });
-
-function useBoard<T>(selector: (s: OfficeStore) => T): T {
-  return useStore(boardStore, selector);
-}
 
 interface Viewport {
   w: number;
@@ -44,33 +41,46 @@ function viewport(): Viewport {
   return { w: window.innerWidth, h: window.innerHeight, dpr: window.devicePixelRatio || 1 };
 }
 
+/** the main window comes forward with it; `agentId`: its camera goes to them */
+function openInMain(open: OpenInMain, agentId?: AgentId): void {
+  void window.office.showMainWindow(agentId, { open }).catch(() => undefined);
+}
+
 export function BoardApp(): React.JSX.Element {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const engineRef = useRef<OfficeEngine | null>(null);
+  return (
+    <StoreContext value={boardStore}>
+      <Board />
+    </StoreContext>
+  );
+}
+
+function Board(): React.JSX.Element {
+  const rootRef = useRef<HTMLDivElement>(null);
   const [vp, setVp] = useState<Viewport>(viewport);
   const layout = useMemo(() => boardLayout(vp.w, vp.h, vp.dpr), [vp]);
 
-  const ready = useBoard((s) => s.ready);
-  const agentsMap = useBoard((s) => s.agents);
-  const order = useBoard((s) => s.order);
-  const stats = useBoard((s) => s.stats);
-  const staff = useBoard((s) => s.staff);
-  const feed = useBoard((s) => s.feed);
-  const locale = useBoard((s) => s.locale);
-  const meSettings = useBoard((s) => s.settings.me);
-  const meView = useMeView({ me: meSettings }, locale);
-  const reducedMotion = useBoard((s) => s.settings.reducedMotion);
-  const collab = useBoard(collabRecord);
-  // one feed per engine: a new engine takes everything recorded so far as history
-  const beatFeed = useRef(new BeatFeed());
-  const [place, giveUpPark] = useDrawnPlace(useBoard((s) => s.settings.place ?? 'park'));
-  const [shown, setShown] = useState<Place>(place);
+  const ready = useOffice((s) => s.ready);
+  const agentsMap = useOffice((s) => s.agents);
+  const order = useOffice((s) => s.order);
+  const staff = useOffice((s) => s.staff);
+  const feed = useOffice((s) => s.feed);
+  const locale = useOffice((s) => s.locale);
+  const reducedMotion = useOffice((s) => s.settings.reducedMotion);
   const agents = useMemo(() => order.map((id) => agentsMap[id]).filter((a): a is AgentSnapshot => !!a), [agentsMap, order]);
   // invented people present: say so on the board itself, as the top bar and the widget do
   const demo = useMemo(() => demoCount(agents), [agents]);
 
-  const initial = useRef({ locale, reducedMotion });
-  initial.current = { locale, reducedMotion };
+  const { place, shown, canvasRef, engineRef, error } = useScene({
+    e2eName: '__aoBoardEngine',
+    options: () => ({ autoMinFill: 0, tagsAlways: true, sound: false, maxFps: reducedMotion ? 15 : 20, playsUnfocused: true }),
+    wire: (engine) => [
+      engine.on('openDelivery', (agentId) => openInMain({ kind: 'delivery', agentId }, agentId)),
+      engine.on('openStaff', (staffId) => openInMain({ kind: 'profile', staffId })),
+      engine.on('openDepartment', (departmentId) => openInMain({ kind: 'department', departmentId }))
+    ]
+  });
+  // neither place can be drawn: the page's own error screen, which tries again (RootErrorBoundary)
+  if (error) throw new Error(error);
 
   /* ---------- data: the same streams as every window; no toasts (never "focused") ---------- */
   useEffect(() => connectOffice(window.office, boardStore, { isFocused: () => false }), []);
@@ -86,76 +96,43 @@ export function BoardApp(): React.JSX.Element {
     };
   }, []);
 
-  /* ---------- leave ---------- */
+  /* ---------- keys: Esc leaves, 0 and Home as in the main window; its menu bar on macOS ---------- */
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') void window.office.setBoard?.(false);
+      else if ((e.key === '0' || e.key === 'Home') && !e.metaKey && !e.ctrlKey && !e.altKey) boardStore.getState().requestView('reset');
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    const offMenu = window.office.onMenu?.((command) => {
+      if (command === 'home') boardStore.getState().requestView('reset');
+      else if (command === 'zoomIn') boardStore.getState().requestView('in');
+      else if (command === 'zoomOut') boardStore.getState().requestView('out');
+    });
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      offMenu?.();
+    };
   }, []);
 
-  /* ---------- engine ---------- */
+  useEffect(() => (rootRef.current ? hideRestingPointer(rootRef.current) : undefined), []);
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const reduced = initial.current.reducedMotion;
-    const { engine, place: drawn } = createSceneEngine(place, {
-      canvas,
-      scene: 'office',
-      locale: initial.current.locale,
-      scale: 'auto',
-      autoMinFill: 0,
-      tagsAlways: true,
-      pointerInput: false,
-      sound: false,
-      reducedMotion: reduced,
-      maxFps: reduced ? 15 : 20,
-      onFailed: giveUpPark
-    });
-    setShown(drawn);
-    engineRef.current = engine;
-    beatFeed.current = new BeatFeed();
-    const offE2E = exposeForE2E('__aoBoardEngine', engine);
-    const s = boardStore.getState();
-    if (s.staff) engine.setStaff(s.staff);
-    engine.setAgents(s.order.map((id) => s.agents[id]).filter((a): a is AgentSnapshot => !!a));
-    engine.setStats(s.stats);
-    const onVisibility = (): void => engine.setPaused(document.hidden);
-    document.addEventListener('visibilitychange', onVisibility);
-    onVisibility();
-    return () => {
-      offE2E();
-      document.removeEventListener('visibilitychange', onVisibility);
-      engine.destroy();
-      engineRef.current = null;
-    };
-  }, [place, giveUpPark]);
-
+    document.documentElement.lang = locale;
+  }, [locale]);
   useEffect(() => {
-    if (staff) engineRef.current?.setStaff(staff);
-  }, [staff]);
-  useEffect(() => engineRef.current?.setAgents(agents), [agents]);
-  // (v0.3.0) the same beats as the main window's office, after the agents of the same update
-  useEffect(() => {
-    engineRef.current?.setCollab?.(collab);
-    feedBeats(engineRef.current, beatFeed.current, collab, Date.now());
-  }, [collab, agents, place]);
-  useEffect(() => engineRef.current?.setStats(stats), [stats]);
-  useEffect(() => engineRef.current?.setLocale(locale), [locale]);
-  // (v0.3.0) my figure, as in the main window
-  useEffect(() => engineRef.current?.setMe?.(meView), [meView, place]);
-  useEffect(() => engineRef.current?.setOptions({ reducedMotion, maxFps: reducedMotion ? 15 : 20 }), [reducedMotion]);
+    document.documentElement.classList.toggle('reduce-motion', reducedMotion);
+  }, [reducedMotion]);
+  useEffect(() => engineRef.current?.setOptions({ maxFps: reducedMotion ? 15 : 20 }), [engineRef, reducedMotion]);
   // the canvas got its new CSS size from the layout: measure it now
-  useLayoutEffect(() => engineRef.current?.resize(), [layout]);
+  useLayoutEffect(() => engineRef.current?.resize(), [engineRef, layout]);
 
   useEffect(() => {
     if (ready) window.__aoReady = true;
   }, [ready]);
 
   const c = layout.canvas;
+  const cards = cardArea(layout);
   return (
-    <div className="ao-board" data-testid="board" data-ready={ready ? 'true' : 'false'} data-k={layout.k} data-place={shown}>
+    <div ref={rootRef} className="ao-board" data-testid="board" data-ready={ready ? 'true' : 'false'} data-k={layout.k} data-place={shown}>
       <canvas key={place} ref={canvasRef} className="ao-board-canvas" style={{ left: c.x, top: c.y, width: c.w, height: c.h }} />
       {ready ? <BoardStrip rect={layout.strip} agents={agentsMap} feed={feed} staff={staff} locale={locale} /> : null}
       {ready && demo > 0 ? (
@@ -163,6 +140,9 @@ export function BoardApp(): React.JSX.Element {
           {makeT(locale)('top.demo', { n: demo })}
         </div>
       ) : null}
+      <div className="ao-board-cards" style={{ left: cards.x, top: cards.y, width: cards.w, height: cards.h }}>
+        <NameCard engineRef={engineRef} onDetail={(agentId) => openInMain({ kind: 'detail', agentId }, agentId)} />
+      </div>
     </div>
   );
 }

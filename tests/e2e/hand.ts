@@ -10,9 +10,9 @@ export interface Point {
   y: number;
 }
 
-type Which = Exclude<SceneWindow, 'board'>;
-export const ENGINE = { main: '__aoEngine', widget: '__aoWidgetEngine' } as const;
-export const CANVAS = { main: '[data-testid="office-canvas"]', widget: '[data-testid="widget-office"] canvas' } as const;
+type Which = SceneWindow;
+export const ENGINE = { main: '__aoEngine', widget: '__aoWidgetEngine', board: '__aoBoardEngine' } as const;
+export const CANVAS = { main: '[data-testid="office-canvas"]', widget: '[data-testid="widget-office"] canvas', board: '[data-testid="board"] > canvas' } as const;
 
 /** the main view (docs/tasks/V011.md A1, A9): from the front, looking down by this many degrees */
 export const FRONT_PITCH = 34;
@@ -112,7 +112,7 @@ export async function groundPoint(page: Page, which: Which = 'main', wanted: Poi
               }
             return best;
           },
-          [ENGINE[which], CANVAS[which], wanted, which === 'main' ? 12 : 5] as const
+          [ENGINE[which], CANVAS[which], wanted, which === 'widget' ? 5 : 12] as const
         )),
       { timeout: 15_000, message: 'a free place on the ground' }
     )

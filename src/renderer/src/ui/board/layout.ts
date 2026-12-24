@@ -3,7 +3,7 @@
  *
  * The office is drawn at the largest whole number of device pixels per art pixel that fits the
  * window (never shrunk to make room), at the top, centred horizontally. The space left over holds
- * the read-only strip: a band below the office when at least STRIP_MIN_BOTTOM CSS px are left
+ * the strip: a band below the office when at least STRIP_MIN_BOTTOM CSS px are left
  * (tablet-shaped displays), else a band on the right when at least STRIP_MIN_RIGHT are left, else a
  * translucent strip over the office's bottom edge (16:9 monitors, where the office fills the
  * screen). Every rect is computed in device pixels, so each value × devicePixelRatio is a whole
@@ -38,6 +38,14 @@ export interface BoardLayout {
   /** CSS px: the canvas (the office plus room for speech bubbles and name tags) */
   canvas: LayoutRect;
   strip: LayoutRect & { mode: StripMode };
+}
+
+/**
+ * (v0.1.2) CSS px: where the card next to a person may stand. It begins where the canvas does (the card is
+ * placed in the canvas' own coordinates) and ends above a strip that lies over the picture.
+ */
+export function cardArea(l: BoardLayout): LayoutRect {
+  return l.strip.mode === 'overlay' ? { ...l.canvas, h: Math.max(0, l.strip.y - l.canvas.y) } : l.canvas;
 }
 
 export function boardLayout(cssW: number, cssH: number, dpr: number): BoardLayout {

@@ -323,7 +323,7 @@ export class ParkEngine implements OfficeEngine {
     this.reduced = this.less.on;
     this.focusMode = opts.focusMode ?? false;
     this.leaveMinutes = opts.leaveMinutes ?? 0;
-    this.watched = !this.widget && opts.pointerInput !== false;
+    this.watched = !this.widget && opts.pointerInput !== false && !opts.playsUnfocused;
     this.maxFps = opts.maxFps;
     this.scaleOpt = opts.scale ?? 'auto';
     this.now = opts.now ?? (() => Date.now());

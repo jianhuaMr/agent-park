@@ -1,5 +1,5 @@
 /**
- * The board's read-only strip (docs/BOARD.md §5): three groups — needs you, working, just finished.
+ * The board's strip (docs/BOARD.md §5): three groups — needs you, working, just finished.
  * No buttons, links or focusable elements; never animated; the clock ticks once a minute.
  */
 import { useMemo } from 'react';

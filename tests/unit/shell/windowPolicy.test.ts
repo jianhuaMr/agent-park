@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bringAppForwardOnShow, closeWindowAction, dragArea, isBlockedDevShortcut, LOGIN_ITEM_ARG, type KeyInput, mainCloseAction, pendingMainMovePlan, startMainHidden, toggleMainPlan, widgetClosedOutsideApp, willNavigatePlan } from '../../../src/main/shell/windowPolicy';
+import { bringAppForwardOnShow, closeWindowAction, dragArea, isBlockedDevShortcut, LOGIN_ITEM_ARG, type KeyInput, mainCloseAction, menuCommandWindow, openInMain, pendingMainMovePlan, startMainHidden, toggleMainPlan, widgetClosedOutsideApp, willNavigatePlan } from '../../../src/main/shell/windowPolicy';
 import { clampRectToArea } from '../../../src/main/shell/windowState';
 
 const primary = { x: 0, y: 0, width: 1440, height: 875 };
@@ -95,6 +95,32 @@ describe('closeWindowAction (macOS Cmd+W by focused window)', () => {
   it('never closes the widget or anything else; no focused window: nothing', () => {
     expect(closeWindowAction('other')).toBe('none');
     expect(closeWindowAction(null)).toBe('none');
+  });
+});
+
+describe('menuCommandWindow (macOS: whose page carries out a choice from the menu bar)', () => {
+  it('the camera of the board while the board has the focus', () => {
+    for (const c of ['home', 'zoomIn', 'zoomOut'] as const) {
+      expect(menuCommandWindow(c, 'board')).toBe('board');
+      for (const focused of ['main', 'other', null] as const) expect(menuCommandWindow(c, focused)).toBe('main');
+    }
+  });
+  it('everything else is the main window, also with the board in front', () => {
+    for (const c of ['settings', 'search', 'photo'] as const) expect(menuCommandWindow(c, 'board')).toBe('main');
+  });
+});
+
+describe('openInMain (what another window asks the main window to open)', () => {
+  it('lets the known things through, and nothing else with them', () => {
+    expect(openInMain({ kind: 'detail', agentId: 'a', more: 1 })).toEqual({ kind: 'detail', agentId: 'a' });
+    expect(openInMain({ kind: 'delivery', agentId: 'a' })).toEqual({ kind: 'delivery', agentId: 'a' });
+    expect(openInMain({ kind: 'profile', staffId: 's' })).toEqual({ kind: 'profile', staffId: 's' });
+    expect(openInMain({ kind: 'department', departmentId: 'd' })).toEqual({ kind: 'department', departmentId: 'd' });
+  });
+  it('is nothing for anything else', () => {
+    for (const v of [undefined, null, 'detail', 7, {}, { kind: 'settings' }, { kind: 'detail' }, { kind: 'detail', agentId: '' }, { kind: 'detail', agentId: 5 }, { kind: 'profile', agentId: 'a' }, { kind: 'detail', agentId: 'x'.repeat(201) }]) {
+      expect(openInMain(v)).toBeNull();
+    }
   });
 });
 

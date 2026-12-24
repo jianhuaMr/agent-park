@@ -91,6 +91,7 @@ const api: OfficeAPI = {
   onEnv: (cb) => subscribe('env:changed', cb),
   onFocusAgent: (cb) => subscribe('ui:focusAgent', cb),
   onOpenSettings: (cb) => subscribe('ui:openSettings', cb),
+  onOpen: (cb) => subscribe('ui:open', cb),
   onUpdateStatus: (cb) => subscribe('update:status', cb),
   onReturned: (cb) => subscribe('ui:returned', cb),
   onWidgetAnchor: (cb) => subscribe('widget:anchor', cb),

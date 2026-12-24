@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ART, boardLayout, STRIP_MAX_BOTTOM, STRIP_MIN_BOTTOM, STRIP_OVERLAY_H, type BoardLayout } from '../../../../src/renderer/src/ui/board/layout';
+import { ART, boardLayout, cardArea, STRIP_MAX_BOTTOM, STRIP_MIN_BOTTOM, STRIP_OVERLAY_H, type BoardLayout } from '../../../../src/renderer/src/ui/board/layout';
 import { autoFitK } from '../../../../src/renderer/src/engine/core/fit';
 
 function wholeDevicePixels(l: BoardLayout, dpr: number): void {
@@ -66,6 +66,15 @@ describe('boardLayout', () => {
     const l = boardLayout(1920, 1080, 1);
     expect(l.canvas).toEqual({ x: 0, y: 0, w: 1920, h: 1080 });
     expect(l.strip).toEqual({ mode: 'overlay', x: 0, y: 1080 - STRIP_OVERLAY_H, w: 1920, h: STRIP_OVERLAY_H });
+  });
+
+  it('the card has the whole canvas beside or above a band, and ends above a strip that lies over the picture', () => {
+    for (const [w, h, dpr] of [[1180, 820, 2], [1500, 720, 1]] as const) {
+      const l = boardLayout(w, h, dpr);
+      expect(cardArea(l)).toEqual(l.canvas);
+    }
+    const l = boardLayout(1920, 1080, 1);
+    expect(cardArea(l)).toEqual({ x: 0, y: 0, w: 1920, h: 1080 - STRIP_OVERLAY_H });
   });
 
   it('fractional density (1.5): every rect is still whole device pixels', () => {

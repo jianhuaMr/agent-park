@@ -1,5 +1,5 @@
 /**
- * Board mode (UI name 副屏模式, docs/BOARD.md): the office, read-only and chrome-free, on a chosen
+ * Board mode (UI name 副屏模式, docs/BOARD.md): the office without panels and buttons, on a chosen
  * display. Pure logic, Electron-free (unit-tested): which display, how to find it again after a
  * reconnect, and the off / shown / waiting state machine. boardController.ts runs the effects.
  *

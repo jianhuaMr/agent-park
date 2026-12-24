@@ -22,6 +22,7 @@ import { isTypingTarget, useMediaQuery, useT } from './hooks';
 import { escapeStep } from './lib/escape';
 import { NARROW_QUERY } from './lib/narrow';
 import { buildPeople, peopleIds } from './lib/people';
+import { openHere } from './lib/openHere';
 import { runMenuCommand } from './mac/menuCommands';
 import './app.css';
 import './canvas.css';
@@ -134,6 +135,8 @@ export function App(): React.JSX.Element {
   useEffect(() => connectOffice(window.office, officeStore), []);
   // (v0.1.2) the macOS menu bar
   useEffect(() => window.office.onMenu?.((command) => runMenuCommand(command, officeActions(), focusSearch)), []);
+  // (v0.1.2) what a click on the board opens here
+  useEffect(() => window.office.onOpen?.((what) => openHere(what, officeActions())), []);
   // (v0.1.2) in a wide window the open panel stands beside the park (the canvas makes room, so nobody
   // is hidden under it and the camera's centre is the centre of what is seen); in a narrow one it lies over it
   const sideOpen = useOffice((s) => s.ui.side.open);

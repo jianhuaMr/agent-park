@@ -3,13 +3,14 @@
  * them, never over them, and goes where they and the camera go: its place is worked out every
  * frame from the engine's own box of the person and written straight to the element, so nothing
  * is rendered again while the island turns. The side it is on is kept as long as it fits.
+ * The main window and the board both have it; where the details open is the window's (`onDetail`).
  */
 import { useEffect, useRef, type RefObject } from 'react';
-import type { AgentSnapshot } from '@shared/types';
+import type { AgentId, AgentSnapshot } from '@shared/types';
 import type { OfficeEngine } from '../../engine/api';
 import { ME_ID } from '../../engine/sim/presence';
 import { formatDuration } from '../../i18n/format';
-import { cardShown, officeActions, officeStore, useOffice } from '../../store/store';
+import { cardShown, useOffice, useOfficeStore } from '../../store/store';
 import { useNow, useT } from '../hooks';
 import { cardFacts, faceOf, placeCard, type CardPlace, type Shy } from '../lib/nameCard';
 import { AgentAvatar } from './common';
@@ -19,9 +20,9 @@ import { Icon } from './Icon';
 const FLOATS = '.ao-corner > *, .ao-actions, .ao-feed-open, .ao-office-corner > *, .ao-toast, .ao-follow-chip';
 
 /** the other people's faces, and what floats, in the canvas's own px */
-function shyOf(engine: OfficeEngine, id: string, host: DOMRect): Shy[] {
+function shyOf(engine: OfficeEngine, id: string, host: DOMRect, people: readonly string[]): Shy[] {
   const out: Shy[] = [];
-  for (const other of [ME_ID, ...Object.keys(officeStore.getState().agents)]) {
+  for (const other of [ME_ID, ...people]) {
     const r = other === id ? null : engine.agentScreenRect(other);
     if (r) out.push({ ...faceOf(r), weight: 1 });
   }
@@ -32,16 +33,23 @@ function shyOf(engine: OfficeEngine, id: string, host: DOMRect): Shy[] {
   return out;
 }
 
-export function NameCard({ engineRef }: { engineRef: RefObject<OfficeEngine | null> }): React.JSX.Element | null {
+interface CardWindow {
+  engineRef: RefObject<OfficeEngine | null>;
+  onDetail: (id: AgentId) => void;
+}
+
+export function NameCard({ engineRef, onDetail }: CardWindow): React.JSX.Element | null {
   const shown = useOffice(cardShown);
   const agent = useOffice((s) => (s.selectedId ? s.agents[s.selectedId] : undefined));
   const posing = useOffice((s) => s.ui.photo.mode !== 'off');
   // somebody who left has no place in the park to stand next to
   if (!shown || posing || !agent || agent.status === 'offline') return null;
-  return <Card key={agent.id} agent={agent} engineRef={engineRef} />;
+  return <Card key={agent.id} agent={agent} engineRef={engineRef} onDetail={onDetail} />;
 }
 
-function Card({ agent: a, engineRef }: { agent: AgentSnapshot; engineRef: RefObject<OfficeEngine | null> }): React.JSX.Element {
+function Card({ agent: a, engineRef, onDetail }: CardWindow & { agent: AgentSnapshot }): React.JSX.Element {
+  // the page's own store: the board shows this card too
+  const store = useOfficeStore();
   const t = useT();
   const locale = useOffice((s) => s.locale);
   const now = useNow(1000);
@@ -66,7 +74,7 @@ function Card({ agent: a, engineRef }: { agent: AgentSnapshot; engineRef: RefObj
       const free = panel ? Math.min(hostBox.width, panel.offsetLeft - hostBox.left) : hostBox.width;
       const card = { width: el.offsetWidth, height: el.offsetHeight };
       const area = { x: 0, y: 0, width: free, height: hostBox.height };
-      const shy = engine && person ? shyOf(engine, a.id, hostBox) : [];
+      const shy = engine && person ? shyOf(engine, a.id, hostBox, Object.keys(store.getState().agents)) : [];
       // nobody moved and nothing was opened: it stays where it is
       const now = [person, card, area, ...shy].map((b) => (b ? Object.values(b).map((v: number) => Math.round(v * 2)).join() : '')).join(';');
       if (now === seen) return;
@@ -124,7 +132,7 @@ function Card({ agent: a, engineRef }: { agent: AgentSnapshot; engineRef: RefObj
       ) : null}
       <div className="ao-card-foot">
         {f.since !== undefined ? <span data-testid="card-since">{t(f.level === 'unconfirmed' ? 'wdg.silent' : 'detail.statusFor', { time: formatDuration(now - f.since, locale), duration: formatDuration(now - f.since, locale) })}</span> : <span />}
-        <button type="button" className="ao-link-btn" onClick={() => officeActions().showDetail(a.id)} data-testid="card-detail">
+        <button type="button" className="ao-link-btn" onClick={() => onDetail(a.id)} data-testid="card-detail">
           {t('card.detail')}
           <Icon name="chevronRight" size={12} />
         </button>

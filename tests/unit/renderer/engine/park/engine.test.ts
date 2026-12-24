@@ -74,7 +74,7 @@ afterEach(() => {
 /** a park with a clock of its own, 60 pictures a second */
 class Park {
   readonly e: ParkEngine;
-  constructor(o: { widget?: boolean; reducedMotion?: boolean; focusMode?: boolean; maxFps?: number; leaveMinutes?: number; pointerInput?: boolean } = {}) {
+  constructor(o: { widget?: boolean; reducedMotion?: boolean; focusMode?: boolean; maxFps?: number; leaveMinutes?: number; pointerInput?: boolean; playsUnfocused?: boolean } = {}) {
     const { widget, ...rest } = o;
     this.e = new ParkEngine({ canvas: fakeCanvas(new Map(), 1424, 861), scene: widget ? 'widget' : 'office', locale: 'en', pointerInput: false, ...rest } as never);
     open.push(this.e);
@@ -962,7 +962,7 @@ describe('nobody watches (V012, when the island is alive)', () => {
   });
 
   it('is not so for the widget and the second screen: they play on', async () => {
-    for (const o of [{ widget: true, pointerInput: true }, { pointerInput: false }]) {
+    for (const o of [{ widget: true, pointerInput: true }, { pointerInput: true, playsUnfocused: true }, { pointerInput: false }]) {
       const h = page();
       Object.assign(document, { hasFocus: () => false });
       const p = new Park(o);
