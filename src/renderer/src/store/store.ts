@@ -2,6 +2,7 @@
  * Renderer store (zustand). State + actions; pure transitions live in ./reducers.ts.
  * `createOfficeStore()` builds an isolated store (tests); `officeStore` is the app singleton.
  */
+import { createContext, useContext } from 'react';
 import { useStore } from 'zustand';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import { collabView, type CollabState, type CollabView } from '@shared/collab';
@@ -496,8 +497,16 @@ export function createOfficeStore(opts: { persistUi?: boolean; now?: () => numbe
 /** App-wide singleton store. */
 export const officeStore = createOfficeStore();
 
-export function useOffice<T>(selector: (s: OfficeStore) => T): T {
-  return useStore(officeStore, selector);
+/** (v0.1.2) the store of the page a component stands on: the app's, unless the page brings its own (the board) */
+export const StoreContext = createContext<StoreApi<OfficeStore>>(officeStore);
+
+export function useOfficeStore(): StoreApi<OfficeStore> {
+  return useContext(StoreContext);
 }
 
+export function useOffice<T>(selector: (s: OfficeStore) => T): T {
+  return useStore(useOfficeStore(), selector);
+}
+
+/** the main window's store; a component that the board shows too asks `useOfficeStore` */
 export const officeActions = (): OfficeStore => officeStore.getState();

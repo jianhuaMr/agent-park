@@ -3,27 +3,33 @@
  * them, never over them, and goes where they and the camera go: its place is worked out every
  * frame from the engine's own box of the person and written straight to the element, so nothing
  * is rendered again while the island turns. The side it is on is kept as long as it fits.
+ * The main window and the board both have it; where the details open is the window's (`onDetail`).
  */
 import { useEffect, useRef, type RefObject } from 'react';
-import type { AgentSnapshot } from '@shared/types';
+import type { AgentId, AgentSnapshot } from '@shared/types';
 import type { OfficeEngine } from '../../engine/api';
 import { formatDuration } from '../../i18n/format';
-import { cardShown, officeActions, useOffice } from '../../store/store';
+import { cardShown, useOffice } from '../../store/store';
 import { useNow, useT } from '../hooks';
 import { cardFacts, placeCard, type CardSide } from '../lib/nameCard';
 import { AgentAvatar } from './common';
 import { Icon } from './Icon';
 
-export function NameCard({ engineRef }: { engineRef: RefObject<OfficeEngine | null> }): React.JSX.Element | null {
+interface CardWindow {
+  engineRef: RefObject<OfficeEngine | null>;
+  onDetail: (id: AgentId) => void;
+}
+
+export function NameCard({ engineRef, onDetail }: CardWindow): React.JSX.Element | null {
   const shown = useOffice(cardShown);
   const agent = useOffice((s) => (s.selectedId ? s.agents[s.selectedId] : undefined));
   const posing = useOffice((s) => s.ui.photo.mode !== 'off');
   // somebody who left has no place in the park to stand next to
   if (!shown || posing || !agent || agent.status === 'offline') return null;
-  return <Card key={agent.id} agent={agent} engineRef={engineRef} />;
+  return <Card key={agent.id} agent={agent} engineRef={engineRef} onDetail={onDetail} />;
 }
 
-function Card({ agent: a, engineRef }: { agent: AgentSnapshot; engineRef: RefObject<OfficeEngine | null> }): React.JSX.Element {
+function Card({ agent: a, engineRef, onDetail }: CardWindow & { agent: AgentSnapshot }): React.JSX.Element {
   const t = useT();
   const locale = useOffice((s) => s.locale);
   const now = useNow(1000);
@@ -98,7 +104,7 @@ function Card({ agent: a, engineRef }: { agent: AgentSnapshot; engineRef: RefObj
       ) : null}
       <div className="ao-card-foot">
         {f.since !== undefined ? <span data-testid="card-since">{t(f.level === 'unconfirmed' ? 'wdg.silent' : 'detail.statusFor', { time: formatDuration(now - f.since, locale), duration: formatDuration(now - f.since, locale) })}</span> : <span />}
-        <button type="button" className="ao-link-btn" onClick={() => officeActions().showDetail(a.id)} data-testid="card-detail">
+        <button type="button" className="ao-link-btn" onClick={() => onDetail(a.id)} data-testid="card-detail">
           {t('card.detail')}
           <Icon name="chevronRight" size={12} />
         </button>
