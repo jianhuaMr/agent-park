@@ -135,6 +135,10 @@
 - `67a0d04` [Park] Merge w2-board into v0.1.2
 - `99d5cd7` [Docs] v0.1.2: the handover, one list of what is open, and the merged streams in the record
   - 为什么（以上）：没事的人有自己的事做，东西之间有来往，岛记得发生过的事；界面按试用反馈打磨；真窗口测试跟上新界面；留下的旧问题；副屏原来按只读设计，在平板当显示器时点不了，改成和主窗口一样能用鼠标。
+- `8bf07f7` [Park] People stand up straight, and an elbow never flips over
+  - 为什么：髋太低，人人半蹲着站和走；手抬过肩时肘部一下子翻过去；托腮的手和手里的纸挡住脸。
+- `aff6327` [Park] Who has had nothing to do for long naps between two things, not for good
+  - 为什么：空闲 5 分钟后就一直睡，做好的那些闲事几乎看不到。现在打一会儿盹，起来做点事，再回去。
 
 ## v0.1.1 — 2026-12-24
 
