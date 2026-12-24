@@ -1,0 +1,108 @@
+/**
+ * (v0.1.2) The small card next to the chosen person (docs/tasks/V012.md C1). It stands beside
+ * them, never over them, and goes where they and the camera go: its place is worked out every
+ * frame from the engine's own box of the person and written straight to the element, so nothing
+ * is rendered again while the island turns. The side it is on is kept as long as it fits.
+ */
+import { useEffect, useRef, type RefObject } from 'react';
+import type { AgentSnapshot } from '@shared/types';
+import type { OfficeEngine } from '../../engine/api';
+import { formatDuration } from '../../i18n/format';
+import { cardShown, officeActions, useOffice } from '../../store/store';
+import { useNow, useT } from '../hooks';
+import { cardFacts, placeCard, type CardSide } from '../lib/nameCard';
+import { AgentAvatar } from './common';
+import { Icon } from './Icon';
+
+export function NameCard({ engineRef }: { engineRef: RefObject<OfficeEngine | null> }): React.JSX.Element | null {
+  const shown = useOffice(cardShown);
+  const agent = useOffice((s) => (s.selectedId ? s.agents[s.selectedId] : undefined));
+  const posing = useOffice((s) => s.ui.photo.mode !== 'off');
+  // somebody who left has no place in the park to stand next to
+  if (!shown || posing || !agent || agent.status === 'offline') return null;
+  return <Card key={agent.id} agent={agent} engineRef={engineRef} />;
+}
+
+function Card({ agent: a, engineRef }: { agent: AgentSnapshot; engineRef: RefObject<OfficeEngine | null> }): React.JSX.Element {
+  const t = useT();
+  const locale = useOffice((s) => s.locale);
+  const now = useNow(1000);
+  const box = useRef<HTMLDivElement>(null);
+  const f = cardFacts(a, locale);
+
+  useEffect(() => {
+    let raf = 0;
+    let side: CardSide | undefined;
+    let last = '';
+    const tick = (): void => {
+      raf = requestAnimationFrame(tick);
+      const el = box.current;
+      const host = el?.parentElement;
+      if (!el || !host) return;
+      const person = engineRef.current?.agentScreenRect(a.id) ?? null;
+      // what the panel covers is not a place for the card
+      const panel = document.querySelector<HTMLElement>('.ao-side');
+      const hostBox = host.getBoundingClientRect();
+      const free = panel ? Math.min(hostBox.width, panel.getBoundingClientRect().left - hostBox.left) : hostBox.width;
+      const place = person ? placeCard(person, { width: el.offsetWidth, height: el.offsetHeight }, { x: 0, y: 0, width: free, height: hostBox.height }, side) : null;
+      side = place?.side;
+      const next = place ? `${place.left},${place.top},${place.side}` : '';
+      if (next === last) return;
+      last = next;
+      if (place) {
+        el.style.transform = `translate(${place.left}px, ${place.top}px)`;
+        el.dataset.side = place.side;
+      }
+      el.classList.toggle('is-placed', !!place);
+    };
+    tick();
+    return () => cancelAnimationFrame(raf);
+  }, [a.id, engineRef]);
+
+  return (
+    <div ref={box} className={`ao-card st-${f.level}`} role="group" aria-label={f.name} data-testid="name-card" data-agent-id={a.id}>
+      <div className="ao-card-head">
+        <AgentAvatar agent={a} size={32} status={f.level} />
+        <div className="ao-card-who">
+          <b title={f.name}>{f.name}</b>
+          {f.tool ? <span className="ao-provider">{f.tool}</span> : <span className="ao-provider">{t('kind.subagent')}</span>}
+        </div>
+      </div>
+      {f.doing ? (
+        <p className="ao-card-doing" data-testid="card-doing">
+          {f.doing}
+        </p>
+      ) : null}
+      {f.steps ? (
+        <div className="ao-card-steps" data-testid="card-steps">
+          <span className="ao-card-bar" aria-hidden="true">
+            <span style={{ width: `${(f.steps.done / f.steps.total) * 100}%` }} />
+          </span>
+          <span>{t('detail.todosCount', f.steps)}</span>
+        </div>
+      ) : null}
+      {f.waitingFor ? (
+        <p className="ao-card-why is-wait" data-testid="card-waiting">
+          <Icon name="bell" size={12} />
+          <span>
+            <b>{f.waitingFor}</b>
+            {f.waitingMessage ? <span className="ao-card-msg">{f.waitingMessage}</span> : null}
+          </span>
+        </p>
+      ) : null}
+      {f.error ? (
+        <p className="ao-card-why is-error" data-testid="card-error">
+          <Icon name="warning" size={12} />
+          <span className="ao-card-msg">{f.error}</span>
+        </p>
+      ) : null}
+      <div className="ao-card-foot">
+        {f.since !== undefined ? <span data-testid="card-since">{t(f.level === 'unconfirmed' ? 'wdg.silent' : 'detail.statusFor', { time: formatDuration(now - f.since, locale), duration: formatDuration(now - f.since, locale) })}</span> : <span />}
+        <button type="button" className="ao-link-btn" onClick={() => officeActions().showDetail(a.id)} data-testid="card-detail">
+          {t('card.detail')}
+          <Icon name="chevronRight" size={12} />
+        </button>
+      </div>
+    </div>
+  );
+}

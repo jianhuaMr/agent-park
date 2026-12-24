@@ -1,13 +1,12 @@
 /**
- * Main window root: wires the OfficeAPI into the store, lays out TopBar / office / side
- * panel / feed ticker, renders dialogs and handles global keyboard shortcuts.
+ * Main window root: wires the OfficeAPI into the store, lays the park out over the whole window
+ * with everything else floating at its edges (docs/tasks/V012.md A), renders dialogs and handles
+ * global keyboard shortcuts.
  */
 import { useEffect } from 'react';
 import { connectOffice, reloadInitialState } from '../store/bridge';
 import { neighborId } from '../store/reducers';
-import { buildGroups, navigableIds } from '../store/selectors';
-import { officeActions, officeStore, useOffice } from '../store/store';
-import { FeedTicker } from './components/FeedTicker';
+import { cardShown, officeActions, officeStore, useOffice } from '../store/store';
 import { HooksPreviewModal } from './components/HooksPreviewModal';
 import { Icon } from './components/Icon';
 import { OfficeCanvas } from './components/OfficeCanvas';
@@ -20,34 +19,67 @@ import { SettingsDialog } from './components/SettingsDialog';
 import { SidePanel } from './components/SidePanel';
 import { TopBar } from './components/TopBar';
 import { isTypingTarget, useMediaQuery, useT } from './hooks';
+import { escapeStep } from './lib/escape';
+import { NARROW_QUERY } from './lib/narrow';
+import { buildPeople, peopleIds } from './lib/people';
 import './app.css';
+import './canvas.css';
 
-/** below this width the side panel becomes an overlay drawer */
-export const NARROW_QUERY = '(max-width: 1099px)';
 
-function focusSearch(narrow: boolean): void {
-  const s = officeActions();
-  if (narrow) s.setDrawerOpen(true);
-  else if (s.ui.panelCollapsed) s.setPanelCollapsed(false);
+function focusSearch(): void {
+  officeActions().openSide('people');
   requestAnimationFrame(() => document.getElementById('ao-agent-search')?.focus());
 }
 
-function useKeyboard(narrow: boolean): void {
+/** Esc puts away one thing at a time (ui/lib/escape.ts) */
+function escape(): boolean {
+  const s = officeActions();
+  const step = escapeStep({
+    hooksPreviewOpen: s.ui.hooksPreviewOpen,
+    dialogOpen: !!s.ui.dialog,
+    stacked: s.ui.panels.length,
+    onboarding: s.ready && (!s.settings.onboardingDone || s.ui.onboardingOpen),
+    photoOn: s.ui.photo.mode !== 'off',
+    cardShown: cardShown(s),
+    sideOpen: s.ui.side.open,
+    selected: !!s.selectedId
+  });
+  switch (step) {
+    case 'hooksPreview':
+      s.setHooksPreviewOpen(false);
+      break;
+    case 'dialog':
+      s.closeDialog();
+      break;
+    case 'stacked':
+      s.closePanel();
+      break;
+    case 'photo':
+      s.photo({ type: 'back' });
+      break;
+    case 'card':
+      // the panel may show somebody else's details: the choice in the park goes, the panel stays
+      s.select(null);
+      break;
+    case 'side':
+      s.closeSide();
+      break;
+    case 'selection':
+      s.select(null);
+      break;
+    default:
+      return false;
+  }
+  return true;
+}
+
+function useKeyboard(): void {
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       const s = officeActions();
       const onboarding = s.ready && (!s.settings.onboardingDone || s.ui.onboardingOpen);
       if (e.key === 'Escape') {
-        if (s.ui.hooksPreviewOpen) s.setHooksPreviewOpen(false);
-        else if (s.ui.dialog) s.closeDialog();
-        else if (s.ui.panels.length > 0) s.closePanel();
-        else if (onboarding) return;
-        else if (s.ui.photo.mode !== 'off') s.photo({ type: 'back' });
-        else if (s.ui.feedExpanded) s.setFeedExpanded(false);
-        else if (s.selectedId) s.select(null);
-        else if (narrow && s.ui.drawerOpen) s.setDrawerOpen(false);
-        else return;
-        e.preventDefault();
+        if (escape()) e.preventDefault();
         return;
       }
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target)) return;
@@ -56,7 +88,7 @@ function useKeyboard(narrow: boolean): void {
       if (s.ui.photo.mode === 'shown' || (s.ui.photo.mode === 'posing' && /^[f[\]]$/i.test(e.key))) return;
       switch (e.key) {
         case '/':
-          focusSearch(narrow);
+          focusSearch();
           break;
         case 'f':
         case 'F':
@@ -68,8 +100,9 @@ function useKeyboard(narrow: boolean): void {
           break;
         case '[':
         case ']': {
-          const groups = buildGroups(s.agents, s.order, s.ui.search, s.locale, s.staff);
-          const next = neighborId(navigableIds(groups, s.ui.collapsedGroups), s.selectedId, e.key === ']' ? 1 : -1);
+          // in the order of the 同事 page, whether it is open or not
+          const groups = buildPeople(s.agents, s.order, { query: s.ui.search, filter: s.ui.toolFilter, locale: s.locale });
+          const next = neighborId(peopleIds(groups, s.ui.collapsedGroups), s.selectedId, e.key === ']' ? 1 : -1);
           if (next) {
             s.select(next, { focus: true });
             document.querySelector(`[data-agent-id="${CSS.escape(next)}"]`)?.scrollIntoView({ block: 'nearest' });
@@ -83,7 +116,7 @@ function useKeyboard(narrow: boolean): void {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [narrow]);
+  }, []);
 }
 
 export function App(): React.JSX.Element {
@@ -98,7 +131,12 @@ export function App(): React.JSX.Element {
   const reducedMotion = useOffice((s) => s.settings.reducedMotion);
 
   useEffect(() => connectOffice(window.office, officeStore), []);
-  useKeyboard(narrow);
+  // (v0.1.2) in a wide window the open panel stands beside the park (the canvas makes room, so nobody
+  // is hidden under it and the camera's centre is the centre of what is seen); in a narrow one it lies over it
+  const sideOpen = useOffice((s) => s.ui.side.open);
+  const docked = sideOpen && !narrow;
+  const sideWidth = useOffice((s) => s.ui.panelWidth);
+  useKeyboard();
   usePanelAhead();
   usePhotoAhead();
 
@@ -108,16 +146,17 @@ export function App(): React.JSX.Element {
   useEffect(() => {
     document.documentElement.classList.toggle('reduce-motion', reducedMotion);
   }, [reducedMotion]);
-  // leaving the narrow layout closes the drawer
-  useEffect(() => {
-    if (!narrow) officeActions().setDrawerOpen(false);
-  }, [narrow]);
 
   return (
-    <div className={`ao-app${narrow ? ' is-narrow' : ''}`} data-testid="app" data-ready={ready || undefined}>
-      <TopBar narrow={narrow} />
+    <div
+      className={`ao-app${narrow ? ' is-narrow' : ''}${sideOpen ? ' has-side' : ''}${docked ? ' is-docked' : ''}`}
+      style={{ '--side-w': `${sideWidth}px` } as React.CSSProperties}
+      data-testid="app"
+      data-ready={ready || undefined}
+    >
       <div className="ao-main">
-        <OfficeCanvas narrow={narrow} />
+        <OfficeCanvas />
+        <TopBar />
         <SidePanel narrow={narrow} />
         {!ready ? (
           <div className="ao-boot" data-testid={loadError ? 'load-error' : 'loading'}>
@@ -144,7 +183,6 @@ export function App(): React.JSX.Element {
           </div>
         ) : null}
       </div>
-      <FeedTicker />
 
       <PhotoPreview />
       {dialog?.kind === 'settings' ? <SettingsDialog tab={dialog.tab} /> : null}

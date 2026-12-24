@@ -77,18 +77,18 @@ describe('connectOffice', () => {
     expect(store.getState().order).toEqual(['x']);
   });
 
-  it('focus-agent selects, focuses and opens the drawer', async () => {
+  // (v0.1.2, V012 C1) the person is chosen and the camera goes there; their card comes up, no panel is opened
+  it('focus-agent selects and focuses; the card comes up and the panel stays as it was', async () => {
     const { api, store, initial } = setup();
     connectOffice(api, store, { isFocused: () => true, now: () => NOW });
     initial.resolve({ agents: upd(1, { full: [agent('a'), agent('b')] }), settings: await api.getSettings(), locale: 'zh-CN', appVersion: '1' });
     await flush();
-    store.getState().setPanelCollapsed(true);
     api.emit('ui:focusAgent', 'b');
     const s = store.getState();
     expect(s.selectedId).toBe('b');
     expect(s.viewCommand).toMatchObject({ kind: 'focus', id: 'b' });
-    expect(s.ui.drawerOpen).toBe(true);
-    expect(s.ui.panelCollapsed).toBe(false);
+    expect(s.ui.card).toBe(true);
+    expect(s.ui.side.open).toBe(false);
   });
 
   it('only fresh feed items pop toasts, and only while focused', async () => {

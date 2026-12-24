@@ -1,4 +1,4 @@
-/** Top bar: the group photo, only while the park is on the canvas. */
+/** The group photo's button, next to the camera controls; only while the park is on the canvas. */
 import { useEffect, useRef } from 'react';
 import { officeActions, useOffice } from '../../store/store';
 import { useT } from '../hooks';
@@ -22,15 +22,14 @@ export function PhotoButton(): React.JSX.Element | null {
     <button
       ref={ref}
       type="button"
-      className={`ao-btn ao-photo-open${on ? ' is-toggled' : ''}`}
+      className={`ao-tool-btn ao-photo-open${on ? ' is-toggled' : ''}`}
       aria-pressed={on}
       onClick={() => officeActions().photo({ type: on ? 'close' : 'open' })}
       title={t('photo.openHint')}
       aria-label={t('photo.open')}
       data-testid="open-photo"
     >
-      <Icon name="camera" size={14} />
-      {t('photo.open')}
+      <Icon name="camera" size={16} />
     </button>
   );
 }

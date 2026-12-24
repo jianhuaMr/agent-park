@@ -1,5 +1,5 @@
 /**
- * The side panel with each person in it, laid out once while nothing happens (ui/lib/ahead.ts):
+ * The panel's 同事 page and each person's details, laid out once while nothing happens (ui/lib/ahead.ts):
  * its first opening would else hold up a picture of the island's flight to that person. A plain
  * copy in a box nobody sees: not for the pointer, the tab key or a screen reader, and gone afterwards.
  */
@@ -39,7 +39,7 @@ export function show(page: HTMLElement): () => void {
   box.setAttribute('aria-hidden', 'true');
   box.style.width = `${officeStore.getState().ui.panelWidth}px`;
   box.append(page);
-  document.querySelector('.ao-main')?.append(box);
+  document.querySelector('.ao-app')?.append(box);
   return () => box.remove();
 }
 
@@ -56,7 +56,7 @@ function* person(id: AgentId, entries: TimelineEntry[], then: () => void): Chore
     yield* layAhead(
       () => still(<DetailPage agent={agent} timeline={{ entries: entries.slice(-LINES), failed: false }} />),
       show,
-      () => officeStore.getState().selectedId !== id
+      () => officeStore.getState().ui.side.detailId !== id
     );
   } finally {
     // one after the other: whoever else has work for a free moment comes in between
@@ -65,7 +65,7 @@ function* person(id: AgentId, entries: TimelineEntry[], then: () => void): Chore
 }
 
 function* list(): Chore {
-  yield* layAhead(() => still(<AgentList compact={false} />), show, () => !document.querySelector('.ao-panel') && !officeStore.getState().ui.search);
+  yield* layAhead(() => still(<AgentList />), show, () => !document.querySelector('.ao-side') && !officeStore.getState().ui.search);
 }
 
 /** once per window, as soon as somebody is there */

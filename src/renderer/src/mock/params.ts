@@ -1,7 +1,9 @@
 /**
  * URL params understood by the browser mock (deterministic screenshots / manual testing):
  *   ?mock=1            (implied whenever the mock is active)
- *   &select=<index>    select the n-th agent (display order) after load
+ *   &select=<index>    select the n-th agent (display order) after load: their card comes up
+ *   &panel=people|feed open the floating panel on that page    &pin=1   pinned
+ *   &detail=1          with select: the panel on that person's details
  *   &dialog=settings:<tab> | onboarding | hooksPreview
  *   &locale=en|zh-CN   UI language (default zh-CN)
  *   &empty=1           start with an empty office (demo mode can populate it)
@@ -21,6 +23,9 @@ import { isWidgetPreset, type WidgetPreset } from './widgetPresets';
 
 export interface MockParams {
   select?: number;
+  panel?: 'people' | 'feed';
+  pin: boolean;
+  detail: boolean;
   dialog?: string;
   locale?: Locale;
   empty: boolean;
@@ -38,6 +43,7 @@ export function readMockParams(search: string = typeof location !== 'undefined' 
   const p = new URLSearchParams(search);
   const flag = (k: string): boolean => p.get(k) === '1' || p.get(k) === 'true';
   const sel = p.get('select');
+  const panel = p.get('panel');
   const locale = p.get('locale');
   const form = p.get('form');
   const num = (k: string): number | undefined => {
@@ -46,6 +52,9 @@ export function readMockParams(search: string = typeof location !== 'undefined' 
   };
   return {
     select: sel !== null && /^\d+$/.test(sel) ? Number(sel) : undefined,
+    panel: panel === 'people' || panel === 'feed' ? panel : undefined,
+    pin: flag('pin'),
+    detail: flag('detail'),
     dialog: p.get('dialog') ?? undefined,
     locale: locale === 'en' || locale === 'zh-CN' ? locale : undefined,
     empty: flag('empty'),
