@@ -133,6 +133,7 @@
 - `e3dfe57` [Test] Board: the mouse does on it what it does in the main window, and no window moves
 - `ed7e613` [Docs] Board mode: what the mouse can do on it, and what is still to be tried on a Mac
 - `67a0d04` [Park] Merge w2-board into v0.1.2
+- `99d5cd7` [Docs] v0.1.2: the handover, one list of what is open, and the merged streams in the record
   - 为什么（以上）：没事的人有自己的事做，东西之间有来往，岛记得发生过的事；界面按试用反馈打磨；真窗口测试跟上新界面；留下的旧问题；副屏原来按只读设计，在平板当显示器时点不了，改成和主窗口一样能用鼠标。
 
 ## v0.1.1 — 2026-12-24
