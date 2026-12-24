@@ -105,8 +105,8 @@ export interface Touch {
  * `calm` (focus mode, and also set with reduced motion): no planes, no strolls, no waving. People
  * still walk to where their state wants them and bring their folders, and the pointer is answered.
  *
- * A second screen gets all of this without the pointer: it steps its own ParkSim with the same
- * states and calls `play` for the same moments. The widget (map kind 'widget') gets `props` with smoke
+ * A second screen gets all of this without the pointer, and without the pastimes (`leisure`): it steps
+ * its own ParkSim with the same states and calls `play` for the same moments. The widget (map kind 'widget') gets `props` with smoke
  * only and no `touches`; every method below answers false or does nothing there. Whoever only draws
  * portraits (queue, status bar) needs nothing of this.
  */
@@ -202,6 +202,11 @@ export interface Stage {
    * of their own, everybody comes to rest where they are within 3 s, and `moving` is false then.
    */
   live(on: boolean): void;
+  /**
+   * How much free people do of their own accord. On, as it is from the start: all of it (pastimes.ts). Off, for the
+   * second screen: a stroll now and then, as in v0.1.1, so that it rests most of the time.
+   */
+  leisure(on: boolean): void;
   /** the pointer moved over the picture (epoch ms): for a while people change what they do more often */
   attend(now: number): void;
   /** the user is back after a long time away: one or two who are free look up and wave towards `yaw` (as in `gather`) */

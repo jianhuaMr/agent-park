@@ -1291,6 +1291,9 @@ export class ParkSim implements Stage, Host {
     for (const a of this.actors.values()) if (a.air) return false;
     return true;
   }
+  leisure(on: boolean): void {
+    this.plays.pastimes.wide = on;
+  }
   welcome(yaw: number): void {
     this.plays.welcome(yaw);
   }

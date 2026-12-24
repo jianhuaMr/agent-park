@@ -134,6 +134,24 @@ describe('only a few are here', () => {
   });
 });
 
+describe('the second screen', () => {
+  it.each([1, 3, 10])('%i free people: a stroll every one to two minutes and nothing else, and most of the time no picture at all', (n) => {
+    const w = new World([], true, names(n));
+    w.sim.leisure(false);
+    w.sim.settle();
+    const l = new Leisure();
+    let [all_, none] = [0, 0];
+    w.run(1200, () => {
+      l.step(w);
+      all_++;
+      if (!w.sim.moving && w.sim.life(w.now) === 'none') none++;
+    }, 1 / 15);
+    expect(new Set(l.begun.map((b) => b.what))).toEqual(new Set(['stroll']));
+    expect(l.gaps.reduce((s, g) => s + g, 0) / l.gaps.length).toBeGreaterThanOrEqual(60_000);
+    expect(none / all_).toBeGreaterThan(0.6);
+  });
+});
+
 describe('a state comes first', () => {
   const free = (n: number): World => {
     const w = new World(names(n).map((id) => agent(id, { ...idle, staffId: id })), true);

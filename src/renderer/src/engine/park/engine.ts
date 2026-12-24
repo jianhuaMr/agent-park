@@ -319,6 +319,8 @@ export class ParkEngine implements OfficeEngine {
     this.now = opts.now ?? (() => Date.now());
     const map = this.widget ? WIDGET_MAP : PARK_MAP;
     this.sim = new ParkSim(map, opts.seed ?? 1);
+    // the second screen stays as it was: a stroll now and then, no pastimes (docs/tasks/V012.md)
+    this.sim.leisure(this.watched);
     this.world = sceneryMesh(map);
     const crowns = crownMeshes(map);
     // what hangs in a crown goes thin with it, but only its leaves hide somebody

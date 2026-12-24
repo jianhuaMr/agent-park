@@ -942,6 +942,13 @@ describe('nobody watches (V012, when the island is alive)', () => {
     }
   });
 
+  it('pastimes are for the window that is looked at; on the second screen a stroll is all there is, as before', () => {
+    const wide = (p: Park): boolean => (p.e.sim as unknown as { plays: { pastimes: { wide: boolean } } }).plays.pastimes.wide;
+    page();
+    expect(wide(new Park({ pointerInput: true }))).toBe(true);
+    expect(wide(new Park({ pointerInput: false }))).toBe(false);
+  });
+
   it('the pointer over the picture says that somebody looks closely, and nobody moves because of it', async () => {
     const h = page();
     const canvas = fakeCanvas(new Map(), 1424, 861);
