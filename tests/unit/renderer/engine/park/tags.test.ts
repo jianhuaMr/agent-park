@@ -785,15 +785,15 @@ describe('the name of a project on its board (v0.1.2, D1)', () => {
     expect(texts.map((t) => t.text)).toEqual(['agent-park', '一二三四五六七八九十一二三四五…']);
     const [x, y] = orbit.toScreen(4, 0.9, -3);
     expect([texts[0]!.x, texts[0]!.y, texts[0]!.alpha]).toEqual([x, y, 1]);
-    // 0.13 m of a board 0.2 m high: about 7.5 px in the main view of the usual window
-    expect(texts[0]!.px).toBeCloseTo(0.13 * orbit.view.scale, 5);
-    expect(texts[0]!.px).toBeGreaterThan(7);
-    expect(texts[0]!.px).toBeLessThan(8);
+    // 0.15 m of a board 0.2 m high: between 8 and 9 px in the main view of the usual window
+    expect(texts[0]!.px).toBeCloseTo(0.15 * orbit.view.scale, 5);
+    expect(texts[0]!.px).toBeGreaterThan(8);
+    expect(texts[0]!.px).toBeLessThan(9);
     // nearer, the letters are larger with it
     orbit.calm = true;
     orbit.fly({ scale: 6 });
     look(0, true, true);
-    expect(texts[0]!.px).toBeCloseTo(0.13 * orbit.view.scale, 5);
+    expect(texts[0]!.px).toBeCloseTo(0.15 * orbit.view.scale, 5);
     expect(texts[0]!.px).toBeGreaterThan(14);
   });
 
@@ -802,14 +802,15 @@ describe('the name of a project on its board (v0.1.2, D1)', () => {
     board(world, { x: 4, y: 0.9, z: -3, text: 'agent-park' });
     orbit.resize(960, 640, 1);
     look(0, true, true);
-    expect(0.13 * orbit.view.scale).toBeLessThan(7);
+    expect(0.15 * orbit.view.scale).toBeLessThan(7);
     expect(texts).toEqual([]);
     // on a display with finer pixels the same letters are as small for the eye, with twice as many of them
     const fine = scene([agent('x')], 2);
     board(fine.world, { x: 4, y: 0.9, z: -3, text: 'agent-park' });
     fine.orbit.resize(960 * 2, 640 * 2, 2);
     fine.look(0, true, true);
-    expect(0.13 * fine.orbit.view.scale).toBeGreaterThan(7);
+    expect(0.15 * fine.orbit.view.scale).toBeGreaterThan(7);
+    expect(0.15 * fine.orbit.view.scale).toBeLessThan(14);
     expect(fine.texts).toEqual([]);
     fine.orbit.resize(1424 * 2, 861 * 2, 2);
     fine.look(0, true, true);

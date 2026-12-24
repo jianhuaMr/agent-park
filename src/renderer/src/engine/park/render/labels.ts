@@ -42,7 +42,7 @@ export function drawName(ctx: CanvasRenderingContext2D, text: string, x: number,
 /** dark ink on wood: a project's name on its board, `s` px high, its middle at (x, y) */
 const BOARD_INK = '#43342a';
 export function drawBoardName(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, s: number, d: number): void {
-  ctx.font = `600 ${s}px ${FONT}`;
+  ctx.font = `500 ${s}px ${FONT}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';

@@ -91,7 +91,7 @@ const COLS = [0, -0.15, 0.15, -0.3, 0.3, -0.45, 0.45] as const;
  */
 export const BOARD = { w: 0.62, h: 0.2 };
 /** how high the letters on it are, of its height; and smaller than this many CSS px nobody reads them */
-const BOARD_INK = 0.65;
+const BOARD_INK = 0.75;
 const BOARD_LEAST = 7;
 /** so much of a board's name is behind somebody: it begins to go, and is gone */
 const BEHIND = [0.08, 0.4] as const;
@@ -1380,7 +1380,7 @@ function touch(x: number, y: number, w: number, h: number, vx: number, vy: numbe
 const begins = (room: number, v: number): number => (v ? room / v : room < 0 ? 0 : Infinity);
 const ends = (room: number, v: number): number => (v ? -room / v : room < 0 ? Infinity : 0);
 function boardFont(size: number): string {
-  return `600 ${size}px ${FONT}`;
+  return `500 ${size}px ${FONT}`;
 }
 function nameFont(d: number, bold: boolean): string {
   return `${bold ? 700 : 600} ${12 * d}px ${FONT}`;
