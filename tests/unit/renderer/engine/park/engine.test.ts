@@ -42,6 +42,10 @@ vi.mock('../../../../../src/renderer/src/engine/park/render/gpu', () => ({
       card.freed.push(mesh);
     }
     setStill(): void {}
+    rest(): void {}
+    mark(): () => boolean {
+      return () => true;
+    }
     destroy(): void {}
     render(w: number, h: number, _: unknown, list: readonly Drawable[], how: { unseen?: boolean }): { w: number; h: number } {
       if (!how.unseen) card.pictures.push(list.map((d): Seen => ({ of: d, mesh: d.mesh, person: d.bones !== undefined, x: d.model[12]!, z: d.model[14]!, yaw: Math.atan2(d.model[8]!, d.model[10]!), fade: d.fade ?? 0 })));

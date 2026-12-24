@@ -45,7 +45,7 @@ import { ParkSim, type Actor, type Resident } from './sim/sim';
 import type { Prop, PropKind, Touch } from './sim/stage';
 import { GroundClick } from './view/click';
 import { KEY_AHEAD, KEY_TURN, Spring, WHEEL } from './view/feel';
-import { Pace } from './view/pace';
+import { Breath, Pace } from './view/pace';
 import { reach } from './view/reach';
 import { Less } from './view/less';
 import { Orbit, outlineOf, PITCH_MIN, UNIT, type ViewPose } from './view/orbit';
@@ -83,6 +83,9 @@ const ROOM = 0.8;
 const LOOK_LATE = 2;
 /** once it had no time to spare, it must have had some for so long (ms): a single quick picture on its way out of its rest is only luck */
 const CALM_MS = 100;
+/** a card that is far behind with the people alone (`Breath`) is looked at so often, ms; and so much of the time that takes they go on at once, s */
+const LOOK_MS = 16;
+const LOST_MOST = 2;
 /**
  * A card that never has time to spare gets a part all the same after so many ms, longer than one needs to
  * come out of its rest, and another one after so many more: the photo comes in any case
@@ -126,6 +129,8 @@ const HOLDS = [0.2, 1.6] as const;
 const NOTE_MS = 4000;
 /** hidden for longer than this: everyone is where they belong when the window shows again */
 const AWAY_MS = 3000;
+/** … and for this long: the graphics card gets the room of the picture back, some 30 bytes a pixel */
+const UNSEEN_MS = 30_000;
 
 /** what is under the pointer */
 export type Picked =
@@ -187,8 +192,6 @@ export class ParkEngine implements OfficeEngine {
   private readonly gpu: Gpu;
   readonly widget: boolean;
   readonly sim: ParkSim;
-  private readonly world: MeshData;
-  private readonly crowns: MeshData[];
   readonly orbit: Orbit;
   private readonly veils: Veils;
   private readonly tags: Tags;
@@ -296,6 +299,7 @@ export class ParkEngine implements OfficeEngine {
   private shownAt = 0;
   private paintedMinute = 0;
   private hiddenAt = 0;
+  private unseen: ReturnType<typeof setTimeout> | null = null;
   /** a picture is wanted; and there may be something new to say on it */
   private asked = true;
   /** … because the island itself moves, or a hand with somebody in it */
@@ -327,19 +331,18 @@ export class ParkEngine implements OfficeEngine {
     this.sim = new ParkSim(map, opts.seed ?? 1);
     // the second screen stays as it was: a stroll now and then, no pastimes (docs/tasks/V012.md)
     this.sim.leisure(this.watched);
-    this.world = sceneryMesh(map);
     const crowns = crownMeshes(map);
     // what hangs in a crown goes thin with it, but only its leaves hide somebody
-    this.crowns = crowns.map((c) => joined(c.mesh, c.hang));
+    const whole = crowns.map((c) => joined(c.mesh, c.hang));
     this.remember(opts.memory);
-    this.trees = this.widget ? [] : this.crowns.map((c) => new Shape(c));
+    this.trees = this.widget ? [] : whole.map((c) => new Shape(c));
     this.veils = new Veils(crowns.map((c) => c.mesh));
-    this.orbit = new Orbit(map.bounds, outlineOf([this.world.verts, ...this.crowns.map((c) => c.verts)]), this.widget);
+    this.orbit = new Orbit(map.bounds, outlineOf([sceneryMesh(map).verts, ...whole.map((c) => c.verts)]), this.widget);
     this.orbit.calm = this.reduced;
     this.view = this.orbit.view;
     this.tags = new Tags(this, ctx);
     this.how = { moving: false, thin: this.veils.thin, paper: this.widget ? undefined : PAPER };
-    this.upload();
+    this.upload(whole);
     this.gpu.onRestored = () => {
       this.upload();
       for (const m of this.meshes.values()) m.gpu = this.gpu.mesh(m.data);
@@ -365,6 +368,8 @@ export class ParkEngine implements OfficeEngine {
       }
       this.watch();
       this.wake();
+      if (this.unseen) clearTimeout(this.unseen);
+      this.unseen = document.hidden ? setTimeout(() => this.rest(), UNSEEN_MS) : null;
     });
     if (this.watched) {
       this.listen(window, 'focus', () => this.watch());
@@ -373,6 +378,13 @@ export class ParkEngine implements OfficeEngine {
     }
     this.resize();
     if (typeof this.scaleOpt === 'number') this.orbit.pose = { ...this.orbit.pose, scale: this.scaleOpt };
+  }
+
+  /** nobody has looked for a while: only what the next picture cannot do without stays */
+  private rest(): void {
+    this.gpu.rest();
+    this.soft = null;
+    this.softLeft = 0;
   }
 
   /** whether somebody watches: the window can be seen and is in front. Else the people of the park come to rest (sim.live) */
@@ -394,9 +406,10 @@ export class ParkEngine implements OfficeEngine {
     return this.orbit.yaw + TO_VIEWER;
   }
 
-  private upload(): void {
+  /** the graphics card has the models of the island from here on, and nobody else: tens of MB. A card that lost them gets them made again */
+  private upload(crowns = crownMeshes(this.sim.map).map((c) => joined(c.mesh, c.hang))): void {
     const { A, B, e } = this.sim.map;
-    this.gpu.setStill(this.world, this.widget ? 5 : 14.5, [A, B, 2 / e], this.crowns, shutMesh(this.sim.map));
+    this.gpu.setStill(sceneryMesh(this.sim.map), this.widget ? 5 : 14.5, [A, B, 2 / e], crowns, shutMesh(this.sim.map));
     this.propGpu.clear();
     this.photoGpu.clear();
   }
@@ -504,7 +517,7 @@ export class ParkEngine implements OfficeEngine {
     if (this.destroyed || this.gpu.lost) return;
     const looks = new Set([...this.sim.actors.values()].map((a) => lookKey(this.lookOf(a))));
     // somebody may still wear their old clothes until the new ones are made
-    const worn = new Set([...this.figures.values(), ...this.portrayed].map((f) => f.mesh));
+    const worn = new Set([...this.figures.values(), ...this.portrayed.flat()].map((f) => f.mesh));
     for (const [k, m] of this.meshes) {
       if (looks.has(k) || worn.has(m.gpu)) continue;
       this.gpu.free(m.gpu);
@@ -832,7 +845,11 @@ export class ParkEngine implements OfficeEngine {
   private get setOut(): boolean {
     return this.bound && (this.wish !== null || this.orbit.far);
   }
-  /** a hand stops the camera. A size that was chosen on the way is reached all the same, under that hand: what it sees when it lets go is what stays */
+  /**
+   * A hand stops the camera. A size that was chosen on the way is reached all the same, around whatever
+   * that hand holds. It takes about as long as it would have without the hand: let go sooner, the rest of
+   * it still comes, around the place where the hand was last
+   */
   private breakOff(): void {
     if (!this.setOut) return;
     this.broken = true;
@@ -908,9 +925,9 @@ export class ParkEngine implements OfficeEngine {
     const still = list.map((d): Drawable => ({ ...d, model: d.model.slice(), bones: d.bones?.slice() }));
     const thin = how.thin!.map((t) => ({ n: t.n, holes: t.holes.slice() }));
     const work = this.gpu.stripes(w, h, view, still, { ...how, thin }, got, true);
-    this.portrayed = still;
-    this.tight = null;
-    this.weighs = true;
+    // (what another one has seen of the card is as good as new)
+    if (!this.portrayed.length) this.tight = null;
+    this.portrayed.push(still);
     let patient = performance.now() + PATIENCE_MS;
     return new Promise((done) => {
       const go = (): void => {
@@ -925,16 +942,16 @@ export class ParkEngine implements OfficeEngine {
           r = { done: true, value: false };
         }
         if (!r.done) return nextPicture(go);
-        this.weighs = false;
-        this.portrayed = [];
+        // only this one is over: another may still be painted
+        this.portrayed = this.portrayed.filter((other) => other !== still);
         done(r.value);
       };
       nextPicture(go);
     });
   }
-  /** a photo is being painted: is there room for it beside the island in motion? */
-  private weighs = false;
-  /** … when the card last had no time to spare after a picture, ms; null: nobody has looked yet */
+  /** whoever is on the photos that are being painted, one list for each: their models are still needed */
+  private portrayed: (readonly Drawable[])[] = [];
+  /** while there is one: when the card last had no time to spare after a picture, ms; null: nobody has looked yet */
   private tight: number | null = null;
   /** the window needs the card for itself. A picture nobody has looked at yet counts as one that fills all its time */
   private crowded(): boolean {
@@ -953,9 +970,6 @@ export class ParkEngine implements OfficeEngine {
     };
     setTimeout(look, Math.max(0, due - performance.now()));
   }
-  /** whoever is on a photo that is being painted: their models are still needed */
-  private portrayed: readonly Drawable[] = [];
-
   setLocale(locale: Locale): void {
     this.locale = locale;
     this.wake();
@@ -1107,8 +1121,14 @@ export class ParkEngine implements OfficeEngine {
       this.raf = requestAnimationFrame((t) => this.tick(t));
       return;
     }
+    // the hand and the camera go on whatever it costs; the people wait until the card has had time for the page
+    const alone = !this.held && !this.orbit.busy && !this.wish;
+    if (alone && !this.breath.free(performance.now())) return this.schedule(LOOK_MS);
     const gap = this.last ? (ts - this.last) / 1000 : 0;
     this.last = ts;
+    // where pictures are that rare the people go on by the whole time all the same, in steps
+    const lost = alone && this.breath.behind && (this.flowing || this.slowly) ? Math.min(gap, LOST_MOST) - LONGEST : 0;
+    if (alone && gap) this.breath.late(gap - this.planned);
     if (this.hiddenAt && performance.now() - this.hiddenAt > AWAY_MS) this.sim.settle();
     this.hiddenAt = 0;
     const { refresh } = this.rate;
@@ -1127,6 +1147,7 @@ export class ParkEngine implements OfficeEngine {
     }
     try {
       const { turning, busy } = this.orbit;
+      for (let left = lost; left > 1e-6; left -= LONGEST) this.advance(Math.min(left, LONGEST), 0);
       this.advance(first ? refresh : Math.min(gap || refresh, LONGEST), flow);
       this.pose(turning, busy);
       // at rest nothing is drawn: this is only the look at the clock, once a second
@@ -1141,6 +1162,7 @@ export class ParkEngine implements OfficeEngine {
       if (this.drew) {
         this.paint();
         this.shownAt = ts;
+        if (alone && this.breath.behind) this.lookAfter();
       }
       if (this.drew || !older) this.paintedMinute = minute;
       this.tell();
@@ -1155,9 +1177,22 @@ export class ParkEngine implements OfficeEngine {
     later.moves(this, this.held || (!this.gpu.lost && (this.orbit.busy || this.softLeft > 0)));
     const fps = this.pace(this.now());
     this.rested = !this.flowing && fps === 0;
-    this.schedule(this.flowing ? 0 : 1000 / (fps || 1));
+    this.planned = this.flowing ? 0 : 1 / (fps || 1);
+    this.schedule(this.planned * 1000);
     this.lookAgain();
   }
+  /** the card is far behind: when it is done with this picture, and how long the next one waits for the rest of the window */
+  private lookAfter(): void {
+    const there = this.gpu.mark(true);
+    this.breath.painted(performance.now(), () => this.gpu.lost || there());
+    const look = (): void => {
+      if (!this.destroyed && !this.breath.look(performance.now())) setTimeout(look, LOOK_MS);
+    };
+    setTimeout(look, LOOK_MS);
+  }
+  private readonly breath = new Breath();
+  /** when the next picture was to come after the last one, s */
+  private planned = 0;
   /**
    * Less than `cap` allows has passed since the last picture, and the island does not move. The timer
    * ends a little before its time, and a quick display has pictures in between: those are let go by,
@@ -1405,7 +1440,7 @@ export class ParkEngine implements OfficeEngine {
     o.dpr = v.dpr * k;
     const part = this.gpu.render(gw, gh, o, list, this.how);
     // before the page canvas takes it over: the card does not change its work once more for the mark
-    if (this.weighs && moving) this.weigh();
+    if (this.portrayed.length && moving) this.weigh();
     const c = this.ctx;
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.globalAlpha = 1;
@@ -2012,7 +2047,8 @@ export class ParkEngine implements OfficeEngine {
     [g.x, g.y] = [e.clientX, e.clientY];
     if (g.pan) {
       this.breakOff();
-      this.orbit.pan(dx * this.view.dpr, dy * this.view.dpr);
+      const [x, y] = this.at(e.clientX, e.clientY);
+      this.orbit.pan(dx * this.view.dpr, dy * this.view.dpr, x - this.w / 2, this.h / 2 - y);
       this.aimed();
     } else this.orbit.drag(dx, dy, this.across());
     this.flow();
@@ -2064,6 +2100,7 @@ export class ParkEngine implements OfficeEngine {
     if (this.reminder) clearTimeout(this.reminder);
     if (this.resting) clearTimeout(this.resting);
     if (this.leaveTimer) clearTimeout(this.leaveTimer);
+    if (this.unseen) clearTimeout(this.unseen);
     for (const off of this.offs) off();
     this.noted();
     this.canvas.style.cursor = '';

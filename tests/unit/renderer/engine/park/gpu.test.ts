@@ -10,7 +10,7 @@ import { MAX_BONES } from '../../../../../src/renderer/src/engine/park/render/bo
 import type { PhotoStripe } from '../../../../../src/renderer/src/engine/api';
 import { atOnce } from '../../../../../src/renderer/src/engine/park/later';
 import { Gpu, type Drawable, type GpuMesh } from '../../../../../src/renderer/src/engine/park/render/gpu';
-import { trs } from '../../../../../src/renderer/src/engine/park/render/math';
+import { cameraOf, trs } from '../../../../../src/renderer/src/engine/park/render/math';
 
 /** one call that draws: what, how often, and the places it had at hand */
 interface Call {
@@ -218,6 +218,33 @@ describe('while the island turns', () => {
   });
 });
 
+describe('when nobody looks for a while', () => {
+  it('the room of the picture is given back, and the next picture has all of it again', () => {
+    const gpu = new Gpu();
+    gpu.setStill(propMesh('folder', 0), 5, [5, 5, 2]);
+    gpu.render(1000, 700, VIEW, []);
+    const sizes = (name: string): unknown[][] => told!.filter(([n]) => n === name).map(([, a]) => a.slice(3, 5));
+    told = [];
+    gpu.rest();
+    expect([gpu.canvas.width, gpu.canvas.height]).toEqual([1, 1]);
+    const small = [...sizes('renderbufferStorageMultisample'), ...sizes('texImage2D')];
+    // smooth colour and depth, the kept picture and its depth, the sun map
+    expect(small).toEqual(Array.from({ length: 5 }, () => [1, 1]));
+    expect(told.filter(([n]) => n === 'deleteBuffer' || n === 'deleteVertexArray')).toEqual([]);
+    // once is enough
+    told = [];
+    gpu.rest();
+    expect(told.filter(([n]) => n !== 'isContextLost')).toEqual([]);
+
+    gpu.render(1000, 700, VIEW, []);
+    expect(sizes('renderbufferStorageMultisample')).toEqual([[1000, 700], [1000, 700]]);
+    const back = sizes('texImage2D');
+    expect(back.filter((a) => a[0] === 1000)).toHaveLength(2);
+    expect(back.filter((a) => a[0] === a[1])).toHaveLength(1);
+    told = null;
+  });
+});
+
 describe('a large picture beside the one of the window', () => {
   const [W, H] = [600, 400];
   /** the rows are numbered from the bottom, as the card has them; `from`: the lowest row of the stripe that is read */
@@ -334,7 +361,27 @@ describe('a large picture beside the one of the window', () => {
     for (const a of s.says('renderbufferStorageMultisample')) expect(a.slice(3)).toEqual([W, 180]);
     const own = new Set(s.says('createFramebuffer').map((a) => a[0]));
     for (const [name, a] of told!.filter(([n]) => n === 'bindFramebuffer')) if (a[1] === main || a[1] === null) throw new Error(`${name} of the window`);
-    expect(own.size).toBe(2);
+    // … and the sun map of its own
+    expect(own.size).toBe(3);
+  });
+
+  it('looks once for what lies in the shade, however far the island turns between two stripes, and the window does so no more often than without it', () => {
+    const s = shot();
+    const maps = (): number => s.says('viewport').filter((a) => a[2] === a[3]).length;
+    const turn = (yaw: number): void => void s.gpu.render(1000, 700, { ...VIEW, cam: cameraOf(yaw, 0.6) }, [], { moving: true });
+    const work = s.go(true);
+    let [stripes, turns] = [0, 0];
+    for (let more = true; more; ) {
+      told = [];
+      more = !work.next().done;
+      stripes += maps();
+      if (!more) break;
+      told = [];
+      turn(++turns / 10);
+      expect(maps()).toBe(1);
+    }
+    expect(turns).toBeGreaterThan(2);
+    expect(stripes).toBe(1);
   });
 
   it('is there after one step for whoever cannot wait, with the same rows', () => {

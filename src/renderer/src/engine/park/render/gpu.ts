@@ -503,6 +503,18 @@ const EYE_SIZE = 44;
 const BONE = 12;
 /** in the stencil: somebody stands here (1: a shadow lies here) */
 const STANDS = 2;
+/** what lies in the sun, as the sun sees it */
+interface Sun {
+  tex: WebGLTexture;
+  fb: WebGLFramebuffer;
+  /** its size; 0: gone for now (`rest`) */
+  n: number;
+  /** so many of its points are in use, from the first corner on */
+  used: number;
+  m: Float32Array;
+  /** the camera it was made for */
+  yaw: number;
+}
 /** what is drawn in one go: a person, something that fades, or equal things */
 interface Lot {
   mesh: GpuMesh;
@@ -577,13 +589,7 @@ export class Gpu {
   private outCol: WebGLTexture | null = null;
   private direct: boolean | null = null;
   private noise!: WebGLTexture;
-  private sunTex!: WebGLTexture;
-  private sunFb!: WebGLFramebuffer;
-  private sunN = 1;
-  /** so many of its points are in use, from the first corner on */
-  private sunIn = 1;
-  private readonly sunM = new Float32Array(16);
-  private sunYaw = NaN;
+  private sun!: Sun;
   private radius = 1;
   private still: Drawable | null = null;
   private crowns: Drawable[] = [];
@@ -720,13 +726,7 @@ export class Gpu {
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     this.chances(noise!);
     // no sun map yet: everything is outside of it, so nothing stands in the shade
-    this.sunFb = gl.createFramebuffer();
-    this.sunTex = gl.createTexture();
-    this.sunSize(1);
-    this.sunM.fill(0);
-    this.sunM[12] = 9;
-    this.sunM[15] = 1;
-    this.sunYaw = NaN;
+    this.sun = this.newSun(1);
     this.keptOf.scale = 0;
     this.still = null;
     this.shut = null;
@@ -760,17 +760,27 @@ export class Gpu {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
   }
+  private newSun(n: number): Sun {
+    const m = new Float32Array(16);
+    m[12] = 9;
+    m[15] = 1;
+    const was = this.sun;
+    const sun = (this.sun = { tex: this.gl.createTexture(), fb: this.gl.createFramebuffer(), n, used: n, m, yaw: NaN });
+    this.sunSize(n);
+    if (was) this.sun = was;
+    return sun;
+  }
   private sunSize(n: number): void {
-    const gl = this.gl;
-    this.sunN = this.sunIn = n;
+    const { gl, sun } = this;
+    sun.n = sun.used = n;
     gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.sunTex);
+    gl.bindTexture(gl.TEXTURE_2D, this.sun.tex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, n, n, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
     this.look(gl.LINEAR, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.sunFb);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, this.sunTex, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.sun.fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, this.sun.tex, 0);
     gl.drawBuffers([gl.NONE]);
     gl.readBuffer(gl.NONE);
   }
@@ -877,8 +887,21 @@ export class Gpu {
     this.crowns = crowns.map((c) => ({ mesh: this.mesh(c), model: IDENT }));
     this.shut = shut ? this.mesh(shut) : null;
     this.keptOf.scale = 0;
-    this.sunYaw = NaN;
-    this.sunSize(Math.min(SUN, this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE) as number));
+    this.sun.yaw = NaN;
+    this.sunSize(this.sunMost());
+  }
+  private sunMost(): number {
+    return Math.min(SUN, this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE) as number);
+  }
+
+  /** nobody looks for a while: the buffers of the picture go, the models stay. The next picture makes them again */
+  rest(): void {
+    if (this.lost || this.w <= 1 || !this.sun.n) return;
+    this.resize(1, 1, true);
+    this.sunSize(1);
+    this.sun.n = 0;
+    this.sun.yaw = NaN;
+    this.gl.flush();
   }
 
   private resize(w: number, h: number, kept: boolean): void {
@@ -922,17 +945,18 @@ export class Gpu {
 
   /** what the sun sees, when it has moved. `scale`: px per metre of the picture: a finer map than that nobody sees */
   private sunMap(c: Camera, scale: number): void {
-    const n = Math.min(this.sunN, Math.max(SUN_LEAST, Math.round((2 * this.radius * scale) / SUN_STEP) * SUN_STEP));
-    if ((c.yaw === this.sunYaw && n === this.sunIn) || !this.still) return;
-    this.sunYaw = c.yaw;
-    this.sunIn = n;
+    if (!this.sun.n) this.sunSize(this.sunMost());
+    const n = Math.min(this.sun.n, Math.max(SUN_LEAST, Math.round((2 * this.radius * scale) / SUN_STEP) * SUN_STEP));
+    if ((c.yaw === this.sun.yaw && n === this.sun.used) || !this.still) return;
+    this.sun.yaw = c.yaw;
+    this.sun.used = n;
     const gl = this.gl;
     // it looks along its rays at a square around the origin
     const f: V3 = [-c.sun[0], -c.sun[1], -c.sun[2]];
     const r = norm(cross(f, [0, 1, 0]));
     const u = cross(r, f);
     const s = 1 / this.radius;
-    const m = this.sunM;
+    const m = this.sun.m;
     for (let i = 0; i < 3; i++) {
       m[i * 4] = r[i]! * s;
       m[i * 4 + 1] = u[i]! * s;
@@ -942,7 +966,7 @@ export class Gpu {
     m[15] = 1;
     this.eyeData.set(m, 28);
     this.sendEye();
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.sunFb);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.sun.fb);
     gl.viewport(0, 0, n, n);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
@@ -982,16 +1006,16 @@ export class Gpu {
     e[13] = v.y;
     e[14] = (2 * v.scale) / w;
     e[15] = (2 * v.scale) / h;
-    e[19] = 1 / this.sunN;
+    e[19] = 1 / this.sun.n;
     e[20] = this.inkWidth(v);
     e[21] = fine;
     e[22] = 1 / v.scale;
-    e[23] = this.sunIn / this.sunN;
+    e[23] = this.sun.used / this.sun.n;
     // a point of the map in px of the picture
-    const point = (2 * this.radius * v.scale) / this.sunIn;
+    const point = (2 * this.radius * v.scale) / this.sun.used;
     const k = this.still ? Math.min(1, Math.max(0, (point - SOFTER[0]) / (SOFTER[1] - SOFTER[0]))) : 0;
     e[27] = k * k * (3 - 2 * k);
-    e.set(this.sunM, 28);
+    e.set(this.sun.m, 28);
     this.sendEye();
   }
   private sendEye(): void {
@@ -1378,7 +1402,7 @@ export class Gpu {
     this.vw = w;
     this.vh = h;
     gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.sunTex);
+    gl.bindTexture(gl.TEXTURE_2D, this.sun.tex);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.noise);
     gl.bindFramebuffer(gl.FRAMEBUFFER, into);
@@ -1448,14 +1472,17 @@ export class Gpu {
     if (washed) for (let i = 0; i < this.crowns.length; i++) if (Math.floor(washed / 2 ** i) % 2) this.veil(this.crowns[i]!, thin![i]!);
   }
 
-  /** a mark behind everything the card was given so far. Whoever asks later, once, hears whether it has got there, and never waits for it */
-  mark(): () => boolean {
+  /**
+   * A mark behind everything the card was given so far. Whoever asks later hears whether it has got there,
+   * and never waits for it: once, or, with `again`, until it has
+   */
+  mark(again = false): () => boolean {
     const { gl } = this;
     const at = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     gl.flush();
     return () => {
       const there = at !== null && gl.getSyncParameter(at, gl.SYNC_STATUS) === gl.SIGNALED;
-      gl.deleteSync(at);
+      if (there || !again) gl.deleteSync(at);
       return there;
     };
   }
@@ -1556,6 +1583,8 @@ export class Gpu {
     const { gl, life } = this;
     const gone = (): boolean => this.lost || life !== this.life;
     const most = Math.min(STRIPE, h);
+    // beside an island that turns, one of its own: else every stripe and every picture of the window would make it anew for the other
+    const own = soon ? this.newSun(this.sunMost()) : null;
     const [ms, one] = [gl.createFramebuffer(), gl.createFramebuffer()];
     const store = [gl.createRenderbuffer(), gl.createRenderbuffer(), gl.createRenderbuffer()] as const;
     const room = (b: WebGLRenderbuffer, samples: number, format: number, fb: WebGLFramebuffer, at: number): void => {
@@ -1581,7 +1610,13 @@ export class Gpu {
         if (gone()) return false;
         if (!due) {
           const n = Math.min(most, h - y);
-          this.stripe(w, h, v, all, how, y, n, ms, one);
+          const { sun } = this;
+          if (own) this.sun = own;
+          try {
+            this.stripe(w, h, v, all, how, y, n, ms, one);
+          } finally {
+            this.sun = sun;
+          }
           if (soon) {
             const from = gl.createBuffer();
             gl.bindBuffer(gl.PIXEL_PACK_BUFFER, from);
@@ -1616,6 +1651,10 @@ export class Gpu {
         gl.deleteSync(due.done);
       }
       for (const b of store) gl.deleteRenderbuffer(b);
+      if (own) {
+        gl.deleteTexture(own.tex);
+        gl.deleteFramebuffer(own.fb);
+      }
       gl.deleteFramebuffer(ms);
       gl.deleteFramebuffer(one);
     }

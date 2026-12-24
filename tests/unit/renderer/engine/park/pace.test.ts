@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Pace } from '../../../../../src/renderer/src/engine/park/view/pace';
+import { Breath, Pace } from '../../../../../src/renderer/src/engine/park/view/pace';
 
 /** a card that needs `fix + full * share²` ms a picture, on a display of `hz`; the shares and gaps seen */
 function run(p: Pace, hz: number, fix: number, full: number, n: number): { gaps: number[]; shares: number[] } {
@@ -107,5 +107,45 @@ describe('the pace of the pictures', () => {
     run(q, 60, 1, 2, 2400);
     expect(q.refresh).toBeCloseTo(1 / 60, 3);
     expect(q.share).toBe(1);
+  });
+});
+
+describe('time for the rest of the window', () => {
+  it('a card that keeps up is left alone, also after a hitch', () => {
+    const b = new Breath();
+    for (const by of [0, 0.02, 0.09]) b.late(by);
+    expect([b.behind, b.free(0)]).toEqual([false, true]);
+    // one picture came late, but the card is quick with the next one: that was something else
+    b.late(0.3);
+    expect(b.behind).toBe(true);
+    b.painted(1000, () => true);
+    expect(b.free(1001)).toBe(false);
+    expect(b.look(1016)).toBe(true);
+    expect([b.behind, b.free(1016)]).toEqual([false, true]);
+  });
+
+  it('a card that is far behind rests after a picture for as long as that one took, and a second at most', () => {
+    for (const [took, rest] of [[80, 80], [400, 400], [3000, 1000]] as const) {
+      const b = new Breath();
+      b.late(0.5);
+      let there = false;
+      b.painted(1000, () => there);
+      expect(b.look(1000 + took - 1)).toBe(false);
+      expect(b.free(1000 + took - 1)).toBe(false);
+      there = true;
+      expect(b.look(1000 + took)).toBe(true);
+      expect(b.free(1000 + took + rest - 1)).toBe(false);
+      expect(b.free(1000 + took + rest)).toBe(true);
+      expect(b.behind).toBe(true);
+    }
+  });
+
+  it('a card that never answers is not waited for without end', () => {
+    const b = new Breath();
+    b.late(0.5);
+    b.painted(0, () => false);
+    expect(b.look(3999)).toBe(false);
+    expect(b.look(4000)).toBe(true);
+    expect(b.free(5000)).toBe(true);
   });
 });
