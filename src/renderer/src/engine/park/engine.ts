@@ -704,9 +704,14 @@ export class ParkEngine implements OfficeEngine {
   private get setOut(): boolean {
     return this.bound && (this.wish !== null || this.orbit.far);
   }
-  /** a hand stops the camera */
+  /** a hand stops the camera. A size that was chosen on the way is reached all the same, under that hand: what it sees when it lets go is what stays */
   private breakOff(): void {
-    if (this.setOut) this.broken = true;
+    if (!this.setOut) return;
+    this.broken = true;
+    if (this.sized === null || !this.down) return;
+    const [x, y] = this.at(this.down.x, this.down.y);
+    this.wish = null;
+    this.orbit.sizeTo(this.sized, x - this.w / 2, this.h / 2 - y);
   }
   /** the camera goes to where all of them are in the picture, and turns no further for it; never closer than a hand has put it. `rate`: as for `Orbit.fly` */
   private goAfter(rate?: number): void {

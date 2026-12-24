@@ -3241,6 +3241,63 @@ describe('the group photo', () => {
       expect(p.e.getScale() / first).toBeCloseTo(1, 1);
     }, 60_000);
 
+    it('a size that was chosen on the way to them is there under the hand that then moves it aside, and both stay', async () => {
+      const { p } = await watched(15);
+      await posed(p);
+      const first = p.e.getScale();
+      const sizes: [string, (n: number) => void][] = [
+        ['wheel', (n) => p.wheel(100 * n)],
+        ['button', (n) => p.e.setOptions({ scale: p.e.getScale() * 1.1 ** -n })]
+      ];
+      const seen: number[] = [];
+      const tree = (): number => p.to(TREE.x, 0, TREE.z)[0];
+      for (const [by, size] of sizes)
+        for (const n of [1, -1])
+          for (const [px, sec, hold] of [[300, 2, 0.1], [200, 0.2, 0]] as const)
+            for (const after of [0, 0.2]) {
+              p.e.gather(false);
+              await p.run(12);
+              p.e.gather(true);
+              await p.run(after);
+              for (let i = 0; i < 3; i++) {
+                size(n);
+                await p.run(0.03);
+              }
+              const chosen = p.e.getScale();
+              const which = `${by}, ${n > 0 ? 'further' : 'closer'}, ${after} s after the button, then ${px} px in ${sec} s`;
+              expect((chosen - first) * n, which).toBeLessThan(0);
+              p.move([700, 30]);
+              p.press(false, { button: 2 });
+              // no jump under the hand, of the size nor of how fast it changes; and once the flight has run out, what it holds stays where it holds it
+              let last = p.e.orbit.view.scale;
+              let speed = NaN;
+              let on: readonly [number, number] = [0, 0];
+              const frames = Math.round(sec * 60);
+              for (let i = 1; i <= frames; i++) {
+                const x = 700 + (px * i) / frames;
+                p.move([x, 30], 2);
+                await p.run(1 / 60);
+                const now = p.e.orbit.view.scale;
+                const by = Math.log(now / last);
+                expect(Math.abs(by), `${which}, ${i}`).toBeLessThan(0.1);
+                if (i > 1) expect(Math.abs(by - speed), `${which}, ${i}`).toBeLessThan(0.02);
+                [last, speed] = [now, by];
+                if (i === 60) on = p.e.orbit.ground(x, 30);
+              }
+              const off = Math.abs(p.to(on[0], 0, on[1])[0] - 700 - px);
+              await p.run(hold);
+              const [there, held] = [tree(), p.e.orbit.view.scale / p.e.orbit.view.dpr / 20];
+              if (sec > 1) expect(held / chosen, which).toBeCloseTo(1, 2);
+              if (sec > 1) expect(off, which).toBeLessThan(5);
+              p.letGo({ button: 2 });
+              await p.run(12);
+              expect(p.e.orbit.view.scale / p.e.orbit.view.dpr / 20 / chosen, which).toBeCloseTo(1, 2);
+              if (sec > 1) expect(Math.abs(tree() - there), which).toBeLessThan(5);
+              seen.push(p.e.getScale());
+            }
+      expect(new Set(seen.map((k) => k.toFixed(1))).size).toBeLessThanOrEqual(4);
+    }, 60_000);
+
     it('a size chosen while the hand holds it stays as well', async () => {
       const { p } = await watched(15);
       p.e.gather(true);

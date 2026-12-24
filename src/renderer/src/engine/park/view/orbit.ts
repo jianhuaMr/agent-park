@@ -156,6 +156,8 @@ export class Orbit {
   /** the wheel is at it: the size it asks for (logarithm), also beyond the ends; NaN = it is not */
   private asked = NaN;
   private askedAgo = 0;
+  /** the size that is on its way was chosen (`sizeTo`): a hand that holds everything else leaves it alone */
+  private chosen = false;
   /** the place on the screen (px from the middle) under which nothing moves while the size changes, and the middle on its way because of it (m) */
   private readonly hold = { on: false, x: 0, y: 0, dx: 0, dy: 0 };
 
@@ -572,13 +574,29 @@ export class Orbit {
     this.hold.y = oy;
   }
 
+  /**
+   * A hand takes hold of the island on its way to a size that was chosen: everything else stops, but that
+   * size is reached, around the place the hand holds (`ox`, `oy` px from the middle of the window, up = +)
+   */
+  sizeTo(scale: number, ox: number, oy: number): void {
+    if (this.fixed) return;
+    this.halt();
+    this.change(() => {
+      this.asked = NaN;
+      this.about(ox, oy, () => (this.zoom = scale));
+      this.size.go(0, RATE.size);
+    });
+    this.chosen = this.size.busy;
+    this.settleIfCalm();
+  }
+
   // ------------------------------------------------------------------ by itself
 
   /** change where it goes */
   private toward(rate: number, to: () => void, size = rate * (RATE.size / RATE.place)): void {
     this.change(() => {
       this.asked = NaN;
-      this.hold.on = false;
+      this.hold.on = this.chosen = false;
       to();
       this.going = true;
       this.size.go(0, size);
@@ -679,7 +697,8 @@ export class Orbit {
   /** what moves by itself runs out softly where it is; who is followed stays in the middle */
   private halt(): void {
     const { offX, offY, offZ, size } = this;
-    if (this.aim || !(this.going || (size.busy && !this.wheel))) return;
+    const wanted = this.wheel || this.chosen;
+    if (this.aim || !(this.going || (size.busy && !wanted))) return;
     this.change(() => {
       const k = 1 / RATE.hold;
       if (this.going) {
@@ -693,7 +712,7 @@ export class Orbit {
         for (const s of this.offs) s.set(0);
       }
       // nearly the whole island is the whole island
-      if (!size.busy || this.wheel || (this.zoom === 'auto' && Math.abs(size.at) < 0.03)) return;
+      if (!size.busy || wanted || (this.zoom === 'auto' && Math.abs(size.at) < 0.03)) return;
       this.hold.on = false;
       this.zoom = Math.exp(Math.log(this.view.scale) + size.speed * k) / this.view.dpr / UNIT;
       size.go(0, RATE.hold);
@@ -702,7 +721,7 @@ export class Orbit {
   /** everything is where it goes */
   arrive(): void {
     this.asked = NaN;
-    this.hold.on = false;
+    this.hold.on = this.chosen = false;
     this.overX = this.overY = 0;
     this.walkX = this.walkZ = 0;
     this.around.set(this.around.end);
@@ -748,7 +767,7 @@ export class Orbit {
     this.slipX.step(dt, near);
     this.slipY.step(dt, near);
     this.look();
-    if (!sized) this.hold.on = false;
+    if (!sized) this.hold.on = this.chosen = false;
     return v.cam !== cam || Math.abs(v.x - x) + Math.abs(v.y - y) > 1e-5 || Math.abs(v.scale / scale - 1) > 1e-7;
   }
 
