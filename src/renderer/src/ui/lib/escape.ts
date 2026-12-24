@@ -1,0 +1,30 @@
+/**
+ * (v0.1.2) What one press of Esc puts away (docs/tasks/V012.md A8): whatever lies on top first,
+ * then the card next to a person, then the panel, and last the choice of a person. Pure.
+ */
+export type EscapeStep = 'hooksPreview' | 'dialog' | 'stacked' | 'photo' | 'card' | 'side' | 'selection';
+
+export interface EscapeState {
+  hooksPreviewOpen: boolean;
+  dialogOpen: boolean;
+  /** team, profile, wardrobe, department, delivery card */
+  stacked: number;
+  /** the first-run pages are up: Esc is theirs */
+  onboarding: boolean;
+  photoOn: boolean;
+  cardShown: boolean;
+  sideOpen: boolean;
+  selected: boolean;
+}
+
+export function escapeStep(s: EscapeState): EscapeStep | null {
+  if (s.hooksPreviewOpen) return 'hooksPreview';
+  if (s.dialogOpen) return 'dialog';
+  if (s.stacked > 0) return 'stacked';
+  if (s.onboarding) return null;
+  if (s.photoOn) return 'photo';
+  if (s.cardShown) return 'card';
+  if (s.sideOpen) return 'side';
+  if (s.selected) return 'selection';
+  return null;
+}
