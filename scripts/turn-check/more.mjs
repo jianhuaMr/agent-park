@@ -6,6 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { HERE, sleep, WINDOW } from './lib.mjs';
+import { worst } from './limits.mjs';
 import { atTime, jumps, max, owed, reach, shifted, shown, top, tug } from './motion.mjs';
 
 /** @typedef {import('./lib.mjs').Stage} Stage */
@@ -229,22 +230,24 @@ export async function more(run) {
 
 /** real time: every gesture but the turn, in the large window; three pages, the worst @param {Run} run */
 export async function large(run) {
-  const { say, log } = run;
+  const { say, log, atEnd } = run;
   for (let i = 0; i < 3; i++) {
     const s = await run.open({ w: 2560, h: 1400, live: true });
     try {
       const box = await s.box();
       const mid = { x: box.x + box.w / 2, y: box.y + box.h / 2 };
       const who = await s.eval('window.office.simulation.list()[0].id');
-      let worst = Infinity;
+      /** pictures a second, of every gesture @type {number[]} */
+      const each = [];
       /** @type {string[]} */
       const notes = [];
+      // a record with a hole in one gesture does not take away what an earlier one of this page has lost
+      atEnd(() => void (each.length && say('big.move', worst('big.move', each), notes.join('; '))));
       /** @param {string} name @param {Row[]} rows @param {string} what sets it going: the first picture is owed to that @param {number} [sure] until then the hand moves */
       const note = (name, rows, what, sure) => {
         const r = rows.filter((x, k) => k && shifted(x, /** @type {Row} */ (rows[k - 1]))).slice(1);
         const p = shown(rows, [{ after: owed(rows, what), sure }], shifted);
-        // one gesture without a picture is no reading of all of them
-        worst = Number.isNaN(p.worst) ? NaN : Math.min(worst, p.worst);
+        each.push(p.worst);
         notes.push(`${name} ${p.worst.toFixed(1)}/s, longest ${p.longest.toFixed(0)} ms`);
         const late = r.filter((x) => (x.wait ?? x.gap) > 20);
         if (late.length) log(`  late, ${name}: ${late.slice(0, 12).map((x) => `at ${x.t.toFixed(0)} after ${(x.wait ?? x.gap).toFixed(0)} ms (page ${x.cpu.toFixed(1)}, card ${(x.gpu ?? NaN).toFixed(1)})`).join('; ')}`);
@@ -264,7 +267,7 @@ export async function large(run) {
       const at = await place(s, who);
       note('to a person', await s.live({ ms: 2000, at: [{ ms: 200, do: () => click(s, at, 2, 80) }] }), 'dblclick');
       log(`  2560x1400: ${notes.join('; ')}`);
-      say('big.move', worst, notes.join('; '));
+      say('big.move', worst('big.move', each), notes.join('; '));
     } finally {
       await s.close();
     }

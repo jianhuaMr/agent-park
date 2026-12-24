@@ -9,7 +9,7 @@ import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import { timed } from './motion.mjs';
-import { finished, Incomplete, missing, recorded } from './trace.mjs';
+import { atLeast, finished, Incomplete, missing, recorded } from './trace.mjs';
 
 /** @typedef {{ x: number, y: number }} Pt */
 /**
@@ -135,15 +135,14 @@ export async function machine(b) {
 /**
  * Nothing is read from a record that is not whole: no row passes on it, and none is told a length nobody saw. The
  * scene breaks off and says so. It is not played again by itself: what the same scene has read before from whole
- * records would be gone with it, and that may have been a loss
- * @param {Row[]} rows @param {{ lost: boolean, tasks?: boolean }} of @returns {Row[]}
+ * records would be gone with it, and that may have been a loss. What the whole parts of the record show is told:
+ * whoever plays it again has to know what there was already
+ * @param {Row[]} rows @param {{ lost: boolean, tasks?: boolean, end: number }} of `end`: as for `timed` @returns {Row[]}
  */
 function whole(rows, of) {
   const what = missing(rows, of);
   if (!what) return rows;
-  // the page kept its own times: how long its thread let the screen wait at least
-  const alone = Math.max(0, ...timed(rows.map(({ came: _, ...r }) => r)).map((r) => r.wait ?? 0));
-  throw new Incomplete(`record incomplete: ${what}; the page itself knows of no wait longer than ${alone.toFixed(0)} ms, and nothing of the screen`);
+  throw new Incomplete(`record incomplete: ${what}; the longest wait in what is left of it is ${atLeast(rows, of.end).toFixed(0)} ms, and what the hole hides nobody knows`);
 }
 
 const DEG = 180 / Math.PI;
@@ -361,7 +360,7 @@ export class Stage {
     const record = await recorded(this, () => this.hand(o), o);
     this.log = record.log;
     const had = finished(await this.eval('window.__probe.take()'), this.log);
-    const rows = o.unread ? had : whole(had, { lost: record.lost, tasks: o.tasks });
+    const rows = o.unread ? had : whole(had, { lost: record.lost, tasks: o.tasks, end: record.end });
     const first = rows[0]?.t ?? 0;
     const since = (/** @type {number | undefined} */ t) => (t === undefined ? undefined : t - first);
     return timed(degrees(rows).map((r) => ({ ...r, t: r.t - first, ran: since(r.ran), done: since(r.done), ...(r.came === undefined ? {} : { came: since(r.came) }), heard: r.heard?.map(([what, t]) => /** @type {[string, number]} */ ([what, t - first])) ?? null })), record.end - first).slice(1);
