@@ -1583,6 +1583,8 @@ export class Gpu {
     const { gl, life } = this;
     const gone = (): boolean => this.lost || life !== this.life;
     const most = Math.min(STRIPE, h);
+    // beside an island that turns, one of its own: else every stripe and every picture of the window would make it anew for the other
+    const own = soon ? this.newSun(this.sunMost()) : null;
     const [ms, one] = [gl.createFramebuffer(), gl.createFramebuffer()];
     const store = [gl.createRenderbuffer(), gl.createRenderbuffer(), gl.createRenderbuffer()] as const;
     const room = (b: WebGLRenderbuffer, samples: number, format: number, fb: WebGLFramebuffer, at: number): void => {
@@ -1608,7 +1610,13 @@ export class Gpu {
         if (gone()) return false;
         if (!due) {
           const n = Math.min(most, h - y);
-          this.stripe(w, h, v, all, how, y, n, ms, one);
+          const { sun } = this;
+          if (own) this.sun = own;
+          try {
+            this.stripe(w, h, v, all, how, y, n, ms, one);
+          } finally {
+            this.sun = sun;
+          }
           if (soon) {
             const from = gl.createBuffer();
             gl.bindBuffer(gl.PIXEL_PACK_BUFFER, from);
@@ -1643,6 +1651,10 @@ export class Gpu {
         gl.deleteSync(due.done);
       }
       for (const b of store) gl.deleteRenderbuffer(b);
+      if (own) {
+        gl.deleteTexture(own.tex);
+        gl.deleteFramebuffer(own.fb);
+      }
       gl.deleteFramebuffer(ms);
       gl.deleteFramebuffer(one);
     }
