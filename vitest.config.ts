@@ -9,6 +9,7 @@ export default defineConfig({
     environment: 'node',
     include: ['tests/unit/**/*.test.ts'],
     restoreMocks: true,
-    testTimeout: 10_000
+    // it only ends what hangs, no test is judged by it: a cloud machine takes four times as long as a desk computer
+    testTimeout: process.env.CI ? 30_000 : 10_000
   }
 });
