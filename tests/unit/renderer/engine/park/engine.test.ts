@@ -3,6 +3,7 @@
  * down what it is given: who and what is in a picture, and what is made while the island moves.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { addPhoto, applyNotes, emptyParkMemory, type MemoryNote, type ParkMemory } from '../../../../../src/shared/parkMemory';
 import type { AgentSnapshot } from '../../../../../src/shared/types';
 import type { StaffDirectory, StaffInfo } from '../../../../../src/shared/staff';
 import type { Drawable } from '../../../../../src/renderer/src/engine/park/render/gpu';
@@ -10,7 +11,10 @@ import type { OfficeBeat } from '../../../../../src/renderer/src/engine/api';
 import { ParkEngine } from '../../../../../src/renderer/src/engine/park/engine';
 import { ME_ID, residentId } from '../../../../../src/renderer/src/engine/sim/presence';
 import type { Actor } from '../../../../../src/renderer/src/engine/park/sim/sim';
-import { PARK_MAP } from '../../../../../src/renderer/src/engine/park/world/map';
+import { usedMemory } from '../../../../../src/renderer/src/mock/fakeMemory';
+import { PHOTO_LINE } from '../../../../../src/renderer/src/engine/park/art/scenery';
+import { PARK_MAP, TREE } from '../../../../../src/renderer/src/engine/park/world/map';
+import { BIRDS_AFTER_S, BIRDS_STAY_S, CRUMBS_S, LEAF_ON_S, PERCH_STAYS_S, WAKE_S } from '../../../../../src/renderer/src/engine/park/sim/chains';
 import { fakeCanvas, installFakeDom, type FakeLoop } from '../fakeDom';
 import type { Prop } from '../../../../../src/renderer/src/engine/park/sim/stage';
 import { agent, steps, waiting } from './people';
@@ -26,7 +30,7 @@ interface Seen {
   yaw: number;
   fade: number;
 }
-const card = vi.hoisted(() => ({ made: 0, pictures: [] as unknown[] }));
+const card = vi.hoisted(() => ({ made: 0, freed: [] as unknown[], pictures: [] as unknown[] }));
 vi.mock('../../../../../src/renderer/src/engine/park/render/gpu', () => ({
   Gpu: class {
     canvas = { width: 1, height: 1 };
@@ -34,7 +38,9 @@ vi.mock('../../../../../src/renderer/src/engine/park/render/gpu', () => ({
     mesh(): unknown {
       return { n: ++card.made };
     }
-    free(): void {}
+    free(mesh: unknown): void {
+      card.freed.push(mesh);
+    }
     setStill(): void {}
     destroy(): void {}
     render(w: number, h: number, _: unknown, list: readonly Drawable[], how: { unseen?: boolean }): { w: number; h: number } {
@@ -52,6 +58,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date(2026, 5, 10, 11, 0, 0));
   Object.assign(window, { innerWidth: 1424 });
   card.made = 0;
+  card.freed = [];
   card.pictures = [];
 });
 afterEach(() => {
@@ -903,6 +910,26 @@ describe('nobody watches (V012, when the island is alive)', () => {
     expect(n.spot).toBe(n.home);
   });
 
+  it('back after ten minutes somebody waves, after nine nobody does', async () => {
+    for (const [min, waves] of [[9, 0], [10, 1]] as const) {
+      const h = page();
+      const p = new Park({ pointerInput: true });
+      p.e.setAgents([at('x', { status: 'idle', activity: 'none', statusSince: 0 }), at('n')]);
+      await p.run(20);
+      const said = vi.spyOn(p.e.sim, 'welcome');
+      h.say(h.win, 'blur');
+      const made = card.pictures.length;
+      await p.run(4);
+      vi.setSystemTime(Date.now() + min * 60_000);
+      h.say(h.win, 'focus');
+      expect(said.mock.calls.length, `${min} min`).toBe(waves);
+      if (waves) expect(said.mock.calls[0]![0]).toBeCloseTo(p.e.orbit.yaw + Math.PI / 4, 6);
+      await p.run(1);
+      expect(card.pictures.length).toBeGreaterThan(made);
+      p.e.destroy();
+    }
+  });
+
   it('a window that opens behind another one is not watched from the start', () => {
     page();
     Object.assign(document, { hasFocus: () => false });
@@ -920,6 +947,13 @@ describe('nobody watches (V012, when the island is alive)', () => {
       Object.assign(document, { hidden: false });
       expect(p.e.sim.watching).toBe(true);
     }
+  });
+
+  it('pastimes are for the window that is looked at; on the second screen a stroll is all there is, as before', () => {
+    const wide = (p: Park): boolean => (p.e.sim as unknown as { plays: { pastimes: { wide: boolean } } }).plays.pastimes.wide;
+    page();
+    expect(wide(new Park({ pointerInput: true }))).toBe(true);
+    expect(wide(new Park({ pointerInput: false }))).toBe(false);
   });
 
   it('the pointer over the picture says that somebody looks closely, and nobody moves because of it', async () => {
@@ -1011,5 +1045,272 @@ describe('how many pictures (V012, when the island is alive: as it was)', () => 
     q.e.setAgents([at('a', { status: 'idle', activity: 'none', statusSince: now() - 600_000 }), at('b', { status: 'idle', activity: 'none', statusSince: now() - 600_000 })]);
     await q.run(3);
     expect(await made(q, 30)).toBe(0);
+  });
+});
+
+/** While nothing moves the park looks at the clock once a second, and its own time all but stands still. */
+describe('waits on a quiet island take as long as they say', () => {
+  interface Inside {
+    pastimes: { only: string };
+    ducks: { list: { mode: string }[] };
+    stroll(a: Actor): boolean;
+    naps(a: Actor): boolean;
+    chains: { leaf: { a: Actor; part: string } | null; flock: unknown; crumbs: unknown[]; lone: { bird: { mode: string } } | null; beg: { duck: number } | null; perchAt: number | null; rnd: () => number };
+  }
+  const inside = (p: Park): Inside => (p.e.sim as unknown as { plays: Inside }).plays;
+  const wake = (p: Park): void => (p.e as unknown as { wake(): void }).wake();
+  /** the window that is looked at, with these colleagues in it who do nothing of their own accord */
+  async function quiet(...ids: string[]): Promise<Park> {
+    Object.assign(window, { addEventListener: () => undefined, removeEventListener: () => undefined });
+    Object.assign(document, { addEventListener: () => undefined, removeEventListener: () => undefined, hasFocus: () => true });
+    const p = new Park({ pointerInput: true });
+    p.e.setAgents([]);
+    p.e.setStaff(staff(...ids));
+    p.e.setMe({ name: 'me', present: true } as never);
+    inside(p).pastimes.only = 'sapling';
+    await p.run(20);
+    return p;
+  }
+  /** seconds until it is so, `max` at most; how many pictures were made on the way */
+  async function until(p: Park, max: number, done: () => boolean): Promise<{ s: number; pictures: number }> {
+    const [t0, n] = [now(), card.pictures.length];
+    for (let i = 0; i < max * 60 && !done(); i++) await p.run(1 / 60);
+    expect(done(), `within ${max} s`).toBe(true);
+    return { s: (now() - t0) / 1000, pictures: card.pictures.length - n };
+  }
+  const luck = (p: Park, ...u: number[]): void => {
+    let i = 0;
+    inside(p).chains.rnd = () => u[i++ % u.length]!;
+  };
+  it('a bird that sits there alone', async () => {
+    const p = await quiet();
+    const c = inside(p).chains;
+    c.perchAt = 0;
+    await until(p, 5, () => c.lone !== null);
+    const { s } = await until(p, 130, () => c.lone === null);
+    expect(s).toBeGreaterThan(PERCH_STAYS_S[0] - 2);
+    expect(s).toBeLessThan(PERCH_STAYS_S[1] + 10);
+  });
+  it('a stop on a stroll', async () => {
+    const p = await quiet('p1');
+    const a = p.a(residentId('p1'));
+    expect(inside(p).stroll(a)).toBe(true);
+    wake(p);
+    const stands = (): boolean => a.play?.kind === 'stroll' && a.play.part === 1 && a.spot !== null;
+    let n = 0;
+    for (; n < 3; n++) {
+      await until(p, 40, () => stands() || !a.play);
+      if (!a.play) break;
+      const { s } = await until(p, 20, () => !stands());
+      expect(s).toBeGreaterThan(1.5);
+      expect(s).toBeLessThan(6);
+    }
+    expect(n).toBeGreaterThan(0);
+    await until(p, 60, () => !a.play);
+  });
+  it('crumbs, with birds and without', async () => {
+    for (const birds of [true, false]) {
+      const p = await quiet('p1', 'p2');
+      const c = inside(p).chains;
+      luck(p, ...(birds ? [0.8, 0.3, 0.6, 0.1, 0.95, 0.45] : [0.99]));
+      p.e.sim.touch('basket', 1, 0, 0);
+      wake(p);
+      await until(p, 200, () => c.crumbs.length > 0);
+      if (birds) {
+        expect((await until(p, 60, () => c.flock !== null)).s).toBeLessThan(BIRDS_AFTER_S[1] + 25);
+        expect((await until(p, 60, () => c.flock === null)).s).toBeLessThan(BIRDS_STAY_S[1] + 3);
+      }
+      expect((await until(p, CRUMBS_S + 10, () => c.crumbs.length === 0)).s).toBeLessThan(CRUMBS_S + 5);
+    }
+  }, 30_000);
+  it('a leaf in the hair of somebody asleep: it wakes them, or falls off in the end', async () => {
+    for (const wakes of [true, false]) {
+      const p = await quiet(...(wakes ? Array.from({ length: 9 }, (_, i) => `p${i}`) : []));
+      if (!wakes) {
+        p.e.setAgents(Array.from({ length: 6 }, (_, i) => at(`r${i}`, { status: 'resting', activity: 'none', statusSince: 0 })));
+        await p.run(40);
+      }
+      const { chains: c } = inside(p);
+      luck(p, 0.3);
+      p.e.sim.touch('tree', 0, TREE.x, TREE.z);
+      wake(p);
+      expect(c.leaf).not.toBeNull();
+      const { a } = c.leaf!;
+      await until(p, 5, () => c.leaf!.part === 'on');
+      const { s } = await until(p, LEAF_ON_S + 5, () => (wakes ? !inside(p).naps(a) : c.leaf?.part !== 'on'));
+      expect(s).toBeGreaterThan(wakes ? WAKE_S[0] - 1 : LEAF_ON_S - 1);
+      expect(s).toBeLessThan(wakes ? WAKE_S[1] + 3 : LEAF_ON_S + 3);
+    }
+  }, 30_000);
+  it('a duck that stands before somebody and asks costs no more than somebody who works', async () => {
+    const p = await quiet('p1', 'p2', 'p3');
+    const { chains: c, ducks, pastimes } = inside(p);
+    pastimes.only = 'feed';
+    luck(p, 0.1);
+    let [asks, pictures, last, since] = [0, 0, 0, 0];
+    for (let i = 0; i < 400 * 60 && asks < 180; i++) {
+      await p.run(1 / 60);
+      // (it has come ashore and turned to them a second ago, and nobody walks)
+      const stands = c.beg !== null && ducks.list[c.beg.duck]!.mode === 'ask' && [...p.e.sim.actors.values()].every((a) => !a.way.length);
+      since = stands ? since + 1 : 0;
+      if (since > 60) {
+        asks++;
+        pictures += card.pictures.length - last;
+      }
+      last = card.pictures.length;
+    }
+    expect(asks).toBeGreaterThan(60);
+    expect(pictures / (asks / 60)).toBeLessThanOrEqual(13);
+  }, 30_000);
+});
+
+describe('what the island remembers (V012 G)', () => {
+  const memory = (): ParkMemory => usedMemory(60, now(), [{ staffId: 'p-x', project: 'p' }]);
+  const park = (o: { widget?: boolean; reducedMotion?: boolean; pointerInput?: boolean; memory?: ParkMemory | null } = {}): Park => {
+    Object.assign(window, { addEventListener: () => undefined, removeEventListener: () => undefined });
+    Object.assign(document, { addEventListener: () => undefined, removeEventListener: () => undefined, hasFocus: () => true });
+    return new Park({ pointerInput: true, ...o });
+  };
+  const hung = (p: Park): Seen[] => PHOTO_LINE.flatMap((q) => p.things.filter((d) => Math.hypot(d.x - q.x, d.z - q.z) < 1e-3));
+
+  it('six photos hang there, one after the other, and none is made twice', async () => {
+    const p = park({ memory: memory() });
+    p.e.setAgents([at('x')]);
+    await p.run(4);
+    const many = (card.pictures as Seen[][]).map((l) => PHOTO_LINE.filter((q) => l.some((d) => Math.hypot(d.x - q.x, d.z - q.z) < 1e-3)).length);
+    expect(many.at(-1)).toBe(6);
+    // (one picture is drawn unseen in between)
+    many.slice(1).forEach((n, i) => expect(n - many[i]!).toBeLessThan(3));
+    expect(many[0]).toBeLessThan(2);
+    const { made } = card;
+    await p.run(3);
+    expect(card.made).toBe(made);
+    expect(new Set(hung(p).map((d) => d.mesh)).size).toBe(6);
+  });
+  it('a new photo: the oldest one is taken down and given back, the others only move on', async () => {
+    const m = memory();
+    const p = park({ memory: m });
+    p.e.setAgents([at('x')]);
+    await p.run(4);
+    const before = hung(p).map((d) => d.mesh);
+    const { made } = card;
+    p.e.setOptions({ memory: addPhoto(m, { ...m.photos[0]!, id: 'zzzzzzzz-00000001', at: now() }).memory });
+    await p.run(2);
+    const after = hung(p).map((d) => d.mesh);
+    expect(after).toHaveLength(6);
+    expect(after.slice(1)).toEqual(before.slice(0, 5));
+    expect(card.freed).toEqual([before[5]]);
+    expect(card.made).toBe(made + 1);
+    p.e.setOptions({ memory: null });
+    await p.run(1);
+    expect(hung(p)).toHaveLength(0);
+    expect(card.freed).toHaveLength(7);
+  });
+  it('a photo is found under the pointer, and a click on it asks the page for it', async () => {
+    const m = memory();
+    const p = park({ memory: m, reducedMotion: true });
+    p.e.setAgents([at('x')]);
+    await p.run(4);
+    const got: string[] = [];
+    p.e.on('openPhoto', (id) => void got.push(id));
+    const list: { kind: string; index: number; x: number; y: number; z: number }[] = [];
+    p.e.sim.touches(list as never);
+    let found = 0;
+    for (const t of list.filter((q) => q.kind === 'photo')) {
+      const [x, y] = p.e.orbit.toScreen(t.x, t.y, t.z);
+      const h = p.e.pick(x, y) as { kind: string; touch?: { kind: string; index: number } } | null;
+      // (somebody may stand in front of one)
+      if (h?.touch?.kind !== 'photo') continue;
+      found++;
+      expect(h.touch.index).toBe(t.index);
+      (p.e as unknown as { touch(h: unknown, e: unknown): void }).touch(h, { clientX: x, clientY: y });
+      expect(got.pop()).toBe(p.e.sim.photos[t.index]!.id);
+    }
+    expect(found).toBeGreaterThan(3);
+  });
+  it('is not for the widget and the second screen: nothing hangs there, and nothing is told', async () => {
+    for (const o of [{ widget: true }, { pointerInput: false }]) {
+      const p = park({ ...o, memory: memory() });
+      const told = vi.fn();
+      p.e.on('remembered', told);
+      p.e.setAgents([at('x')]);
+      await p.run(10);
+      expect(hung(p)).toHaveLength(0);
+      expect(p.things.length).toBe(p.wanted.length);
+      expect(p.e.sim.photos).toHaveLength(0);
+      p.e.destroy();
+      expect(told).not.toHaveBeenCalled();
+    }
+  });
+  it('what is new is told a few times a minute at most, and the last of it when the park is closed', async () => {
+    let m = memory();
+    const p = park({ memory: m });
+    const told: MemoryNote[][] = [];
+    p.e.on('remembered', (notes) => {
+      told.push(notes);
+      m = applyNotes(m, notes, now());
+      p.e.setOptions({ memory: m });
+    });
+    p.e.setAgents([at('x')]);
+    await p.run(3);
+    expect(told).toHaveLength(0);
+    await p.run(3);
+    expect(told).toHaveLength(1);
+    expect(told[0]!.map((n) => n.kind)).toEqual(expect.arrayContaining(['came', 'zone']));
+    await p.run(60);
+    expect(told.length).toBeLessThan(5);
+    expect(told.flat().filter((n) => n.kind === 'seat')).toHaveLength(1);
+    p.e.setAgents([at('x'), at('y')]);
+    await p.run(2.5);
+    const before = told.length;
+    p.e.destroy();
+    expect(told.length).toBe(before + 1);
+    expect(told.at(-1)!.some((n) => n.kind === 'came' && n.staffId === 'p-y')).toBe(true);
+    await dom.advance(20_000);
+    expect(told.length).toBe(before + 1);
+  });
+  it('emptied: what was not told yet is not told either, and who is here came today', async () => {
+    const p = park({ memory: memory() });
+    const told: MemoryNote[] = [];
+    p.e.on('remembered', (notes) => void told.push(...notes));
+    p.e.setAgents([at('x'), at('y')]);
+    await p.run(3);
+    p.e.setAgents([at('x')]);
+    await p.run(1);
+    expect(told).toEqual([]);
+    p.e.setOptions({ memory: emptyParkMemory() });
+    const from = now();
+    await p.run(20);
+    expect(told.filter((n) => n.kind === 'came')).toEqual([{ kind: 'came', staffId: 'p-x', at: expect.any(Number) as number, with: [] }]);
+    expect(told.every((n) => !('at' in n) || n.at >= from)).toBe(true);
+  });
+  it('coming back with nothing new to be seen, it asks for no picture; and telling makes none', async () => {
+    const m = memory();
+    const p = park({ memory: m, reducedMotion: true });
+    p.e.setAgents([at('a', { status: 'idle', activity: 'none', statusSince: now() - 600_000 })]);
+    await p.run(12);
+    const made = card.pictures.length;
+    const told = vi.fn();
+    p.e.on('remembered', told);
+    p.e.setOptions({ memory: applyNotes(m, [{ kind: 'seen', staffId: 'p-x', at: now() }], now()) });
+    await p.run(5);
+    expect(card.pictures.length).toBe(made);
+    expect(dom.rafs.size).toBe(0);
+    // … and with something to see it does
+    p.e.setOptions({ memory: addPhoto(m, { ...m.photos[0]!, id: 'zzzzzzzz-00000002', at: now() }).memory });
+    await p.run(1);
+    expect(card.pictures.length).toBeGreaterThan(made);
+  });
+  it('null, or none given: as before, without an error', async () => {
+    for (const o of [{ memory: null }, {}]) {
+      const p = park(o);
+      const told = vi.fn();
+      p.e.on('remembered', told);
+      p.e.setAgents([at('x')]);
+      await p.run(8);
+      expect(hung(p)).toHaveLength(0);
+      p.e.destroy();
+      expect(told).not.toHaveBeenCalled();
+    }
   });
 });

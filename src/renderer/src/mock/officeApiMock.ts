@@ -15,6 +15,7 @@ import { providerOf } from '@shared/provider';
 import { resumeCommand } from '../ui/lib/platform';
 import { readMockParams } from './params';
 import { buildEnv, buildHooksPreview, HOME, PROJECTS } from './scenario';
+import { usedMemory } from './fakeMemory';
 import { OfficeSimulation } from './simulation';
 import { StaffMock } from './staffMock';
 import { buildWidgetPreset } from './widgetPresets';
@@ -40,6 +41,8 @@ export interface OfficeApiMockOptions {
   platform?: string;
   /** send `ui:returned` this many minutes after connecting (widget away digest) */
   awayMin?: number;
+  /** (v0.1.2) the island was in use for so many days before (fakeMemory.ts) */
+  memoryDays?: number;
 }
 
 /** OfficeAPI + helpers to push main->renderer events from tests/scenarios. */
@@ -91,6 +94,7 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
 
   // (v0.1.2) what the island remembers, for as long as the page lives: the same adding up as the main process
   let memory: ParkMemory = decay(emptyParkMemory(), Date.now());
+  let aged = false;
   const photos = new Map<string, Uint8Array>();
   let photoCount = 0;
   const isPng = (v: unknown): v is Uint8Array => v instanceof Uint8Array && v.length > 8 && v[0] === 0x89 && v[1] === 0x50 && v[2] === 0x4e && v[3] === 0x47;
@@ -339,7 +343,15 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
     boardStatus: async () => boardStatus,
     onBoardStatus: (cb) => on('board:status', cb),
 
-    parkMemory: async () => memory,
+    parkMemory: async () => {
+      // once: when it is emptied it is empty
+      if (opts.memoryDays && !aged) {
+        aged = true;
+        const project = new Map(sim.list().map((a) => [a.id, a.project.key]));
+        memory = usedMemory(opts.memoryDays, Date.now(), staffMock.directory().staff.map((s) => ({ staffId: s.id, project: project.get(s.presentAgentId ?? '') })));
+      }
+      return memory;
+    },
     noteParkMemory: (notes) => {
       const next = applyNotes(memory, notes, Date.now());
       if (next === memory) return;
@@ -400,6 +412,7 @@ export function installOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeAPI
       platform: p.platform,
       settings,
       awayMin: p.awayMin,
+      memoryDays: p.memoryDays,
       ...(preset ? { agents: preset, living: false } : {}),
       ...opts
     });

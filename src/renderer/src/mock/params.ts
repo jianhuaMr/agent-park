@@ -12,6 +12,7 @@
  *   &fullscreen=1      with platform=darwin: the window is in full screen
  *   &cli=0             pretend the Claude Code CLI is not installed
  *   &staffReadOnly=1   the staff record cannot be read: the directory is read-only, edits are refused
+ *   &memory=<days>     the island was in use for so many days: photos, own seats, a young tree (fakeMemory.ts)
  * Widget (widget.html):
  *   ?mock=w1|w1wait|w5|w20|w20hot|trust|w1unc|wdlv   a fixed synthetic cast (widgetPresets.ts), frozen
  *   &form=<src/shared/widgetForms>  widget form       &scale=1|2|3     widget size
@@ -41,6 +42,7 @@ export interface MockParams {
   scale?: number;
   focus: boolean;
   awayMin?: number;
+  memoryDays?: number;
 }
 
 export function readMockParams(search: string = typeof location !== 'undefined' ? location.search : ''): MockParams {
@@ -71,6 +73,7 @@ export function readMockParams(search: string = typeof location !== 'undefined' 
     form: WIDGET_FORMS.find((f) => f === form),
     scale: num('scale'),
     focus: flag('focus'),
-    awayMin: num('away')
+    awayMin: num('away'),
+    memoryDays: num('memory')
   };
 }

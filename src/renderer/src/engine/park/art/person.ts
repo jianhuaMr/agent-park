@@ -13,7 +13,7 @@ import { AFAR, INK, Mesher, VERT, type MeshData } from '../render/mesher';
 import { apply, cross, dot, mul, norm, sub, trs, type M4, type V3 } from '../render/math';
 import { HELD, MAX_BONES } from '../render/bones';
 import { atOnce } from '../later';
-import { appleOn, cookieOn, folderOn, melonOn, PROP_TINTS, riceBallOn, sandwichOn } from './props';
+import { appleOn, COFFEE, cookieOn, folderOn, melonOn, PROP_TINTS, riceBallOn, sandwichOn } from './props';
 
 export const B = { hip: 0, torso: 1, head: 2, eyes: 3, armL: 4, foreL: 5, armR: 6, foreR: 7, thighL: 8, shinL: 9, thighR: 10, shinR: 11, laptop: 12, paper: 13, mug: HELD, thing: 15 } as const;
 
@@ -926,7 +926,11 @@ function* shape(a: Appearance, bend: number): Generator<void, MeshData> {
   for (let i = 0; i < 4; i++) for (const z of [0.0075, -0.0075]) m.line([[-0.08, 0.15 - i * 0.05, z], [i === 3 ? 0.01 : 0.08, 0.15 - i * 0.05, z]], 1, '#7b93ad');
 
   m.bone = B.mug;
-  m.tube([{ y: -0.05, rx: 0.042 }, { y: 0.05, rx: 0.046 }], '#f6f1e6', { n: 12, edge: 0.8 });
+  // the same cup as the one that stands on a table (art/props.ts, `cup`), with something in it
+  m.tube([{ y: -0.05, rx: 0.042 }, { y: 0.045, rx: 0.046 }], PROP_TINTS.cup[0]!, { n: 12, edge: 0.7 });
+  m.outline = 0;
+  m.tube([{ y: 0.0455, rx: 0.038 }, { y: 0.046, rx: 0.038 }], COFFEE, { n: 12 });
+  m.outline = 1;
 
   m.bone = B.thing;
   folderOn(m, PROP_TINTS.folder[0]!);

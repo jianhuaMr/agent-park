@@ -13,7 +13,7 @@ import { ARCH, PARK_MAP, POND, SIGN_UP, WAY_OUT, WIDGET_MAP } from '../../../../
 import { ZONE_HOLD_MS } from '../../../../../src/renderer/src/engine/park/sim/zones';
 import type { Actor } from '../../../../../src/renderer/src/engine/park/sim/sim';
 import type { Sign } from '../../../../../src/renderer/src/engine/park/sim/stage';
-import { agent, dist, idle, waiting, World, type Patch } from './people';
+import { agent, dist, idle, waiting, World, type Patch, Leisure } from './people';
 
 /** somebody of project `key` */
 const of = (key: string, id: string, patch: Patch = {}): AgentSnapshot => agent(id, { project: { key, cwd: `/${key}`, name: `${key}-name` }, ...patch });
@@ -310,6 +310,22 @@ describe('going', () => {
     for (let i = 1; i < washed.length; i++) expect(washed[i]! - washed[i - 1]!).toBeLessThan(0.1);
     expect(w.sim.moving).toBe(false);
   });
+  it('is by the way out also for who was on their last steps to somewhere: nobody vanishes where they stand', () => {
+    const w = settled(crew('a', 2));
+    w.set([...crew('a', 2), of('a', 'n')]);
+    const a = w.a('n');
+    w.until(() => a.to !== null && a.to === a.home && a.v > 0 && dist(a, a.to) < 0.1, 40);
+    // less of the way is left than they need to stop
+    a.way = [[a.x + 0.005, a.z]];
+    w.set(crew('a', 2));
+    let last = { x: a.x, z: a.z };
+    w.until(() => {
+      if (!all(w).includes(a)) return true;
+      last = { x: a.x, z: a.z };
+      return false;
+    }, 40);
+    expect(Math.hypot(last.x - WAY_OUT.outside[0], last.z - WAY_OUT.outside[1])).toBeLessThan(0.15);
+  });
   it('looks back at the island: the head turns over the shoulder toward the middle', () => {
     const w = settled(crew('a', 2));
     const a = w.a('a1');
@@ -449,21 +465,16 @@ describe('the rhythm of a free afternoon', () => {
     const w = new World([], true, Array.from({ length: n }, (_, i) => `r${i}`), seed);
     w.sim.settle();
     w.run(5);
-    const begun = new Set<object>();
-    const starts: number[] = [];
+    const l = new Leisure();
     let [most, still, steps] = [0, 0, 0];
     w.run(600, () => {
       if (attended && steps % 100 === 0) w.sim.attend(w.now);
       steps++;
-      const out = all(w).filter((a) => a.play?.kind === 'stroll');
-      for (const a of out) if (!begun.has(a.play!)) {
-        begun.add(a.play!);
-        starts.push(w.now);
-      }
-      most = Math.max(most, out.filter((a) => a.v > 0).length);
+      l.step(w);
+      most = Math.max(most, l.walking);
       if (!w.sim.moving) still++;
     }, 1 / 10);
-    return { gaps: starts.slice(1).map((t, i) => t - starts[i]!), most, still: still / steps };
+    return { gaps: l.gaps, most, still: still / steps };
   };
   const mean = (l: number[]): number => l.reduce((a, b) => a + b, 0) / l.length;
   it('with the pointer over the picture somebody finds something else to do every 20 to 40 seconds on average', () => {
@@ -480,7 +491,7 @@ describe('the rhythm of a free afternoon', () => {
       expect(mean(r.gaps), `${n} people`).toBeGreaterThanOrEqual(60_000);
       expect(mean(r.gaps), `${n} people`).toBeLessThanOrEqual(120_000);
       expect(r.most, `${n} people`).toBeLessThanOrEqual(2);
-      // in between nothing moves at all
+      // in between nobody and nothing goes anywhere
       expect(r.still, `${n} people`).toBeGreaterThan(0.5);
     }
   });
@@ -500,7 +511,7 @@ describe('the rhythm of a free afternoon', () => {
       let strolls = 0;
       w.run(600, () => {
         w.sim.attend(w.now);
-        if (all(w).some((a) => a.play?.kind === 'stroll')) strolls++;
+        if (all(w).some((a) => a.play)) strolls++;
         expect(w.sim.moving, how).toBe(false);
       }, 1 / 4);
       expect(strolls, how).toBe(0);

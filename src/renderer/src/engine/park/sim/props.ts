@@ -5,6 +5,7 @@
  */
 import type { AgentId } from '../../../../../shared/types';
 import { hash01 } from '../../core/rng';
+import type { Food } from '../art/person';
 import { clamp } from '../render/math';
 import { LIDS, POND, TREE, type ParkMap, type Pt } from '../world/map';
 import type { Prop, PropKind } from './stage';
@@ -198,6 +199,7 @@ interface Sandwich {
   z: number;
   /** who comes for it; null: nobody was free */
   guest: AgentId | null;
+  food?: Food;
   /** sim time it is taken or goes away; Infinity: lies there */
   gone: number;
 }
@@ -226,7 +228,7 @@ export class Picnic {
   isOpen(k: number): boolean {
     return this.open.has(k);
   }
-  start(k: number, t: number, places: readonly { x: number; z: number; guest: AgentId | null }[]): void {
+  start(k: number, t: number, places: readonly { x: number; z: number; guest: AgentId | null; food?: Food }[]): void {
     this.open.set(k, { at: t, shut: Infinity, bread: places.map((p) => ({ ...p, gone: Infinity })) });
   }
   /** the guest has it in hand now (or does not come any more) */
@@ -272,7 +274,7 @@ export class Picnic {
         const fade = clamp((t - s.gone) / 0.25, 0, 1);
         if (h <= 0 || fade >= 1) return;
         const [bx, bz] = [l.x + Math.sin(l.yaw) * 0.14, l.z + Math.cos(l.yaw) * 0.14];
-        out.put('sandwich', bx + (s.x - bx) * h, 0.2 * (1 - h) + 0.035 + 0.75 * 4 * h * (1 - h), bz + (s.z - bz) * h, l.yaw + i * 1.3 + h * 6.28, 0, 0, 0.5 + 0.5 * h, fade, i);
+        out.put(s.food ?? 'sandwich', bx + (s.x - bx) * h, 0.2 * (1 - h) + 0.035 + 0.75 * 4 * h * (1 - h), bz + (s.z - bz) * h, l.yaw + i * 1.3 + h * 6.28, 0, 0, 0.5 + 0.5 * h, fade, s.food && s.food !== 'sandwich' ? 0 : i);
       });
     }
   }

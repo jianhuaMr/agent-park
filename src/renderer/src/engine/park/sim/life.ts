@@ -9,11 +9,14 @@ import { STROLLS, type Pt, type Spot } from '../world/map';
 export type Habit = 'ducks' | 'nap' | 'mug' | 'stroll' | 'book';
 export const HABITS: readonly Habit[] = ['ducks', 'nap', 'mug', 'stroll', 'book'];
 
-/** sit or stand this long before the next stroll */
+/** sit or stand this long before the next stroll, where strolls are all there is (the second screen) */
 export const PAUSE_MS: readonly [number, number] = [30_000, 90_000];
 export const MAX_STROLLERS = 2;
+/** how fast they go for a walk, and to whatever else they do for their own pleasure (m/s) */
+export const STROLL_V = 0.95;
+export const LEISURE_V = 1.1;
 /** from one who sets out to the next: while the pointer was over the picture a moment ago, and else (ms) */
-export const QUIET_MS: readonly [number, number] = [20_000, 40_000];
+export const QUIET_MS: readonly [number, number] = [23_000, 40_000];
 export const QUIET_ALONE_MS: readonly [number, number] = [60_000, 120_000];
 
 /** how long nobody sets out after somebody did; `u`: 0 … 1, another one each time; `attended`: somebody watches closely */

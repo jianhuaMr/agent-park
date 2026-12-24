@@ -47,7 +47,7 @@ export interface Plan {
 export interface Rules {
   /** the seats of every place (by id), best first */
   zones: readonly (readonly string[])[];
-  /** the place a project had the last time (the island remembers): theirs again if it is free */
+  /** the place a project had the last time (the island remembers): theirs again if it is free and has room for them */
   prefer?: (project: string) => number | undefined;
   /** nobody can sit there right now */
   blocked?: (seat: string) => boolean;
@@ -72,7 +72,9 @@ export function claim(prev: Claims, crews: ReadonlyMap<string, number>, sizes: r
   for (const { key, n } of fresh) {
     const free = (z: number | undefined): z is number => z !== undefined && z >= 0 && z < sizes.length && !taken.has(z);
     const liked = prefer?.(key);
-    let zone = free(liked) ? liked : sizes.findIndex((size, z) => free(z) && size >= n);
+    // the old place, unless fewer of them find a seat there than at another one
+    const room = (z: number): number => Math.min(n, sizes[z]!);
+    let zone = free(liked) && !sizes.some((_, z) => free(z) && room(z) > room(liked)) ? liked : sizes.findIndex((size, z) => free(z) && size >= n);
     if (zone < 0) zone = sizes.findIndex((_, z) => free(z));
     out.set(key, { zone, emptyAt: null });
     if (zone >= 0) taken.add(zone);

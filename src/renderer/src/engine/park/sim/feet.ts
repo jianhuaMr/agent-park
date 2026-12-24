@@ -69,6 +69,8 @@ export class Feet {
   /** the length of their steps now (gait.stride) */
   long = 1;
   private top = 1;
+  /** … and how much of that for who takes small ones */
+  private small = 1;
   /** how far the phase went in the last step of the way, without the jump to the next foot */
   did = 0;
   // the point of the way that was asked for
@@ -155,13 +157,14 @@ export class Feet {
   /**
    * On the way: they went `went` metres toward `dir` and turned by `turned`. The foot that is down
    * stays, the other one goes to where the way needs it. `ph` = the walking phase,
-   * `v` = their speed, `top` at most. Returns the phase now
+   * `v` = their speed, `top` at most, `small`: so much of a step is one. Returns the phase now
    */
-  walk(a: Walker, ph: number, went: number, turned: number, dir: number, top: number, v: number, dt: number): number {
+  walk(a: Walker, ph: number, went: number, turned: number, dir: number, top: number, v: number, dt: number, small = 1): number {
     const off = !Number.isFinite(this.lands);
     // who begins to hurry on the way does it step by step
     this.top = off ? top : this.top + (top - this.top) * (1 - Math.exp(-dt * LONGER));
-    const long = (this.long = stride(this.top));
+    this.small = off ? small : this.small + (small - this.small) * (1 - Math.exp(-dt * LONGER));
+    const long = (this.long = stride(this.top) * this.small);
     const r = REACH * long * SPAN * a.scale;
     if (off) ph = this.start(a, dir, r);
     const was = ph;

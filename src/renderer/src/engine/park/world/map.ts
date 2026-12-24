@@ -128,6 +128,9 @@ export const EXIT = {
 export const PATH2: readonly Pt[] = [[-0.5, 0.0], [-3.3, 0.35], [-4.35, 2.6], [-4.2, 5.2], [-4.9, 7.4], [-5.2, 8.6]];
 
 export const TO_VIEWER = Math.PI / 4;
+/** (v0.1.2) the young tree beside the entrance path (it grows with the days the island was open), and where somebody crouches to look after it: behind it, as the front view has it */
+export const SAPLING = { x: -3.2, z: 6.45, yaw: 0.5 } as const;
+export const SAPLING_SPOT: Spot = { id: 'sapling', x: SAPLING.x - 0.42, z: SAPLING.z - 0.42, yaw: TO_VIEWER, seat: 'stand' };
 /** the way out is the end of the sandy path in the east; who leaves is seen no more from `FADES` m before its last point on */
 export const WAY_OUT: { inside: Pt; outside: Pt } = { inside: [8.75, 0.53], outside: [9.6, 0.55] };
 export const FADES = 0.7;
@@ -268,7 +271,7 @@ function build(): ParkMap {
   const circles: Circle[] = [
     { x: TREE.x, z: TREE.z, r: TREE.bench - 0.1 }, ...ROUND.map((c) => ({ ...c, r: c.r + 0.12 })), ...trees.map((t) => ({ x: t.x, z: t.z, r: 0.45 })),
     { x: POND.x, z: POND.z, r: 1.95 }, ...BENCHES.map((b) => ({ x: b.x, z: b.z, r: 0.5 })), ...BLANKETS.map((b) => ({ x: b.x, z: b.z, r: 0.95 })),
-    { x: GATE.x - 0.85, z: GATE.z, r: 0.2 }, { x: GATE.x + 0.85, z: GATE.z, r: 0.2 }
+    { x: GATE.x - 0.85, z: GATE.z, r: 0.2 }, { x: GATE.x + 0.85, z: GATE.z, r: 0.2 }, { x: SAPLING.x, z: SAPLING.z, r: 0.16 }
   ];
   const rects: Rect[] = [{ x0: TABLE.x - TABLE.len / 2 - 0.1, z0: TABLE.z - TABLE.w / 2 - 0.35, x1: TABLE.x + TABLE.len / 2 + 0.1, z1: TABLE.z + TABLE.w / 2 + 0.35 }];
   const m: ParkMap = {

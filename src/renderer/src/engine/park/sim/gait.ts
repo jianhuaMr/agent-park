@@ -68,11 +68,13 @@ export function tread(ph: number, way: number, long: number): number {
 export const reachLeft = (phi: number): number => SPAN - wayAt(phi);
 /** the phase of a step in which the foot that is down is `front` in front of the body: 1 = as far as ever, -1 = as far behind */
 export const phaseWith = (front: number): number => -phaseAt(clamp(front, -1, 1) * SPAN);
-/** the walking pose with longer steps: the hips come down as far as the legs need */
-export function lengthen(p: Pose, long: number): void {
-  if (long === 1) return;
-  p[P.flz]! *= long;
-  p[P.frz]! *= long;
+/** so long are the steps of somebody on tiptoe, in REACH */
+export const TIPTOE = poseAt(newPose(), 'tiptoe', 'stand', 0, Math.PI / 2, 0)[P.flz]! / REACH;
+/** the walking pose with steps `long` times REACH: the hips come down as far as the legs need. `has`: how long the pose has them */
+export function lengthen(p: Pose, long: number, has = 1): void {
+  if (long === has) return;
+  p[P.flz]! *= long / has;
+  p[P.frz]! *= long / has;
   p[P.hipY]! -= Math.max(0, 0.55 - Math.sqrt(LEG * LEG - (REACH * long) ** 2));
 }
 

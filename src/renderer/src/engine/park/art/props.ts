@@ -48,12 +48,13 @@ export const PROP_TINTS: Record<PropKind, readonly string[]> = {
   board: ['#d8b48c'],
   worn: ['#c1cf9e'],
   trail: ['#d0d0a6'],
-  keepBooks: ['#7ba6d8'],
-  keepCushion: ['#cbbfec'],
-  keepFlask: ['#a9d3b3'],
-  keepPlant: ['#8db173'],
-  keepHat: ['#f4ecdc'],
-  keepToy: ['#fbf7ee'],
+  // what tells two of a kind apart: the top book, the cushion, the flask, the pot, the ribbon, the fur
+  keepBooks: ['#7ba6d8', '#a9d3b3', '#cbbfec'],
+  keepCushion: ['#cbbfec', '#e9c0bd', '#b5d3c0'],
+  keepFlask: ['#a9d3b3', '#a3c4e2', '#e7b9b6'],
+  keepPlant: ['#c98267', '#9fc3d9', '#f1e7d6'],
+  keepHat: ['#e7b9b6', '#a3c4e2', '#a9cfae'],
+  keepToy: ['#fbf7ee', '#dcc6ae', '#cdd2dc'],
   sapling: ['#8db173', '#8db173', '#8db173', '#8db173', '#8db173', '#ecbcc0'],
   duckling: ['#f1e9d6'],
   door: ['#9dbdbb', '#9dbdbb', '#9dbdbb', '#9dbdbb', '#9dbdbb']
@@ -288,11 +289,13 @@ function sign(m: Mesher, col: string): void {
   m.outline = 1;
 }
 
+/** what is in a cup */
+export const COFFEE = '#b08a70';
 /** as the ones on the tables, with something in it */
 function cup(m: Mesher, col: string): void {
   m.tube([{ y: 0, rx: 0.042 }, { y: 0.095, rx: 0.046 }], col, { n: 12, edge: 0.7 });
   m.outline = 0;
-  m.tube([{ y: 0.0955, rx: 0.038 }, { y: 0.096, rx: 0.038 }], '#b08a70', { n: 12 });
+  m.tube([{ y: 0.0955, rx: 0.038 }, { y: 0.096, rx: 0.038 }], COFFEE, { n: 12 });
   m.outline = 1;
 }
 
@@ -611,14 +614,14 @@ function trail(m: Mesher, col: string): void {
 // what somebody leaves at their place: small, and each to be told from the others at a glance
 
 function keepBooks(m: Mesher, col: string): void {
-  const cols = [col, '#f3ead8', '#cfa3a8'];
+  const cols = ['#cfa3a8', '#f3ead8', col];
   for (let k = 0; k < 3; k++)
     m.at(k === 1 ? 0.012 : 0, k * 0.034, k === 2 ? -0.008 : 0, () => {
       m.box(0, 0.016, 0, 0.21 - k * 0.012, 0.032, 0.15 - k * 0.008, cols[k]!, { ink: 0.8 });
       m.box(0.004, 0.016, 0.002, 0.2 - k * 0.012, 0.022, 0.148 - k * 0.008, '#fffdf6', { ink: 0 });
     }, [0.12, -0.2, 0.34][k]!);
   // a marker looks out of the top one
-  flat(m, [[0.02, 0.1, 0.06], [0.04, 0.1, 0.06], [0.04, 0.1, 0.11], [0.03, 0.1, 0.1], [0.02, 0.1, 0.11]], '#a9d3b3');
+  flat(m, [[0.02, 0.1, 0.06], [0.04, 0.1, 0.06], [0.04, 0.1, 0.11], [0.03, 0.1, 0.1], [0.02, 0.1, 0.11]], '#e7b9b6');
 }
 
 function keepCushion(m: Mesher, col: string): void {
@@ -637,24 +640,26 @@ function keepFlask(m: Mesher, col: string): void {
 }
 
 function keepPlant(m: Mesher, col: string): void {
-  m.tube([{ y: 0, rx: 0.048 }, { y: 0.085, rx: 0.068 }, { y: 0.1, rx: 0.074 }], '#c98267', { n: 12, edge: 0.7 });
+  m.tube([{ y: 0, rx: 0.048 }, { y: 0.085, rx: 0.068 }, { y: 0.1, rx: 0.074 }], col, { n: 12, edge: 0.7 });
   m.outline = 0;
   m.tube([{ y: 0.1005, rx: 0.062 }, { y: 0.101, rx: 0.062 }], '#8a664c', { n: 12 });
   m.outline = 1;
   // a few round leaves on short stalks, one of them higher
+  const LEAF = '#8db173';
   for (const [a, r, y, s] of [[0.3, 0.05, 0.17, 1], [2.2, 0.06, 0.15, 0.9], [4.1, 0.055, 0.16, 0.95], [5.4, 0.02, 0.23, 0.8], [1.2, 0.03, 0.205, 0.7]] as const) {
     const [x, z] = [Math.sin(a) * r, Math.cos(a) * r];
     m.line([[x * 0.2, 0.1, z * 0.2], [x * 0.8, y - 0.01, z * 0.8]], 1, '#6f8f5b');
-    m.ball(x, y, z, 0.04 * s, 0.016 * s, 0.034 * s, s > 0.85 ? col : mixHex(col, '#ffffff', 0.18), { nLon: 9, nLat: 5 });
+    m.ball(x, y, z, 0.04 * s, 0.016 * s, 0.034 * s, s > 0.85 ? LEAF : mixHex(LEAF, '#ffffff', 0.18), { nLon: 9, nLat: 5 });
   }
 }
 
 function keepHat(m: Mesher, col: string): void {
-  // straw: a wide soft brim, a round crown, a ribbon
-  m.ball(0, 0.014, 0, 0.175, 0.014, 0.165, col, { nLon: 18, nLat: 5, bump: (t, p) => 1 + Math.sin(p * 2 + 0.5) * 0.04 });
-  m.tube([{ y: 0.016, rx: 0.092, rz: 0.086 }, { y: 0.07, rx: 0.088, rz: 0.082 }, { y: 0.1, rx: 0.07, rz: 0.066 }, { y: 0.112, rx: 0.036, rz: 0.034 }], mixHex(col, '#ffffff', 0.15), { n: 14 });
+  // a wide soft brim, a round crown, a ribbon
+  const straw = '#f4ecdc';
+  m.ball(0, 0.014, 0, 0.175, 0.014, 0.165, straw, { nLon: 18, nLat: 5, bump: (t, p) => 1 + Math.sin(p * 2 + 0.5) * 0.04 });
+  m.tube([{ y: 0.016, rx: 0.092, rz: 0.086 }, { y: 0.07, rx: 0.088, rz: 0.082 }, { y: 0.1, rx: 0.07, rz: 0.066 }, { y: 0.112, rx: 0.036, rz: 0.034 }], mixHex(straw, '#ffffff', 0.15), { n: 14 });
   m.outline = 0;
-  m.tube([{ y: 0.026, rx: 0.0935, rz: 0.0875 }, { y: 0.05, rx: 0.0915, rz: 0.0855 }], '#e7b9b6', { n: 14, capTop: false, capBottom: false });
+  m.tube([{ y: 0.026, rx: 0.0935, rz: 0.0875 }, { y: 0.05, rx: 0.0915, rz: 0.0855 }], col, { n: 14, capTop: false, capBottom: false });
   m.outline = 1;
 }
 
