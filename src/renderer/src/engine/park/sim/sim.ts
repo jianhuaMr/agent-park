@@ -8,9 +8,10 @@ import type { CollabBeatKind } from '../../../../../shared/collab';
 import type { AgentId, AgentSnapshot } from '../../../../../shared/types';
 import { hash01, hashString } from '../../core/rng';
 import { newPose, P, poseAt, type Pose, type PoseName, type SeatKind } from '../art/person';
+import { signFace, signTint } from '../art/props';
 import { residentId, staffIdOfResident } from '../../sim/presence';
 import { clamp, turn } from '../render/math';
-import { BLANKETS, FADES, GLADE, GLADES, SIGN_UP, TO_VIEWER, type ParkMap, type Pt, type Spot } from '../world/map';
+import { BLANKETS, FADES, GLADE, GLADES, TO_VIEWER, type ParkMap, type Pt, type Spot } from '../world/map';
 import { PathFinder, WAYS_A_STEP } from '../world/path';
 import { Feet } from './feet';
 import { bend, face, halted, lengthen, pace, until } from './gait';
@@ -20,7 +21,7 @@ import { Plays, type Host, type Play } from './plays';
 import type { MemoryNote, ParkMemory } from '../../../../../shared/parkMemory';
 import { PropList } from './props';
 import type { Prop, Sign, Stage, Touch, TouchKind } from './stage';
-import { seating, ZONE_HOLD_MS, type Claim, type Member } from './zones';
+import { boardEms, boardText, seating, ZONE_HOLD_MS, type Claim, type Member } from './zones';
 
 /** idle for this long: off for a stroll (before that they stay where they worked) */
 export const IDLE_LEAVES_MS = 20_000;
@@ -1157,7 +1158,7 @@ export class ParkSim implements Stage, Host {
     const l = this.boardList;
     l.begin(out);
     // the board turns to whoever looks, as the flags do
-    for (const b of this.boards.values()) l.put('sign', b.x, b.y, b.z, TO_VIEWER, 0, 0, b.scale, b.off !== null ? clamp((this.t - b.off) / SIGN_S, 0, 1) : clamp(1 - (this.t - b.at) / SIGN_S, 0, 1));
+    for (const b of this.boards.values()) l.put('sign', b.x, b.y, b.z, TO_VIEWER, 0, 0, b.scale, this.bare(b), ParkSim.board(b));
   }
   touches(out: Touch[]): void {
     this.plays.touches(out);
@@ -1226,16 +1227,25 @@ export class ParkSim implements Stage, Host {
   private watchAt = 0;
   /** when the pointer last moved over the picture (epoch ms) */
   private attendedAt = -Infinity;
+  /** which model a board is: as wide as its name, and on a table lower than on the lawn */
+  private static board(b: Board): number {
+    return signTint(boardEms(boardText(b.text)), b.y === 0);
+  }
+  /** how much of a board that comes or goes is missing */
+  private bare(b: Board): number {
+    return b.off !== null ? clamp((this.t - b.off) / SIGN_S, 0, 1) : clamp(1 - (this.t - b.at) / SIGN_S, 0, 1);
+  }
   signs(out: Sign[]): void {
     let n = 0;
     for (const b of this.boards.values()) {
-      if (b.off !== null) continue;
       let q = this.signPool[n++];
-      if (!q) this.signPool.push((q = { x: 0, y: 0, z: 0, text: '' }));
+      if (!q) this.signPool.push((q = { x: 0, y: 0, z: 0, text: '', tint: 0, fade: 0 }));
       q.x = b.x;
-      q.y = b.y + SIGN_UP * b.scale;
+      q.tint = ParkSim.board(b);
+      q.y = b.y + signFace(q.tint).y * b.scale;
       q.z = b.z;
-      q.text = b.text;
+      q.text = boardText(b.text);
+      q.fade = this.bare(b);
       out.push(q);
     }
   }

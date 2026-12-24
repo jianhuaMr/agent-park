@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { signFace, SIGN, signTint } from '../../../../../src/renderer/src/engine/park/art/props';
+import { boardEms } from '../../../../../src/renderer/src/engine/park/sim/zones';
 import { Orbit, outlineOf } from '../../../../../src/renderer/src/engine/park/view/orbit';
 import { Tags, type TagsHost } from '../../../../../src/renderer/src/engine/park/view/tags';
 import { fineness, tipOf } from '../../../../../src/renderer/src/engine/park/render/labels';
-import { crownMeshes, sceneryMesh } from '../../../../../src/renderer/src/engine/park/art/scenery';
+import { crownMeshes, LINE_POLE, sceneryMesh } from '../../../../../src/renderer/src/engine/park/art/scenery';
 import { PARK_MAP, WIDGET_MAP } from '../../../../../src/renderer/src/engine/park/world/map';
 import { HOVER_MS, LINGER_MS, WORD_MS } from '../../../../../src/renderer/src/engine/park/view/words';
 import type { Sign } from '../../../../../src/renderer/src/engine/park/sim/stage';
@@ -11,16 +13,30 @@ import { agent, delivered, failed, NOW, spread, waiting, World, type Patch } fro
 import { residentId } from '../../../../../src/renderer/src/engine/sim/presence';
 
 type Put = { key: string; x: number; y: number; alpha: number };
-type Written = { text: string; x: number; y: number; alpha: number; px: number };
+type Written = { text: string; x: number; y: number; alpha: number; px: number; high: number; narrow: number; holes: number };
 /** a canvas that only writes down which stamp is put where, and what is written on it directly */
 function paper(): { ctx: CanvasRenderingContext2D; puts: Put[]; texts: Written[] } {
   const puts: Put[] = [];
   const texts: Written[] = [];
+  // what is written on a board is turned with it, and parts of it may be left out
+  let on = [1, 0, 0, 1, 0, 0];
+  let holes = 0;
   const own: Record<string, unknown> = {
     globalAlpha: 1,
     font: '',
-    measureText: (s: string) => ({ width: s.length * 7 }),
-    fillText: (text: string, x: number, y: number) => texts.push({ text, x, y, alpha: own['globalAlpha'] as number, px: Number(/([\d.]+)px/.exec(String(own['font']))?.[1] ?? 0) }),
+    setTransform: (...m: number[]) => void (on = m),
+    clip: () => void holes++,
+    save: () => void (holes = 0),
+    restore: () => void (holes = 0),
+    measureText: (s: string) => {
+      // over heads as before; on a board, where size counts, half as wide as high
+      const px = Number(/([\d.]+)px/.exec(String(own['font']))?.[1] ?? 0);
+      return { width: s.length * ([12, 12.5, 24, 25].includes(px) ? 7 : 0.5 * px) };
+    },
+    fillText: (text: string, x: number, y: number) => {
+      const px = Number(/([\d.]+)px/.exec(String(own['font']))?.[1] ?? 0);
+      texts.push({ text, x: x * on[0]! + on[4]!, y: y * on[3]! + on[5]!, alpha: own['globalAlpha'] as number, px, high: px * on[3]!, narrow: on[0]!, holes });
+    },
     drawImage: (_: unknown, sx: number, sy: number, sw: number, sh: number, x: number, y: number) => puts.push({ key: `${sx},${sy},${sw},${sh}`, x, y, alpha: own['globalAlpha'] as number })
   };
   const ctx = new Proxy(own, { get: (o, k: string) => (k in o ? o[k] : () => ({ addColorStop: () => undefined })), set: (o, k: string, v) => ((o[k] = v), true) });
@@ -780,49 +796,84 @@ describe('over a head in the park (v0.1.2, B)', () => {
 
 describe('the name of a project on its board (v0.1.2, D1)', () => {
   const board = (world: World, ...signs: Sign[]): void => void (world.sim.signs = (out) => void out.push(...signs));
+  /** a board in the open, as wide as its name */
+  const open = (text: string, x = 4, z = -3): Sign => ({ x, y: 0.9, z, text, tint: signTint(boardEms(text), true), fade: 0 });
 
-  it('is written where the board is, as large as the board is on the picture', () => {
+  it('is written where the board is, as large and as slanted as its face is on the picture', () => {
     const { look, world, orbit, texts } = scene([agent('x')]);
-    board(world, { x: 4, y: 0.9, z: -3, text: 'agent-park' }, { x: -2, y: 0.5, z: 5, text: '一二三四五六七八九十一二三四五六七八' });
+    board(world, open('agent-park'), open('一二三四五六七八', -2, 5));
     look(0, true, true);
-    expect(texts.map((t) => t.text)).toEqual(['agent-park', '一二三四五六七八九十一二三四五…']);
+    expect(texts.map((t) => t.text)).toEqual(['agent-park', '一二三四五六七八']);
     const [x, y] = orbit.toScreen(4, 0.9, -3);
     expect([texts[0]!.x, texts[0]!.y, texts[0]!.alpha]).toEqual([x, y, 1]);
-    // 0.15 m of a board 0.2 m high: between 8 and 9 px in the main view of the usual window
-    expect(texts[0]!.px).toBeCloseTo(0.15 * orbit.view.scale, 5);
-    expect(texts[0]!.px).toBeGreaterThan(8);
-    expect(texts[0]!.px).toBeLessThan(9);
+    const flat = (): number => Math.cos(orbit.view.cam.pitch - SIGN.lean);
+    expect(texts[0]!.px).toBeCloseTo(SIGN.ink * orbit.view.scale, 5);
+    expect(texts[0]!.high).toBeCloseTo(texts[0]!.px * flat(), 5);
+    // it is read in the main view of the usual window: 9 px high
+    expect(texts[0]!.high).toBeGreaterThan(9);
+    expect(texts[0]!.high).toBeLessThan(SIGN.h * flat() * orbit.view.scale);
     // nearer, the letters are larger with it
     orbit.calm = true;
     orbit.fly({ scale: 6 });
     look(0, true, true);
-    expect(texts[0]!.px).toBeCloseTo(0.15 * orbit.view.scale, 5);
-    expect(texts[0]!.px).toBeGreaterThan(14);
+    expect(texts[0]!.px).toBeCloseTo(SIGN.ink * orbit.view.scale, 5);
+    expect(texts[0]!.px).toBeGreaterThan(16);
+    // from high above the face is seen from its edge, and so are the letters
+    orbit.fly({ pitch: 1.15 });
+    look(0, true, true);
+    expect(texts[0]!.high / texts[0]!.px).toBeCloseTo(flat(), 5);
+    expect(texts[0]!.high / texts[0]!.px).toBeLessThan(0.75);
+  });
+
+  it('stays on its board, also when its letters are wider than was thought', () => {
+    const { look, world, orbit, texts } = scene([agent('x')]);
+    // (the paper of these tests makes every letter half its height wide)
+    const room = signFace(2).room * orbit.view.scale;
+    for (const n of [4, 7, 8, 9, 20]) {
+      board(world, { ...open('w'.repeat(n)), tint: 2 });
+      look(0, true, true);
+      const t = texts[0]!;
+      expect(t.text.length * 0.5 * t.px * t.narrow, `${n}`).toBeLessThanOrEqual(room + 1e-9);
+      // hardly smaller, and cut where that is not enough
+      expect(t.narrow).toBeGreaterThanOrEqual(0.92);
+      if (n * 0.5 * t.px <= room) expect([t.text.length, t.narrow]).toEqual([n, 1]);
+      else if (t.text.length < n) expect(t.text).toMatch(/^w+…$/);
+    }
   });
 
   it('is left out where nobody could read it: there is only the board', () => {
     const { look, world, orbit, texts } = scene([agent('x')]);
-    board(world, { x: 4, y: 0.9, z: -3, text: 'agent-park' });
+    board(world, open('agent-park'));
     orbit.resize(960, 640, 1);
     look(0, true, true);
-    expect(0.15 * orbit.view.scale).toBeLessThan(7);
     expect(texts).toEqual([]);
     // on a display with finer pixels the same letters are as small for the eye, with twice as many of them
     const fine = scene([agent('x')], 2);
-    board(fine.world, { x: 4, y: 0.9, z: -3, text: 'agent-park' });
+    board(fine.world, open('agent-park'));
     fine.orbit.resize(960 * 2, 640 * 2, 2);
     fine.look(0, true, true);
-    expect(0.15 * fine.orbit.view.scale).toBeGreaterThan(7);
-    expect(0.15 * fine.orbit.view.scale).toBeLessThan(14);
+    expect(SIGN.ink * fine.orbit.view.scale).toBeGreaterThan(8);
     expect(fine.texts).toEqual([]);
     fine.orbit.resize(1424 * 2, 861 * 2, 2);
     fine.look(0, true, true);
-    expect(fine.texts.map((t) => t.text)).toEqual(['agent-park']);
+    expect(fine.texts.map((t) => [t.text, t.alpha])).toEqual([['agent-park', 1]]);
+    // as far away as it goes: no letters in the usual window either
+    orbit.resize(1424, 861, 1);
+    orbit.calm = true;
+    orbit.fly({ scale: 0.1 });
+    look(0, true, true);
+    expect(texts).toEqual([]);
   });
 
-  it('is not written while all stand for the photo, nor on the small island', () => {
+  it('comes and goes with its board, and is not written for the photo, nor on the small island', () => {
     const { look, world, host, texts } = scene([agent('x')]);
-    board(world, { x: 4, y: 0.9, z: -3, text: 'agent-park' });
+    board(world, { ...open('agent-park'), fade: 0.6 });
+    look(0, true, true);
+    expect(texts[0]!.alpha).toBeCloseTo(0.4);
+    board(world, { ...open('agent-park'), fade: 1 });
+    look(0, true, true);
+    expect(texts).toEqual([]);
+    board(world, open('agent-park'));
     look(0, true, true);
     expect(texts.length).toBe(1);
     (host as { posing?: boolean }).posing = true;
@@ -838,18 +889,54 @@ describe('the name of a project on its board (v0.1.2, D1)', () => {
     const { look, world, orbit, texts } = scene([agent('x')]);
     const a = world.a('x');
     const { f } = orbit.view.cam;
-    const at = (k: number): Sign => ({ x: a.x + f[0]! * k, y: 0.55, z: a.z + f[2]! * k, text: 'agent-park' });
+    const at = (k: number, text = 'a'): Sign => ({ ...open(text, a.x + f[0]! * k, a.z + f[2]! * k), y: 0.55 });
+    // a short one behind their back: nothing of it is left to read
     board(world, at(0.5));
     look(0, true, true);
     expect(texts).toEqual([]);
     board(world, at(-0.5));
     look(0, true, true);
-    expect(texts.map((t) => [t.text, t.alpha])).toEqual([['agent-park', 1]]);
-    // only its end is behind somebody: it is still read, a little fainter at most
+    expect(texts.map((t) => [t.text, t.alpha, t.holes])).toEqual([['a', 1, 0]]);
+    // only its end is behind somebody: the rest is read, cut where they are as the board is
     const [r0, r2] = [orbit.view.cam.r[0]!, orbit.view.cam.r[2]!];
-    board(world, { ...at(0.5), x: at(0.5).x + r0 * 0.75, z: at(0.5).z + r2 * 0.75 });
+    const wide = at(0.5, 'agent-park');
+    board(world, { ...wide, x: wide.x + r0 * 0.7, z: wide.z + r2 * 0.7 });
     look(0, true, true);
     expect(texts.length).toBe(1);
-    expect(texts[0]!.alpha).toBeGreaterThan(0.5);
+    expect(texts[0]!.alpha).toBe(1);
+    expect(texts[0]!.holes).toBeGreaterThan(0);
+  });
+
+  it('goes with what of its board is behind a tree, softly', () => {
+    const { look, world, orbit, texts, host } = scene([agent('x')]);
+    const { r } = orbit.view.cam;
+    const s = open('agent-park');
+    // a trunk whose edge is `edge` m to the right of the middle
+    const upTo = (edge: number): number => {
+      (host as { behind?: TagsHost['behind'] }).behind = (x, _, z) => (x - s.x) * r[0]! + (z - s.z) * r[2]! < edge;
+      // (another place, as good as the same: a board that stands is not looked at again)
+      board(world, { ...s, x: s.x + edge * 1e-9 });
+      look(0, true, true);
+      return texts[0]?.alpha ?? 0;
+    };
+    const { room } = signFace(s.tint);
+    const way = Array.from({ length: 21 }, (_, i) => upTo((i / 20 - 0.5) * room));
+    expect(way[0]).toBe(1);
+    expect(way[10]).toBe(0);
+    expect(way.at(-1)).toBe(0);
+    for (let i = 1; i < way.length; i++) expect(way[i]! <= way[i - 1]!).toBe(true);
+    expect(way.some((k) => k > 0.1 && k < 0.9)).toBe(true);
+  });
+
+  it('is cut by the pole of the bunting, where that is before it', () => {
+    const { look, world, orbit, texts } = scene([agent('x')]);
+    const { f } = orbit.view.cam;
+    const at = (k: number): Sign => open('agent-park', LINE_POLE[0] + f[0]! * k, LINE_POLE[2] + f[2]! * k);
+    board(world, at(1));
+    look(0, true, true);
+    expect(texts.map((t) => [t.alpha, t.holes])).toEqual([[1, 1]]);
+    board(world, at(-1));
+    look(0, true, true);
+    expect(texts.map((t) => [t.alpha, t.holes])).toEqual([[1, 0]]);
   });
 });

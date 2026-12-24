@@ -7,9 +7,10 @@ import { describe, expect, it } from 'vitest';
 import type { AgentSnapshot } from '../../../../../src/shared/types';
 import { ME_ID } from '../../../../../src/renderer/src/engine/sim/presence';
 import { P } from '../../../../../src/renderer/src/engine/park/art/person';
+import { signFace } from '../../../../../src/renderer/src/engine/park/art/props';
 import { turn } from '../../../../../src/renderer/src/engine/park/render/math';
 import { PathFinder } from '../../../../../src/renderer/src/engine/park/world/path';
-import { ARCH, PARK_MAP, POND, SIGN_UP, WAY_OUT, WIDGET_MAP } from '../../../../../src/renderer/src/engine/park/world/map';
+import { ARCH, PARK_MAP, POND, WAY_OUT, WIDGET_MAP } from '../../../../../src/renderer/src/engine/park/world/map';
 import { ZONE_HOLD_MS } from '../../../../../src/renderer/src/engine/park/sim/zones';
 import type { Actor } from '../../../../../src/renderer/src/engine/park/sim/sim';
 import type { Sign } from '../../../../../src/renderer/src/engine/park/sim/stage';
@@ -79,14 +80,14 @@ describe('a project', () => {
     for (const q of s) {
       const z = PARK_MAP.zones.find((o) => `${o.id === 'long' ? 'a' : o.id === 'round0' ? 'b' : o.id === 'round1' ? 'c' : 'd'}-name` === q.text && ['long', 'round0', 'round1', 'glade0'].includes(o.id))!;
       expect([q.x, q.z]).toEqual([z.sign.x, z.sign.z]);
-      expect(q.y).toBeCloseTo(z.sign.y + SIGN_UP * z.sign.scale);
+      expect(q.y).toBeCloseTo(z.sign.y + signFace(q.tint).y);
     }
     // a board for each, standing where the words are, and nobody sits in one
     const boards = w.props('sign');
     expect(boards.length).toBe(4);
     for (const b of boards) {
       expect(b.fade).toBe(0);
-      expect(s.some((q) => q.x === b.x && q.z === b.z && Math.abs(q.y - b.y - SIGN_UP * b.scale) < 1e-9)).toBe(true);
+      expect(s.some((q) => q.x === b.x && q.z === b.z && q.tint === b.tint && Math.abs(q.y - b.y - signFace(b.tint).y) < 1e-9)).toBe(true);
       for (const a of all(w)) expect(dist(a, b), a.id).toBeGreaterThan(0.3);
     }
     // my seat is where it always was
@@ -153,7 +154,7 @@ describe('a project', () => {
     expect(zoneOf(w.a('b0'))).toBe('long');
     const s = signs(w).find((q) => q.text === 'a-name')!;
     expect(Math.hypot(s.x - w.a('lead').x, s.z - w.a('lead').z)).toBeLessThan(2.6);
-    expect(s.y).toBeCloseTo(SIGN_UP);
+    expect(s.y).toBeCloseTo(signFace(s.tint).y);
     for (const a of all(w)) expect(dist(a, s), a.id).toBeGreaterThan(0.35);
     // with somebody of the project at a table, the board is there
     w.set([of('a', 'lead'), of('a', 'h0', { kind: 'subagent', parentId: 'lead' }), ...crew('b', 2), of('a', 'a9')]);

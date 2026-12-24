@@ -1,6 +1,6 @@
 /**
  * What is said over a head in the park, and for how long: a mark as long as a state lasts, a short word
- * when it changes, a name and one line under the pointer. And what stands on a project's board.
+ * when it changes, a name and one line under the pointer.
  * Pure: no canvas, no clock of its own.
  */
 import type { AttentionLevel } from '../../../../../shared/attention';
@@ -17,9 +17,8 @@ export const WORD_MS = 3000;
 export const WORDS = 4;
 /** one line under a name: 14 CJK characters, 28 Latin ones */
 export const LINE_UNITS = 28;
-/** a name under the pointer, and a project on its board (16 CJK characters wide) */
+/** a name under the pointer */
 export const NAME_UNITS = 24;
-export const SIGN_UNITS = 32;
 
 const MARKS: Partial<Record<AttentionLevel, true>> = { waiting: true, maybeWaiting: true, error: true, unconfirmed: true };
 /** the states that have a mark over the head as long as they last */
@@ -90,6 +89,3 @@ function workLine(who: AgentSnapshot, locale: Locale): string {
   const short = act === 'writing' || act === 'reading' ? (about.split(/[\\/]+/).filter(Boolean).pop() ?? about) : about;
   return short ? `${S.verb[act]} ${short}` : S.verb[act];
 }
-
-/** a project's name as it fits on its board */
-export const signText = (name: string): string => clipUnits(name, SIGN_UNITS);

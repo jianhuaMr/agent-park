@@ -984,6 +984,10 @@ export class ParkEngine implements OfficeEngine {
   hidden(a: Actor): boolean {
     return this.behindTrunk(a);
   }
+  /** a tree, its trunk or its leaves, is between this point and the viewer */
+  behind(x: number, y: number, z: number): boolean {
+    return this.trees.some((t) => t.before(this.view.cam, x, y, z));
+  }
   agentScreenRect(id: AgentId): { x: number; y: number; width: number; height: number } | null {
     const a = this.inside(id);
     if (!a) return null;

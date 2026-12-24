@@ -1,6 +1,6 @@
 /** Who works where: one place for each project, kept while they work and ten minutes after. */
 import { describe, expect, it } from 'vitest';
-import { claim, seating, ZONE_HOLD_MS, type Claim, type Member } from '../../../../../src/renderer/src/engine/park/sim/zones';
+import { boardEms, boardText, claim, seating, ZONE_HOLD_MS, type Claim, type Member } from '../../../../../src/renderer/src/engine/park/sim/zones';
 
 /** a long table, two round ones, three patches of lawn */
 const SIZES = [9, 4, 4, 4, 4, 4];
@@ -104,5 +104,24 @@ describe('the seats at it', () => {
     // the seat somebody had the last time is theirs again
     const liked = seating(new Map(), [member('a0', 'a'), member('a1', 'a', { liked: 'z0s0' })], 0, { zones: ZONES });
     expect([liked.seats.get('a0')!.seat, liked.seats.get('a1')!.seat]).toEqual(['z0s1', 'z0s0']);
+  });
+});
+
+describe('the name on a board', () => {
+  it('is 8 CJK characters wide at most, Latin letters half as wide, and ends with … when cut', () => {
+    expect(boardText('agent-park')).toBe('agent-park');
+    expect(boardText('一二三四五六七八')).toBe('一二三四五六七八');
+    expect(boardText('一二三四五六七八九')).toBe('一二三四五六七…');
+    expect(boardText('sixteen-letters-')).toBe('sixteen-letters-');
+    const cut = boardText('a-folder-with-a-very-long-name-that-goes-on');
+    expect(cut.endsWith('…')).toBe(true);
+    expect(cut.length).toBeLessThanOrEqual(16);
+    expect(boardText('  spaced   out ')).toBe('spaced out');
+  });
+  it('needs a board about as wide as it is written: narrow letters a narrower one', () => {
+    expect(boardEms('公园')).toBe(2);
+    expect(boardEms('illit')).toBeLessThan(boardEms('admin'));
+    expect(boardEms('admin')).toBeLessThan(boardEms('WWWWW'));
+    expect(boardEms('')).toBe(0);
   });
 });

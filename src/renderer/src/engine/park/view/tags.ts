@@ -21,6 +21,8 @@ import type { AgentId, Locale } from '../../../../../shared/types';
 import { ME_ID } from '../../sim/presence';
 import { clipUnits, engineStrings, levelLine } from '../../text';
 import { HEAD_TOP, P } from '../art/person';
+import { signFace, SIGN } from '../art/props';
+import { LINE_POLE, LINE_POLE_R } from '../art/scenery';
 import { drawBoardName, drawName, drawSignMark, drawSpeech, drawTail, fineness, FONT, measureBubble, Stamps, tipOf, type LabelBox, type Stamp } from '../render/labels';
 import { clamp } from '../render/math';
 import type { Chore } from '../later';
@@ -29,7 +31,7 @@ import type { Sign } from '../sim/stage';
 import { Spring } from './feel';
 import { drawHead, headBox } from './heads';
 import type { Orbit } from './orbit';
-import { changeWord, hoverLine, HOVER_MS, LINGER_MS, marked, NAME_UNITS, signText, WORD_MS, WORDS, wordRank } from './words';
+import { changeWord, hoverLine, HOVER_MS, LINGER_MS, marked, NAME_UNITS, WORD_MS, WORDS, wordRank } from './words';
 
 /** the middle of a face above the hip */
 export const FACE = 0.675;
@@ -85,16 +87,13 @@ const STIR = 25;
 /** how many bubbles say all; the others only their sign */
 const ROOM = { park: 14, widget: 2 };
 const COLS = [0, -0.15, 0.15, -0.3, 0.3, -0.45, 0.45] as const;
-/**
- * The face of a project's board, m. (The board itself is made in art/props.ts; until it says how large
- * it is, this is what was agreed.)
- */
-export const BOARD = { w: 0.62, h: 0.2 };
-/** how high the letters on it are, of its height; and smaller than this many CSS px nobody reads them */
-const BOARD_INK = 0.75;
-const BOARD_LEAST = 7;
-/** so much of a board's name is behind somebody: it begins to go, and is gone */
+/** a project's name is there with letters of so many CSS px, and is not with those: smaller nobody reads them */
+const LEGIBLE = [8.6, 7.6] as const;
+/** so much of a name on a board is behind a tree: it begins to go, and is gone; as told by so many points along it */
 const BEHIND = [0.08, 0.4] as const;
+const LOOKS = 16;
+/** … and behind somebody: they only cut it, as they do the board, until what is left says nothing any more */
+const CUT = [0.4, 0.7] as const;
 
 export interface Hit {
   id: AgentId;
@@ -207,6 +206,8 @@ export interface TagsHost {
   faceOf(a: Actor): CanvasImageSource | null;
   /** the whole face is behind something that does not become thin */
   hidden(a: Actor): boolean;
+  /** a tree is between this point of the park and the viewer */
+  behind?(x: number, y: number, z: number): boolean;
 }
 
 const walks = (a: Actor): boolean => a.v > 0;
@@ -1198,9 +1199,10 @@ export class Tags {
     ctx.globalAlpha = 1;
   }
   /**
-   * The names of the projects on their boards: ink as large as the board is on the picture, so it is
-   * part of the island and not of the page. Too small to read, there is only the board. Whoever sits or
-   * stands before it is before its name as well.
+   * The names of the projects on their boards: ink on the face of the board, as large and as slanted as that
+   * is on the picture, so it is part of the island and not of the page. Too small to read, there is only the
+   * board. Whoever stands before it, and the thin pole of the bunting, cuts the name as they do the board;
+   * behind a tree it goes softly.
    */
   private write(): void {
     const { host, ctx, d, boards } = this;
@@ -1209,31 +1211,79 @@ export class Tags {
     host.sim.signs(boards);
     if (!boards.length) return;
     const { orbit } = host;
-    const size = BOARD.h * BOARD_INK * orbit.view.scale;
-    if (size < BOARD_LEAST * d) return;
-    ctx.font = boardFont(size);
-    for (const s of boards) {
-      const text = signText(s.text);
-      if (!text) continue;
+    const { cam, scale } = orbit.view;
+    const flat = Math.cos(cam.pitch - SIGN.lean);
+    const size = SIGN.ink * scale;
+    const seen = clamp((size * flat - LEGIBLE[1] * d) / ((LEGIBLE[0] - LEGIBLE[1]) * d), 0, 1);
+    if (seen === 0) return;
+    for (let i = 0; i < boards.length; i++) {
+      const s = boards[i]!;
+      if (!s.text || s.fade >= 1) continue;
       const [x, y] = orbit.toScreen(s.x, s.y, s.z);
-      const w = ctx.measureText(text).width;
-      if (x - w / 2 > orbit.w || x + w / 2 < 0 || y - size > orbit.h || y + size < 0) continue;
+      const { room } = signFace(s.tint);
+      const w = room * scale;
+      const h = size * flat;
+      if (x - w / 2 > orbit.w || x + w / 2 < 0 || y - h > orbit.h || y + h < 0) continue;
       const depth = orbit.near(s.x, s.z);
-      let share = 0;
-      for (let i = this.list.length - 1; i >= 0; i--) {
-        const { p, depth: near } = this.list[i]!;
+      let alpha = (1 - s.fade) * seen;
+      alpha *= 1 - soft(this.shaded(i, s, room), BEHIND);
+      if (alpha <= 0) continue;
+      ctx.save();
+      const pole = this.pole(depth, x, y, w, h);
+      if (pole) this.without(x, y, w, h, () => ctx.rect(pole[0], y - h, pole[1] - pole[0], 2 * h));
+      for (let k = this.list.length - 1; k >= 0; k--) {
+        const { p, depth: near } = this.list[k]!;
         // the furthest first: all others are behind it
         if (near <= depth) break;
         const ox = Math.min(x + w / 2, p.x + p.w) - Math.max(x - w / 2, p.x);
-        const oy = Math.min(y + size / 2, p.y + p.h) - Math.max(y - size / 2, p.y);
-        if (ox > 0 && oy > 0) share = Math.max(share, (ox * oy) / (w * size));
+        const oy = Math.min(y + h / 2, p.y + p.h) - Math.max(y - h / 2, p.y);
+        if (ox <= 0 || oy <= 0) continue;
+        alpha *= 1 - soft((ox * oy) / (w * h), CUT);
+        // a head, and what is below it
+        const [mid, r] = [p.x + p.w / 2, 0.31 * scale];
+        this.without(x, y, w, h, () => ctx.ellipse(mid, p.y + r, r, r, 0, 0, 2 * Math.PI));
+        this.without(x, y, w, h, () => ctx.rect(mid - 0.26 * scale, p.y + r * 1.4, 0.52 * scale, p.h));
       }
-      const k = clamp((share - BEHIND[0]) / (BEHIND[1] - BEHIND[0]), 0, 1);
-      if (k >= 1) continue;
-      ctx.globalAlpha = 1 - k * k * (3 - 2 * k);
-      drawBoardName(ctx, text, x, y, size, d);
+      ctx.globalAlpha = alpha;
+      if (alpha > 0) drawBoardName(ctx, s.text, x, y, size, flat, w);
+      ctx.restore();
     }
     ctx.globalAlpha = 1;
+  }
+  /** how much of the name on a board, the `i`th, is behind a tree. Looked at again only when the island has turned, or the board is another one */
+  private shaded(i: number, s: Sign, room: number): number {
+    const { host } = this;
+    if (!host.behind) return 0;
+    const { cam } = host.orbit.view;
+    const was = this.shade[i];
+    if (was && was.cam === cam && was.x === s.x && was.z === s.z && was.room === room) return was.share;
+    let n = 0;
+    for (let k = 0; k < LOOKS; k++) {
+      const at = ((k + 0.5) / LOOKS - 0.5) * room;
+      if (host.behind(s.x + cam.r[0] * at, s.y, s.z + cam.r[2] * at)) n++;
+    }
+    this.shade[i] = { cam, x: s.x, z: s.z, room, share: n / LOOKS };
+    return n / LOOKS;
+  }
+  private readonly shade: { cam: unknown; x: number; z: number; room: number; share: number }[] = [];
+  /** from now on nothing is written there (around a name at x, y) */
+  private without(x: number, y: number, w: number, h: number, there: () => void): void {
+    const { ctx } = this;
+    ctx.beginPath();
+    ctx.rect(x - w, y - h, 2 * w, 2 * h);
+    there();
+    ctx.clip('evenodd');
+  }
+  /** the pole of the bunting is before a name there: from where to where, device px */
+  private pole(depth: number, x: number, y: number, w: number, h: number): readonly [number, number] | null {
+    const { orbit } = this.host;
+    const [px, top, pz] = LINE_POLE;
+    if (orbit.near(px, pz) <= depth) return null;
+    const [sx, sy] = orbit.toScreen(px, top, pz);
+    // (with its ink)
+    const r = LINE_POLE_R * orbit.view.scale + this.d;
+    if (sx + r < x - w / 2 || sx - r > x + w / 2 || sy > y + h || orbit.toScreen(px, 0, pz)[1] < y - h) return null;
+    return [sx - r, sx + r];
   }
   /** the tail of `drawn[n]`, at `x` from `y` down to `tip`, goes behind the words of the others: that part of them once more */
   private front(n: number, x: number, y: number, tip: number): void {
@@ -1379,8 +1429,10 @@ function touch(x: number, y: number, w: number, h: number, vx: number, vy: numbe
 }
 const begins = (room: number, v: number): number => (v ? room / v : room < 0 ? 0 : Infinity);
 const ends = (room: number, v: number): number => (v ? -room / v : room < 0 ? Infinity : 0);
-function boardFont(size: number): string {
-  return `500 ${size}px ${FONT}`;
+/** how much is gone when it is `x`: from the first of the two on, all at the second */
+function soft(x: number, [from, to]: readonly [number, number]): number {
+  const k = clamp((x - from) / (to - from), 0, 1);
+  return k * k * (3 - 2 * k);
 }
 function nameFont(d: number, bold: boolean): string {
   return `${bold ? 700 : 600} ${12 * d}px ${FONT}`;

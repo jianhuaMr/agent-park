@@ -29,7 +29,8 @@ export const PROP_TINTS: Record<PropKind, readonly string[]> = {
   duckWalk: ['#fbf7ee'],
   paper: ['#fffdf6'],
   // ---- v0.1.2
-  sign: ['#c79f78'],
+  // by `signTint`: five widths on a table, then the same on the lawn
+  sign: Array.from({ length: 10 }, () => '#c79f78'),
   cup: ['#f4ecdc', '#a6d0e4', '#cbbfec'],
   apple: ['#d98c80'],
   riceBall: ['#fbf7ee'],
@@ -59,8 +60,25 @@ export const PROP_TINTS: Record<PropKind, readonly string[]> = {
   door: ['#9dbdbb', '#9dbdbb', '#9dbdbb', '#9dbdbb', '#9dbdbb']
 };
 
-/** a project's board (`sign`): its face is `w` wide and `h` high, and its middle is `y` above where the sign stands */
-export const SIGN = { w: 0.62, h: 0.2, y: 0.36 } as const;
+/**
+ * A project's board (`sign`), all there is to know about it for whoever puts it somewhere or writes on it.
+ * The letters are `ink` high (m), and a name is so many `ems` of that wide at most, one number for each
+ * width there is; `edge` is left free on both sides. The face is `h` high and leans back by `lean` (rad),
+ * so that it is read from above. Its middle is `table` above a table, or `lawn` above the grass.
+ */
+export const SIGN = { ink: 0.165, ems: [2.6, 4, 5.4, 6.8, 8.3], edge: 0.055, h: 0.22, lean: 0.35, table: 0.21, lawn: 0.4 } as const;
+/** the model for a name that is `em` wide */
+export function signTint(em: number, lawn: boolean): number {
+  const n = SIGN.ems.length;
+  const k = SIGN.ems.findIndex((w) => em <= w);
+  return (k < 0 ? n - 1 : k) + (lawn ? n : 0);
+}
+/** the face of that model: how wide it is, how wide the words on it may be, and how high its middle is, m */
+export function signFace(tint: number): { w: number; room: number; y: number } {
+  const n = SIGN.ems.length;
+  const room = SIGN.ems[tint % n]! * SIGN.ink;
+  return { w: room + 2 * SIGN.edge, room, y: tint >= n ? SIGN.lawn : SIGN.table };
+}
 /** the two squirrels: on all fours, and sitting up with the paws at the chest */
 export const SQUIRREL = { run: 0, sit: 1 } as const;
 /** the colours of a butterfly, and its wings: 0 = closed over the back … 1 = spread flat */
@@ -274,18 +292,24 @@ const flat = (m: Mesher, pts: readonly V3[], col: string): void => {
   for (let i = 1; i + 1 < pts.length; i++) both(m, pts[0]!, pts[i]!, pts[i + 1]!, col);
 };
 
-/** a board on a short post, with a foot: it stands on a table as well as in the grass. The face looks toward +z */
-function sign(m: Mesher, col: string): void {
-  const { w, h, y } = SIGN;
-  const face = mixHex(col, '#fff6e4', 0.55);
-  m.box(0, 0.011, -0.012, 0.2, 0.022, 0.11, WOOD2, { ink: 0.8 });
-  m.box(0, y / 2 + 0.03, -0.024, 0.036, y + 0.02, 0.026, WOOD2, { ink: 0.8 });
-  m.box(0, y, 0, w, h, 0.022, face, { ink: 1 });
-  // the grain, at the back only: the front is for the name
-  for (const k of [-0.05, 0.02, 0.06]) m.line([[-w / 2 + 0.04, y + k, -0.0115], [w / 2 - 0.05 - Math.abs(k), y + k, -0.0115]], 0.7, '#b89a78');
-  m.outline = 0;
-  for (const s of [1, -1]) m.ball(s * (w / 2 - 0.028), y, 0.0115, 0.008, 0.008, 0.004, '#8a664c', { nLon: 6, nLat: 4 });
-  m.outline = 1;
+/** a board that leans back a little: on a table on two short feet, in the grass on two posts. The face looks toward +z */
+function sign(m: Mesher, col: string, tint: number): void {
+  const { h, lean } = SIGN;
+  const { w, y } = signFace(tint);
+  const lawn = y === SIGN.lawn;
+  const face = mixHex(col, '#fff6e4', 0.62);
+  // what it stands on is under its middle, so that a wide one may reach over the edge of a table
+  const x = Math.min(0.24, w * 0.3);
+  const [r, back] = [lawn ? 0.018 : 0.014, -0.036];
+  for (const s of [1, -1]) {
+    if (!lawn) m.box(s * x, 0.011, back, 0.05, 0.022, 0.15, WOOD2, { ink: 0.7 });
+    m.box(s * x, (y - 0.03) / 2, back, 2 * r, y - 0.03, 0.024, WOOD2, { ink: 0.8 });
+  }
+  m.at(0, y, 0, () => {
+    m.box(0, 0, -0.011, w, h, 0.022, face, { ink: 1 });
+    // the grain, at the back only: the front is for the name
+    for (const k of [-0.05, 0.02, 0.06]) m.line([[-w / 2 + 0.04, k, -0.0225], [w / 2 - 0.05 - Math.abs(k), k, -0.0225]], 0.7, '#b89a78');
+  }, 0, -lean);
 }
 
 /** as the ones on the tables, with something in it */
@@ -838,7 +862,7 @@ function made(kind: PropKind, tint: number, bend: number): MeshData {
       duckWalk(m);
       return joined(m.build(), duckMesh(0.055, bend));
     }
-    case 'sign': sign(m, col); break;
+    case 'sign': sign(m, col, tint); break;
     case 'cup': cup(m, col); break;
     case 'apple': appleOn(m, col); break;
     case 'riceBall': riceBallOn(m, col); break;

@@ -24,6 +24,8 @@ interface Slice {
 export class Shape {
   /** the top one first: it is the nearest to whoever looks down */
   private readonly slices: Slice[];
+  /** all of it is within `r` of the upright line at (x, z): most lines of sight go past that */
+  private readonly all: { x: number; z: number; r: number };
 
   constructor(d: MeshData) {
     // fewer corners are as good for a hand
@@ -48,14 +50,29 @@ export class Shape {
       edge(i + 2 * VERT, i);
     }
     this.slices = [...at].sort((a, b) => b[0] - a[0]).map(([k, l]) => slice(k * STEP, l));
+    const mid = (k: 'x' | 'z'): number => this.slices.reduce((n, s) => n + s[k], 0) / Math.max(1, this.slices.length);
+    const [x, z] = [mid('x'), mid('z')];
+    this.all = { x, z, r: Math.max(0, ...this.slices.map((s) => Math.hypot(s.x - x, s.z - z) + Math.max(...s.far))) };
   }
 
-  /** the line of sight that ends at (x, z) on the ground: how high it meets the tree, m; null: it goes past */
-  meets(c: Camera, x: number, z: number): number | null {
+  /** some of the tree is between the point (x, y, z) and the viewer */
+  before(c: Camera, x: number, y: number, z: number): boolean {
+    const [dx, dz] = [c.f[0] / c.f[1], c.f[2] / c.f[1]];
+    const { all } = this;
+    // all of it is further away than the point
+    if ((all.x - x) * dx + (all.z - z) * dz < -all.r * Math.hypot(dx, dz)) return false;
+    return (this.meets(c, x - dx * y, z - dz * y, y) ?? y) > y;
+  }
+
+  /** the line of sight that ends at (x, z) on the ground: how high it meets the tree, m; null: it goes past. `from`: only what is above that */
+  meets(c: Camera, x: number, z: number, from = -Infinity): number | null {
     // up by one metre it goes this far toward the viewer
     const [dx, dz] = [c.f[0] / c.f[1], c.f[2] / c.f[1]];
     const l2 = dx * dx + dz * dz;
+    const { all } = this;
+    if (Math.abs((x - all.x) * dz - (z - all.z) * dx) > all.r * Math.sqrt(l2) && l2 > 0) return null;
     for (const s of this.slices) {
+      if (s.y1 <= from) break;
       const [px, pz] = [x - s.x, z - s.z];
       // the height at which it is nearest to the middle
       const y = Math.max(s.y0, Math.min(s.y1, l2 > 0 ? -(px * dx + pz * dz) / l2 : s.y1));

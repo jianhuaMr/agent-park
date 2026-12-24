@@ -5,8 +5,20 @@
  *
  * Who comes together chooses in the order of their number; after that, who comes first. A project
  * keeps its place while somebody of it works there, and for a while after the last one went: nobody
- * moves because of others. Who is free does not hold a place.
+ * moves because of others. Who is free does not hold a place. And what is written on its board.
  */
+import { clipUnits } from '../../text';
+
+/** the name on a board is as wide as 8 CJK characters at most; a Latin letter counts as half of one */
+const BOARD_UNITS = 16;
+/** a project's name as it fits on its board */
+export const boardText = (name: string): string => clipUnits(name, BOARD_UNITS);
+/** about how wide that is written, as a multiple of the letters' height: enough to choose a board for it */
+export function boardEms(text: string): number {
+  let w = 0;
+  for (const c of text) w += c > '\u2e7f' ? 1 : /[iljftrI.,:;'|!()[\]\- ]/.test(c) ? 0.36 : /[mwMW@%…]/.test(c) ? 0.9 : /[A-Z]/.test(c) ? 0.68 : 0.57;
+  return w;
+}
 
 /** a place is kept this long after the last one of its project stopped working there */
 export const ZONE_HOLD_MS = 600_000;

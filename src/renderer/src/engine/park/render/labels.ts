@@ -39,19 +39,28 @@ export function drawName(ctx: CanvasRenderingContext2D, text: string, x: number,
   return { x: x - w / 2, y: y - s / 2, w, h: s };
 }
 
-/** dark ink on wood: a project's name on its board, `s` px high, its middle at (x, y) */
+/**
+ * Dark ink on wood: a project's name on its board, the letters `s` px high, their middle at (x, y); `flat`: how
+ * much of their height is left where the face does not look straight at the viewer. Never wider than `room`: a
+ * little too long and the letters are smaller, more than that and the end is left out.
+ */
 const BOARD_INK = '#43342a';
-export function drawBoardName(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, s: number, d: number): void {
-  ctx.font = `500 ${s}px ${FONT}`;
+/** … and so much smaller at the least */
+const SQUEEZE = 0.92;
+export function drawBoardName(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, s: number, flat: number, room: number): void {
+  ctx.font = `600 ${s}px ${FONT}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.lineJoin = 'round';
-  // a name longer than its board is read beside it as well
-  ctx.lineWidth = Math.max(2 * d, s * 0.3);
-  ctx.strokeStyle = 'rgba(255,250,238,0.78)';
-  ctx.strokeText(text, x, y);
+  let w = ctx.measureText(text).width;
+  for (let l = [...text.replace(/…$/, '')]; w * SQUEEZE > room && l.length > 1; w = ctx.measureText(text).width) {
+    l = l.slice(0, -1);
+    text = `${l.join('').trimEnd()}…`;
+  }
+  const k = Math.min(1, room / w);
+  ctx.setTransform(k, 0, 0, k * flat, x, y);
   ctx.fillStyle = BOARD_INK;
-  ctx.fillText(text, x, y);
+  ctx.fillText(text, 0, 0);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
 }
 
 const clampTail = (v: number, max: number): number => Math.max(0, Math.min(max, v));
