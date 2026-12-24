@@ -75,8 +75,9 @@ async function waitForRestingFigure(page: Page): Promise<void> {
   await expect.poll(async () => (await personOf(page, 'demo-sleepy'))?.spot ?? null, { timeout: 30_000 }).not.toBeNull();
 }
 
-/** where a click meets demo-sleepy, read again each time: the panel changes the picture's size */
+/** where a click meets demo-sleepy, read again each time: the panel changes the picture's size, and until the island rests they go on under the pointer */
 async function sleepyPoint(page: Page): Promise<{ x: number; y: number }> {
+  await atRest(page);
   let at: { x: number; y: number } | null = null;
   await expect.poll(async () => (at = await personPoint(page, 'demo-sleepy')), { timeout: 15_000 }).not.toBeNull();
   return at!;
