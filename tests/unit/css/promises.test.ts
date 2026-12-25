@@ -30,6 +30,10 @@ describe('the pulse', () => {
     expect(ring).toMatch(/animation: ao-pulse/);
     expect(ring).toMatch(/opacity: 0;/);
   });
+
+  it('stands still while the window is not the one in use', () => {
+    expect(block('.is-away .ao-dot.is-pulsing::after {')).toContain('animation: none');
+  });
 });
 
 describe('the box for what is laid out ahead', () => {

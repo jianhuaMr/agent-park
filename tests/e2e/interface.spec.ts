@@ -378,6 +378,22 @@ test('Esc puts away one thing at a time: what lies on top, the card, the panel; 
   await search.press('Escape');
   await expect(search).toHaveValue('');
   await expect(panel).toBeVisible();
+
+  // the only one a search finds is chosen once: put away they stay away, however often there is news of them
+  const coder = (await agentsOf(page)).find((a) => a.id === 'demo-coder')!;
+  await search.fill(coder.displayName);
+  await expect.poll(() => selected(page)).toBe('demo-coder');
+  await search.blur();
+  await page.keyboard.press('Escape');
+  await expect.poll(() => selected(page)).toBeNull();
+  await page.waitForTimeout(6000);
+  expect(await selected(page)).toBeNull();
+
+  // nothing in the window goes on moving when it is not the one in use
+  await page.evaluate(() => (globalThis as unknown as EventTarget).dispatchEvent(new Event('blur')));
+  await expect(page.locator('html')).toHaveClass(/is-away/, { timeout: 6000 });
+  await page.evaluate(() => (globalThis as unknown as EventTarget).dispatchEvent(new Event('focus')));
+  await expect(page.locator('html')).not.toHaveClass(/is-away/);
   expect(pageErrors).toEqual([]);
 });
 

@@ -18,7 +18,7 @@ import { PhotoPreview } from './components/PhotoPreview';
 import { SettingsDialog } from './components/SettingsDialog';
 import { SidePanel } from './components/SidePanel';
 import { TopBar } from './components/TopBar';
-import { isTypingTarget, useMediaQuery, useT } from './hooks';
+import { isTypingTarget, useAway, useMediaQuery, useT } from './hooks';
 import { escapeStep } from './lib/escape';
 import { NARROW_QUERY } from './lib/narrow';
 import { buildPeople, peopleIds } from './lib/people';
@@ -145,6 +145,7 @@ export function App(): React.JSX.Element {
   useKeyboard();
   usePanelAhead();
   useFacesAhead();
+  useAway();
   usePhotoAhead();
 
   useEffect(() => {

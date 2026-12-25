@@ -294,6 +294,10 @@ html:not(.is-mac) ::-webkit-scrollbar-corner {
   opacity: 0;
   animation: ao-pulse 1.6s ease-out infinite;
 }
+/* nobody looks: it would go on being drawn for as long as somebody waits */
+.is-away .ao-dot.is-pulsing::after {
+  animation: none;
+}
 @keyframes ao-pulse {
   0% {
     opacity: 0.5;
