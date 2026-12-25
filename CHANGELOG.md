@@ -25,6 +25,8 @@
 ### 开发记录
 - `6f7b92b` [Park] Sharper, rounder and finer: people, the round tables and three trees
   - 为什么：高清屏上画面是放大出来的，近看有折角，沙地像木地板；手、鞋、杯子和键盘太粗。画风、颜色和位置不变。
+- `7368a70` [Docs] v0.1.4: what the sample is to show, what it costs, and its version
+  - 为什么：小样要靠看来验收，所以先写清范围、量过的代价和改过的测试。
 
 ## v0.1.3 — 2026-12-25
 
