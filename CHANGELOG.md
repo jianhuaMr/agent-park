@@ -285,6 +285,8 @@
   - 为什么：清单要写明看过什么、没看过什么。
 - `b02eb3c` [Fix] Whatever is asked for while the window leaves full screen is done, and it never gets stuck there
   - 为什么：退出全屏的动画途中再按快捷键会当场收起；刚要进全屏就关窗口，之后可能关不掉；启动时读很长的历史会被当成睡过。
+- `13796db` [Test] The details are asked for once the card has the keyboard
+  - 为什么：很慢的机器上按键有一次落到了页面上，详情没打开，重试就过；推断是人正走进来时卡片有一瞬间没有位置。
 
 ## v0.1.1 — 2026-12-24
 
