@@ -141,10 +141,10 @@ describe('mainCloseAction (closing the main window)', () => {
     }
   });
 
-  it('macOS: hides (no tray notice), with or without a menu bar icon; closes in native full screen', () => {
+  it('macOS: hides (no tray notice), with or without a menu bar icon; out of native full screen first', () => {
     expect(mainCloseAction({ ...base, platform: 'darwin' })).toBe('hide');
     expect(mainCloseAction({ ...base, platform: 'darwin', hasTray: false })).toBe('hide');
-    expect(mainCloseAction({ ...base, platform: 'darwin', fullScreen: true })).toBe('close');
+    expect(mainCloseAction({ ...base, platform: 'darwin', fullScreen: true })).toBe('leaveAndHide');
   });
 });
 

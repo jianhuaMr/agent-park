@@ -54,6 +54,7 @@ import {
 import { mainPageLook, mainWindowLook, ON_EVERY_SPACE, tellFullScreen, widgetWindowLook } from './macWindow';
 import { HEARTBEAT_E2E, RendererGuard } from './rendererGuard';
 import { keepThrottlingInStep, type ThrottlingHandle } from './throttling';
+import { installTextMenu } from './textMenu';
 import { bringAppForwardOnShow, dragArea, isBlockedDevShortcut, isHttpUrl, willNavigatePlan, mainCloseAction, pendingMainMovePlan, toggleMainPlan, widgetClosedOutsideApp } from './windowPolicy';
 
 function samePlacement(a: WidgetPlacement | undefined, b: WidgetPlacement | undefined): boolean {
@@ -231,6 +232,9 @@ export class WindowManager {
       });
       if (action === 'close') return;
       event.preventDefault();
+      // on its way out of full screen already
+      if (this.putAway) return;
+      if (action === 'leaveAndHide') return this.leaveFullScreen(win, () => win.hide());
       win.hide();
       if (action === 'hideToTray' && !this.state.closeHintShown) {
         this.state.closeHintShown = true;
@@ -239,9 +243,13 @@ export class WindowManager {
       }
     });
     win.on('closed', () => {
-      if (this.main === win) this.main = null;
+      if (this.main === win) {
+        this.main = null;
+        this.putAway = null;
+      }
       if (!this.disposed) this.deps.onMainFullScreen?.();
     });
+    installTextMenu(win, process.platform, () => this.deps.settings.locale());
     // (v0.3.0) a crashed / hung / failed page is loaded again, then a static fallback page
     new RendererGuard({
       win,
@@ -257,8 +265,22 @@ export class WindowManager {
     return win;
   }
 
+  /** what happens to the main window once it is out of full screen; null: it stays */
+  private putAway: (() => void) | null = null;
+  private leaveFullScreen(win: BrowserWindow, then: () => void): void {
+    this.putAway = then;
+    win.once('leave-full-screen', () => {
+      const go = this.putAway;
+      this.putAway = null;
+      if (!win.isDestroyed()) go?.();
+    });
+    win.setFullScreen(false);
+  }
+
   showMain(): BrowserWindow | null {
     if (this.disposed) return null;
+    // asked for again while it was still leaving full screen to be put away
+    this.putAway = null;
     const win = this.createMain();
     // (v0.3.0) take the pending move and the window's state before app.show() / restore(): both
     // make it visible again (and fire 'show' / 'restore', which clear the pending move)
@@ -317,10 +339,8 @@ export class WindowManager {
       if (plan.hideApp) app.hide();
       else win.hide();
     };
-    if (plan.leaveFullScreen) {
-      win.once('leave-full-screen', hide);
-      win.setFullScreen(false);
-    } else hide();
+    if (plan.leaveFullScreen) this.leaveFullScreen(win, hide);
+    else hide();
   }
 
   isMainFocused(): boolean {

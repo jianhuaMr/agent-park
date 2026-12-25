@@ -163,15 +163,16 @@ export interface MainCloseInput {
 
 /**
  * What closing the main window does.
- * - 'close': really close it (quitting; Windows/Linux without a tray; macOS in native full
- *   screen, where hiding would leave an empty Space behind).
+ * - 'close': really close it (quitting; Windows/Linux without a tray).
  * - 'hideToTray': Windows/Linux with a tray; the first time a notification says where it went.
  * - 'hide': macOS. The app stays in the Dock and the menu bar as before, but reopening is
  *   instant and the office keeps its view state instead of reloading.
+ * - 'leaveAndHide': the same out of native full screen, which has to end first: hiding would leave an
+ *   empty Space behind.
  */
-export function mainCloseAction(input: MainCloseInput): 'close' | 'hideToTray' | 'hide' {
+export function mainCloseAction(input: MainCloseInput): 'close' | 'hideToTray' | 'hide' | 'leaveAndHide' {
   if (input.quitting) return 'close';
-  if (input.platform === 'darwin') return input.fullScreen ? 'close' : 'hide';
+  if (input.platform === 'darwin') return input.fullScreen ? 'leaveAndHide' : 'hide';
   return input.hasTray ? 'hideToTray' : 'close';
 }
 
