@@ -23,6 +23,7 @@ const PEOPLE = 16;
 const LINES = 12;
 /** faces drawn before anybody asks */
 const FACES = 40;
+const SETTLE_MS = 1500;
 
 /** drawn once, away from the page, and only its elements kept: no clocks, no handlers, no names to be found by */
 export function still(what: ReactElement): HTMLElement | null {
@@ -76,18 +77,26 @@ function* list(): Chore {
 /** the faces of whoever is here, for the name card: it opens while the island flies to them, and then nothing is drawn */
 export function useFacesAhead(): void {
   useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // not among the first pictures, which show how fast the card is; and once for many who come together
+    const soon = (): void => void (timer ??= setTimeout(ask, SETTLE_MS));
     const ask = (): void => {
-      if (!peopleReady()) return;
+      timer = undefined;
+      if (!peopleReady() || later.slow) return;
       const { order, agents, staff } = officeStore.getState();
       for (const id of order.slice(0, FACES)) {
         const a = agents[id];
         if (a && a.status !== 'offline') parkAvatar(a.avatarSeed, CARD_FACE, { kind: a.kind, appearance: staffOfAgent(staff, a)?.appearance });
       }
     };
-    ask();
-    return officeStore.subscribe((s, was) => {
-      if (s.order !== was.order || s.staff !== was.staff) ask();
+    soon();
+    const off = officeStore.subscribe((s, was) => {
+      if (s.order !== was.order || s.staff !== was.staff) soon();
     });
+    return () => {
+      off();
+      clearTimeout(timer);
+    };
   }, []);
 }
 

@@ -24,6 +24,8 @@ export class Later {
   private readonly soon: Chore[] = [];
   private readonly rest: Chore[] = [];
   private planned = false;
+  /** the card was found far behind: it is given nothing that nobody has asked for yet */
+  slow = false;
 
   add(chore: Chore, soon = false): void {
     (soon ? this.soon : this.rest).push(chore);

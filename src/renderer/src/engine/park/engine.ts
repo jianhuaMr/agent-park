@@ -1186,6 +1186,7 @@ export class ParkEngine implements OfficeEngine {
   /** the card is far behind: when it is done with this picture, and how long the next one waits for the rest of the window */
   private lookAfter(): void {
     const there = this.gpu.mark(true);
+    later.slow = true;
     this.breath.painted(performance.now(), () => this.gpu.lost || there());
     const look = (): void => {
       if (!this.destroyed && !this.breath.look(performance.now())) setTimeout(look, LOOK_MS);
