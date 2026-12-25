@@ -694,12 +694,12 @@ describe('the pointer', () => {
     expect(late).toBeLessThan(0.7);
   });
 
-  it('goes to the words of one of many people and rests there: they stay under it, and nobody comes and goes', async () => {
+  describe('goes to the words of one of many people and rests there: they stay under it, and nobody comes and goes', () => {
     const states: Partial<AgentSnapshot>[] = [waiting, delivered(now() - 60_000), { ...failed, lastError: 'made up, a longer text of what went wrong here' }, {}];
-    const bad: string[] = [];
     let [n, signs] = [0, 0];
     // how many, how long their names are, and from where: in each of these somebody came and went for ever
-    for (const [many, long, yaws] of [[30, 2, [0, 45, 90, 135, 180, 225, 270, 315]], [30, 14, [180]], [20, 8, [70, 180, 250]], [24, 20, [250]]] as const) {
+    it.each([[30, 2, [0, 45, 90, 135]], [30, 2, [180, 225, 270, 315]], [30, 14, [180]], [20, 8, [70, 180, 250]], [24, 20, [250]]] as const)('%i people, names of %i letters, from %j', async (many, long, yaws) => {
+      const bad: string[] = [];
       const p = new Park();
       p.e.setAgents(Array.from({ length: many }, (_, i) => at(`a${i}`, { displayName: `Na${i}`.padEnd(long, 'x'), ...states[i % 4] })));
       await p.run(60);
@@ -724,11 +724,12 @@ describe('the pointer', () => {
           if (p.told.join() !== id || under(p, q) !== id || !right(p, q)) bad.push(`${many} people from ${yaw}, ${id}: told ${p.told.map(String)}, there ${under(p, q)}`);
         }
       }
-    }
-    expect(n).toBeGreaterThan(150);
-    expect(bad).toEqual([]);
-    // the words of those who wait are pushed away by that as good as never
-    expect(signs / n).toBeLessThan(0.02);
+      expect(bad).toEqual([]);
+    });
+    it('the words of those who wait are pushed away by that as good as never', () => {
+      expect(n).toBeGreaterThan(150);
+      expect(signs / n).toBeLessThan(0.02);
+    });
   });
 
   it('moves on by a px right after the island stood, when nothing has found its place yet: that is not the last word', async () => {
@@ -961,9 +962,9 @@ describe('a click', () => {
     expect(p.props('duckWalk').length).toBe(1);
   });
 
-  it('three times on one of the two that a wave has called side by side means that one', async () => {
+  describe('three times on one of the two that a wave has called side by side means that one', () => {
     let [n, crossed] = [0, 0];
-    for (const yaw of [0, 60, 120, 180, 240, 300])
+    it.each([0, 60, 120, 180, 240, 300])('from %i', async (yaw) => {
       for (const wait of [0.4, 0.8, 1.4, 2.6, 3.4])
         for (const index of [0, 1]) {
           const p = await garden();
@@ -983,9 +984,12 @@ describe('a click', () => {
           expect(touch.mock.calls.map(([kind, i]) => `${kind} ${i}`), `from ${yaw}, ${wait} s after the wave`).toEqual(Array(3).fill(name(h)));
           n++;
         }
-    expect(n).toBeGreaterThan(20);
-    // or this test says nothing: the other one, or the water, was there at some of the later clicks
-    expect(crossed).toBeGreaterThan(5);
+    });
+    it('and the other one, or the water, was there at some of the later clicks', () => {
+      expect(n).toBeGreaterThan(20);
+      // or these tests say nothing
+      expect(crossed).toBeGreaterThan(5);
+    });
   });
 
   it('beside a duck is the water, and so is one where a duck was long ago', async () => {
@@ -1750,27 +1754,23 @@ describe('a drag that begins on somebody', () => {
     expect(p.e.selected).toBeNull();
   });
 
-  it('keeps the point that was pressed under the hand, from every side, quick and slow, also on a finer display', async () => {
-    let n = 0;
-    for (const dpr of [1, 1.5]) {
-      Object.assign(window, { devicePixelRatio: dpr });
-      for (const [yaw, pitch] of [[0, 34], [135, 34], [250, 34], [0, 15], [135, 68]] as const)
-        for (const along of ['x', 'y'] as const)
-          for (const rate of [3, 14]) {
-            const p = await seated([at('x')]);
-            // the middle of the lawn: there is room to every side
-            p.look(yaw, pitch);
-            await p.run(0.5);
-            expect(p.e.orbit.view.dpr).toBe(dpr);
-            const seat = { ...p.a('x') };
-            const off = await carry(p, 'x', swing(pitch < 20 ? 12 : 40, along, rate), 1.3);
-            expect(Math.hypot(p.a('x').x - seat.x, p.a('x').z - seat.z)).toBeGreaterThan(0.05);
-            expect(off, `from ${yaw}, ${pitch}, ${along} ${rate}`).toBeLessThan(0.1);
-            p.letGo();
-            n++;
-          }
-    }
-    expect(n).toBe(40);
+  it.each(
+    [1, 1.5].flatMap((dpr) => ([[0, 34], [135, 34], [250, 34], [0, 15], [135, 68]] as const).map(([yaw, pitch]) => [dpr, yaw, pitch] as const))
+  )('keeps the point that was pressed under the hand, quick and slow: a display of %f, from %i, %i', async (dpr, yaw, pitch) => {
+    Object.assign(window, { devicePixelRatio: dpr });
+    for (const along of ['x', 'y'] as const)
+      for (const rate of [3, 14]) {
+        const p = await seated([at('x')]);
+        // the middle of the lawn: there is room to every side
+        p.look(yaw, pitch);
+        await p.run(0.5);
+        expect(p.e.orbit.view.dpr).toBe(dpr);
+        const seat = { ...p.a('x') };
+        const off = await carry(p, 'x', swing(pitch < 20 ? 12 : 40, along, rate), 1.3);
+        expect(Math.hypot(p.a('x').x - seat.x, p.a('x').z - seat.z)).toBeGreaterThan(0.05);
+        expect(off, `${along} ${rate}`).toBeLessThan(0.1);
+        p.letGo();
+      }
   });
 
   it('takes hold of the point that was pressed, also of somebody who walks on before the hand moves', async () => {
