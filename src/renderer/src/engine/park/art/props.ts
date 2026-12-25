@@ -5,6 +5,7 @@
  * Every model looks toward +z and is whole from all sides. Things that stand or lie have y = 0 at
  * the bottom; things that fly turn around their middle.
  */
+import { cupOn, HANDLE } from './cup';
 import { mixHex } from '../../core/palette';
 import { mulberry32 } from '../../core/rng';
 import type { PropKind } from '../sim/stage';
@@ -328,16 +329,6 @@ function sign(m: Mesher, col: string, tint: number): void {
     // the grain, at the back only: the front is for the name
     for (const k of [-0.05, 0.02, 0.06]) m.line([[-w / 2 + 0.04, k, -0.0225], [w / 2 - 0.05 - Math.abs(k), k, -0.0225]], 0.7, '#b89a78');
   }, 0, -lean);
-}
-
-/** what is in a cup */
-export const COFFEE = '#b08a70';
-/** as the ones on the tables, with something in it */
-function cup(m: Mesher, col: string): void {
-  m.tube([{ y: 0, rx: 0.042 }, { y: 0.095, rx: 0.046 }], col, { n: 12, edge: 0.7 });
-  m.outline = 0;
-  m.tube([{ y: 0.0955, rx: 0.038 }, { y: 0.096, rx: 0.038 }], COFFEE, { n: 12 });
-  m.outline = 1;
 }
 
 /** it stands on its bottom */
@@ -885,7 +876,7 @@ function made(kind: PropKind, tint: number, bend: number): MeshData {
       return joined(m.build(), duckMesh(0.055, bend));
     }
     case 'sign': sign(m, col, tint); break;
-    case 'cup': cup(m, col); break;
+    case 'cup': cupOn(m, col, HANDLE); break;
     case 'apple': appleOn(m, col); break;
     case 'riceBall': riceBallOn(m, col); break;
     case 'cookie': cookieOn(m, col); break;

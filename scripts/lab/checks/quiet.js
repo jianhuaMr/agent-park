@@ -8,7 +8,7 @@ const r = await page.evaluate(async () => {
   gpu.mark = () => { const t = performance.now(); return () => performance.now() - t > 450; };
   e.paint = function (...a) {
     const t = performance.now();
-    if (e.orbit.busy) busy = t - t0;
+    if (e.orbit.busy) busy = Math.round(t - t0);
     at.push(Math.round(t - t0));
     while (performance.now() - t < 150);
     return paint.apply(this, a);

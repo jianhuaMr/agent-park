@@ -55,7 +55,8 @@ describe('the still park', () => {
         if (t) expect(Math.hypot(c.x - t.x, c.z - t.z)).toBeLessThan(0.3);
         const { verts, lines } = c.mesh;
         expect(verts.length).toBeGreaterThan(0);
-        expect(lines.length).toBeGreaterThan(0);
+        // marks of the pen; the round trees have painted leaves instead
+        if (t?.kind !== 'round') expect(lines.length).toBeGreaterThan(0);
         for (let k = 0; k < verts.length; k += VERT) {
           expect(Math.hypot(verts[k]! - c.x, verts[k + 1]! - c.y, verts[k + 2]! - c.z)).toBeLessThan(c.r + 1e-4);
           expect(verts[k + 14]).toBe(0);

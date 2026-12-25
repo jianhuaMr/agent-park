@@ -166,18 +166,16 @@ float h11(float p){ p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return fr
 // the chance number of a whole place, and between two neighbours of a row
 float chance(vec2 at){ return textureLod(uNoise, (at + vec2(${NX / 2}.5, ${NY / 2}.5)) * vec2(${(1 / NX).toFixed(10)}, ${(1 / NY).toFixed(12)}), 0.0).r; }
 float vn(vec2 p){ vec2 i = floor(p), f = p - i; return chance(i + f*f*(3.0-2.0*f)); }
-// one layer of brush dabs: rows of overlapping strokes along angle a; -0.5..0.5
+// one layer of brush dabs: long strokes along angle a that run into each other; -0.5..0.5
 float dabs_(vec2 p, float a, float w, float seed){
   float c = cos(a), s = sin(a);
   vec2 q = vec2(p.x*c + p.y*s, -p.x*s + p.y*c) / w;
-  q.y += (vn(vec2(q.x * 0.7, seed)) - 0.5) * 0.5;
-  float row = floor(q.y);
-  float len = 3.0 + 3.0 * h11(row * 3.7 + seed);
-  float u = q.x / len + h11(row * 9.1 + seed) * 7.0;
-  float id = floor(u), f = u - id;
-  float v = chance(vec2(id - 1.0 + smoothstep(0.0, 0.18, f), row + seed)) - 0.5;
-  float bristle = (vn(vec2(q.x * 0.5, q.y * 7.0 + seed)) - 0.5) * uPen.y;
-  return v + bristle * 0.35 + (0.5 - f) * 0.25;
+  q.y += (vn(vec2(q.x * 0.35, seed)) - 0.5) * 0.9;
+  // slanted against each other, so that no two of them end in one line; firm along their sides, soft where they end
+  vec2 p2 = vec2(q.x * 0.21 + q.y * 0.37, q.y + seed), i = floor(p2), f = p2 - i;
+  float v = chance(i + vec2(smoothstep(0.0, 0.7, f.x), smoothstep(0.18, 0.82, f.y))) - 0.5;
+  float bristle = (vn(vec2(q.x * 0.45, q.y * 7.0 + seed)) - 0.5) * uPen.y;
+  return v + bristle * 0.4;
 }
 // the strokes as seen from one side (h) of the model, looking down 34 degrees
 vec2 from(vec2 h){ return vec2(dot(vT.xz, vec2(h.y, -h.x)), ${CE} * vT.y - ${SE} * dot(vT.xz, h)); }
@@ -239,7 +237,7 @@ float shade(vec3 w, vec3 n){
 // what lies level in the park, most of the picture: the lawn, water, ways, blankets. Without a single
 // branch: a small card works on far more pixels at once then
 void main(){
-  bool lawn = vPaint > 0.5 && vPaint < 1.5, water = vPaint > 1.5;
+  bool lawn = vPaint > 0.5 && vPaint < 1.5, water = vPaint > 1.5 && vPaint < 2.5, sand = vPaint > 4.5;
   vec3 c = vC;
   // the lawn: patches of a lighter and a deeper green with soft watercolour edges
   float a = vn(water ? vW.xz * 0.8 + 5.0 : vW.xz * 0.23 + 3.1);
@@ -247,7 +245,10 @@ void main(){
   c = mix(c, c * vec3(0.90, 0.945, 0.86), lawn ? smoothstep(0.47, 0.56, b) : 0.0);
   c = mix(c, c * vec3(1.055, 1.03, 0.98), lawn ? 1.0 - smoothstep(0.30, 0.40, b) : 0.0);
   c = mix(c, c * vec3(0.86, 0.94, 0.98), water ? smoothstep(0.45, 0.6, a) : 0.0);
-  c *= 1.0 + dabs_(from(uHold), lawn ? 0.42 : -0.42, lawn ? 0.26 : 0.1, lawn ? 2.0 : 0.0) * (lawn ? 0.055 : water ? 0.0 : 0.085);
+  c *= 1.0 + dabs_(from(uHold), lawn ? 0.42 : -0.42, lawn ? 0.26 : sand ? 0.34 : 0.1, lawn ? 2.0 : 0.0) * (lawn ? 0.055 : water ? 0.0 : sand ? 0.05 : 0.085);
+  // sand: fine specks, a darker one here and there
+  float speck = vn(vW.xz * 38.0);
+  c *= 1.0 - (sand ? (smoothstep(0.88, 0.94, speck) * 0.06 - smoothstep(0.86, 0.94, 1.0 - speck) * 0.025) * uPen.y : 0.0);
   float away = 1.0 - smoothstep(0.08, 0.2, uSun.y);
   float g = max(away * 0.82, shade(vW, vec3(0.0, 1.0, 0.0)) * (1.0 - away) * 0.86);
   c *= mix(vec3(1.0), vec3(0.70, 0.715, 0.85), g);
@@ -263,15 +264,16 @@ void main(){
 #endif
   vec3 c = vC;
   float brush = 0.0;
-  if (vPaint < 2.5) {
+  if (vPaint < 2.5 || vPaint > 3.5) {
+    bool wood = vPaint > 3.5 && vPaint < 4.5;
     float ndl = dot(n, uSun.xyz);
     float soft = 1.0 - vFlat;
     float away = 1.0 - smoothstep(mix(0.08, -0.12, soft), mix(0.2, 0.42, soft), ndl);
     float lit = smoothstep(mix(0.6, 0.62, soft), mix(0.7, 0.95, soft), ndl);
     float ang = vFlat > 0.5 ? (tn.y > 0.5 ? -0.42 : 1.5708) : 0.9;
     float seed = vFlat > 0.5 ? floor(tn.x * 2.0 + tn.z * 5.0) : 4.0;
-    brush = strokes(tn, ang, vFlat > 0.5 ? 0.1 : 0.085, seed);
-    c *= 1.0 + brush * 0.085;
+    brush = strokes(tn, wood && (vFlat < 0.5 || tn.y < 0.5) ? 1.5708 : wood ? 0.0 : ang, wood ? 0.035 : vFlat > 0.5 ? 0.1 : 0.085, seed);
+    c *= 1.0 + brush * (wood ? 0.15 : 0.085);
     c = mix(c, vec3(1.0, 0.975, 0.90), 0.13 * lit * soft);
     float g = away * 0.82;
     if (away < 0.99) g = max(g, shade(vW, n) * (1.0 - away) * 0.86);

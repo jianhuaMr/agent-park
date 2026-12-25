@@ -1,7 +1,7 @@
 {
   "name": "agent-park",
   "productName": "Agent Park",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "A park on your desktop where your local Claude Code agents work together",
   "private": true,
   "type": "module",

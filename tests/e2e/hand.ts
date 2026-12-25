@@ -292,12 +292,27 @@ export async function waitForStillness(page: Page): Promise<void> {
     .toBeLessThanOrEqual(1);
 }
 
-/** Four seconds without a picture (one may fall on a new minute, one after the camera came to rest). */
+/** a breath of wind crosses the island (sim/wind.ts): it comes by itself soon after the pointer was there, and is painted */
+const blows = (page: Page): Promise<boolean> =>
+  page.evaluate(() => (globalThis as unknown as { __aoEngine: { sim: { plays: { wind: { blows: boolean } } } } }).__aoEngine.sim.plays.wind.blows);
+
+/**
+ * Four seconds without a picture (one may fall on a new minute, one after the camera came to rest).
+ * A breath of wind that falls into them is something that moves: then they are counted once more after it.
+ */
 export async function expectNothingPainted(page: Page, when: string): Promise<void> {
-  await waitForStillness(page);
-  const p0 = await paints(page);
-  await page.waitForTimeout(4000);
-  expect((await paints(page)) - p0, `pictures painted while nothing moves: ${when}`).toBeLessThanOrEqual(2);
+  for (let tries = 0; ; tries++) {
+    await waitForStillness(page);
+    const p0 = await paints(page);
+    let wind = await blows(page);
+    // a gust takes more than five seconds: a look at the start and at the end sees every one
+    await page.waitForTimeout(4000);
+    const n = (await paints(page)) - p0;
+    wind ||= await blows(page);
+    if (wind && tries < 3) continue;
+    expect(n, `pictures painted while nothing moves: ${when}`).toBeLessThanOrEqual(2);
+    return;
+  }
 }
 
 /* -------------------------------------------- start -------------------------------------------- */

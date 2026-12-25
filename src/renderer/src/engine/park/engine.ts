@@ -67,8 +67,8 @@ const WALK_FPS = 60;
 const WIDGET_FPS = 15;
 /** the longest step of what moves by itself (s) */
 const LONGEST = 0.1;
-/** the painted picture never has more pixels than this; larger windows scale it up (names stay sharp) */
-const MAX_PIXELS = 4.2e6;
+/** the painted picture never has more pixels than this: a window over all of a 4K screen gets every one of its own; larger ones scale it up (names stay sharp) */
+const MAX_PIXELS = 8.3e6;
 /** ms after its last movement until the camera counts as resting (and the kept picture is made);
  *  longer while a hand still holds it */
 const REST_MS = 120;
