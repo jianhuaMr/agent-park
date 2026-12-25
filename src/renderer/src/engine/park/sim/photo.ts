@@ -1,6 +1,6 @@
 /** The group photo (pure): where everybody stands in front of the big tree, and whose face cannot be seen. */
 import type { PathFinder } from '../world/path';
-import { TREE, type Spot } from '../world/map';
+import { PARK_MAP, TREE, type Spot } from '../world/map';
 
 export const PHOTO_MAX = 16;
 /** the camera of the photo looks down at least this much: below it the front row hides the back row */
@@ -57,6 +57,9 @@ const HAIR = { over: 0.03, r: 0.32 };
 const EYES = { ahead: 0.23, under: 0.03, r: 0.15 };
 /** the trunk of the big tree */
 const TRUNK = { r: 0.34, top: 2.7 };
+/** the pines: unlike the other crowns theirs hang down to the height of a face. Rounds of needles, the lowest first: middle and radius (art/scenery.ts) */
+const NEEDLES = [0, 1, 2, 3].map((i) => ({ y: 0.72 + i * 0.55, r: 0.84 - i * 0.18 }));
+const PINES = PARK_MAP.trees.filter((t) => t.kind === 'pine');
 /** points looked at on every head, and on every face, evenly spread over a disc */
 const DOTS = 40;
 const DOT_X = Array.from({ length: DOTS }, (_, i) => Math.sqrt((i + 0.5) / DOTS) * Math.cos(i * 2.39996));
@@ -105,11 +108,18 @@ class Crowd {
   private readonly posts: number[] = [];
   private readonly around: Body[] = [];
   private readonly trunk: Body;
+  /** as many as there are rounds of needles, on their places */
+  private readonly needles: { at: Body; y: number; r: number }[] = [];
   constructor(yaw: number) {
     this.s = Math.sin(yaw);
     this.c = Math.cos(yaw);
     this.trunk = { side: 0, depth: 0, head: 0, hair: 0, low: 0, high: TRUNK.top, headR: 0, hairR: 0, bodyR: TRUNK.r, eyes: 0, ahead: 0, eyesR: 0 };
     this.move(this.trunk, TREE.x, TREE.z);
+    for (const t of PINES) {
+      const at = { ...this.trunk };
+      this.move(at, t.x, t.z);
+      for (const n of NEEDLES) this.needles.push({ at, y: n.y * t.s, r: n.r * t.s });
+    }
   }
   add(p: Shape): Body {
     const { hip, scale } = p;
@@ -137,8 +147,8 @@ class Crowd {
   }
   /**
    * Whether more than `most` of the head of `f`, or of the eyes and all around them, is hidden by heads and
-   * bodies or the trunk, for a camera that looks down any of `pitches`. Raised arms, hats and leaves are not
-   * counted.
+   * bodies, the trunk or a pine, for a camera that looks down any of `pitches`. Raised arms, hats and the
+   * leaves of the other trees are not counted.
    * `by`: only somebody new there can have changed it, and without them it was not so
    */
   hides(f: Body, pitches: readonly number[], most: Most, by?: Body): boolean {
@@ -176,6 +186,7 @@ class Crowd {
     }
     for (let k = 0; k < around.length; k++) this.stand(around[k]!, sp, cp);
     this.post(trunk, 0, TRUNK.top, TRUNK.r, sp, cp);
+    for (const n of this.needles) this.post(n.at, n.y, n.y, n.r, sp, cp);
     return posts.length > 0 && this.covered(most);
   }
   private stand(o: Body, sp: number, cp: number): void {
@@ -233,8 +244,8 @@ export function hiddenFaces(group: readonly Shape[], others: readonly Shape[], y
   return faces.filter((f) => crowd.hides(f, [pitch], HALF)).length;
 }
 
-/** new places are taken for cameras that look down this much: what hides a face may be higher than another one */
-const PITCHES = [PHOTO_PITCH_MIN, PHOTO_PITCH_MIN + 0.15];
+/** new places are taken for cameras that look down this much: what hides a face may be higher than another one, and a pine is higher than everybody */
+const PITCHES = [PHOTO_PITCH_MIN, PHOTO_PITCH_MIN + 0.15, PHOTO_PITCH_MIN + 0.5];
 /** … and with less of a face hidden than the half that counts: hair and raised arms differ from the average */
 const CLEAR: Most = { head: 0.3 * DOTS, eyes: 0.3 * DOTS };
 /** where else somebody may stand: beside and in front of their place, the nearest first */

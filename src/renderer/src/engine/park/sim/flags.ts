@@ -13,6 +13,8 @@ export const FLAG_SCALE = 0.72;
 export const POP_S = 0.55;
 /** the middle of a person stays this far from a row */
 const ASIDE = 0.21;
+/** a row so far behind somebody who sits on the ground is seen over their head from the front (x and z added up, m) */
+const LOW = 1.6;
 /** places on the lawn that are likely enough to be taken */
 const LAWN = 14;
 
@@ -51,6 +53,7 @@ export class FlagRows {
   readonly sets = new Map<AgentId, FlagSet>();
   private readonly rows = new Map<string, Row>();
   private readonly seats: Spot[];
+  private readonly close: ReadonlySet<Spot>;
   /** the places of the map where people have lists: their rows are worked out ahead */
   private readonly ahead: Spot[];
   /** seats somebody has whose rows are not worked out: nobody is to stand there when a list comes */
@@ -58,6 +61,7 @@ export class FlagRows {
   constructor(private readonly map: ParkMap) {
     const park = map.kind === 'park';
     this.seats = [...map.desks, ...(map.me ? [map.me] : []), ...map.teams.flat(), ...map.zones.flatMap((z) => z.seats), ...map.leisure, ...map.naps, ...(park ? Array.from({ length: LAWN }, (_, i) => map.lawn(i)) : [])];
+    this.close = new Set(map.zones.flatMap((z) => z.seats));
     this.ahead = park ? [...map.desks, ...map.teams.map((t) => t[0]!)] : [];
   }
 
@@ -120,6 +124,8 @@ export class FlagRows {
     const widest = this.gapOf(spot);
     const f: Pt = [Math.sin(spot.yaw), Math.cos(spot.yaw)];
     const r: Pt = [f[1], -f[0]];
+    // at work on a patch of the lawn, with somebody close on either side
+    const lawn = this.close.has(spot) && spot.seat === 'ground';
     let best: Row | null = null;
     let cost = Infinity;
     // the rows that can come close at all
@@ -145,7 +151,7 @@ export class FlagRows {
           if (Math.hypot(q.x + q.dx * p - px, q.z + q.dz * p - pz) < 0.13) return;
         }
         // from the front view: rather not behind somebody's back
-        for (const s of this.seats) if (px + pz < s.x + s.z && Math.abs(px - pz - s.x + s.z) < 0.48 && s.x + s.z - px - pz < 2.2) c += 0.3;
+        for (const s of this.seats) if (px + pz < s.x + s.z && Math.abs(px - pz - s.x + s.z) < 0.48 && s.x + s.z - px - pz < (lawn && s.seat === 'ground' ? LOW : 2.2)) c += 0.3;
         if (c >= cost) return;
       }
       cost = c;
@@ -156,7 +162,10 @@ export class FlagRows {
       const gap = widest * k;
       for (const [i, side] of [0, 0.28, -0.28, 0.5, -0.5, 0.7, -0.7, 0.9, -0.9, 1.05, -1.05].entries()) for (const back of [0.15, 0.42, 0.5, 0.62, 0.78, 0.95, 1.15]) look(gap, -back, side, r, i * 0.05 + back * 0.4);
       for (const side of [0.55, -0.55, 0.68, -0.68, 0.85, -0.85]) for (const ahead of [0.1, -0.2, 0.35, -0.5]) look(gap, ahead, side, f, 0.2 + Math.abs(side) * 0.3);
-      if (spot.seat === 'ground') for (const ahead of [0.85, 1.05]) look(gap, ahead, 0, r, 0.4);
+      if (spot.seat === 'ground') {
+        for (const ahead of [0.85, 1.05]) look(gap, ahead, 0, r, 0.4);
+        if (lawn) for (const side of [0, 0.28, -0.28]) for (const back of [1.3, 1.45]) look(gap, -back, side, r, back * 0.4);
+      }
     }
     best ??= { x: spot.x - f[0] * 0.6, z: spot.z - f[1] * 0.6, dx: r[0], dz: r[1], gap: widest * TIGHTER[2]! };
     this.rows.set(spot.id, best);

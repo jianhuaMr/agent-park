@@ -2,8 +2,9 @@
 import { describe, expect, it } from 'vitest';
 import { P } from '../../../../../src/renderer/src/engine/park/art/person';
 import { turn } from '../../../../../src/renderer/src/engine/park/render/math';
+import { FlagRows } from '../../../../../src/renderer/src/engine/park/sim/flags';
 import type { Actor } from '../../../../../src/renderer/src/engine/park/sim/sim';
-import { DROP, PARK_MAP, ROUND, STROLLS, TABLE } from '../../../../../src/renderer/src/engine/park/world/map';
+import { DROP, PARK_MAP, ROUND, STROLLS, TABLE, type Spot } from '../../../../../src/renderer/src/engine/park/world/map';
 import { PathFinder, WAYS_A_STEP } from '../../../../../src/renderer/src/engine/park/world/path';
 import { ME_ID, residentId } from '../../../../../src/renderer/src/engine/sim/presence';
 import { agent, delivered, dist, failed, idle, known, NOW, spread, steps, waiting, World } from './people';
@@ -1175,6 +1176,22 @@ describe('flags on a patch of the lawn', () => {
       const [[x0, z0], [x1, z1]] = [rows.place(s.row, s.total, 0), rows.place(s.row, s.total, s.total - 1)];
       const to = (b: Actor): number => Math.hypot(b.x - (x0 + x1) / 2, b.z - (z0 + z1) / 2);
       for (const b of lawn) if (b !== a) expect(to(b), `${a.id} ${b.id}`).toBeGreaterThan(to(a));
+    }
+  });
+});
+
+describe('the flags of somebody alone on a patch of the lawn', () => {
+  it('do not stand close behind their own back, seen from the front', () => {
+    const rows = new FlagRows(PARK_MAP) as unknown as { rowOf(s: Spot): { x: number; z: number; dx: number; dz: number; gap: number } };
+    // on the second patch there is a tree and a path around it: three of eight at most, there is no better place
+    for (const [zone, most] of PARK_MAP.zones.slice(-2).map((z, i) => [z, i ? 3 : 0] as const)) {
+      const s = zone.seats[0]!;
+      const row = rows.rowOf(s);
+      const hidden = Array.from({ length: 8 }, (_, i) => (i - 3.5) * row.gap).filter((o) => {
+        const [x, z] = [row.x + row.dx * o - s.x, row.z + row.dz * o - s.z];
+        return x + z < 0 && x + z > -1.5 && Math.abs(x - z) < 0.4;
+      });
+      expect(hidden.length, zone.id).toBeLessThanOrEqual(most);
     }
   });
 });
