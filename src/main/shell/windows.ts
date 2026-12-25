@@ -109,6 +109,9 @@ export interface WindowManagerDeps {
   log?: (line: string) => void;
 }
 
+/** ms; the way out of full screen takes well under a second */
+const LEAVE_AT_MOST = 4000;
+
 export class WindowManager {
   private main: BrowserWindow | null = null;
   private widget: BrowserWindow | null = null;
@@ -232,10 +235,7 @@ export class WindowManager {
       });
       if (action === 'close') return;
       event.preventDefault();
-      // on its way out of full screen already; asked again when it is out, the end of it was never said
-      if (this.putAway && win.isFullScreen()) return;
-      this.putAway = null;
-      if (action === 'leaveAndHide') return this.leaveFullScreen(win, () => win.hide());
+      if (action === 'leaveAndHide' || this.leaving) return this.leaveFullScreen(win, () => win.hide());
       win.hide();
       if (action === 'hideToTray' && !this.state.closeHintShown) {
         this.state.closeHintShown = true;
@@ -247,6 +247,7 @@ export class WindowManager {
       if (this.main === win) {
         this.main = null;
         this.putAway = null;
+        this.leaving = null;
       }
       if (!this.disposed) this.deps.onMainFullScreen?.();
     });
@@ -268,13 +269,25 @@ export class WindowManager {
 
   /** what happens to the main window once it is out of full screen; null: it stays */
   private putAway: (() => void) | null = null;
+  /** ends the way out of full screen, null: it is not on it */
+  private leaving: (() => void) | null = null;
   private leaveFullScreen(win: BrowserWindow, then: () => void): void {
     this.putAway = then;
-    win.once('leave-full-screen', () => {
+    if (this.leaving) return;
+    const end = (out: boolean): void => {
+      if (this.leaving !== done) return;
+      clearTimeout(limit);
+      win.off('leave-full-screen', done);
       const go = this.putAway;
       this.putAway = null;
-      if (!win.isDestroyed()) go?.();
-    });
+      this.leaving = null;
+      // the system did not let it out (it was still on its way in): it stays, and can be asked again
+      if (out && !win.isDestroyed()) go?.();
+    };
+    const done = (): void => end(true);
+    const limit = setTimeout(() => end(!win.isDestroyed() && !win.isFullScreen()), LEAVE_AT_MOST);
+    this.leaving = done;
+    win.once('leave-full-screen', done);
     win.setFullScreen(false);
   }
 
@@ -321,6 +334,11 @@ export class WindowManager {
   }
 
   toggleMain(): void {
+    // on its way to be put away: it is to stay after all
+    if (this.putAway) {
+      this.showMain();
+      return;
+    }
     const win = this.mainWindow;
     const plan = toggleMainPlan({
       platform: process.platform,
@@ -340,7 +358,7 @@ export class WindowManager {
       if (plan.hideApp) app.hide();
       else win.hide();
     };
-    if (plan.leaveFullScreen) this.leaveFullScreen(win, hide);
+    if (plan.leaveFullScreen || this.leaving) this.leaveFullScreen(win, hide);
     else hide();
   }
 

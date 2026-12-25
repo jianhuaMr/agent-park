@@ -250,6 +250,8 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
     .then(async () => {
       if (disposed) return;
       registry.finishInitialLoad(now());
+      // reading a long history can hold everything up: that was no sleep
+      ticked = now();
       // bind the replayed sessions to their people and let the replayed deliveries be verified
       // before the windows show the office — but never longer than STARTUP_SETTLE_MS: a slow
       // disk or network mount only means names / deliveries arrive a little later
