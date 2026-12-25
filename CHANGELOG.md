@@ -30,6 +30,7 @@
 - macOS：全屏时关窗口再打开，页面不用重新加载，也不留下空的桌面。
 - macOS：输入框和选中的文字有右键菜单；菜单栏图标的菜单打开时内容不再变动。
 - macOS：设置等对话框不再压住左上角的红绿灯；系统的“降低透明度”生效；焦点框不再可能是橙色。
+- 离开一阵回来，桌面挂件上“你不在时”的摘要不再被走到鼠标底下的人的小卡片盖住。
 - 从菜单再次打开的欢迎页可以按 Esc 关掉。
 
 ### 注意事项
@@ -287,6 +288,10 @@
   - 为什么：退出全屏的动画途中再按快捷键会当场收起；刚要进全屏就关窗口，之后可能关不掉；启动时读很长的历史会被当成睡过。
 - `13796db` [Test] The details are asked for once the card has the keyboard
   - 为什么：很慢的机器上按键有一次落到了页面上，详情没打开，重试就过；推断是人正走进来时卡片有一瞬间没有位置。
+- `d7f88c7` [Fix] The summary when I come back is not covered by whoever walks under a resting pointer
+  - 为什么：人回来时鼠标没动，小人走到指针底下就把“你不在时”的摘要盖住了。
+- `99bfe72` [Test] The speed of a yank is taken by the steps the island was given
+  - 为什么：很慢的机器上按画面拼出来的时间会差一步，把 90 度算成 114 度；限值不变。
 
 ## v0.1.1 — 2026-12-24
 
