@@ -177,6 +177,20 @@
   - 为什么：macOS 只在看得见的东西变了时才通知“显示/隐藏”。挂件先被副屏盖住再隐藏时收不到通知，会一直白画；反过来重新出现时可能停在省电状态。
 - `0810382` [Test] Board: the place of the pointer is given, and the hidden widget is seen to rest
   - 为什么：鼠标测试假造一次移动时，副屏同时在查真鼠标的位置，33 毫秒后按真的更正，在 macOS 上必红。
+- `fca4cd2` [Fix] Draw no faces ahead where the graphics card is far behind
+  - 为什么：很慢的电脑上，提前画头像会占掉小岛的时间；先看显卡跟不跟得上，跟不上就不提前画
+- `7391084` [Fix] End a goodbye when the session comes back, and a pastime at one's own seat
+  - 为什么：走到一半会话又回来的人会一直呆站、不显示工作；在自己座位上下棋的人永远不结束，画面一直在画
+- `9370b63` [Fix] Hang all photos in a quiet park, paint lost words anew, and draw no picture for the clock
+  - 为什么：安静时绳子上只挂出一张照片；显卡重置后名字可能是空白；没人看时每分钟多画一张
+- `ce8a2e4` [Fix] Never write over a memory that cannot be read, and say when emptying it failed
+  - 为什么：文件被别的程序占用时会被当成空的、把小岛记忆覆盖掉；清空失败却说清空了
+- `2179aa7` [Fix] Choose the only match of a search once, not with every piece of news
+  - 为什么：搜索只剩一个人时，关掉的卡片会自己又弹出来，合影也会被打断
+- `4902aea` [Fix] Let the pulse of who waits rest while the window is not in use
+  - 为什么：没人看窗口时，“等你”的圆点还一直在动，白费电
+- `879ef41` [Fix] Treat a photo from the line as the window it is
+  - 为什么：看挂绳照片时，快捷键会操作到照片后面；副屏点“详情”会开在照片下面
 
 ## v0.1.1 — 2026-12-24
 
