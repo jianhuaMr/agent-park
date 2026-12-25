@@ -856,4 +856,5 @@ export const en: Record<MessageKey, string> = {
   'settings.parkMemory.clear': 'Clear',
   'settings.parkMemory.confirm': 'Yes, clear it',
   'settings.parkMemory.cleared': 'What the park remembered has been cleared',
+  'error.parkMemoryClear': 'Not everything could be cleared: another program is using a file. Please try again in a moment',
 };

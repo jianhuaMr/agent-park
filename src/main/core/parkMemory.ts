@@ -58,6 +58,8 @@ export interface ParkMemoryStoreOptions {
   writeEveryMs?: number;
   /** listeners hear of added notes after this long, once for all of them (default 1 s) */
   tellAfterMs?: number;
+  /** (tests) pauses between attempts to read a file that is there and cannot be read */
+  readRetryMs?: readonly number[];
   /** (tests) names for photos */
   newId?: (now: number) => string;
 }
@@ -70,6 +72,7 @@ export interface ParkMemoryStore {
   addPhoto(png: unknown, thumb: unknown): Promise<ParkMemory>;
   /** null: no such photo (any more), or not a name of this module's */
   photo(id: unknown): Promise<Uint8Array | null>;
+  /** rejects with `park-memory:clear-failed` when something of it is still on disk */
   clear(): Promise<ParkMemory>;
   /** after a photo or `clear` at once; after notes a little later, once */
   onChange(cb: (memory: ParkMemory) => void): () => void;
@@ -78,6 +81,12 @@ export interface ParkMemoryStore {
   flushSync(): void;
   dispose(): Promise<void>;
 }
+
+const READ_RETRY_MS: readonly number[] = [100, 300, 600];
+/** what the park tells is kept so many times while the file cannot be read */
+const MISSED_MOST = 2000;
+/** a copy that a crash left between writing and renaming (`tmpOf`) */
+const COPY_RE = /^park-memory\.json\.tmp-[0-9a-f]{8}$/;
 
 function code(err: unknown): string {
   return (err as NodeJS.ErrnoException | null)?.code ?? 'unknown';
@@ -98,15 +107,77 @@ export async function createParkMemoryStore(opts: ParkMemoryStoreOptions = {}): 
   /* ------------------------------------ load ------------------------------------ */
 
   let memory = emptyParkMemory();
-  if (file) {
+  /**
+   * The file is there and cannot be read now (a virus scanner, a sync client): that is not an empty memory, so
+   * nothing is written over it. What the park tells meanwhile, to be added once it can be read; null: it was read
+   */
+  let missed: { notes: unknown; at: number }[] | null = null;
+
+  /** null: it cannot be read now */
+  async function load(): Promise<ParkMemory | null> {
     try {
-      memory = sanitizeParkMemory(JSON.parse(await readFile(file, 'utf8')));
+      return sanitizeParkMemory(JSON.parse(await readFile(file, 'utf8')));
     } catch (err) {
-      // missing is the usual first run; anything else is left on disk until there is something to write
-      if (code(err) !== 'ENOENT') log(`cannot read the memory (${err instanceof SyntaxError ? 'not JSON' : code(err)}): it starts empty`);
+      const what = code(err);
+      const damaged = err instanceof SyntaxError || what === 'EISDIR';
+      if (what !== 'ENOENT' && !damaged) return null;
+      // missing is the usual first run; one that is damaged is left on disk until there is something to write
+      if (damaged) log(`cannot read the memory (${err instanceof SyntaxError ? 'not JSON' : what}): it starts empty`);
+      return emptyParkMemory();
     }
   }
+  if (file) {
+    let read = await load();
+    for (const ms of opts.readRetryMs ?? READ_RETRY_MS) {
+      if (read) break;
+      await new Promise((r) => setTimeout(r, ms));
+      read = await load();
+    }
+    if (read) memory = read;
+    else {
+      missed = [];
+      log('cannot read the memory now: it is not written over, and read again later');
+    }
+    await sweepCopies();
+  }
   memory = decay(memory, now());
+
+  /** what a crash in the middle of writing left; false: something is still there */
+  async function sweepCopies(): Promise<boolean> {
+    let all = true;
+    const names = await readdir(dir).catch((err: unknown) => {
+      if (code(err) !== 'ENOENT') all = false;
+      return [];
+    });
+    for (const name of names) if (COPY_RE.test(name)) all = (await remove(join(dir, name))) && all;
+    return all;
+  }
+  async function remove(path: string): Promise<boolean> {
+    try {
+      await unlink(path);
+    } catch (err) {
+      if (code(err) === 'ENOENT') return true;
+      log(`cannot remove a file (${code(err)})`);
+      return false;
+    }
+    return true;
+  }
+  /** it can be read by now: the memory is that one, and what was told since */
+  async function recover(): Promise<boolean> {
+    if (!missed) return true;
+    const read = await load();
+    // cleared, or read by somebody else, while this one was reading
+    if (!missed) return true;
+    if (!read) return false;
+    const told = missed;
+    missed = null;
+    memory = read;
+    for (const m of told) memory = applyNotes(memory, m.notes, m.at);
+    memory = decay(memory, now());
+    log('the memory can be read again');
+    tellSoon();
+    return true;
+  }
 
   /* ------------------------------------ write ------------------------------------ */
 
@@ -114,20 +185,25 @@ export async function createParkMemoryStore(opts: ParkMemoryStoreOptions = {}): 
   let writeTimer: ReturnType<typeof setTimeout> | undefined;
   let writing: Promise<void> = Promise.resolve();
   let disposed = false;
+  /** said once, not every time it is tried again */
+  let failing = false;
 
   const tmpOf = (path: string): string => `${path}.tmp-${randomBytes(4).toString('hex')}`;
 
   async function writeNow(): Promise<void> {
     if (!file || !dirty) return;
+    if (!(await recover())) return changed(); // later once more
     dirty = false;
     const tmp = tmpOf(file);
     try {
       await mkdir(dir, { recursive: true });
       await writeFile(tmp, JSON.stringify(memory), 'utf8');
       await rename(tmp, file);
+      failing = false;
     } catch (err) {
-      dirty = true; // the next change or flush tries again
-      log(`cannot write the memory (${code(err)})`);
+      changed(); // tried again
+      if (!failing) log(`cannot write the memory (${code(err)})`);
+      failing = true;
       await unlink(tmp).catch(() => undefined);
     }
   }
@@ -146,7 +222,7 @@ export async function createParkMemoryStore(opts: ParkMemoryStoreOptions = {}): 
 
   function flushSync(): void {
     stopWriteTimer();
-    if (!file || !dirty) return;
+    if (!file || !dirty || missed) return;
     dirty = false;
     const tmp = tmpOf(file);
     try {
@@ -173,6 +249,9 @@ export async function createParkMemoryStore(opts: ParkMemoryStoreOptions = {}): 
     }, writeEveryMs);
     writeTimer.unref?.();
   }
+
+  // to be read again also when the park tells nothing
+  if (missed) changed();
 
   /* ------------------------------------ telling ------------------------------------ */
 
@@ -207,28 +286,31 @@ export async function createParkMemoryStore(opts: ParkMemoryStoreOptions = {}): 
     return run;
   }
 
-  /** remove this module's files of the photo folder, but for the photos in `keep` */
-  async function sweepPhotos(keep: ReadonlySet<string>): Promise<void> {
+  /** remove this module's files of the photo folder, but for the photos in `keep`; false: not all of them went */
+  async function sweepPhotos(keep: ReadonlySet<string>): Promise<boolean> {
     if (!photos) {
       for (const id of [...held.keys()]) if (!keep.has(id)) held.delete(id);
-      return;
+      return true;
     }
     let names: string[];
     try {
       names = await readdir(photos);
-    } catch {
-      return; // no folder: nothing of ours
+    } catch (err) {
+      return code(err) === 'ENOENT'; // no folder: nothing of ours
     }
+    let all = true;
     for (const name of names) {
       const id = ownPhotoFile(name);
       if (id === null || (keep.has(id) && name === `${id}.png`)) continue;
-      await unlink(join(photos, name)).catch((err: unknown) => log(`cannot remove a photo (${code(err)})`));
+      all = (await remove(join(photos, name))) && all;
     }
+    return all;
   }
 
   const store: ParkMemoryStore = {
     get: () => memory,
     note(notes) {
+      if (missed && missed.length < MISSED_MOST) missed.push({ notes, at: now() });
       const next = applyNotes(memory, notes, now());
       if (next === memory) return;
       memory = next;
@@ -240,6 +322,8 @@ export async function createParkMemoryStore(opts: ParkMemoryStoreOptions = {}): 
       if (!isThumb(thumb)) return Promise.reject(new Error('INVALID_ARGS: not a small picture'));
       const data = Uint8Array.from(png); // the page's buffer is not held on to
       return inTurn(async () => {
+        // the others would be taken for forgotten ones
+        if (!(await recover())) throw new Error('park-photo:save-failed (memory)');
         const at = now();
         const id = newId(at);
         if (!isPhotoId(id) || memory.photos.some((p) => p.id === id)) throw new Error('park-photo:save-failed (name)');
@@ -279,11 +363,15 @@ export async function createParkMemoryStore(opts: ParkMemoryStoreOptions = {}): 
     clear() {
       return inTurn(async () => {
         memory = decay(emptyParkMemory(), now());
+        missed = null;
         dirty = true;
         await flush();
-        await sweepPhotos(new Set());
+        const written = !failing;
+        const swept = await sweepPhotos(new Set());
+        const copies = !file || (await sweepCopies());
         if (photos) await rmdir(photos).catch(() => undefined); // only when nothing else is in it
         tell();
+        if (!written || !swept || !copies) throw new Error('park-memory:clear-failed');
         return memory;
       });
     },

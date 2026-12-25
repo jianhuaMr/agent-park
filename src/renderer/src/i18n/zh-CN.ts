@@ -857,6 +857,7 @@ export const zhCN = {
   'settings.parkMemory.clear': '清空',
   'settings.parkMemory.confirm': '确定清空',
   'settings.parkMemory.cleared': '公园的记忆已清空',
+  'error.parkMemoryClear': '没有全部清掉：有文件正被别的程序占用。稍后再清一次',
 } as const satisfies Record<string, string>;
 
 export type MessageKey = keyof typeof zhCN;

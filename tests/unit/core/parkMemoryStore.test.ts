@@ -1,5 +1,5 @@
 /** What the island remembers, on disk: one file and one folder in the app's data folder, and nothing else. */
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { emptyParkMemory, isPhotoId, localDay, PHOTOS_KEPT, THUMB_H, THUMB_W, type ParkMemory } from '@shared/parkMemory';
@@ -304,5 +304,77 @@ describe('without a folder', () => {
     s.flushSync();
     expect((await s.clear()).photos).toEqual([]);
     expect(await s.photo(id)).toBeNull();
+  });
+});
+
+/** (as root, and on Windows, a file cannot be made unreadable like this) */
+const guarded = process.platform !== 'win32' && process.getuid?.() !== 0;
+
+describe('files another program holds', () => {
+  it.runIf(guarded)('a memory that cannot be read now is not an empty one: nothing is written over it, and what was told meanwhile is added later', async () => {
+    const d = dir();
+    const path = join(d, PARK_MEMORY_FILE);
+    const first = await open(d);
+    first.note([came('a')]);
+    const old = (await first.addPhoto(png(1), THUMB)).photos[0]!.id;
+    await first.dispose();
+    const text = readFileSync(path, 'utf8');
+
+    chmodSync(path, 0o000);
+    const s = await open(d, { readRetryMs: [1] });
+    s.note([came('b')]);
+    await s.flush();
+    s.flushSync();
+    await expect(s.addPhoto(png(2), THUMB)).rejects.toThrow('park-photo:save-failed (memory)');
+    expect(photoFiles(d)).toEqual([`${old}.png`]);
+    chmodSync(path, 0o600);
+    expect(readFileSync(path, 'utf8')).toBe(text);
+
+    await s.flush();
+    expect(Object.keys(s.get().people).sort()).toEqual(['a', 'b']);
+    expect(Object.keys(onDisk(d).people).sort()).toEqual(['a', 'b']);
+    expect(onDisk(d).photos.map((x) => x.id)).toEqual([old]);
+  });
+  it.runIf(guarded)('it is read again by itself, and the park hears of it', async () => {
+    const d = dir();
+    const path = join(d, PARK_MEMORY_FILE);
+    const first = await open(d);
+    first.note([came('a')]);
+    await first.dispose();
+    chmodSync(path, 0o000);
+    const s = await open(d, { readRetryMs: [], writeEveryMs: 20, tellAfterMs: 5 });
+    const told = vi.fn();
+    s.onChange(told);
+    chmodSync(path, 0o600);
+    await vi.waitFor(() => expect(told).toHaveBeenCalled());
+    expect(s.get().people).toHaveProperty('a');
+  });
+  it.runIf(guarded)('emptying says so when a photo stays on disk, and a second time it goes', async () => {
+    const d = dir();
+    const s = await open(d);
+    await s.addPhoto(png(1), THUMB);
+    chmodSync(join(d, PARK_PHOTOS_DIR), 0o500);
+    await expect(s.clear()).rejects.toThrow('park-memory:clear-failed');
+    expect(s.get().photos).toEqual([]);
+    chmodSync(join(d, PARK_PHOTOS_DIR), 0o700);
+    await s.clear();
+    expect(readdirSync(d)).toEqual([PARK_MEMORY_FILE]);
+  });
+  it('emptying says so when the memory cannot be written', async () => {
+    const d = dir();
+    const s = await open(d);
+    mkdirSync(join(d, PARK_MEMORY_FILE));
+    await expect(s.clear()).rejects.toThrow('park-memory:clear-failed');
+  });
+  it('a copy that a crash left goes at the next start and with everything else; files of others stay', async () => {
+    const d = dir();
+    const copy = join(d, `${PARK_MEMORY_FILE}.tmp-0a1b2c3d`);
+    writeFileSync(copy, '{}');
+    writeFileSync(join(d, `${PARK_MEMORY_FILE}.tmp-mine`), '{}');
+    const s = await open(d);
+    expect(readdirSync(d)).toEqual([`${PARK_MEMORY_FILE}.tmp-mine`]);
+    writeFileSync(copy, '{}');
+    await s.clear();
+    expect(existsSync(copy)).toBe(false);
   });
 });

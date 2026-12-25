@@ -33,7 +33,8 @@ export const MIN_HOOKS_CLI_VERSION = '2.1.75';
 const STAFF_ERRORS: Record<string, MessageKey> = {
   'staff:unavailable': 'error.staffUnavailable',
   'staff:demo-area': 'error.staffDemoArea',
-  'staff:name-taken': 'pf.nameTaken'
+  'staff:name-taken': 'pf.nameTaken',
+  'park-memory:clear-failed': 'error.parkMemoryClear'
 };
 
 export function localizeError(err: unknown, locale: Locale): string {
