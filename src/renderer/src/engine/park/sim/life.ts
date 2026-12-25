@@ -25,6 +25,13 @@ export function quietMs(u: number, attended: boolean): number {
   return a + (b - a) * u;
 }
 
+/** the second screen, from the end of a stroll to the next: while the picture is alive anyway, because somebody works or waits … */
+const BESIDE_MS = 35_000;
+/** … and while nobody does: it stands still then, and nothing is painted; longer after a long stroll */
+const STILL_MS = 120_000;
+const STILL_SHARE = 3.2;
+export const stillMs = (took: number, alive: boolean): number => (alive ? BESIDE_MS : Math.max(STILL_MS, took * STILL_SHARE));
+
 /** by the person (`staffId`), not by the session */
 export function habitOf(key: string): Habit {
   return HABITS[Math.floor(hash01(hashString(key), 0x4ab17) * HABITS.length)]!;

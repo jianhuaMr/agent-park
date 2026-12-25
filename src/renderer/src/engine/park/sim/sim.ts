@@ -763,7 +763,8 @@ export class ParkSim implements Stage, Host {
           else if (a.level === 'delivered' && this.plays.pastimes.wide) this.replanAt = Math.min(this.replanAt, Math.max(a.since + DONE_LEAVES_MS, now + BRINGS_MS));
         }
         // whoever has had nothing to do for long naps between two things; they do not sleep until something comes
-        a.free = !team0 && this.spare(a, e.agent, now);
+        // (the second screen has nothing but strolls for them: there they rest)
+        a.free = !team0 && this.spare(a, e.agent, now) && (e.agent.status !== 'resting' || this.plays.pastimes.wide);
         goals.set(a, goal);
         this.plays.flags.sync(a.id, a.snap, a.level === 'calm' || a.free ? null : place, this.t);
         const places = team ? this.map.teams[team.k]!.slice(1) : [];

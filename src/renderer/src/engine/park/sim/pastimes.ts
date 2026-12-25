@@ -17,7 +17,8 @@ import { characterOf } from './character';
 import { Cups, type Cup } from './cups';
 import type { Ducks } from './ducks';
 import type { Point } from './gestures';
-import { LEISURE_V, MAX_STROLLERS, pauseMs, quietMs } from './life';
+import { needsMe } from '../../../../../shared/attention';
+import { LEISURE_V, MAX_STROLLERS, pauseMs, quietMs, stillMs } from './life';
 import type { Host, Play } from './plays';
 import type { Nature, Picnic, PropList } from './props';
 import type { Actor } from './sim';
@@ -159,6 +160,10 @@ export class Pastimes {
   private readonly boards = new Map<number, { at: number; till: number; off: number | null }>();
   /** when somebody last found something to do (epoch ms), and how often that was */
   private last = -Infinity;
+  /** the second screen: since when somebody is on a stroll (null: nobody), when the last one ended (epoch ms), and how long it took */
+  private out: number | null = null;
+  private ended = -Infinity;
+  private took = 0;
   private n = 0;
   private draws = 0;
   /** how often each thing was done lately */
@@ -316,6 +321,8 @@ export class Pastimes {
   }
   shift(ms: number): void {
     this.last -= ms;
+    if (this.out !== null) this.out -= ms;
+    this.ended -= ms;
     this.retry -= ms;
     for (const g of this.groups) {
       g.born -= ms;
@@ -373,7 +380,9 @@ export class Pastimes {
   /** now and then somebody finds something else to do */
   private start(now: number): void {
     let next: Actor | null = null;
+    let alive = false;
     for (const a of this.h.actors.values()) {
+      if (a.level === 'working' || needsMe(a.level)) alive = true;
       if (!a.free || a.play || a.spot === null || a.spot !== a.goal || a.air) {
         if (!a.play) a.strollAt = 0;
         continue;
@@ -382,7 +391,16 @@ export class Pastimes {
       if (!a.strollAt) a.strollAt = now + (this.wide ? lerp(a.snap.status === 'resting' ? NAP_MS : REST_MS, hash01(Math.floor(a.k * 1e6), a.rounds * 31 + 7)) : pauseMs(a.habit, a.k, a.rounds));
       if (now >= a.strollAt && (!next || a.strollAt < next.strollAt) && this.g.idle(a) && a.waveTill <= this.h.t && !this.groups.some((g) => g.waits.includes(a))) next = a;
     }
-    if (this.walkers >= MAX_STROLLERS || now < this.retry || now - this.last < quietMs(hash01(this.h.seed + 0x57a11, this.n), this.h.attended(now))) return;
+    if (this.wide) {
+      if (this.walkers >= MAX_STROLLERS || now - this.last < quietMs(hash01(this.h.seed + 0x57a11, this.n), this.h.attended(now))) return;
+    } else if (this.walkers) {
+      this.out ??= now;
+      return;
+    } else {
+      if (this.out !== null) this.took = now - this.out, (this.ended = now), (this.out = null);
+      if (now - this.ended < stillMs(this.took, alive)) return;
+    }
+    if (now < this.retry) return;
     // everybody is busy: who has done the same for long enough goes on to something else right away
     if (!next) {
       let since = now - LASTS_MS[0];
