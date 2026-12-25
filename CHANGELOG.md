@@ -171,6 +171,12 @@
   - 为什么：头像只在岛停稳时才画，点人时镜头正在移动，卡片上的头像空 1.25 秒。
 - `52ed979` [Park] No middle dots in sentences, and the note on clearing the memory is true
   - 为什么：界面定过不用中间点拼句子；清空记忆的说明写了这一版没有的小径，合影也不只存缩略图。
+- `b9322bc` [Test] The fitted park waits for whoever still stands outside the gate
+  - 为什么：刚接上的会话会在门外站一瞬间，慢机器上测试正好拍在那一刻。
+- `90266c4` [Fix] A widget hidden under the board stops drawing, also on macOS
+  - 为什么：macOS 只在看得见的东西变了时才通知“显示/隐藏”。挂件先被副屏盖住再隐藏时收不到通知，会一直白画；反过来重新出现时可能停在省电状态。
+- `0810382` [Test] Board: the place of the pointer is given, and the hidden widget is seen to rest
+  - 为什么：鼠标测试假造一次移动时，副屏同时在查真鼠标的位置，33 毫秒后按真的更正，在 macOS 上必红。
 
 ## v0.1.1 — 2026-12-24
 
