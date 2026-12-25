@@ -143,6 +143,10 @@
   - 为什么：机器忙时其中一项超时，它还在后台拨同一个时钟，后面几项跟着失败。时限不变。
 - `f715b7c` [Test] Real windows: the button of the details is looked for in the details, and today may span two hours
   - 为什么：面板会提前排好一份看不见的页面，里面有同样的按钮；动态按小时分段，跨整点就有两段。
+- `5d65d43` [Park] Bushes, stones, poles and bench ends are in the way
+  - 为什么：寻路只认得树、桌子和池塘，人会从灌木、石头、彩旗杆里穿过去。池塘边唯一的窄道被一丛灌木占着，绕池塘走必然穿过它，所以把它挪到长椅后面；一个聊天的位置也从灌木边挪开。
+- `0d4e32f` [Park] Who walks steps aside for others
+  - 为什么：以前只绕开坐着和站着的人，两个都在走的人会互相穿过。现在走路的人往前看两秒，提前绕开，绕不开就稍微让一让；合影散场改成一个接一个走。
 
 ## v0.1.1 — 2026-12-24
 
