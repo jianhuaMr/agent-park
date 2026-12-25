@@ -84,6 +84,17 @@ describe('back after a long time', () => {
     w.now_('x', { status: 'idle', activity: 'none' });
     w.until(() => fives(w).includes(x), 1500);
   });
+  it('who likes to nap is awake until then', () => {
+    const w = park(memory(20));
+    comes(w, { status: 'working', activity: 'writing' });
+    const x = w.a('x');
+    w.until(() => x.spot === x.goal, 40);
+    x.habit = 'nap';
+    w.now_('x', { status: 'idle', activity: 'none' });
+    w.until(() => fives(w).includes(x), 200);
+    // and then they nap as ever
+    w.until(() => !x.play && x.spot !== null && (plays(w) as unknown as { naps(a: Actor): boolean }).naps(x), 400);
+  });
   it('… but only on the same day', () => {
     const w = park(memory(20));
     comes(w, { status: 'working', activity: 'writing' });

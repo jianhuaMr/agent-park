@@ -640,7 +640,9 @@ export class Plays {
   }
   /** what a free person does at their place; who has had nothing to do for long naps there, unless they stand */
   private own(a: Actor, seat: SeatKind): PoseName {
-    return a.snap.status === 'resting' && seat !== 'stand' ? 'nap' : habitPose(a.habit, seat);
+    if (a.snap.status === 'resting' && seat !== 'stand') return 'nap';
+    const pose = habitPose(a.habit, seat);
+    return pose === 'nap' && this.reunions.expects(a) ? 'rest' : pose;
   }
   private naps(a: Actor): boolean {
     return a.free && !a.play && a.spot !== null && this.own(a, a.spot.seat) === 'nap';

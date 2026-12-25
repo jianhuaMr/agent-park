@@ -33,6 +33,8 @@ interface Back {
   /** when they came in, and another look for a friend (epoch ms) */
   since: number;
   greeted: boolean;
+  /** a friend is on the way to them */
+  met: boolean;
   next: number;
 }
 const who = (a: Actor): string | null | undefined => staffIdOfResident(a.id) ?? a.snap.staffId;
@@ -43,11 +45,15 @@ export class Reunions {
 
   add(a: Actor, friends: readonly string[], now: number): void {
     this.drop(a);
-    if (friends.length) this.list.push({ a, friends, since: now, greeted: false, next: 0 });
+    if (friends.length) this.list.push({ a, friends, since: now, greeted: false, met: false, next: 0 });
   }
   drop(a: Actor): void {
     const i = this.list.findIndex((b) => b.a === a);
     if (i >= 0) this.list.splice(i, 1);
+  }
+  /** still to be met: who likes to nap does not fall asleep before that */
+  expects(a: Actor): boolean {
+    return this.list.some((b) => b.a === a);
   }
   /** those of them who are here and free, the best friend first */
   private here(b: Back): Actor[] {
@@ -75,6 +81,11 @@ export class Reunions {
         this.list.splice(i, 1);
         continue;
       }
+      if (b.met) {
+        // until it is their turn to set out; or nothing came of it
+        if (a.play || !this.pastimes.groups.some((g) => g.who.includes(a))) this.list.splice(i, 1);
+        continue;
+      }
       if (!may) continue;
       if (!b.greeted) {
         // under the arch they look around: then
@@ -94,7 +105,7 @@ export class Reunions {
       b.next = now + AGAIN_S * 1000;
       if (this.pastimes.walkers > MAX_STROLLERS - 2) continue;
       const f = this.here(b)[0];
-      if (f && this.pastimes.reunite(a, f)) this.list.splice(i, 1);
+      if (f) b.met = this.pastimes.reunite(a, f);
     }
   }
   shift(ms: number): void {
