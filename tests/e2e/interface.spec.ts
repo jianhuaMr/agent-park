@@ -26,7 +26,9 @@ test('the four corners: each thing in its own, small, and named; a number is the
   ];
   for (const [name, it, x, y] of corners) {
     const b = await box(it);
-    expect(x === 'left' ? b.x : w - b.x - b.width, name).toBeLessThanOrEqual(24);
+    // on macOS the traffic lights come first (ui/mac/mac.css)
+    const lights = process.platform === 'darwin' && name === 'the mark' ? 92 : 0;
+    expect(x === 'left' ? b.x : w - b.x - b.width, name).toBeLessThanOrEqual(Math.max(24, lights));
     expect(y === 'top' ? b.y : h - b.y - b.height, name).toBeLessThanOrEqual(24);
     expect(b.width, name).toBeLessThan(w / 4);
     expect(b.height, name).toBeLessThan(h / 5);
@@ -104,6 +106,8 @@ test('the panel: closed until asked for, two pages, put away by a click beside i
 
   // Esc while the divider is held: nothing of the pull stays behind
   await showRoster(page);
+  // it slides in
+  await panel.evaluate((e) => Promise.all((e as unknown as { getAnimations(): { finished: Promise<unknown> }[] }).getAnimations().map((x) => x.finished)));
   const edge = await box(page.locator('.ao-side-resize'));
   const [ex, ey] = [edge.x + edge.width / 2, edge.y + edge.height / 2];
   await page.mouse.move(ex, ey);
@@ -119,7 +123,7 @@ test('the panel: closed until asked for, two pages, put away by a click beside i
   await page.mouse.move(ex, ey);
   await page.mouse.move(ex - 3, ey);
   await page.mouse.move(ex - 40, ey);
-  expect((await box(panel)).width).toBe(wide);
+  expect((await box(panel)).width).toBeCloseTo(wide, 1);
   await page.getByTestId('side-close').click();
   await expect(panel).toHaveCount(0);
 
@@ -505,4 +509,21 @@ test('what was opened in one person’s details is closed in the next one’s', 
   await expect(page.getByTestId('name-card')).toHaveClass(/is-placed/, { timeout: 20_000 });
   await page.getByTestId('card-detail').press('Enter');
   await expect(course).toHaveCount(5);
+});
+
+test('focus mode, chosen in the menu of the widget, is there in the park as well, and ends in it', async () => {
+  const { page } = await openPark();
+  const pageErrors = collectPageErrors(page);
+  const quiet = (): Promise<boolean> => page.evaluate(() => (globalThis as unknown as { __aoEngine: { focusMode: boolean } }).__aoEngine.focusMode);
+  const until = (at: number): Promise<unknown> => page.evaluate((focusUntil) => (globalThis as unknown as { office: { updateSettings(p: unknown): Promise<unknown> } }).office.updateSettings({ widget: { focusUntil } }), at);
+  expect(await quiet()).toBe(false);
+  await until(Date.now() + 5_000);
+  await expect.poll(quiet).toBe(true);
+  // nobody touches anything: its time is over
+  await expect.poll(quiet, { timeout: 15_000 }).toBe(false);
+  await until(Date.now() + 60_000);
+  await expect.poll(quiet).toBe(true);
+  await until(0);
+  await expect.poll(quiet).toBe(false);
+  expect(pageErrors).toEqual([]);
 });

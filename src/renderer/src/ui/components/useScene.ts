@@ -16,6 +16,7 @@ import { watchDevicePixelRatio } from '../lib/dpr';
 import { exposeForE2E } from '../lib/e2e';
 import { useMeView } from '../lib/me';
 import { isMac } from '../lib/platform';
+import { isFocusOn } from '../widget/model';
 
 /** one +/− click (or menu choice) zooms by this factor (the engine clamps and snaps, see engine/api.ts) */
 const ZOOM_BUTTON_FACTOR = 1.2;
@@ -24,7 +25,7 @@ export interface SceneWindow {
   /** the name E2E tests find the engine under */
   e2eName: '__aoEngine' | '__aoBoardEngine';
   /** engine options that are this window's own, read when an engine is made */
-  options: () => Partial<Omit<EngineOptions, 'canvas' | 'scene' | 'locale' | 'reducedMotion' | 'touchpad' | 'onFailed'>>;
+  options: () => Partial<Omit<EngineOptions, 'canvas' | 'scene' | 'locale' | 'reducedMotion' | 'focusMode' | 'touchpad' | 'onFailed'>>;
   /** the listeners that are this window's own; what it returns undoes them */
   wire?: (engine: OfficeEngine) => (() => void)[];
   /** the park was asked for but cannot be drawn: the office is */
@@ -57,6 +58,8 @@ export function useScene(own: SceneWindow): Scene {
   const followId = useOffice((s) => s.followId);
   const locale = useOffice((s) => s.locale);
   const reducedMotion = useOffice((s) => s.settings.reducedMotion);
+  // set from the widget's menu; the main process takes it back when its time is over
+  const focusMode = useOffice((s) => isFocusOn(s.settings.widget.focusUntil, Date.now()));
   const viewCommand = useOffice((s) => s.viewCommand);
   const staff = useOffice((s) => s.staff);
   // (v0.3.0) my figure at my desk: name, look, at the computer or not, do-not-disturb
@@ -73,7 +76,7 @@ export function useScene(own: SceneWindow): Scene {
   const agents = useMemo(() => order.map((id) => agentsMap[id]).filter((a): a is AgentSnapshot => !!a), [agentsMap, order]);
 
   // latest values for the engine (created once per place)
-  const latest = useLatest({ locale, reducedMotion, own });
+  const latest = useLatest({ locale, reducedMotion, focusMode, own });
 
   /* ---------- engine lifecycle ---------- */
   useEffect(() => {
@@ -89,6 +92,7 @@ export function useScene(own: SceneWindow): Scene {
         scene: 'office',
         locale: now.locale,
         reducedMotion: now.reducedMotion,
+        focusMode: now.focusMode,
         touchpad: isMac(window.office.platform),
         onFailed: () => {
           giveUpPark();
@@ -172,6 +176,7 @@ export function useScene(own: SceneWindow): Scene {
   useEffect(() => engineRef.current?.setLocale(locale), [locale]);
   useEffect(() => engineRef.current?.setMe?.(meView), [meView, place]);
   useEffect(() => engineRef.current?.setOptions({ reducedMotion }), [reducedMotion]);
+  useEffect(() => engineRef.current?.setOptions({ focusMode }), [focusMode]);
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine || !viewCommand) return;

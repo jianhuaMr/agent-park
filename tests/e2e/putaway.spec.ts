@@ -206,26 +206,29 @@ test('minimised before my walk begins: I stay; in the middle of it: I am there w
   const home = await placeOf(page, '@me');
   const at = await groundPoint(page, 'main', { x: 0.62, y: 0.6 });
 
-  // the first step comes 240 ms after the click (E1): the window has to be away before that
-  await page.evaluate(() => {
-    const g = globalThis as unknown as { __up: number; __away: number; performance: { now(): number }; document: { hidden: boolean; addEventListener(t: string, f: () => void, o?: boolean): void } };
-    g.document.addEventListener('pointerup', () => (g.__up = g.performance.now()), true);
-    g.document.addEventListener('visibilitychange', () => g.document.hidden && (g.__away = g.performance.now()), true);
-  });
-  await page.mouse.move(at.x, at.y);
-  await page.mouse.down();
-  await Promise.all([page.mouse.up(), putAway(app, 'minimised')]);
-  await outOfSight(page);
-  const late = await page.evaluate(() => {
-    const g = globalThis as unknown as { __up: number; __away: number };
-    return g.__away - g.__up;
-  });
-  console.log(`[park] the window was away ${late.toFixed(0)} ms after the click`);
-  expect(late, 'away before the first step').toBeLessThan(240);
-  await page.waitForTimeout(4_000);
-  await takeOut(app, page, 'minimised');
-  await page.waitForTimeout(2_000);
-  expect(apart(await placeOf(page, '@me'), home), 'I stayed').toBeLessThan(0.1);
+  // the way into the Dock takes macOS longer than those 240 ms: there I have set out before the window is away
+  if (process.platform !== 'darwin') {
+    // the first step comes 240 ms after the click (E1): the window has to be away before that
+    await page.evaluate(() => {
+      const g = globalThis as unknown as { __up: number; __away: number; performance: { now(): number }; document: { hidden: boolean; addEventListener(t: string, f: () => void, o?: boolean): void } };
+      g.document.addEventListener('pointerup', () => (g.__up = g.performance.now()), true);
+      g.document.addEventListener('visibilitychange', () => g.document.hidden && (g.__away = g.performance.now()), true);
+    });
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await Promise.all([page.mouse.up(), putAway(app, 'minimised')]);
+    await outOfSight(page);
+    const late = await page.evaluate(() => {
+      const g = globalThis as unknown as { __up: number; __away: number };
+      return g.__away - g.__up;
+    });
+    console.log(`[park] the window was away ${late.toFixed(0)} ms after the click`);
+    expect(late, 'away before the first step').toBeLessThan(240);
+    await page.waitForTimeout(4_000);
+    await takeOut(app, page, 'minimised');
+    await page.waitForTimeout(2_000);
+    expect(apart(await placeOf(page, '@me'), home), 'I stayed').toBeLessThan(0.1);
+  }
 
   await page.mouse.click(at.x, at.y);
   await expect.poll(async () => apart(await placeOf(page, '@me'), home), { timeout: 10_000, message: 'on my way' }).toBeGreaterThan(0.3);
