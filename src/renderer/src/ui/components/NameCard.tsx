@@ -58,6 +58,7 @@ function Card({ agent: a, engineRef, onDetail }: CardWindow & { agent: AgentSnap
 
   useEffect(() => {
     let raf = 0;
+    let rest: ReturnType<typeof setTimeout> | undefined;
     let place: CardPlace | null = null;
     let seen = '';
     let last = '';
@@ -77,7 +78,14 @@ function Card({ agent: a, engineRef, onDetail }: CardWindow & { agent: AgentSnap
       const shy = engine && person ? shyOf(engine, a.id, hostBox, Object.keys(store.getState().agents)) : [];
       // nobody moved and nothing was opened: it stays where it is
       const now = [person, card, area, ...shy].map((b) => (b ? Object.values(b).map((v: number) => Math.round(v * 2)).join() : '')).join(';');
-      if (now === seen) return;
+      if (now === seen) {
+        // the window is not in use (useAway) and nothing moves: a look now and then is enough
+        if (!document.hidden && document.documentElement.classList.contains('is-away')) {
+          cancelAnimationFrame(raf);
+          rest = setTimeout(tick, 100);
+        }
+        return;
+      }
       seen = now;
       place = person ? placeCard(person, card, area, shy, place ?? undefined) : null;
       const next = place ? `${place.left},${place.top},${place.side}` : '';
@@ -90,7 +98,10 @@ function Card({ agent: a, engineRef, onDetail }: CardWindow & { agent: AgentSnap
       el.classList.toggle('is-placed', !!place);
     };
     tick();
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(rest);
+    };
   }, [a.id, engineRef]);
 
   return (

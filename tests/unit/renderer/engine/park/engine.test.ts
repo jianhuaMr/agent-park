@@ -851,6 +851,40 @@ describe('going home (V012 D3)', () => {
 });
 
 describe('nobody watches (V012, when the island is alive)', () => {
+  it('news that change nothing on the island cost no picture while nobody watches', async () => {
+    const h = page();
+    const p = new Park({ pointerInput: true });
+    const since = now();
+    const people = (text: string): AgentSnapshot[] => ['x', 'y'].map((id) => at(id, { statusSince: since, liveText: { text, at: now(), kind: 'text' } }));
+    p.e.setAgents(people('0'));
+    await p.run(20);
+    h.say(h.win, 'blur');
+    await p.run(4);
+    const made = card.pictures.length;
+    for (let i = 1; i <= 40; i++) {
+      p.e.setAgents(people(`${i}`));
+      await p.run(0.1);
+    }
+    // the first one may be compared with nothing yet
+    expect(card.pictures.length - made).toBeLessThanOrEqual(1);
+  });
+  it('a new state while nobody watches is there at once: a few pictures, not a glide', async () => {
+    const h = page();
+    const p = new Park({ pointerInput: true });
+    p.e.setAgents([at('x'), at('y')]);
+    await p.run(20);
+    h.say(h.win, 'blur');
+    await p.run(4);
+    const made = card.pictures.length;
+    p.e.setAgents([at('x', { status: 'error', activity: 'none', lastError: 'no' }), at('y')]);
+    await p.run(10);
+    // it is shown, and its word goes again
+    expect(card.pictures.length - made).toBeGreaterThanOrEqual(2);
+    expect(card.pictures.length - made).toBeLessThanOrEqual(6);
+    const still = card.pictures.length;
+    await p.run(30);
+    expect(card.pictures.length).toBe(still);
+  });
   type Hears = Record<string, ((e: unknown) => void)[]>;
   /** the window and the page can be told that they lost the focus, or cannot be seen */
   const page = (): { win: Hears; doc: Hears; say: (on: Hears, type: string) => void } => {

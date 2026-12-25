@@ -42,7 +42,7 @@ import { leavesAt } from './sim/leave';
 import { PHOTO_PITCH_MIN } from './sim/photo';
 import { bytesOf } from './sim/recall';
 import { ParkSim, type Actor, type Resident } from './sim/sim';
-import type { Prop, PropKind, Touch } from './sim/stage';
+import type { Prop, PropKind, Sign, Touch } from './sim/stage';
 import { GroundClick } from './view/click';
 import { KEY_AHEAD, KEY_TURN, Spring, WHEEL } from './view/feel';
 import { Breath, Pace } from './view/pace';
@@ -477,7 +477,27 @@ export class ParkEngine implements OfficeEngine {
     this.dressed++;
     if (this.followId && !this.sim.actors.has(this.followId)) this.letGo(true);
     this.tidy();
-    this.wake();
+    // whatever is painted next, for another reason, has this in it
+    this.news = true;
+    if (this.differs()) this.wake();
+  }
+  /** what could be seen at the last news while nobody watched */
+  private stood = '';
+  /** a session writes line after line: while nobody watches, only what can be seen on the island is worth a picture */
+  private differs(): boolean {
+    if (!this.sim.asleep || this.hovered !== null) {
+      this.stood = '';
+      return true;
+    }
+    const props: Prop[] = [];
+    const signs: Sign[] = [];
+    this.sim.props(props);
+    this.sim.signs(signs);
+    const people = [...this.sim.actors.values()].map((a) => [a.id, a.level, a.snap.status, a.goal?.id, a.outside, a.x, a.z, a.yaw, a.scale, a.snap.displayName, lookKey(this.lookOf(a)), a.pose.join()]);
+    const stood = JSON.stringify([people, props, signs]);
+    if (stood === this.stood) return false;
+    this.stood = stood;
+    return true;
   }
 
   /**
@@ -1263,6 +1283,10 @@ export class ParkEngine implements OfficeEngine {
     return this.reduced || this.focusMode;
   }
   /** a crown becomes thin or whole again, a thing comes through; words glide */
+  /** no glides: with less motion, and while nobody watches, unless a hand is over the island or turns it */
+  private get atOnce(): boolean {
+    return this.reduced || (this.sim.asleep && this.hovered === null && !this.passing && !this.orbit.busy);
+  }
   private fading = false;
   private gliding = false;
   /** `dt` s for the people, `flow` s for everything the eye follows */
@@ -1291,7 +1315,7 @@ export class ParkEngine implements OfficeEngine {
     this.fading = false;
     this.veils.start();
     for (const a of this.sim.actors.values())
-      if (!a.outside && this.veils.add(a, flow, this.view.cam, a.x, a.y + (a.pose[P.hipY]! + FACE) * a.scale, a.z, this.reduced)) this.fading = true;
+      if (!a.outside && this.veils.add(a, flow, this.view.cam, a.x, a.y + (a.pose[P.hipY]! + FACE) * a.scale, a.z, this.atOnce)) this.fading = true;
     this.veils.end();
     this.unsigned.go(this.posing ? 1 : 0);
     if (this.reduced) this.unsigned.set(this.unsigned.goal);
@@ -1468,7 +1492,7 @@ export class ParkEngine implements OfficeEngine {
     }
     // the largest widget is read from further away
     const d = v.dpr * (this.widget && typeof this.scaleOpt === 'number' && this.scaleOpt >= 3 ? 1.2 : 1);
-    this.gliding = this.tags.step(this.flowBy, d, this.news, rest || this.reduced, rest);
+    this.gliding = this.tags.step(this.flowBy, d, this.news, rest || this.atOnce, rest);
     this.tags.draw();
     this.remind(this.tags.next);
     if (this.softLeft > 0) {

@@ -1409,7 +1409,7 @@ export class ParkSim implements Stage, Host {
     return !this.watching && this.t - this.watchAt >= HALT_S - this.sooner;
   }
   /** … and then nothing moves, and no time passes, until somebody watches again. Nobody is left in the air for it */
-  private get asleep(): boolean {
+  get asleep(): boolean {
     if (this.watching || (this.t - this.watchAt < REST_S - this.sooner && this.now - (this.watchedAt ?? this.now) < REST_MS - this.sooner * 1000)) return false;
     for (const a of this.actors.values()) if (a.air) return false;
     return true;
