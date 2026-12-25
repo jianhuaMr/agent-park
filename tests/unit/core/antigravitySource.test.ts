@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NormalizedEvent } from '@shared/events';
 import { AgentRegistry } from '../../../src/main/core/model/registry';
 import { ANTIGRAVITY_DIALECT, AntigravitySource } from '../../../src/main/core/sources/antigravity';
+import { FileTailer } from '../../../src/main/core/transcript/tailer';
 import { addSteps, CHILD, CONV, failure, logPath, model, result, system, toLines, user, writeSteps, type Step } from './antigravity.helpers';
 import { FakeClock, ofType, tempDir } from './helpers';
 
@@ -204,6 +205,43 @@ describe('AntigravitySource', () => {
     await h.source.pollFast();
     expect(h.registry.get(`${ID}/${CHILD}`)).toMatchObject({ kind: 'subagent', parentId: ID, role: 'research', title: 'Check numbers' });
     expect(h.source.info().sessionCount).toBe(1);
+  });
+
+  it('a helper whose parent names it late is no person of its own any more', async () => {
+    const h = setup();
+    const now = Date.now();
+    writeSteps(h.home, CONV, [user(0, now, 'Go')]);
+    await h.start();
+    writeSteps(h.home, CHILD, [system(0, now), model(1, now, { calls: [['search_web', { query: 'x' }]] })]);
+    await h.source.pollFast();
+    h.clock.advance(31_000);
+    await h.source.pollFast();
+    expect(h.registry.get(`agy:${CHILD}`)?.status).not.toBe('offline');
+    addSteps(h.home, CONV, [model(1, now, { calls: [['invoke_subagent', { Role: 'Check numbers', TypeName: 'research' }]] }), result(2, now, `id ${CHILD}`)]);
+    await h.source.pollFast();
+    await h.source.pollFast();
+    expect(h.registry.get(`${ID}/${CHILD}`)).toMatchObject({ kind: 'subagent', parentId: ID, title: 'Check numbers' });
+    expect(h.registry.get(`agy:${CHILD}`)?.status ?? 'offline').toBe('offline');
+    expect(h.source.info().sessionCount).toBe(1);
+  });
+
+  it('a read that fails halfway loses nothing: the rest follows, and the past stays the past', async () => {
+    const h = setup();
+    const t = Date.now() - 5 * MIN;
+    writeSteps(h.home, CONV, [user(0, t, 'Go'), model(1, t, { text: 'done' })]);
+    const read = FileTailer.prototype.readNew;
+    let n = 0;
+    vi.spyOn(FileTailer.prototype, 'readNew').mockImplementation(async function (this: FileTailer, st) {
+      if (++n === 2) throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+      const r = await read.call(this, st);
+      return n === 1 ? { ...r, more: true } : r;
+    });
+    cleanup.push(() => void vi.restoreAllMocks());
+    await h.start();
+    await h.source.pollFast();
+    const seen = h.take();
+    expect(ofType(seen, 'user.prompt').map((e) => e.text)).toEqual(['Go']);
+    expect(seen.filter((e) => e.type !== 'heartbeat').every((e) => e.historical)).toBe(true);
   });
 
   it('the end of a turn the steps do not show', async () => {

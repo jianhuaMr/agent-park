@@ -65,6 +65,8 @@ interface Tracked {
   title?: string;
   cwd?: string;
   subagentMeta?: string;
+  /** a read that failed halfway: what it had found, to go on from there */
+  begun?: { events: NormalizedEvent[]; mode: Mode };
 }
 
 type Mode = 'initial' | 'discovered' | 'live';
@@ -291,6 +293,15 @@ export class AntigravitySource implements SessionSource {
     await this.read(t, f.st, out, mode);
   }
 
+  /** Its parent is known only now, and it was taken for a conversation of its own: read again as the helper it is. */
+  private join(id: string, out: NormalizedEvent[]): void {
+    const f = this.files.get(id);
+    if (!f || f.ctx.ref.subagentId || this.rootOf(id) === id) return;
+    this.files.delete(id);
+    this.waiting.set(id, this.clock());
+    out.push(agyEvent(f.ctx, { type: 'session.end', reason: 'helper' }, this.clock()));
+  }
+
   /** The conversation a person started that `id` belongs to. */
   private rootOf(id: string): string {
     const seen = new Set<string>();
@@ -307,6 +318,7 @@ export class AntigravitySource implements SessionSource {
   /* ------------------------------------- reading ------------------------------------- */
 
   private async pollFile(f: Tracked, out: NormalizedEvent[]): Promise<void> {
+    if (this.files.get(f.id) !== f) return; // it joined its parent in this very tick
     let st: Stats;
     try {
       st = await stat(f.path);
@@ -314,7 +326,7 @@ export class AntigravitySource implements SessionSource {
       if ((err as { code?: string }).code === 'ENOENT') this.files.delete(f.id);
       return;
     }
-    if (st.size === f.tailer.offset && st.ino === f.ino) {
+    if (st.size === f.tailer.offset && st.ino === f.ino && !f.begun) {
       if (this.clock() - st.mtimeMs > this.historyMs) this.files.delete(f.id);
       return;
     }
@@ -322,7 +334,9 @@ export class AntigravitySource implements SessionSource {
   }
 
   private async read(f: Tracked, st: Stats, out: NormalizedEvent[], mode: Mode): Promise<void> {
-    const events: NormalizedEvent[] = [];
+    const events = f.begun?.events ?? [];
+    mode = f.begun?.mode ?? mode;
+    f.begun = undefined;
     try {
       for (let round = 0, more = true; more && round < MAX_ROUNDS; round++) {
         const r = await f.tailer.readNew(st);
@@ -346,14 +360,18 @@ export class AntigravitySource implements SessionSource {
       }
     } catch (err) {
       if ((err as { code?: string }).code === 'ENOENT') this.files.delete(f.id);
-      // else: tried again at the next tick (the reader has not moved on)
+      // else: the next tick goes on from here
+      else f.begun = { events, mode };
       return;
     } finally {
       f.ctx.historical = false;
     }
     f.mtimeMs = st.mtimeMs;
     f.ino = st.ino;
-    for (const c of f.ctx.children.splice(0)) this.parents.set(c.conversationId, { ...c, parentId: f.id });
+    for (const c of f.ctx.children.splice(0)) {
+      this.parents.set(c.conversationId, { ...c, parentId: f.id });
+      this.join(c.conversationId, out);
+    }
 
     // signs of life of the past mean nothing
     const kept = mode === 'live' ? events : events.filter((e) => e.type !== 'heartbeat');
@@ -378,7 +396,10 @@ export class AntigravitySource implements SessionSource {
   private applyFacts(out: NormalizedEvent[]): void {
     const list = [...this.files.values()].filter((f) => f.ctx.lastAt > 0);
     const facts = this.catalog!.facts(list.map((f) => ({ id: f.id, firstAt: f.firstAt })));
-    for (const f of list) out.push(...this.metaEvents(f, facts.get(f.id)));
+    for (const f of list) {
+      if (facts.get(f.id)?.parentId) this.join(f.id, out);
+      if (this.files.has(f.id)) out.push(...this.metaEvents(f, facts.get(f.id)));
+    }
   }
 
   private metaEvents(f: Tracked, facts: ConversationFacts | undefined, at?: number): NormalizedEvent[] {
