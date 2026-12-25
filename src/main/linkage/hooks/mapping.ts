@@ -26,6 +26,7 @@
  *   PreCompact          → heartbeat('progress')
  *   others / malformed  → heartbeat('unknown')
  */
+import { providerOf } from '@shared/provider';
 import type { AgentRef, NormalizedEvent, NormalizedEventBody } from '@shared/events';
 import { isDeniedToolResult, isInterruptedToolResult, summarizeToolInput } from '@shared/tools';
 import type { TodoItem, WaitingReason } from '@shared/types';
@@ -109,6 +110,8 @@ export function mapHookInput(input: unknown, now: number): NormalizedEvent[] {
   const sessionId = str(input.session_id);
   const event = str(input.hook_event_name);
   if (!sessionId || !event || sessionId.length > 200) return [];
+  // Claude Code's ids are plain: one that reads like another tool's would move that tool's people
+  if (providerOf(sessionId) !== 'claude') return [];
 
   const agentId = str(input.agent_id);
   const ref: AgentRef = agentId ? { sessionId, subagentId: agentId } : { sessionId };
