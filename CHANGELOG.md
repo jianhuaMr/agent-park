@@ -211,6 +211,8 @@
   - 为什么：关掉详情后名片不回来；点已离开的帮手没反应；一个人展开的内容串到下一个人；按住分隔条时按 Esc，光标和选字一直不对。
 - `036029a` [Fix] Quote curly quotes in the copied command, and check the session id there too
   - 为什么：Windows 上文件夹名里有弯引号时，复制的恢复命令粘贴后报错；会话编号原来只有主进程检查。
+- `01bb4f2` [Park] Focus mode quiets the park in the main window too
+  - 为什么：右键挂件开“专注”以后，主窗口和副屏的公园还在散步、野餐；现在一起安静下来，到时间自己恢复。
 
 ## v0.1.1 — 2026-12-24
 
