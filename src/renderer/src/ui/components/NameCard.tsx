@@ -13,7 +13,7 @@ import { formatDuration } from '../../i18n/format';
 import { cardShown, useOffice, useOfficeStore } from '../../store/store';
 import { useNow, useT } from '../hooks';
 import { cardFacts, faceOf, placeCard, type CardPlace, type Shy } from '../lib/nameCard';
-import { AgentAvatar } from './common';
+import { AgentAvatar, CARD_FACE } from './common';
 import { Icon } from './Icon';
 
 /** what floats over the park: the card goes round it */
@@ -96,7 +96,7 @@ function Card({ agent: a, engineRef, onDetail }: CardWindow & { agent: AgentSnap
   return (
     <div ref={box} className={`ao-card st-${f.level}`} role="group" aria-label={f.name} data-testid="name-card" data-agent-id={a.id}>
       <div className="ao-card-head">
-        <AgentAvatar agent={a} size={32} status={f.level} />
+        <AgentAvatar agent={a} size={CARD_FACE} status={f.level} />
         <div className="ao-card-who">
           <b title={f.name}>{f.name}</b>
           {f.tool ? <span className="ao-provider">{f.tool}</span> : <span className="ao-provider">{t('kind.subagent')}</span>}

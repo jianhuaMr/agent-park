@@ -5,12 +5,15 @@ import type { AppearanceOverride } from '@shared/staff';
 import type { AttentionLevel } from '@shared/attention';
 import type { AgentKind, AgentOrigin, AgentSnapshot, AgentStatus, Locale } from '@shared/types';
 import { renderAvatarDataUrl } from '../../engine';
-import { onPeople, parkAvatar, peopleReady } from '../../engine/park/portrait';
+import { onPeople, parkAvatar, parkFace, peopleReady } from '../../engine/park/portrait';
 import { toneLabel, toneOf } from '../../store/selectors';
 import { useStaffOf, useT } from '../hooks';
 import { Icon, type IconName } from './Icon';
 
 /* ------------------------------------------------------------------ avatar */
+
+/** the face on the name card (CSS px) */
+export const CARD_FACE = 32;
 
 const avatarCache = new Map<string, string>();
 
@@ -32,7 +35,8 @@ export function avatarUrl(seed: number, kind: AgentKind = 'main', scale = 3, col
 
 /**
  * The portrait of a person as the park paints them. While a new one is being drawn the tile keeps
- * the same person's last picture, so a change of clothes does not blink.
+ * the same person's last picture, so a change of clothes does not blink; a tile just opened takes
+ * one of another size meanwhile.
  */
 function usePortrait(seed: number, kind: AgentKind, size: number, colorHint?: number, appearance?: AppearanceOverride): string {
   const who = `${seed}|${kind}`;
@@ -42,7 +46,7 @@ function usePortrait(seed: number, kind: AgentKind, size: number, colorHint?: nu
     if (url === null) parkAvatar(seed, size, { kind, colorHint, appearance });
     else shown.current = { who, url };
   });
-  return url ?? (shown.current.who === who ? shown.current.url : '');
+  return url ?? (shown.current.who === who ? shown.current.url : (parkFace(seed, { kind, colorHint, appearance }) ?? ''));
 }
 
 export const Avatar = memo(function Avatar({

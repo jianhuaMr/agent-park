@@ -9,15 +9,20 @@ import { createRoot } from 'react-dom/client';
 import { buildRoster } from '@shared/attention';
 import type { AgentId, AgentSnapshot, TimelineEntry } from '@shared/types';
 import { later, type Chore } from '../../engine/park/later';
+import { parkAvatar, peopleReady } from '../../engine/park/portrait';
+import { staffOfAgent } from '../../store/staff';
 import { officeStore, useOffice } from '../../store/store';
 import { layAhead } from '../lib/ahead';
 import { DetailPage } from './AgentDetail';
 import { AgentList } from './AgentList';
+import { CARD_FACE } from './common';
 
 /** people, whoever needs the user first; with more than that the rest open as they always did */
 const PEOPLE = 16;
 /** lines of the timeline: about what is in view, and no more work than that */
 const LINES = 12;
+/** faces drawn before anybody asks */
+const FACES = 40;
 
 /** drawn once, away from the page, and only its elements kept: no clocks, no handlers, no names to be found by */
 export function still(what: ReactElement): HTMLElement | null {
@@ -66,6 +71,24 @@ function* person(id: AgentId, entries: TimelineEntry[], then: () => void): Chore
 
 function* list(): Chore {
   yield* layAhead(() => still(<AgentList />), show, () => !document.querySelector('.ao-side') && !officeStore.getState().ui.search);
+}
+
+/** the faces of whoever is here, for the name card: it opens while the island flies to them, and then nothing is drawn */
+export function useFacesAhead(): void {
+  useEffect(() => {
+    const ask = (): void => {
+      if (!peopleReady()) return;
+      const { order, agents, staff } = officeStore.getState();
+      for (const id of order.slice(0, FACES)) {
+        const a = agents[id];
+        if (a && a.status !== 'offline') parkAvatar(a.avatarSeed, CARD_FACE, { kind: a.kind, appearance: staffOfAgent(staff, a)?.appearance });
+      }
+    };
+    ask();
+    return officeStore.subscribe((s, was) => {
+      if (s.order !== was.order || s.staff !== was.staff) ask();
+    });
+  }, []);
 }
 
 /** once per window, as soon as somebody is there */

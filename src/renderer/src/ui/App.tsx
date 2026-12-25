@@ -12,7 +12,7 @@ import { Icon } from './components/Icon';
 import { OfficeCanvas } from './components/OfficeCanvas';
 import { Panels } from './components/Panels';
 import { Onboarding } from './components/Onboarding';
-import { usePanelAhead } from './components/panelAhead';
+import { useFacesAhead, usePanelAhead } from './components/panelAhead';
 import { usePhotoAhead } from './components/photoAhead';
 import { PhotoPreview } from './components/PhotoPreview';
 import { SettingsDialog } from './components/SettingsDialog';
@@ -144,6 +144,7 @@ export function App(): React.JSX.Element {
   const sideWidth = useOffice((s) => s.ui.panelWidth);
   useKeyboard();
   usePanelAhead();
+  useFacesAhead();
   usePhotoAhead();
 
   useEffect(() => {
