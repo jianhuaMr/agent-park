@@ -22,7 +22,7 @@ import { ME_ID } from '../../sim/presence';
 import { clipUnits, engineStrings, levelLine } from '../../text';
 import { HEAD_TOP, P } from '../art/person';
 import { signFace, SIGN } from '../art/props';
-import { LINE_POLE, LINE_POLE_R } from '../art/scenery';
+import { LINE_POLE, LINE_POLE_R } from '../world/map';
 import { drawBoardName, drawName, drawSignMark, drawSpeech, drawTail, fineness, FONT, measureBubble, Stamps, tipOf, type LabelBox, type Stamp } from '../render/labels';
 import { clamp } from '../render/math';
 import type { Chore } from '../later';

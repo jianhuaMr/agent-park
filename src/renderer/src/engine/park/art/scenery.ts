@@ -3,7 +3,7 @@ import { mixHex } from '../../core/palette';
 import { mulberry32 } from '../../core/rng';
 import { AFAR, around, LINE, Mesher, PAINT, VERT, type MeshData } from '../render/mesher';
 import { cross, dot, norm, type V3 } from '../render/math';
-import { BASKET, BENCHES, BLANKETS, edge, EXIT, GATE, PATH, PATH2, POND, ROUND, TABLE, toLine, TREE, type ParkMap, type Pt, type TreeDef } from '../world/map';
+import { BASKET, BENCHES, BLANKETS, BUSHES, edge, EXIT, GATE, LINE_POLE, LINE_POLE_R, PATH, PATH2, POND, ROUND, STONES, TABLE, toLine, TREE, type ParkMap, type Pt, type TreeDef } from '../world/map';
 
 const C = {
   lawn: '#b2c991', lip: '#8fab6e', soil: '#c39c7a', soil2: '#a67f63', sand: '#ece0c8', wood: '#c79f78', wood2: '#a97f5c', dark: '#8a664c',
@@ -750,10 +750,7 @@ export function shutMesh(map: ParkMap): MeshData | undefined {
   return m.build();
 }
 
-/** the line from the big tree over the long table to a pole: its ends, how far it hangs, and how many flags are on it */
-export const LINE_POLE: V3 = [6.15, 2.9, -4.05];
-/** … and how thick it is */
-export const LINE_POLE_R = 0.06;
+/** the line from the big tree over the long table to its pole: the end at the tree, how far it hangs, and how many flags are on it */
 const LINE_TREE: V3 = [TREE.x + 1.2, 3.0, TREE.z + 0.5];
 const LINE_SAG = 0.65;
 const FLAGS = 12;
@@ -951,10 +948,8 @@ function build(map: ParkMap): MeshData {
     m.ball(pole[0], 3.0, pole[2], 0.08, 0.08, 0.08, '#e8b4b4', { nLon: 9, nLat: 7 });
     bunting(m, BIG, [TREE.x, 0, TREE.z]);
     exit(m);
-    for (const [x, z, s, f] of [
-      [-4.6, -7.4, 0.9, '#fbf6ee'], [0.4, -7.7, 0.95, undefined], [6.2, -7.5, 1, '#f0c0c6'], [-8.9, 1.2, 0.8, undefined], [-8.6, -5.4, 0.7, undefined], [8.9, -1.5, 0.75, '#fbf6ee'], [7.9, 5.4, 0.7, undefined], [-2.4, 7.9, 0.7, '#cbbfe4']
-    ] as const) bush(m, x, z, s, f);
-    for (const [x, z, s] of [[-4.2, -6.9, 0.3], [8.3, 3.6, 0.34], [8.55, 4.15, 0.2], [-8.4, 6.0, 0.28], [4.9, 7.6, 0.26]] as const) m.ball(x, s * 0.3, z, s * 1.2, s * 0.75, s, C.stone, { ...round(s * 1.2), bump: (t, p) => 1 + Math.sin(p * 3) * Math.sin(t * 4) * 0.07 });
+    for (const [x, z, s, f] of BUSHES) bush(m, x, z, s, f);
+    for (const [x, z, s] of STONES) m.ball(x, s * 0.3, z, s * 1.2, s * 0.75, s, C.stone, { ...round(s * 1.2), bump: (t, p) => 1 + Math.sin(p * 3) * Math.sin(t * 4) * 0.07 });
   } else {
     bush(m, 1.2, -2.0, 0.42, '#f0c0c6');
     bush(m, -2.1, 0.95, 0.36);

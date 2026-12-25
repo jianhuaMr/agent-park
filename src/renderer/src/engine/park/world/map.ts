@@ -127,6 +127,15 @@ export const EXIT = {
 } as const;
 export const PATH2: readonly Pt[] = [[-0.5, 0.0], [-3.3, 0.35], [-4.35, 2.6], [-4.2, 5.2], [-4.9, 7.4], [-5.2, 8.6]];
 
+/** bushes and stones on the lawn: x, z, size, and the colour of the flowers */
+export const BUSHES: readonly (readonly [number, number, number, string?])[] = [
+  [-4.6, -7.4, 0.9, '#fbf6ee'], [0.4, -7.7, 0.95], [6.2, -7.5, 1, '#f0c0c6'], [-9.0, -2.4, 0.8], [-8.6, -5.4, 0.7], [8.9, -1.5, 0.75, '#fbf6ee'], [7.9, 5.4, 0.7], [-2.4, 7.9, 0.7, '#cbbfe4']
+];
+export const STONES: readonly (readonly [number, number, number])[] = [[-4.2, -6.9, 0.3], [8.3, 3.6, 0.34], [8.55, 4.15, 0.2], [-8.4, 6.0, 0.28], [4.9, 7.6, 0.26]];
+/** the pole that holds the far end of the bunting (its top), and how thick it is */
+export const LINE_POLE: readonly [number, number, number] = [6.15, 2.9, -4.05];
+export const LINE_POLE_R = 0.06;
+
 export const TO_VIEWER = Math.PI / 4;
 /** (v0.1.2) the young tree beside the entrance path (it grows with the days the island was open), and where somebody crouches to look after it: behind it, as the front view has it */
 export const SAPLING = { x: -3.2, z: 6.45, yaw: 0.5 } as const;
@@ -268,7 +277,8 @@ function build(): ParkMap {
   ];
   const circles: Circle[] = [
     { x: TREE.x, z: TREE.z, r: TREE.bench - 0.1 }, ...ROUND.map((c) => ({ ...c, r: c.r + 0.12 })), ...trees.map((t) => ({ x: t.x, z: t.z, r: 0.45 })),
-    { x: POND.x, z: POND.z, r: 1.95 }, ...BENCHES.map((b) => ({ x: b.x, z: b.z, r: 0.5 })), ...BLANKETS.map((b) => ({ x: b.x, z: b.z, r: 0.95 })),
+    { x: POND.x, z: POND.z, r: 1.95 }, ...BENCHES.flatMap((b) => [0, 0.62, -0.62].map((d) => ({ x: b.x + Math.cos(b.yaw) * d, z: b.z - Math.sin(b.yaw) * d, r: d ? 0.26 : 0.5 }))),
+    ...BUSHES.map(([x, z, s]) => ({ x, z, r: 0.55 * s })), ...STONES.map(([x, z, s]) => ({ x, z, r: 1.1 * s })), { x: LINE_POLE[0], z: LINE_POLE[2], r: LINE_POLE_R }, ...EXIT.posts.map((p) => ({ x: p.x, z: p.z, r: 0.08 })), ...BLANKETS.map((b) => ({ x: b.x, z: b.z, r: 0.95 })),
     { x: GATE.x - 0.85, z: GATE.z, r: 0.2 }, { x: GATE.x + 0.85, z: GATE.z, r: 0.2 }, { x: SAPLING.x, z: SAPLING.z, r: 0.16 }
   ];
   const rects: Rect[] = [{ x0: TABLE.x - TABLE.len / 2 - 0.1, z0: TABLE.z - TABLE.w / 2 - 0.35, x1: TABLE.x + TABLE.len / 2 + 0.1, z1: TABLE.z + TABLE.w / 2 + 0.35 }];

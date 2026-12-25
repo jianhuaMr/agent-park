@@ -4,8 +4,8 @@ import { boardEms } from '../../../../../src/renderer/src/engine/park/sim/zones'
 import { Orbit, outlineOf } from '../../../../../src/renderer/src/engine/park/view/orbit';
 import { Tags, type TagsHost } from '../../../../../src/renderer/src/engine/park/view/tags';
 import { fineness, tipOf } from '../../../../../src/renderer/src/engine/park/render/labels';
-import { crownMeshes, LINE_POLE, sceneryMesh } from '../../../../../src/renderer/src/engine/park/art/scenery';
-import { PARK_MAP, WIDGET_MAP } from '../../../../../src/renderer/src/engine/park/world/map';
+import { crownMeshes, sceneryMesh } from '../../../../../src/renderer/src/engine/park/art/scenery';
+import { LINE_POLE, PARK_MAP, WIDGET_MAP } from '../../../../../src/renderer/src/engine/park/world/map';
 import { HOVER_MS, LINGER_MS, NEWS_MS, WORD_MS } from '../../../../../src/renderer/src/engine/park/view/words';
 import type { Sign } from '../../../../../src/renderer/src/engine/park/sim/stage';
 import { buildCast } from '../../../../../src/renderer/src/mock/scenario';

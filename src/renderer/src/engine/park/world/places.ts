@@ -21,7 +21,7 @@ export const FLOWER_SPOTS: readonly Spot[] = FLOWERS.map(([[x, z], turn], i) => 
 export const WATER_SPOTS: readonly Spot[] = ([[-5.23, -0.06], [-4.57, 0.89], [-7.3, 3.93]] as const).map(([x, z], i) => at(`water${i}`, x, z, toward(x, z, [POND.x, POND.z])));
 
 /** the middle between two who stand and talk */
-export const MEETINGS: readonly Pt[] = [[0.35, 4.3], [-3.0, 3.3], [7.4, 4.75], [8.0, -0.95], [-6.6, -2.5], [3.75, 4.45]];
+export const MEETINGS: readonly Pt[] = [[0.35, 4.3], [-3.0, 3.3], [7.4, 4.75], [7.72, -0.85], [-6.6, -2.5], [3.75, 4.45]];
 /** … how far each is from it, side by side as the front view has it, and how much both turn to whoever looks */
 const APART = 0.46;
 const OPEN = 0.42;
