@@ -227,6 +227,24 @@
   - 为什么：窗口小的时候，设置和欢迎页的边角伸到红绿灯下面；接着鼠标时系统滚动条一直显示，白底在纸面上很显眼。
 - `abb006d` [Fix] Esc closes the welcome pages when they were opened again
   - 为什么：从帮助菜单再打开欢迎页时，按 Esc 没有反应；第一次打开仍然要选一个按钮。
+- `6e99c4e` [Test] The measurements follow the rules of this version
+  - 为什么：有些量法还停在上一版的规则；限值和见证数都没有放宽，新增两项。
+- `4898d98` [Fix] The time the computer slept is nobody's silence
+  - 为什么：合盖睡一夜后，等授权的人和正在干活的人都从公园里消失了：时限是按墙上的钟算的，现在扣掉电脑睡着的时间。
+- `7c86d2a` [Fix] On macOS a slow notch of a mouse wheel does as much as elsewhere
+  - 为什么：macOS 上慢慢滚一格只有 4 像素，几乎不缩放；现在和其他系统一样。
+- `fe79047` [Fix] On macOS a window closed in full screen is put away like any other, and text has its menu
+  - 为什么：全屏时关窗口会把整页丢掉，下次重新加载；输入框和选中的文字上点右键没有菜单。
+- `7ebd598` [Fix] The menu of the menu bar icon is not replaced while it is open
+  - 为什么：同事在干活时菜单每秒重建，打开着的那份会被换掉。
+- `f429b1c` [Fix] Nothing is see-through where macOS is told to reduce transparency
+  - 为什么：系统设置里开了“降低透明度”，悬浮的条和按钮仍然半透明。
+- `2f233f1` [Test] Two window tests no longer depend on how fast the machine draws
+  - 为什么：没有显卡的机器画一张要 140 到 250 毫秒，转速按岛自己的钟量，限值不变；镜头跟着的那个人中途不再站起来。
+- `ef4bf3c` [Park] The flags of somebody alone on the lawn, and faces behind a pine in the photo, can be seen
+  - 为什么：草地上一个人的小旗排在自己背后，正面看不清；合影站位不知道有松树，有人的脸被树枝挡住。
+- `0f3d354` [Docs] How to update and remove the app on macOS, and what is new there
+  - 为什么：macOS 上把应用拖进废纸篓，精准模式的条目和开机启动会留下，要写清先收走的步骤。
 
 ## v0.1.1 — 2026-12-24
 
