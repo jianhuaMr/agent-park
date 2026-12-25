@@ -549,7 +549,15 @@ describe('heads at the edge', () => {
     }
     expect(taken[0]!.x).toBeLessThan(40);
     expect(taken[2]!.x).toBeGreaterThan(1300);
-    expect(taken[4]!.y).toBeLessThan(40);
+    // under the strip in which the page has its buttons, and no lower
+    expect(taken[4]!.y).toBeGreaterThanOrEqual(56);
+    expect(taken[4]!.y).toBeLessThan(80);
+    // … in a corner too
+    for (const [x, y] of [[-300, -300], [1700, -300], [-300, 1200]] as const) {
+      const b = headBox(x, y, 1424, 861, 1, []);
+      expect(b.y).toBeGreaterThanOrEqual(56);
+      expect(b.y + b.h).toBeLessThanOrEqual(861 - 56);
+    }
   });
 });
 
