@@ -775,7 +775,8 @@ describe('the same person', () => {
       if (!a.spot) expect(w.foods().length).toBe(bread);
       return a.spot !== null;
     }, 30);
-    w.run(1);
+    // they sit down, and reach for it
+    w.run(2.2);
     expect(w.foods().length).toBe(bread - 1);
   });
 });
@@ -1141,7 +1142,7 @@ describe('rows of flags', () => {
     // every row has a seat of its own, and the rows along the table do not run into one fence
     const own = rows.map((row) => [...seats].sort((p, q) => dist(p, { x: (row[0]!.x + row[7]!.x) / 2, z: (row[0]!.z + row[7]!.z) / 2 }) - dist(q, { x: (row[0]!.x + row[7]!.x) / 2, z: (row[0]!.z + row[7]!.z) / 2 }))[0]!.id);
     expect(new Set(own).size).toBe(17);
-    for (let i = 0; i < 17; i++) for (let j = i + 1; j < 17; j++) for (const p of rows[i]!) for (const q of rows[j]!) expect(dist(p, q)).toBeGreaterThan(0.125);
+    for (let i = 0; i < 17; i++) for (let j = i + 1; j < 17; j++) for (const p of rows[i]!) for (const q of rows[j]!) expect(dist(p, q)).toBeGreaterThan(p.y || q.y ? 0.04 : 0.125);
   });
   it('are found one in a step, those at the tables before anybody needs them', () => {
     const w = new World([agent('x')]);

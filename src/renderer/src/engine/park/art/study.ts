@@ -132,7 +132,7 @@ export function parkStudy(engine: unknown, params: URLSearchParams): void {
   const e = engine as Inside;
   if (!e?.sim || !e.orbit) return;
   const list = (k: string): string[][] => (params.get(k) ?? '').split(';').filter(Boolean).map((s) => s.split(','));
-  const things = list('things').map(([kind, x, y, z, yaw, tint, pitch, fade]): Prop => ({ kind: kind as PropKind, x: Number(x) || 0, y: Number(y) || 0, z: Number(z) || 0, yaw: Number(yaw) || 0, pitch: Number(pitch) || 0, roll: 0, scale: 1, fade: Number(fade) || 0, tint: Number(tint) || 0 }));
+  const things = list('things').map(([kind, x, y, z, yaw, tint, pitch, fade]): Prop => ({ kind: kind as PropKind, x: Number(x) || 0, y: Number(y) || 0, z: Number(z) || 0, yaw: Number(yaw) || 0, pitch: Number(pitch) || 0, roll: 0, scale: 1, fade: Number(fade) || 0, tint: Number(tint) || 0, tall: 0 }));
   if (things.length) {
     const props = e.sim.props.bind(e.sim);
     e.sim.props = (out) => {

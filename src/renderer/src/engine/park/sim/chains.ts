@@ -474,6 +474,10 @@ export class Chains {
 
   // ------------------------------------------------------------------ F2: crumbs and birds
 
+  /** something is left there: a blanket with that on it stays where it is */
+  leftOn(k: number): boolean {
+    return this.flock?.k === k || this.crumbs.some((c) => c.k === k);
+  }
   private onBlanket(k: number): boolean {
     const b = BLANKETS[k]!;
     for (const a of this.h.actors.values()) {

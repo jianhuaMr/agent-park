@@ -120,7 +120,7 @@ const BRIEF_MS = 800;
 /** the height the camera looks at when it comes close */
 const LOOK_AT = 0.8;
 /** what throws a shadow on the ground */
-const CASTS: ReadonlySet<PropKind> = new Set<PropKind>(['plane', 'bird', 'flag', 'stick', 'duckWalk', 'leaf']);
+const CASTS: ReadonlySet<PropKind> = new Set<PropKind>(['plane', 'bird', 'flag', 'stick', 'duckWalk', 'leaf', 'hamper', 'rugRoll']);
 /** the trunk of the big tree: the one still thing that hides a whole head */
 const TRUNK = { r: 0.34, top: 2.7 };
 /** the lowest and the highest point somebody is held at, above their feet (m) */
@@ -331,6 +331,7 @@ export class ParkEngine implements OfficeEngine {
     this.sim = new ParkSim(map, opts.seed ?? 1);
     // the second screen stays as it was: a stroll now and then, no pastimes (docs/tasks/V012.md)
     this.sim.leisure(this.watched);
+    this.sim.hats = (a) => ['cap', 'beanie'].includes(this.lookOf(a).accessory);
     const crowns = crownMeshes(map);
     // what hangs in a crown goes thin with it, but only its leaves hide somebody
     const whole = crowns.map((c) => joined(c.mesh, c.hang));
@@ -1439,8 +1440,9 @@ export class ParkEngine implements OfficeEngine {
       d.mesh = mesh;
       // a flag is thin cloth: from its own side it would be a line, so it turns on its stick with whoever looks
       const yaw = p.kind === 'flag' || p.kind === 'sign' ? p.yaw + this.orbit.yaw : p.yaw;
-      trs(p.x, p.y, p.z, yaw, p.pitch, p.roll, p.scale, p.scale, d.model);
+      trs(p.x, p.y, p.z, yaw, p.pitch, p.roll, p.scale, p.tall || p.scale, d.model);
       d.shadow = CASTS.has(p.kind);
+      d.mat = p.kind === 'rug';
       d.fade = fade;
       list.push(d);
     }

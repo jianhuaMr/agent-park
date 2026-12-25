@@ -9,15 +9,16 @@
  * somebody is drawn to it (`drawn`), where it is (`begin`), and what they do there (`solo` or `beat`).
  */
 import { hash01 } from '../../core/rng';
-import { HAND_AT, MOMENT, ONCE, type Food, type PoseName } from '../art/person';
+import { HAND_AT, MOMENT, ONCE, type PoseName } from '../art/person';
 import { turn } from '../render/math';
 import { BLANKETS, POND, ROUND, type Pt, type Spot } from '../world/map';
-import { BESIDE, FLOWER_SPOTS, HANDS_APART, meeting, MEETINGS, onlooker, PHOTO_SPOTS, SKY, WATER_SPOTS } from '../world/places';
+import { BESIDE, faceOn, FLOWER_SPOTS, HANDS_APART, meeting, MEETINGS, onlooker, PHOTO_SPOTS, SKY, WATER_SPOTS } from '../world/places';
 import { characterOf } from './character';
 import { Cups, type Cup } from './cups';
 import type { Ducks } from './ducks';
 import type { Point } from './gestures';
 import { needsMe } from '../../../../../shared/attention';
+import type { Meals } from './meals';
 import { LEISURE_V, MAX_STROLLERS, pauseMs, quietMs, stillMs } from './life';
 import type { Host, Play } from './plays';
 import type { Nature, Picnic, PropList } from './props';
@@ -65,7 +66,6 @@ const LOOK_AGAIN_S = 0.4;
 /** hand against hand: to the side of straight at each other, both the same way, so that the right hands meet (rad); they turn to it for so long first (s) */
 const HANDS = Math.atan2(-HAND_AT.highFive[0], HAND_AT.highFive[2]);
 const HANDS_S = 0.6;
-const FOODS: readonly Food[] = ['sandwich', 'apple', 'riceBall', 'cookie', 'melon'];
 
 export interface Group {
   what: Together;
@@ -114,10 +114,8 @@ export interface Doing {
   look: Point | null;
   group: Group | null;
   cup: Cup | null;
-  food: Food;
-  /** the food is in the hand from … until (sim time) */
-  eats: number;
-  full: number;
+  /** there is something out of the basket for them (meals.ts) */
+  eats: boolean;
   /** how far they stepped aside for me, 0 … 1, and which way that is (a unit vector) */
   aside: number;
   away: Point | null;
@@ -140,6 +138,9 @@ export interface Ground {
   readonly nature: Nature;
   readonly ducks: Ducks;
   readonly picnic: Picnic;
+  readonly meals: Meals;
+  /** this blanket is rolled out */
+  lies(k: number): boolean;
   readonly cups: Cups;
   /** there are photos on the line */
   readonly photos: boolean;
@@ -242,7 +243,7 @@ export class Pastimes {
   }
   private doing(what: Thing, group: Group | null): Doing {
     const span = what === 'stroll' || what === 'treat' || what === 'errand' ? 0 : this.takes(what);
-    return { what, span, till: Infinity, pose: 'stand', since: this.h.t, next: this.h.t, n: 0, quick: 0, eased: false, home: false, look: null, group, cup: null, food: 'sandwich', eats: 0, full: 0, aside: 0, away: null, wait: 0, body: null };
+    return { what, span, till: Infinity, pose: 'stand', since: this.h.t, next: this.h.t, n: 0, quick: 0, eased: false, home: false, look: null, group, cup: null, eats: false, aside: 0, away: null, wait: 0, body: null };
   }
   /** off to do this at `spot`; null: right where they are */
   go(a: Actor, what: Thing, spot: Spot | null, group: Group | null = null): Doing {
@@ -618,12 +619,12 @@ export class Pastimes {
         [k, seats] = [at.i, near(p.x, p.z) < near(q.x, q.z) ? [p, q] : [q, p]];
       }
     } else if (what === 'picnic') {
-      const order = BLANKETS.map((b, i) => ({ i, d: near(b.x, b.z) + this.rnd() * 6 })).sort((p, q) => p.d - q.d);
-      const at = order.find(({ i }) => this.blanketFree(i) && !this.g.picnic.isOpen(i) && [0, 1, 2].every((j) => !this.g.taken(this.h.map.teams[i]![j]!, a)));
+      const order = BLANKETS.map((b, i) => ({ i, d: near(b.x, b.z) + this.rnd() * 6 + (this.g.lies(i) ? 0 : 5) })).sort((p, q) => p.d - q.d);
+      const at = order.find(({ i }) => this.blanketFree(i) && !this.g.picnic.isOpen(i) && faceOn(this.h.map.teams[i]!).slice(0, 3).every((s) => !this.g.taken(s, a)));
       if (!at) return false;
       k = at.i;
       who = this.company(a, BLANKETS[k]!.x, BLANKETS[k]!.z).slice(0, this.rnd() < 0.55 ? 2 : 1);
-      seats = [0, 2, 1].map((j) => this.h.map.teams[k]![j]!);
+      seats = faceOn(this.h.map.teams[k]!).slice(0, 3);
     } else {
       const places = what === 'chess' ? [0, 3] : [0, 1, 2];
       const order = ROUND.map((c, i) => {
@@ -691,7 +692,9 @@ export class Pastimes {
       else g.who.splice(g.who.indexOf(a), 1);
       if (!waits) g.after = { a, till: t + 2.6 };
     }
-    if (g.who.length < 2 || (g.what === 'picnic' ? !this.blanketFree(g.k) : g.what !== 'chat' && !this.tableFree(g.k, g.who))) return false;
+    // who still has something to eat finishes it, also alone
+    const least = g.what === 'picnic' && g.who.some((a) => Pastimes.there(a)?.eats) ? 1 : 2;
+    if (g.who.length < least || (g.what === 'picnic' ? !this.blanketFree(g.k) : g.what !== 'chat' && !this.tableFree(g.k, g.who))) return false;
     if (this.h.halting) return true;
     const here = g.who.filter((a) => Pastimes.there(a));
     if (Number.isNaN(g.begun)) {
@@ -763,12 +766,13 @@ export class Pastimes {
     const { who } = g;
     if (g.what === 'picnic') {
       // twice something out of the basket
-      if ((g.n === 0 || (g.n === 1 && now > g.till - 45_000)) && !this.g.picnic.isOpen(g.k)) this.serve(g);
+      if (who.length > 1 && (g.n === 0 || (g.n === 1 && now > g.till - 45_000)) && !this.g.picnic.isOpen(g.k)) this.serve(g);
       for (const a of who) {
         const d = Pastimes.of(a)!;
-        if (d.eats && t >= d.eats && d.pose !== 'eat') this.act(d, 'eat', 0);
-        if (d.pose === 'eat' && t >= d.full) {
-          d.eats = 0;
+        if (d.eats && d.pose !== 'eat') this.act(d, 'eat', 0);
+        if (d.pose === 'eat' && this.g.meals.done(a, t)) {
+          this.g.meals.leave(a);
+          d.eats = false;
           this.act(d, 'listen', 0);
         }
       }
@@ -826,33 +830,30 @@ export class Pastimes {
     g.hands++;
   }
   /** something for each of them out of the basket, never the same for two */
-  private serve(g: Group): void {
+  private serve(g: Group): boolean {
     const t = this.h.t;
-    const first = Math.floor(this.rnd() * FOODS.length);
-    const places = g.who.map((a, i) => {
-      const s = a.spot!;
-      const d = Pastimes.of(a)!;
-      d.food = FOODS[(first + i * 2) % FOODS.length]!;
-      d.eats = t + 1.15 + i * 0.25;
-      d.full = d.eats + 14 + this.rnd() * 8;
-      return { x: s.x + Math.sin(s.yaw) * 0.4, z: s.z + Math.cos(s.yaw) * 0.4, guest: a.id, food: d.food };
-    });
-    this.g.picnic.start(g.k, t, places);
-    for (const a of g.who) this.g.picnic.take(g.k, a.id, Pastimes.of(a)!.eats + 0.1);
+    // (one of them may have been called away since the last step)
+    const who = g.who.filter((a) => Pastimes.there(a)?.group === g);
+    if (!who.length) return false;
+    this.g.meals.lay(g.k, t, who.map((a) => ({ a, spot: a.spot! })));
+    for (const a of who) {
+      Pastimes.of(a)!.eats = true;
+      this.g.meals.sit(a, t);
+    }
     g.n++;
+    return true;
   }
   /** a touch on a basket they sit around: once more something for everybody. False: nobody of them is there */
   basket(k: number): boolean {
     const g = this.groups.find((q) => q.what === 'picnic' && q.k === k && !Number.isNaN(q.begun));
-    if (!g || this.g.picnic.isOpen(k)) return false;
-    this.serve(g);
+    if (!g || this.g.picnic.isOpen(k) || !this.serve(g)) return false;
     g.till = Math.max(g.till, this.now + 25_000);
     return true;
   }
   /** something out of the basket is still theirs, on the blanket or in the hand */
   guest(a: Actor, k: number): boolean {
     const d = Pastimes.of(a);
-    return d?.group?.what === 'picnic' && d.group.k === k && d.eats > 0;
+    return d?.group?.what === 'picnic' && d.group.k === k && d.eats;
   }
   /** now and then a third one comes and looks on */
   private fetch(g: Group, now: number): void {

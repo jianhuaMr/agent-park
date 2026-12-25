@@ -490,11 +490,12 @@ describe('the rhythm of a free afternoon', () => {
   };
   const mean = (l: number[]): number => l.reduce((a, b) => a + b, 0) / l.length;
   it('with the pointer over the picture somebody finds something else to do every 20 to 40 seconds on average', () => {
-    for (const [n, seed] of [[5, 1], [10, 2], [15, 3]] as const) {
-      const r = tenMinutes(n, true, seed);
-      expect(mean(r.gaps), `${n} people`).toBeGreaterThanOrEqual(20_000);
-      expect(mean(r.gaps), `${n} people`).toBeLessThanOrEqual(40_000);
-      expect(r.most, `${n} people`).toBeLessThanOrEqual(2);
+    // three afternoons each: a single one has only some fifteen gaps, and its mean says little
+    for (const n of [5, 10, 15]) {
+      const days = [1, 2, 3].map((seed) => tenMinutes(n, true, seed));
+      expect(mean(days.flatMap((r) => r.gaps)), `${n} people`).toBeGreaterThanOrEqual(20_000);
+      expect(mean(days.flatMap((r) => r.gaps)), `${n} people`).toBeLessThanOrEqual(40_000);
+      for (const r of days) expect(r.most, `${n} people`).toBeLessThanOrEqual(2);
     }
   });
   it('without it every 60 to 120 seconds, and never more than two walk for it at once', () => {

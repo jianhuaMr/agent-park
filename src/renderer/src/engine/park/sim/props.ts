@@ -7,7 +7,7 @@ import type { AgentId } from '../../../../../shared/types';
 import { hash01 } from '../../core/rng';
 import type { Food } from '../art/person';
 import { clamp } from '../render/math';
-import { LIDS, POND, TREE, type ParkMap, type Pt } from '../world/map';
+import { BLANKETS, LIDS, POND, TREE, type ParkMap, type Pt } from '../world/map';
 import type { Prop, PropKind } from './stage';
 
 /** gives out Prop objects that live until the next frame */
@@ -19,9 +19,9 @@ export class PropList {
     this.out = out;
     this.n = 0;
   }
-  put(kind: PropKind, x: number, y: number, z: number, yaw = 0, pitch = 0, roll = 0, scale = 1, fade = 0, tint = 0): void {
+  put(kind: PropKind, x: number, y: number, z: number, yaw = 0, pitch = 0, roll = 0, scale = 1, fade = 0, tint = 0, tall = 0): void {
     let p = this.pool[this.n];
-    if (!p) this.pool.push((p = { kind, x, y, z, yaw, pitch, roll, scale, fade, tint }));
+    if (!p) this.pool.push((p = { kind, x, y, z, yaw, pitch, roll, scale, fade, tint, tall }));
     else {
       p.kind = kind;
       p.x = x;
@@ -33,6 +33,7 @@ export class PropList {
       p.scale = scale;
       p.fade = fade;
       p.tint = tint;
+      p.tall = tall;
     }
     this.n++;
     this.out.push(p);
@@ -202,6 +203,10 @@ interface Sandwich {
   food?: Food;
   /** sim time it is taken or goes away; Infinity: lies there */
   gone: number;
+  /** it is drawn over to there (from, until; sim time) */
+  drawn?: { x: number; z: number; from: number; till: number };
+  /** it comes out of the basket only then (sim time); else one after the other as the lid opens */
+  late?: number;
 }
 interface Basket {
   at: number;
@@ -221,15 +226,28 @@ export class Picnic {
   busy(t: number): boolean {
     for (const b of this.open.values()) {
       if (t - b.at < 1.6 || b.shut < Infinity) return true;
-      for (const s of b.bread) if (s.guest === null || (s.gone < Infinity && t - s.gone < 0.3)) return true;
+      for (const s of b.bread) if ((s.late !== undefined && t >= s.late && t - s.late < HOP_S + 0.1) || (t >= s.gone && t - s.gone < 0.3)) return true;
     }
+    return false;
+  }
+  /** it lies there for nobody, and will be put away: time has to go on for that, but nothing moves */
+  get waits(): boolean {
+    for (const b of this.open.values()) if (b.shut === Infinity && b.bread.every((s) => s.guest === null)) return true;
     return false;
   }
   isOpen(k: number): boolean {
     return this.open.has(k);
   }
-  start(k: number, t: number, places: readonly { x: number; z: number; guest: AgentId | null; food?: Food }[]): void {
+  start(k: number, t: number, places: readonly { x: number; z: number; guest: AgentId | null; food?: Food; late?: number }[]): void {
     this.open.set(k, { at: t, shut: Infinity, bread: places.map((p) => ({ ...p, gone: Infinity })) });
+  }
+  /** what comes later for this guest comes out of the basket at `t` */
+  late(k: number, id: AgentId, t: number): void {
+    for (const b of this.open.get(k)?.bread ?? []) if (b.guest === id) b.late = t;
+  }
+  /** they draw it over to them first */
+  draws(k: number, id: AgentId, x: number, z: number, from: number, till: number): void {
+    for (const b of this.open.get(k)?.bread ?? []) if (b.guest === id) b.drawn = { x, z, from, till };
   }
   /** the guest has it in hand now (or does not come any more) */
   take(k: number, id: AgentId, t: number): void {
@@ -247,11 +265,18 @@ export class Picnic {
           if (s.guest === null) {
             if (t - b.at > ALONE_S && s.gone === Infinity) s.gone = t;
           } else if (comes(k, s.guest)) wait = true;
-          else if (s.gone === Infinity) s.gone = t;
+          else if (s.gone > t) s.gone = t;
           if (s.gone === Infinity) wait = true;
         }
         if (!wait && t - b.at > 1.2) b.shut = t + 0.3;
       } else if (t > b.shut + LID_S) this.open.delete(k);
+    }
+  }
+  /** what nobody comes for any more is not there, and a basket nobody has anything of is closed, at once */
+  sweep(comes: (k: number, id: AgentId) => boolean): void {
+    for (const [k, b] of this.open) {
+      b.bread = b.bread.filter((s) => (s.guest === null ? s.gone === Infinity : comes(k, s.guest)));
+      if (!b.bread.length) this.open.delete(k);
     }
   }
   /** nothing swings or hops: baskets are open or closed, and what is on the blanket lies there */
@@ -261,20 +286,27 @@ export class Picnic {
       else b.at = Math.min(b.at, t - 1.6);
     }
   }
-  draw(t: number, out: PropList): void {
+  /** `size`: how much of the basket on blanket k is there, 0 … 1 */
+  draw(t: number, out: PropList, size: (k: number) => number = () => 1): void {
     for (let k = 0; k < LIDS.length; k++) {
       const l = LIDS[k]!;
+      const there = size(k);
+      if (!there) continue;
       const b = this.open.get(k);
       const u = b ? clamp((t - b.at) / LID_S, 0, 1) - clamp((t - b.shut) / LID_S, 0, 1) : 0;
       const swing = b && t - b.at < 1.4 ? Math.sin((t - b.at) * 13) * 0.14 * Math.max(0, 1 - (t - b.at) / 1.4) * u : 0;
-      out.put('lid', l.x, l.y, l.z, l.yaw, OPEN * ease(u) + swing);
+      const [mx, mz] = [BLANKETS[k]!.x, BLANKETS[k]!.z];
+      out.put('lid', mx + (l.x - mx) * there, l.y * there, mz + (l.z - mz) * there, l.yaw, OPEN * ease(u) + swing, 0, there);
       if (!b) continue;
       b.bread.forEach((s, i) => {
-        const h = clamp((t - b.at - 0.25 - i * 0.16) / HOP_S, 0, 1);
+        const h = clamp((t - (s.late ?? b.at + 0.25 + i * 0.16)) / HOP_S, 0, 1);
         const fade = clamp((t - s.gone) / 0.25, 0, 1);
         if (h <= 0 || fade >= 1) return;
         const [bx, bz] = [l.x + Math.sin(l.yaw) * 0.14, l.z + Math.cos(l.yaw) * 0.14];
-        out.put(s.food ?? 'sandwich', bx + (s.x - bx) * h, 0.2 * (1 - h) + 0.035 + 0.75 * 4 * h * (1 - h), bz + (s.z - bz) * h, l.yaw + i * 1.3 + h * 6.28, 0, 0, 0.4 + 0.4 * h, fade, s.food && s.food !== 'sandwich' ? 0 : i);
+        const d = s.drawn;
+        const v = d ? ease(clamp((t - d.from) / (d.till - d.from), 0, 1)) : 0;
+        const [sx, sz] = d ? [s.x + (d.x - s.x) * v, s.z + (d.z - s.z) * v] : [s.x, s.z];
+        out.put(s.food ?? 'sandwich', bx + (sx - bx) * h, 0.2 * (1 - h) + 0.035 + 0.75 * 4 * h * (1 - h), bz + (sz - bz) * h, l.yaw + i * 1.3 + h * 6.28, 0, 0, 0.4 + 0.4 * h, fade, s.food && s.food !== 'sandwich' ? 0 : i);
       });
     }
   }

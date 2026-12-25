@@ -43,7 +43,13 @@ export type PropKind =
   | 'keepBooks' | 'keepCushion' | 'keepFlask' | 'keepPlant' | 'keepHat' | 'keepToy' // what somebody leaves at their place
   | 'sapling' // tint = how far it has grown, 0 … 5
   | 'duckling' // swimming
-  | 'door'; // the small door in the big tree, at TREE_DOOR: tint = how far it is open, doorTint(open) (the closed one is part of the tree)
+  | 'door' // the small door in the big tree, at TREE_DOOR: tint = how far it is open, doorTint(open) (the closed one is part of the tree)
+  // ---- v0.1.3
+  | 'rug' // a blanket that rolls out, flat on the ground: `tall` says how much of it lies there
+  | 'rugRoll' // what is still rolled up of it: `scale` = its radius
+  | 'hamper' // the basket on such a blanket, without its lid
+  | 'pennant' // a flag of the bunting: pitch = how far the wind has it
+  | 'tuft'; // three blades of grass
 
 export interface Prop {
   kind: PropKind;
@@ -58,6 +64,8 @@ export interface Prop {
   fade: number;
   /** picks one of the model's few colours */
   tint: number;
+  /** the size along the model's own y, where that is another one; 0: as `scale` */
+  tall: number;
 }
 
 /** what the pointer can touch besides people */

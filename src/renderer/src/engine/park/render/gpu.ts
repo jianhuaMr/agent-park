@@ -444,6 +444,8 @@ export interface Drawable {
   /** none: a thing in one piece, all of it on bone 0 */
   bones?: Float32Array;
   shadow?: boolean;
+  /** lies flat on the ground: the shade of the others falls on it */
+  mat?: boolean;
   /** 0..1 washed out */
   ghost?: number;
   /** 0..1 see-through, 1 = gone */
@@ -519,6 +521,7 @@ interface Sun {
 interface Lot {
   mesh: GpuMesh;
   shadow: boolean;
+  mat: boolean;
   ghost: number;
   fade: number;
   /** somebody without anything of `MeshData.held` */
@@ -1147,7 +1150,7 @@ export class Gpu {
     let n = 0;
     for (let i = 0; i < list.length; i++) {
       const d = list[i]!;
-      const [fade, ghost, shadow] = [d.fade ?? 0, d.ghost ?? 0, !!d.shadow];
+      const [fade, ghost, shadow, mat] = [d.fade ?? 0, d.ghost ?? 0, !!d.shadow, !!d.mat];
       let l: Lot | undefined;
       if (!d.bones && !fade)
         for (let k = n - 1; k >= 0 && !l; k--) {
@@ -1156,9 +1159,10 @@ export class Gpu {
         }
       if (!l) {
         l = lots[n];
-        if (!l) lots.push((l = { mesh: d.mesh, shadow, ghost, fade, free: false, at: 0, of: [] }));
+        if (!l) lots.push((l = { mesh: d.mesh, shadow, mat, ghost, fade, free: false, at: 0, of: [] }));
         l.mesh = d.mesh;
         l.shadow = shadow;
+        l.mat = mat;
         l.ghost = ghost;
         l.fade = fade;
         l.free = !!d.bones && handsFree(d.bones);
@@ -1263,7 +1267,7 @@ export class Gpu {
     gl.disable(gl.STENCIL_TEST);
   }
   /** … its paint … */
-  private bodies(hold: readonly [number, number]): void {
+  private bodies(hold: readonly [number, number], mats: boolean): void {
     const { gl, lots, lotN: n } = this;
     if (!n) return;
     gl.enable(gl.CULL_FACE);
@@ -1273,7 +1277,7 @@ export class Gpu {
     let ghost = this.washOut(this.body.bones, 0, -1);
     for (let i = 0; i < n; i++) {
       const l = lots[i]!;
-      if (l.fade) continue;
+      if (l.fade || l.mat !== mats) continue;
       this.take(l);
       ghost = this.washOut(this.body.bones, l.ghost, ghost);
       this.paintOf(l.mesh, l.of.length, l.free);
@@ -1315,8 +1319,10 @@ export class Gpu {
   private people(list: readonly Drawable[], hold: readonly [number, number]): void {
     this.gather(list);
     if (!this.lotN) return;
+    // what lies flat on the ground first: the shade of whoever is there falls on it as well
+    if (list.some((d) => d.mat)) this.bodies(hold, true);
     this.shadows();
-    this.bodies(hold);
+    this.bodies(hold, false);
     this.pens();
   }
   /** what of them comes or goes just now, over everything else */
@@ -1452,11 +1458,12 @@ export class Gpu {
     const gl = this.gl;
     this.gather(this.seen);
     this.park(true, () => {
+      if (this.seen.some((d) => d.mat)) this.bodies(HOLD_MODEL, true);
       // a shadow lies a little above the ground: it would run over their feet
       gl.enable(gl.STENCIL_TEST);
       gl.stencilFunc(gl.ALWAYS, STANDS, 0xff);
       gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
-      this.bodies(HOLD_MODEL);
+      this.bodies(HOLD_MODEL, false);
       gl.disable(gl.STENCIL_TEST);
     });
     if (this.lotN) {

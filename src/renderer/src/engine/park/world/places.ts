@@ -37,13 +37,17 @@ export function meeting(i: number, apart = APART): [Spot, Spot] {
 /** beside a round table, looking at what is on it */
 export function onlooker(k: number): Spot {
   const c = ROUND[k]!;
-  const a = -0.2;
+  // (the board of the project is between two other stools)
+  const a = 1.5;
   const r = c.r + 0.52;
   return at(`onlooker${k}`, c.x + Math.sin(a) * r, c.z + Math.cos(a) * r, a + Math.PI);
 }
 
-/** in front of the line of photos (art/scenery.ts, PHOTO_LINE), clear of the table */
-export const PHOTO_SPOTS: readonly Spot[] = [at('photos0', -1.25, -2.62, 2.9), at('photos1', -1.95, -2.45, 2.6)];
+/** in front of the line of photos (art/scenery.ts, PHOTO_LINE), between the long table and the bench */
+export const PHOTO_SPOTS: readonly Spot[] = [at('photos0', -0.55, -4.0, 2.95), at('photos1', 0.85, -4.45, -2.85)];
 
 /** two who sit side by side on a bench: the ids of their places */
 export const BESIDE: readonly (readonly [string, string])[] = BENCHES.map((_, k) => [`bench${k}0`, `bench${k}1`] as const);
+
+/** the places on a blanket, those first where the face is seen from the front */
+export const faceOn = (seats: readonly Spot[]): Spot[] => [...seats].sort((p, q) => Math.cos(q.yaw - TO_VIEWER) - Math.cos(p.yaw - TO_VIEWER));

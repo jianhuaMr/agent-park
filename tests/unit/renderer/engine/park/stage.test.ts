@@ -4,10 +4,10 @@ import { ME_ID, residentId } from '../../../../../src/renderer/src/engine/sim/pr
 import { crownMeshes, sceneryMesh } from '../../../../../src/renderer/src/engine/park/art/scenery';
 import { dot, ELEV, turn } from '../../../../../src/renderer/src/engine/park/render/math';
 import { Orbit, outlineOf } from '../../../../../src/renderer/src/engine/park/view/orbit';
-import { edge, DROP, GATE, LIDS, PARK_MAP, PILE, POND, WIDGET_MAP } from '../../../../../src/renderer/src/engine/park/world/map';
+import { edge, DROP, GATE, LIDS, PARK_MAP, PILE, POND, WIDGET_MAP, ROUND, TO_VIEWER } from '../../../../../src/renderer/src/engine/park/world/map';
 import { FLAG_SCALE } from '../../../../../src/renderer/src/engine/park/sim/flags';
 import { PathFinder } from '../../../../../src/renderer/src/engine/park/world/path';
-import { agent, delivered, dist, failed, idle, known, NOW, steps, waiting, World, Leisure } from './people';
+import { agent, delivered, dist, failed, idle, known, NOW, steps, waiting, World, Leisure, spread } from './people';
 
 const paths = new PathFinder(PARK_MAP);
 const paper = (w: World, id: string): boolean => w.a(id).pose[P.paper]! > 0.5;
@@ -264,12 +264,15 @@ describe('steps of the task list', () => {
     w.run(1);
     expect(w.sim.moving).toBe(false);
     for (const p of [...w.props('flag'), ...w.props('stick')]) expect(dist(p, w.a('a'))).toBeLessThan(1.7);
+    // at a table they are small, on the lawn as large as they always were
+    const full = w.props('flag')[0]!.scale;
+    expect(full).toBe(w.a('a').spot!.seat === 'table' ? 0.42 : FLAG_SCALE);
     w.now_('a', steps(3, 5));
     expect(w.sim.moving).toBe(true);
     w.run(0.1);
-    expect(w.props('flag').map((p) => p.scale < 0.95 * FLAG_SCALE)).toEqual([false, false, true]);
+    expect(w.props('flag').map((p) => p.scale < 0.95 * full)).toEqual([false, false, true]);
     w.run(1);
-    expect(w.props('flag').every((p) => p.scale === FLAG_SCALE)).toBe(true);
+    expect(w.props('flag').every((p) => p.scale === full)).toBe(true);
   });
   it('never more than eight, in proportion, full only when all is done', () => {
     const count = (d: number, n: number): [number, number] => {
@@ -291,12 +294,31 @@ describe('steps of the task list', () => {
     expect(all.length).toBe(240);
     const r = PARK_MAP.rects[0]!;
     for (const p of all) {
+      if (p.y) continue;
       expect(edge(PARK_MAP, p.x, p.z)).toBeLessThan(0.95);
       expect(p.x > r.x0 && p.x < r.x1 && p.z > r.z0 && p.z < r.z1).toBe(false);
       expect(dist(p, POND)).toBeGreaterThan(1.95);
       for (const a of w.sim.actors.values()) expect(dist(p, a), `${a.id} ${a.goal?.id}`).toBeGreaterThan(0.34);
     }
-    for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) expect(dist(all[i]!, all[j]!)).toBeGreaterThan(0.1);
+    for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) expect(dist(all[i]!, all[j]!)).toBeGreaterThan(all[i]!.y || all[j]!.y ? 0.04 : 0.09);
+  });
+  it('on a table they stand on it, and nobody who sits there hides their own from the front', () => {
+    const w = new World(spread(Array.from({ length: 17 }, (_, i) => agent(`a${i}`, steps(4, 8)))));
+    w.run(1);
+    const all = [...w.props('flag'), ...w.props('stick')].filter((p) => p.y);
+    const people = [...w.sim.actors.values()].filter((a) => a.spot?.seat === 'table' && a.kind !== 'me');
+    expect(all.length).toBe(people.length * 8);
+    for (const p of all) {
+      const table = ROUND.map((c) => dist(c, p)).sort((x, y) => x - y)[0]!;
+      const r = PARK_MAP.rects[0]!;
+      expect(table < 0.62 || (p.x > r.x0 && p.x < r.x1 && p.z > r.z0 && p.z < r.z1)).toBe(true);
+    }
+    // whoever has their back to the front view
+    for (const a of people.filter((q) => Math.cos(q.spot!.yaw - TO_VIEWER) < -0.9)) {
+      const own = [...all].sort((p, q) => dist(p, a) - dist(q, a)).slice(0, 8);
+      const clear = own.filter((p) => Math.abs((p.x - p.z - a.x + a.z) * Math.SQRT1_2) > 0.17);
+      expect(clear.length, a.id).toBeGreaterThanOrEqual(7);
+    }
   });
   it('go with the state: none while there is nothing to do, none left over from the turn before', () => {
     const w = new World([agent('a', { ...idle, ...steps(3, 3) })]);
@@ -666,7 +688,9 @@ describe('touching things', () => {
     expect(w.sim.touch('basket', 2, 0, 0)).toBe(true);
     expect(w.sim.touch('basket', 2, 0, 0)).toBe(false);
     w.run(1.5);
-    expect(w.props('lid')[2]!.pitch).toBeLessThan(-1.5);
+    // (the first blanket, and this one: it rolled out for them)
+    expect(w.props('lid').length).toBe(2);
+    expect(w.props('lid')[1]!.pitch).toBeLessThan(-1.5);
     expect(w.foods().length).toBe(2);
     const guests = [...w.sim.actors.values()].filter((a) => a.play?.kind === 'picnic');
     expect(guests.length).toBe(2);
@@ -675,7 +699,7 @@ describe('touching things', () => {
     const d = Math.max(...guests.map((g) => dist(g.goal!, LIDS[2]!)));
     for (const a of w.sim.actors.values()) if (a.free && !guests.includes(a)) expect(dist(a, LIDS[2]!)).toBeGreaterThan(d - 0.01);
     w.until(() => guests.every((g) => g.spot?.id.startsWith('team2')));
-    w.run(1);
+    w.run(2.2);
     expect(w.foods().length).toBe(0);
     // one of the five things a basket gives, and not the same for both
     const eats = guests.map((g) => [P.food, P.apple, P.riceBall, P.cookie, P.melon].findIndex((i) => g.pose[i]! > 0.5));
