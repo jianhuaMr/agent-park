@@ -5,9 +5,12 @@ import type { AgentSnapshot } from '../../../src/shared/types';
 const setMenu = vi.fn();
 const setBadge = vi.fn();
 const images: string[] = [];
+const menus: unknown[] = [];
+/** what the last menu of the menu bar icon listens to */
+const menuHears: Record<string, () => void> = {};
 vi.mock('electron', () => ({
   app: { dock: { setMenu: (m: unknown) => setMenu(m), setBadge: (t: string) => setBadge(t) } },
-  Menu: { buildFromTemplate: (t: unknown) => t },
+  Menu: { buildFromTemplate: (t: object) => Object.defineProperty(t, 'on', { value: (type: string, f: () => void) => void (menuHears[type] = f), configurable: true }) },
   nativeImage: { createFromPath: (p: string) => ({ path: p, setTemplateImage: () => undefined }) },
   Tray: class {
     constructor(img: { path: string }) {
@@ -17,7 +20,9 @@ vi.mock('electron', () => ({
       images.push(img.path);
     }
     setToolTip(): void {}
-    setContextMenu(): void {}
+    setContextMenu(m: unknown): void {
+      menus.push(m);
+    }
     isDestroyed(): boolean {
       return false;
     }
@@ -104,6 +109,29 @@ describe('the menu of the Dock icon', () => {
 });
 
 describe('the icon in the menu bar', () => {
+  it('its menu is not changed while it is open, and up to date again after that', () => {
+    vi.useFakeTimers();
+    let doing = 'reading';
+    const tray = new TrayController({ model: () => [{ kind: 'agent', agentId: 'a', label: doing }], tooltip: () => '', onAgent: () => undefined, onAction: () => undefined, onClick: () => undefined });
+    const n = menus.length;
+    const later = (what: string): void => {
+      doing = what;
+      tray.refresh();
+      vi.advanceTimersByTime(1100);
+    };
+    later('writing');
+    expect(menus).toHaveLength(n + 1);
+    menuHears['menu-will-show']!();
+    later('running');
+    expect(menus).toHaveLength(n + 1);
+    menuHears['menu-will-close']!();
+    vi.advanceTimersByTime(1100);
+    expect(menus).toHaveLength(n + 2);
+    expect(menus.at(-1)).toMatchObject([{ label: 'running' }]);
+    tray.dispose();
+    vi.useRealTimers();
+  });
+
   it('has another shape while somebody waits', () => {
     vi.useFakeTimers();
     let waits = false;

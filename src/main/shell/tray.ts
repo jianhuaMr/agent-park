@@ -53,6 +53,9 @@ export function toMenuTemplate(
   });
 }
 
+/** ms */
+const OPEN_AT_MOST = 120_000;
+
 export class TrayController {
   private tray: Tray | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -60,6 +63,8 @@ export class TrayController {
   private lastSignature = '';
   private waits = false;
   private disposed = false;
+  /** the menu is open since then (ms), 0: it is not. Another one put under it would leave its lines without effect */
+  private openedAt = 0;
 
   constructor(private readonly deps: TrayDeps) {
     try {
@@ -108,8 +113,19 @@ export class TrayController {
     const tooltip = this.deps.tooltip();
     const signature = JSON.stringify([items, tooltip]);
     if (signature === this.lastSignature) return;
+    // (v0.1.2) not while somebody reads it; the end of it asks again. In case that is never said, not for ever
+    if (this.openedAt && Date.now() - this.openedAt < OPEN_AT_MOST) return;
     this.lastSignature = signature;
     tray.setToolTip(tooltip);
-    tray.setContextMenu(Menu.buildFromTemplate(toMenuTemplate(items, this.deps)));
+    const menu = Menu.buildFromTemplate(toMenuTemplate(items, this.deps));
+    if (process.platform === 'darwin') {
+      menu.on('menu-will-show', () => (this.openedAt = Date.now()));
+      menu.on('menu-will-close', () => {
+        this.openedAt = 0;
+        this.refresh();
+      });
+    }
+    this.openedAt = 0;
+    tray.setContextMenu(menu);
   }
 }
