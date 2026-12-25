@@ -283,7 +283,8 @@ export class Pastimes {
   leave(a: Actor): boolean {
     const p = a.play!;
     const d = p.doing!;
-    if (!p.spot) {
+    // (a seat at the round table may be their own: they are home already)
+    if (!p.spot || (a.spot !== null && a.spot === a.goal)) {
       a.play = null;
       return true;
     }

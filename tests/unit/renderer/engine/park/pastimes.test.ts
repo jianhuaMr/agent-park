@@ -609,3 +609,16 @@ describe('who has finished, and nobody has looked at it yet', () => {
     w.run(300, () => expect(w.a('a1').free).toBe(false));
   });
 });
+
+describe('at a seat that is their own', () => {
+  it('it ends there, too: they are home already', () => {
+    const w = new World([], true, names(1), 1);
+    w.sim.settle();
+    const a = all(w)[0]!;
+    a.goal = a.spot;
+    own(w).go(a, 'chess', a.spot);
+    expect(Pastimes.there(a)).not.toBeNull();
+    expect(own(w).leave(a)).toBe(true);
+    expect(a.play).toBeNull();
+  });
+});

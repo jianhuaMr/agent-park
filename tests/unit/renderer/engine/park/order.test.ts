@@ -327,6 +327,17 @@ describe('going', () => {
     }, 40);
     expect(Math.hypot(last.x - WAY_OUT.outside[0], last.z - WAY_OUT.outside[1])).toBeLessThan(0.15);
   });
+  it.each([0, 1, 2])('back before they are gone (part %i of the goodbye): they go to their place, and all is quiet again', (part) => {
+    const w = settled(crew('a', 3));
+    const a = w.a('a2');
+    w.set(crew('a', 2));
+    w.until(() => a.play?.kind === 'leave' && a.play.part === part, 60);
+    w.set(crew('a', 3));
+    expect(a.play).toBeNull();
+    w.until(() => a.spot !== null && a.spot === a.goal, 60);
+    w.run(5);
+    expect(w.sim.moving).toBe(false);
+  });
   it('looks back at the island: the head turns over the shoulder toward the middle', () => {
     const w = settled(crew('a', 2));
     const a = w.a('a1');

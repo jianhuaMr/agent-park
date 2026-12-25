@@ -305,6 +305,9 @@ export class Plays {
         return a.level === 'delivered';
       case 'catch':
         return this.reads(a);
+      case 'leave':
+        // back before they were gone: no more goodbye
+        return a.leaving;
       default:
         return true;
     }
