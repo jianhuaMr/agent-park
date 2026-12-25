@@ -281,6 +281,8 @@
   - 为什么：系统的焦点框用系统强调色，是橙色时会和“有人在等你”混在一起。
 - `0f70a28` [Docs] What the comment on the focus ring says is so again
   - 为什么：注释还写着用系统的颜色。
+- `af809af` [Docs] The whole was used in one go, and the package for macOS was tried
+  - 为什么：清单要写明看过什么、没看过什么。
 
 ## v0.1.1 — 2026-12-24
 
