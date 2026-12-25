@@ -263,7 +263,7 @@ export class Chains {
   }
   /** really asleep: nothing wakes them */
   private rests(a: Actor): boolean {
-    return a.kind === 'agent' && a.level === 'calm' && a.snap.status === 'resting' && a.spot !== null && a.spot.seat !== 'stand' && !a.play;
+    return a.kind === 'agent' && (a.level === 'calm' || this.g.idle(a)) && a.snap.status === 'resting' && a.spot !== null && a.spot.seat !== 'stand' && !a.play;
   }
   private readonly on: Held = { x: 0, y: 0, z: 0, yaw: 0 };
   private head(a: Actor): Held {
@@ -308,7 +308,7 @@ export class Chains {
       return;
     }
     // the hand has them, or their state has something to say: nobody works or waits with a leaf in their hair
-    if (a.air || a.level !== 'calm' || a.leaving || this.now >= l.till) {
+    if (a.air || (a.level !== 'calm' && !this.g.idle(a)) || a.leaving || this.now >= l.till) {
       this.release(l, this.head(a));
       return;
     }
@@ -397,7 +397,7 @@ export class Chains {
         // the hand is on its way to the hair, unless one of them is called away
         const { a } = l;
         const b = l.b!;
-        const still = this.h.actors.get(a.id) === a && a.level === 'calm' && a.spot !== null && a.air === null;
+        const still = this.h.actors.get(a.id) === a && (a.level === 'calm' || this.g.idle(a)) && a.spot !== null && a.air === null;
         if (!still || !this.here(b) || (t >= l.at && this.gestures.of(b, t)?.pose !== 'pluck')) {
           this.release(l, this.head(a));
           break;

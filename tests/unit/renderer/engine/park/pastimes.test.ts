@@ -7,7 +7,7 @@ import { ALONE, BOARD_MS, LASTS_MS, Pastimes, TOGETHER, type Group, type Thing }
 import type { Actor } from '../../../../../src/renderer/src/engine/park/sim/sim';
 import type { Plays } from '../../../../../src/renderer/src/engine/park/sim/plays';
 import { P } from '../../../../../src/renderer/src/engine/park/art/person';
-import { agent, dist, failed, idle, Leisure, waiting, World } from './people';
+import { agent, delivered, dist, failed, idle, Leisure, waiting, World } from './people';
 
 const names = (n: number): string[] => Array.from({ length: n }, (_, i) => `p${i}`);
 const plays = (w: World): Plays => (w.sim as unknown as { plays: Plays }).plays;
@@ -557,5 +557,55 @@ describe('who has had nothing to do for long', () => {
       for (const a of all(w)) if (Pastimes.there(a) || a.play?.kind === 'stroll') up.add(a.id);
     });
     expect(up.size).toBeGreaterThanOrEqual(5);
+  });
+});
+
+describe('who has finished, and nobody has looked at it yet', () => {
+  const work = (): World => {
+    const w = new World([0, 1, 2, 3].map((i) => agent(`a${i}`)));
+    w.sim.settle();
+    w.run(5);
+    return w;
+  };
+  it('brings the folder, goes back, and after a minute finds something else to do; the state stays what it is', () => {
+    const w = work();
+    w.now_('a1', delivered(w.now));
+    const from = w.now;
+    let [first, played] = [0, 0];
+    w.run(600, () => {
+      const a = w.a('a1');
+      expect(a.level).toBe('delivered');
+      if (!first && a.free) first = w.now - from;
+      if (a.free) expect(plays(w).pile.has('a1')).toBe(true);
+      if (Pastimes.there(a) || a.play?.kind === 'stroll') played++;
+    });
+    expect(first).toBeGreaterThanOrEqual(60_000);
+    expect(first).toBeLessThan(70_000);
+    expect(played).toBeGreaterThan(0);
+  });
+  it('new work: back to their own seat at once', () => {
+    const w = work();
+    const seat = w.a('a1').home!.id;
+    w.now_('a1', delivered(w.now));
+    w.until(() => Pastimes.there(w.a('a1')) !== null, 600);
+    w.now_('a1', {});
+    expect(plays(w).idle(w.a('a1'))).toBe(false);
+    w.until(() => w.a('a1').spot?.id === seat, 60);
+    expect(w.a('a1').play).toBeNull();
+  });
+  it('one more delivery meanwhile is brought over like the first', () => {
+    const w = work();
+    w.now_('a1', delivered(w.now));
+    w.until(() => Pastimes.there(w.a('a1')) !== null, 600);
+    w.now_('a1', delivered(w.now));
+    expect(plays(w).idle(w.a('a1'))).toBe(false);
+    w.until(() => w.a('a1').play?.kind === 'deliver', 10);
+    w.until(() => plays(w).pile.has('a1'), 60);
+  });
+  it('on the second screen they stay where they are', () => {
+    const w = work();
+    w.sim.leisure(false);
+    w.now_('a1', delivered(w.now));
+    w.run(300, () => expect(w.a('a1').free).toBe(false));
   });
 });

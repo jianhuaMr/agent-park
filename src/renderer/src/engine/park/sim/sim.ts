@@ -29,6 +29,10 @@ import { boardEms, boardText, seating, ZONE_HOLD_MS, type Claim, type Member } f
 
 /** idle for this long: off for a stroll (before that they stay where they worked) */
 export const IDLE_LEAVES_MS = 20_000;
+/** the same for who has brought their work and waits for nobody to do more: a little longer, one sees who it was */
+export const DONE_LEAVES_MS = 60_000;
+/** their folder is not on my table yet: looked at again after */
+const BRINGS_MS = 5000;
 /** a lead stays on the team blanket this long after the last helper left */
 const TEAM_HOLD_MS = 15_000;
 /** people who show up this soon after the start were here before: no walk in from the gate */
@@ -528,6 +532,14 @@ export class ParkSim implements Stage, Host {
     return this.map.lawn(i);
   }
 
+  /**
+   * Nothing to do for a while already. Also who has finished, once the folder lies on my table: that nobody has
+   * looked at it yet is what that folder says, and the number at the top; nothing changes in what they are. (Not on the second screen, nor the widget)
+   */
+  private spare(a: Actor, snap: AgentSnapshot, now: number): boolean {
+    if (a.level === 'calm') return snap.status === 'resting' || now - a.since >= IDLE_LEAVES_MS;
+    return a.level === 'delivered' && this.plays.handedOver(a) && now - a.since >= DONE_LEAVES_MS;
+  }
   private static deskKey(a: Actor): string {
     return a.snap.staffId ?? a.id;
   }
@@ -550,7 +562,7 @@ export class ParkSim implements Stage, Host {
       const had = this.desks.get(key);
       const lead = this.teamOf.has(a.id);
       if (lead && had) spare.add(had.id);
-      const idle = a.level === 'calm' && (e.agent.status === 'resting' || now - a.since >= IDLE_LEAVES_MS);
+      const idle = this.spare(a, e.agent, now);
       const lawn = a.home?.id.startsWith('lawn') === true;
       members.push({ id: a.id, project: a.snap.project.key, active: !idle, sits: !lead, seat: a.home && !lawn ? a.home.id : null, under: a.home ? this.under.get(key) : undefined, liked: had && !had.id.startsWith('lawn') ? had.id : null });
     }
@@ -718,7 +730,6 @@ export class ParkSim implements Stage, Host {
       this.seats(people, used, now);
       // whoever has a place that still fits their state keeps it: nobody moves because of others
       const held = new Set<Actor>();
-      const away = (a: Actor): boolean => now - a.since >= IDLE_LEAVES_MS;
       for (const { a, e } of people) {
         if (a.level === 'waiting' && meHere) {
           // nobody runs after me: they come when I stand still again
@@ -727,10 +738,7 @@ export class ParkSim implements Stage, Host {
             held.add(a);
           } else this.keep(a, ask, used, held);
         }
-        else if (a.level === 'calm' && !this.teamOf.has(a.id)) {
-          if (e.agent.status === 'resting') this.keep(a, this.map.naps, used, held);
-          else if (away(a)) this.keep(a, this.everyLeisure, used, held);
-        }
+        else if (!this.teamOf.has(a.id) && this.spare(a, e.agent, now)) this.keep(a, e.agent.status === 'resting' ? this.map.naps : this.everyLeisure, used, held);
       }
       for (const r of this.residents) {
         const a = this.actors.get(r.id);
@@ -749,15 +757,15 @@ export class ParkSim implements Stage, Host {
           const free = ask.find((s) => !used.has(s.id));
           if (free) used.add((goal = free).id);
         }
-        else if (a.level === 'calm' && !team0) {
-          if (e.agent.status === 'resting') goal = this.take(this.map.naps, used, undefined, true) ?? place;
-          else if (away(a)) goal = this.take(this.likes(a), used, undefined, true) ?? place;
-          else this.replanAt = Math.min(this.replanAt, a.since + IDLE_LEAVES_MS);
+        else if (!team0) {
+          if (this.spare(a, e.agent, now)) goal = this.take(e.agent.status === 'resting' ? this.map.naps : this.likes(a), used, undefined, true) ?? place;
+          else if (a.level === 'calm') this.replanAt = Math.min(this.replanAt, a.since + IDLE_LEAVES_MS);
+          else if (a.level === 'delivered' && this.plays.pastimes.wide) this.replanAt = Math.min(this.replanAt, Math.max(a.since + DONE_LEAVES_MS, now + BRINGS_MS));
         }
         // whoever has had nothing to do for long naps between two things; they do not sleep until something comes
-        a.free = a.level === 'calm' && !team0 && (e.agent.status === 'resting' || away(a));
+        a.free = !team0 && this.spare(a, e.agent, now);
         goals.set(a, goal);
-        this.plays.flags.sync(a.id, a.snap, a.level === 'calm' ? null : place, this.t);
+        this.plays.flags.sync(a.id, a.snap, a.level === 'calm' || a.free ? null : place, this.t);
         const places = team ? this.map.teams[team.k]!.slice(1) : [];
         for (const c of e.children) this.keep(this.actor(c.id, 'agent', c), places, used, held);
         for (const c of e.children) {

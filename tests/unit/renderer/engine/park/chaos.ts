@@ -257,7 +257,7 @@ export function chaos({ people: n, seconds, hz, seed, calm = false, reduced = fa
       if (a.hold > sim.t + 3.5) bad('waits for ever', say);
       const lost = !a.spot && !a.way.length && !a.play && !a.air && a.hold <= sim.t ? (l.outside === a.outside ? l.lost : 0) + dt : 0;
       if (lost > (a.outside ? 30 : Math.max(0.6, 10 * dt))) bad('stands nowhere', say);
-      if (a.level !== 'calm' && (a.play?.kind === 'stroll' || a.play?.kind === 'picnic' || a.play?.kind === 'pastime')) bad('plays against the state', say);
+      if (a.level !== 'calm' && !(a.level === 'delivered' && plays.pile.has(a.who.id)) && (a.play?.kind === 'stroll' || a.play?.kind === 'picnic' || a.play?.kind === 'pastime')) bad('plays against the state', say);
       if (w.calm && (a.play?.kind === 'stroll' || a.play?.kind === 'pastime')) bad('strolls in quiet', say);
       if (a.settled && a.spot && a.spot === a.goal && !a.play && !a.air && a.waveTill <= sim.t && a.kind === 'agent') {
         const flying = a.level === 'working' && plays.planes.some((p) => p.a === a);

@@ -313,7 +313,11 @@ export class Plays {
   }
   /** nothing to do for a while already, not in a team, and here */
   idle(a: Actor): boolean {
-    return a.free && a.level === 'calm' && !a.leaving && !a.outside;
+    return a.free && (a.level === 'calm' || this.handedOver(a)) && !a.leaving && !a.outside;
+  }
+  /** finished, and the folder lies on my table: there is nothing more for them to do */
+  handedOver(a: Actor): boolean {
+    return a.level === 'delivered' && this.pastimes.wide && this.pile.has(a.who.id);
   }
   end(a: Actor): void {
     if (a.play?.kind === 'deliver') this.pile.put(a.id);
@@ -428,7 +432,7 @@ export class Plays {
   /** they have their eyes closed: a nap of who is free, or a session at rest */
   private sleeps(a: Actor): boolean {
     if (this.naps(a)) return true;
-    return a.kind === 'agent' && a.level === 'calm' && a.snap.status === 'resting' && !a.play && a.spot !== null && a.spot.seat !== 'stand';
+    return a.kind === 'agent' && (a.level === 'calm' || this.idle(a)) && a.snap.status === 'resting' && !a.play && a.spot !== null && a.spot.seat !== 'stand';
   }
   /** the pose of what is played; null: the state's own */
   pose(a: Actor, now: number): PoseName | null {
