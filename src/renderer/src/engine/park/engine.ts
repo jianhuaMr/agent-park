@@ -1127,7 +1127,8 @@ export class ParkEngine implements OfficeEngine {
     const gap = this.last ? (ts - this.last) / 1000 : 0;
     this.last = ts;
     // where pictures are that rare the people go on by the whole time all the same, in steps
-    const lost = alone && this.breath.behind && (this.flowing || this.slowly) ? Math.min(gap, LOST_MOST) - LONGEST : 0;
+    const rare = alone && this.breath.behind && (this.flowing || this.slowly);
+    const lost = rare ? Math.min(gap, LOST_MOST) - LONGEST : 0;
     if (alone && gap) this.breath.late(gap - this.planned);
     if (this.hiddenAt && performance.now() - this.hiddenAt > AWAY_MS) this.sim.settle();
     this.hiddenAt = 0;
@@ -1135,7 +1136,8 @@ export class ParkEngine implements OfficeEngine {
     // a movement that begins now did not begin with the last picture, which may be long ago, but with the wish
     const begun = this.wishedAt ? Math.max((ts - this.wishedAt) / 1000, refresh / 2) : refresh;
     // what is on its way at a slower rate goes on by the time that passed, or it would come late
-    const flow = Math.min(gap || refresh, this.flowing ? HITCH : this.slowly && !this.wishedAt ? LONGEST : Math.min(begun, HITCH));
+    // … or, where pictures are rare, take five more of them after all has come to rest
+    const flow = Math.min(gap || refresh, rare ? LOST_MOST : this.flowing ? HITCH : this.slowly && !this.wishedAt ? LONGEST : Math.min(begun, HITCH));
     // whoever sets out now did not begin with the last picture either: their first step is one picture long
     const first = !this.flowing && !this.slowly && (this.rested || this.sim.moving);
     if (this.flowing) this.rate.next(gap, !this.drew ? 'nothing' : this.passing ? 'park' : 'people');

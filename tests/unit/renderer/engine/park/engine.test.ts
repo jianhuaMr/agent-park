@@ -30,7 +30,7 @@ interface Seen {
   yaw: number;
   fade: number;
 }
-const card = vi.hoisted(() => ({ made: 0, freed: [] as unknown[], pictures: [] as unknown[] }));
+const card = vi.hoisted(() => ({ slow: 0, made: 0, freed: [] as unknown[], pictures: [] as unknown[] }));
 vi.mock('../../../../../src/renderer/src/engine/park/render/gpu', () => ({
   Gpu: class {
     canvas = { width: 1, height: 1 };
@@ -44,7 +44,8 @@ vi.mock('../../../../../src/renderer/src/engine/park/render/gpu', () => ({
     setStill(): void {}
     rest(): void {}
     mark(): () => boolean {
-      return () => true;
+      const at = performance.now();
+      return () => performance.now() - at >= card.slow;
     }
     destroy(): void {}
     render(w: number, h: number, _: unknown, list: readonly Drawable[], how: { unseen?: boolean }): { w: number; h: number } {
@@ -62,6 +63,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date(2026, 5, 10, 11, 0, 0));
   Object.assign(window, { innerWidth: 1424 });
   card.made = 0;
+  card.slow = 0;
   card.freed = [];
   card.pictures = [];
 });
@@ -1336,5 +1338,26 @@ describe('what the island remembers (V012 G)', () => {
       p.e.destroy();
       expect(told).not.toHaveBeenCalled();
     }
+  });
+});
+
+describe('a graphics card that needs half a second for a picture', () => {
+  /** as after a movement on such a card: the pictures come as rarely as it needs them to */
+  const slow = async (): Promise<Park> => {
+    const p = new Park();
+    await p.run(3);
+    card.slow = 450;
+    (p.e as unknown as { breath: { behind: boolean } }).breath.behind = true;
+    return p;
+  };
+  it('the island has come to rest: one more picture or two, not five that become clear bit by bit', async () => {
+    const p = await slow();
+    p.e.turnBy(1);
+    let rest = 0;
+    await p.run(12, () => {
+      if (p.e.orbit.busy) rest = card.pictures.length;
+    });
+    expect(rest).toBeGreaterThan(0);
+    expect(card.pictures.length - rest).toBeLessThanOrEqual(3);
   });
 });
