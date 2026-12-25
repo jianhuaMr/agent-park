@@ -41,6 +41,19 @@ html.is-mac .ao-app.is-docked .ao-corner {
   }
 }
 
+/* a dialog in a small window ends below the lights, and stays in the middle */
+html.is-mac:not(.is-fullscreen) :is(.ao-modal-backdrop, .ao-onboarding) {
+  padding-block: 52px;
+}
+html.is-mac:not(.is-fullscreen) .ao-modal {
+  max-height: calc(100vh - 104px);
+}
+
+/* where the system always shows the bars (a mouse is connected) their ground is white: here it is the paper */
+html.is-mac {
+  scrollbar-color: #c9bda4 transparent;
+}
+
 /* ------------------------------------------------------------------ what moves the window */
 .ao-drag-strip {
   position: fixed;
