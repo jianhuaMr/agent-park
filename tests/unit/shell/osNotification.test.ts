@@ -58,6 +58,27 @@ describe('osNotifications', () => {
     expect(made.map((n) => vi.mocked(n.close).mock.calls.length)).toEqual([0, 0, 1]);
   });
 
+  it('is remembered for two minutes; on macOS for as long as it may be in Notification Center, the last fifty', () => {
+    vi.stubEnv('AGENT_OFFICE_E2E', undefined);
+    const platform = process.platform;
+    const closed = (): number => made.filter((n) => vi.mocked(n.close).mock.calls.length > 0).length;
+    try {
+      for (const [on, left] of [['win32', 0], ['darwin', 50]] as const) {
+        Object.defineProperty(process, 'platform', { value: on });
+        made.length = 0;
+        const system = osNotifications('no-icon.png', () => {});
+        for (let i = 0; i < 53; i++) system.show({ title: `${i}`, body: 'B', onClick: () => {} });
+        vi.advanceTimersByTime(3 * 3600_000);
+        system.closeAll();
+        expect(closed()).toBe(left);
+        // the oldest went first
+        if (left) expect(made[2]!.close).not.toHaveBeenCalled();
+      }
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+    }
+  });
+
   it('nothing on a system without notifications', () => {
     vi.stubEnv('AGENT_OFFICE_E2E', undefined);
     isSupported.mockReturnValueOnce(false);

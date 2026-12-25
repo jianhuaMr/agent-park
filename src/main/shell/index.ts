@@ -11,9 +11,8 @@ import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { app, BrowserWindow, clipboard, dialog, powerMonitor, session, shell as electronShell } from 'electron';
-import { buildRoster, countAttention } from '@shared/attention';
 import { awayDigestIds } from '@shared/collab';
-import { SHOW_MAIN_SETTINGS_TABS, type IpcEvents, type ResumeResult, type ShowMainSettingsTab } from '@shared/ipc';
+import { SHOW_MAIN_SETTINGS_TABS, type IpcEvents, type MenuCommand, type OpenInMain, type ResumeResult, type ShowMainSettingsTab } from '@shared/ipc';
 import type { AgentId, AgentSnapshot } from '@shared/types';
 import type { ShellDeps, ShellHandle } from '../contracts';
 import { combineDisposers, errorMessage, handle, invokeLocal, onSend, sendTo } from '../ipc';
@@ -21,21 +20,23 @@ import { resourcePath } from '../paths';
 import { t } from './i18n';
 import { openPathAction } from './openPath';
 import { savePhoto } from './savePhoto';
+import { createParkMemoryStore } from '../core/parkMemory';
 import { FeedNotifier } from './notifications';
 import { osNotifications } from './osNotification';
 import { meState, onMeState, setMeOverride, type MeState } from './meSource';
-import { applyLaunchAtLogin, registerToggleShortcut, setDockBadge, shortcutLabel, toggleShortcutTaken } from './shortcuts';
+import { applyLaunchAtLogin, registerToggleShortcut, shortcutLabel, toggleShortcutTaken } from './shortcuts';
 import { buildResumeCommand, clearResumeScripts, isSafeSessionId, launchInTerminal, resumeScriptDir, SCRIPT_DISPOSE_GRACE_MS, terminalLaunchCandidates } from './terminal';
 import { TrayController } from './tray';
 import { startUpdater } from './updater';
 import { buildTrayMenuModel, trayTooltip } from './trayMenu';
 import { AwayWatcher, type AwayReturn } from './away';
-import { installAppMenu } from './appMenu';
+import { installAppMenu, type AppMenu, type AppMenuAction, type AppMenuState } from './appMenu';
+import { Dock, waitingCount } from './dock';
 import { buildWidgetMenuModel, isFocusActive, outlineWidgetMenu, type WidgetMenuAction, type WidgetMenuItem } from './widgetMenu';
 import { WindowManager } from './windows';
 import { logDir, logEvent } from '../diagnostics/log';
 import { recordStartupIssue, softStepSync } from '../diagnostics/startupIssues';
-import { closeWindowAction, startMainHidden } from './windowPolicy';
+import { closeWindowAction, menuCommandWindow, openInMain, startMainHidden } from './windowPolicy';
 import { BoardController } from './boardController';
 import { rendererHeartbeat } from './rendererGuard';
 import type { TrayAction } from './trayMenu';
@@ -111,6 +112,8 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
   /* --------------------------------- windows --------------------------------- */
 
   let tray: TrayController | null = null;
+  let appMenu: AppMenu | null = null;
+  let dock: Dock | null = null;
   const locale = (): ReturnType<typeof settings.locale> => settings.locale();
 
   const windows = new WindowManager({
@@ -125,6 +128,7 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       }),
     widgetMenu: (agentId) => widgetMenuTemplate(agentId),
     onWidgetClosedOutsideApp: () => setWidgetEnabled(false),
+    onMainFullScreen: () => appMenu?.refresh(),
     log
   });
 
@@ -287,20 +291,46 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       broadcast('board:status', status);
       windows.setBoardDisplay(board.shownOn);
       tray?.refresh();
+      appMenu?.refresh();
     },
     // (v0.3.0) also while board mode is off: a second display connected / removed enables /
     // disables the tray item, and an open Settings page re-reads its display list
     onDisplays: () => {
       if (disposed) return;
       tray?.refresh();
+      appMenu?.refresh();
       broadcast('board:status', board.status());
     },
     log
   });
 
+  /* ------------------------- the island's memory (v0.1.2) ------------------------- */
+
+  // read once; whatever cannot be read counts as empty and stays on disk until there is something new to write
+  const memory = await createParkMemoryStore({ dir: app.getPath('userData'), log: (m) => log(`park memory: ${m}`) });
+  const offMemory = memory.onChange((m) => sendTo(windows.mainWindow?.webContents, 'park:memory', m));
+  /** main windows whose hiding writes the memory at once */
+  const memoryWindows = new WeakSet<BrowserWindow>();
+  /** the main window, or an error: no other page has a reason to read or change what the island remembers */
+  function memoryCaller(sender: Electron.WebContents | null): BrowserWindow {
+    const win = sender ? BrowserWindow.fromWebContents(sender) : null;
+    if (!win || win !== windows.mainWindow) throw new Error('park-memory:not-allowed');
+    if (!memoryWindows.has(win)) {
+      memoryWindows.add(win);
+      const write = (): void => void memory.flush();
+      win.on('hide', write);
+      win.on('minimize', write);
+      win.on('close', write);
+      // Windows log off / shut down: windows close without before-quit
+      win.on('session-end', () => memory.flushSync());
+    }
+    return win;
+  }
+
   const onBeforeQuit = (): void => {
     windows.markQuitting();
     board.markQuitting();
+    memory.flushSync();
   };
   app.on('before-quit', onBeforeQuit);
 
@@ -311,11 +341,30 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
     if (boardWin) sendTo(boardWin.webContents, channel, payload);
   }
 
-  function showMain(focusAgentId?: AgentId, settingsTab?: ShowMainSettingsTab): void {
+  function showMain(focusAgentId?: AgentId, settingsTab?: ShowMainSettingsTab, open?: OpenInMain | null): void {
     if (disposed) return;
     const win = windows.showMain();
     if (win && focusAgentId) windows.sendToMain('ui:focusAgent', focusAgentId);
     if (win && settingsTab) windows.sendToMain('ui:openSettings', settingsTab);
+    // (v0.1.2) after the choice of the person: it opens on them
+    if (win && open) windows.sendToMain('ui:open', open);
+  }
+
+  /** which of the app's windows has the focus */
+  function focusedWindow(): 'main' | 'board' | 'other' | null {
+    const focused = BrowserWindow.getFocusedWindow();
+    return !focused ? null : focused === windows.mainWindow ? 'main' : focused === board.window ? 'board' : 'other';
+  }
+
+  /** (v0.1.2) a choice from a menu that a page carries out: the main window comes forward for it, unless it is the board's */
+  function askPage(command: MenuCommand): void {
+    const boardWin = board.window;
+    if (boardWin && menuCommandWindow(command, focusedWindow()) === 'board') {
+      sendTo(boardWin.webContents, 'ui:menu', command);
+      return;
+    }
+    showMain();
+    windows.sendToMain('ui:menu', command);
   }
 
   function syncWidget(): void {
@@ -324,6 +373,8 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
     if (want && !windows.isWidgetOpen()) windows.openWidget();
     else if (!want && windows.isWidgetOpen()) windows.closeWidget();
     tray?.refresh();
+    appMenu?.refresh();
+    dock?.refresh();
   }
 
   function setWidgetEnabled(enabled: boolean): boolean {
@@ -405,7 +456,8 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       updateReadyVersion: updater.status().state === 'ready' ? updater.status().version : undefined,
       board: { phase: board.status().phase, available: board.canEnter() },
       dnd: me.state().dnd,
-      now: Date.now()
+      now: Date.now(),
+      settings: process.platform === 'darwin'
     });
   tray = new TrayController({
     model: trayModel,
@@ -413,6 +465,7 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
     onAgent: (id) => showMain(id),
     onAction: (action) => runTrayAction(action),
     onClick: () => windows.toggleMain(),
+    waiting: () => waitingCount(core.registry.list()) > 0,
     log
   });
   // (v0.3.0) the tray could not be created (TrayController logs why): the global shortcut and the
@@ -424,6 +477,9 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
     switch (action) {
       case 'showMain':
         showMain();
+        break;
+      case 'settings':
+        askPage('settings');
         break;
       case 'toggleWidget':
         setWidgetEnabled(!windows.isWidgetOpen());
@@ -471,19 +527,58 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
   applyLaunchAtLogin(settings.get().launchAtLogin, log);
   // (v0.3.0) macOS menu bar: Cmd+W closes the main window or leaves board mode (never closes the
   // widget), no Reload/DevTools when packaged
-  const disposeAppMenu = installAppMenu({
+  appMenu = installAppMenu({
     platform: process.platform,
     isPackaged: app.isPackaged,
     settings,
     closeMain: () => {
-      const focused = BrowserWindow.getFocusedWindow();
-      const main = windows.mainWindow;
-      const kind = !focused ? null : focused === main ? 'main' : focused === board.window ? 'board' : 'other';
-      const action = closeWindowAction(kind);
-      if (action === 'closeMain') main?.close();
+      const action = closeWindowAction(focusedWindow());
+      if (action === 'closeMain') windows.mainWindow?.close();
       else if (action === 'leaveBoard') board.set(false);
-    }
+    },
+    state: (): AppMenuState => ({
+      fullScreen: windows.mainWindow?.isFullScreen() === true,
+      widget: windows.isWidgetOpen(),
+      board: { on: board.status().phase !== 'off', available: board.canEnter() }
+    }),
+    run: (action) => runMenuAction(action)
   });
+  dock = new Dock(() => ({
+    locale: locale(),
+    widget: windows.isWidgetOpen(),
+    openPark: () => showMain(),
+    toggleWidget: () => setWidgetEnabled(!windows.isWidgetOpen())
+  }));
+
+  function runMenuAction(action: AppMenuAction): void {
+    if (disposed) return;
+    switch (action.type) {
+      case 'page':
+        askPage(action.command);
+        break;
+      case 'openPark':
+        showMain();
+        break;
+      case 'toggleWidget':
+        setWidgetEnabled(!windows.isWidgetOpen());
+        break;
+      case 'toggleBoard':
+        board.toggle();
+        break;
+      case 'openLogs':
+        void openLogFolder().catch((err: unknown) => log(`log folder: ${errorMessage(err)}`));
+        break;
+    }
+  }
+
+  async function openLogFolder(): Promise<void> {
+    const dir = logDir();
+    if (!dir) throw new Error('NOT_FOUND: there is no log folder');
+    mkdirSync(dir, { recursive: true });
+    if (E2E_NO_EXTERNAL) return log('E2E mode: would open the log folder');
+    const err = await electronShell.openPath(dir);
+    if (err) throw new Error(err);
+  }
 
   /* ------------------------------ subscriptions ------------------------------ */
 
@@ -491,10 +586,7 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
     core.registry.onUpdate((u) => {
       broadcast('agents:update', u);
       tray?.refresh();
-      // (WP9) a bare number cannot say "maybe": the badge counts certain needs only (TRUST.md §2.4);
-      // nor can it say "demo": demo people are not counted
-      const c = countAttention(buildRoster(core.registry.list().filter((a) => a.origin !== 'demo')));
-      setDockBadge(c.needsMe - c.maybeWaiting);
+      dock?.setWaiting(waitingCount(core.registry.list()));
     }),
     // (WP12) the staff directory (people, departments, statistics)
     core.staff?.onChange((dir) => broadcast('staff:update', dir)) ?? (() => {}),
@@ -510,7 +602,10 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       windows.applyWidgetSettings(next.widget, prev.widget);
       if (next.widget.focusUntil !== prev.widget.focusUntil) scheduleFocusExpiry();
       if (next.launchAtLogin !== prev.launchAtLogin) applyLaunchAtLogin(next.launchAtLogin, log);
-      if (next.locale !== prev.locale) tray?.refresh();
+      if (next.locale !== prev.locale) {
+        tray?.refresh();
+        dock?.refresh();
+      }
       if (next.board?.enabled !== prev.board?.enabled) board.followSettings(next.board?.enabled === true);
     })
   ]);
@@ -560,6 +655,23 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
         remove: (path) => rm(path, { force: true })
       });
     }),
+    // (v0.1.2) what the island remembers: the main window only; every argument is checked in core/parkMemory.ts
+    handle('park:memory', (event) => {
+      memoryCaller(event.sender);
+      return memory.get();
+    }),
+    handle('park:addPhoto', (event, png, thumb) => {
+      memoryCaller(event.sender);
+      return memory.addPhoto(png, thumb);
+    }),
+    handle('park:photo', (event, id) => {
+      memoryCaller(event.sender);
+      return memory.photo(id);
+    }),
+    handle('park:clear', (event) => {
+      memoryCaller(event.sender);
+      return memory.clear();
+    }),
     handle('shell:openPath', async (_e, path) => {
       const p = requireString(path, 'path', 4096);
       if (!existsSync(p)) throw new Error(`NOT_FOUND: ${p} does not exist`);
@@ -587,21 +699,16 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       // (WP9) optional settings tab to open (the widget's "precise mode" link); unknown tabs are ignored
       const tab = opts && typeof opts === 'object' ? (opts as { settingsTab?: unknown }).settingsTab : undefined;
       const settingsTab = SHOW_MAIN_SETTINGS_TABS.find((x) => x === tab);
-      showMain(typeof focusAgentId === 'string' && focusAgentId ? focusAgentId.slice(0, 200) : undefined, settingsTab);
+      // (v0.1.2) optional: what a click on the board opens here; anything else is ignored
+      const open = opts && typeof opts === 'object' ? openInMain((opts as { open?: unknown }).open) : null;
+      showMain(typeof focusAgentId === 'string' && focusAgentId ? focusAgentId.slice(0, 200) : undefined, settingsTab, open);
     }),
     handle('shell:setWidgetEnabled', (_e, enabled) => {
       if (typeof enabled !== 'boolean') throw new Error('INVALID_ARGS: enabled must be a boolean');
       return setWidgetEnabled(enabled);
     }),
     // (v0.3.0) Settings → About → self-check: "open the log folder"
-    handle('diagnostics:openLogFolder', async () => {
-      const dir = logDir();
-      if (!dir) throw new Error('NOT_FOUND: there is no log folder');
-      mkdirSync(dir, { recursive: true });
-      if (E2E_NO_EXTERNAL) return log('E2E mode: would open the log folder');
-      const err = await electronShell.openPath(dir);
-      if (err) throw new Error(err);
-    }),
+    handle('diagnostics:openLogFolder', () => openLogFolder()),
     handle('me:get', () => me.state()),
     handle('update:status', () => updater.status()),
     handle('update:check', () => updater.check()),
@@ -630,6 +737,10 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
     }),
     onSend('shell:widgetDragEnd', (event) => windows.endWidgetDrag(event.sender)),
     onSend('shell:widgetResize', (event, width, height) => windows.resizeWidget(event.sender, width, height)),
+    onSend('park:note', (event, notes) => {
+      memoryCaller(event.sender);
+      memory.note(notes);
+    }),
     // (v0.3.0) the widget's and the board's pages are alive (rendererGuard.ts)
     onSend('shell:heartbeat', (event) => rendererHeartbeat(event.sender)),
     // (v0.3.0) a page caught an error (RootErrorBoundary): its type only, into the local log
@@ -690,9 +801,11 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       disposed = true;
       app.off('before-quit', onBeforeQuit);
       disposeIpc();
+      offMemory();
+      await memory.dispose();
       disposeSubs();
       disposeShortcut();
-      disposeAppMenu();
+      appMenu?.dispose();
       away.dispose();
       disposeMe();
       me.dispose();

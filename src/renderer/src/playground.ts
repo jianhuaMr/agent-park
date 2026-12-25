@@ -15,6 +15,9 @@
  * (v0.3.0) &place=park — the park instead of the pixel office, both scenes · &me=1 my figure ·
  *         &preset=team — six people in four projects: 3 working (one with 3 helpers), 1 waiting
  *         for a permission, 1 idle with a delivery, 1 resting
+ * (v0.1.2) &memory=<days> — an island in use for so long (mock/fakeMemory.ts; 0: a new one that remembers) ·
+ *         &back=<days> — the last of the people was away for so many of them, and comes in after a moment
+ * (v0.1.2) &study=… — close looks at the park's poses and things, one tile each (engine/park/art/study.ts)
  * Exposes `window.__engine`, `window.__playground`; sets `window.__playgroundReady` after the
  * first frame. `preset=crowd` logs the average frame time over 5 s (`window.__perf`).
  */
@@ -22,10 +25,13 @@ import type { AgentActivity, AgentSnapshot, AgentStatus, Delivery, Locale, Offic
 import { deliveryKindOf, primaryKind, type DeliveryItem, type DeliveryKind } from '@shared/delivery';
 import { buildDemoDirectory, DEMO_DEPARTMENTS, demoPath } from '@shared/demoStaff';
 import type { StaffDirectory } from '@shared/staff';
+import { applyNotes, type ParkMemory } from '@shared/parkMemory';
 import { hashSeed, makeFakeAgent } from './mock/fakeAgents';
+import { usedMemory } from './mock/fakeMemory';
 import { FIGURE_SIZE, renderAvatarDataUrl, renderFigure } from './engine';
 import type { FigurePose, OfficeEngine, SceneKind } from './engine/api';
 import { createSceneEngine } from './engine/scene';
+import { bootStudy, parkStudy } from './engine/park/art/study';
 
 interface PerfResult {
   frames: number;
@@ -321,6 +327,9 @@ function lunchCrew(): AgentSnapshot[] {
   ];
 }
 
+/** people with nothing to do, for what they do of their own accord (`n`: how many; `pastime`: only this, src/renderer/src/engine/park/sim/pastimes.ts) */
+const idlers = (n: number): AgentSnapshot[] => Array.from({ length: n }, (_, i) => mk({ id: `free-${i}`, name: NAMES[i % NAMES.length]!, project: i % 3, status: 'idle', age: 1800, extra: { staffId: `free-${i}` } }));
+
 function tenureCrew(): AgentSnapshot[] {
   return ['小米', 'Nova', '阿杰', 'Kiki'].map((name, i) => staffed(`tn-${i + 1}`, name, 0, 'working', {}, 'thinking'));
 }
@@ -594,8 +603,21 @@ function push(): void {
   refreshAgentSelect();
 }
 
+/** what the island remembers; null: nothing at all, as before */
+let memory: ParkMemory | null = null;
+function remembered(): ParkMemory | null {
+  const days = num('memory');
+  if (days === null) return null;
+  // everybody is somebody then
+  agents = agents.map((a) => (a.kind === 'subagent' || a.staffId ? a : { ...a, staffId: a.id }));
+  const people = agents.filter((a) => a.kind !== 'subagent').map((a) => ({ staffId: a.staffId!, project: a.project.key }));
+  const back = num('back');
+  return usedMemory(days, clock(), people, back && people.length ? { staffId: people[people.length - 1]!.staffId, days: back } : null);
+}
+
 function createEngine(): void {
   engine?.destroy();
+  memory = remembered();
   document.body.classList.toggle('is-widget', scene === 'widget');
   document.body.classList.toggle('is-clear', transparentBg);
   const made = createSceneEngine(place, {
@@ -607,7 +629,8 @@ function createEngine(): void {
     sound,
     scale: scaleParam ?? (scene === 'widget' ? 2 : 'auto'),
     now: clock,
-    focusMode: focus
+    focusMode: focus,
+    memory
   });
   engine = made.engine;
   document.body.classList.toggle('is-park', made.place === 'park');
@@ -619,6 +642,12 @@ function createEngine(): void {
   });
   engine.on('activate', (id) => engine?.follow(id));
   engine.on('openDelivery', (id) => console.log(`[pg] openDelivery ${id}`));
+  engine.on('openPhoto', (id) => console.log(`[pg] openPhoto ${id}`));
+  engine.on('remembered', (notes) => {
+    if (!memory) return;
+    memory = applyNotes(memory, notes, clock());
+    engine?.setOptions({ memory });
+  });
   engine.on('openDepartment', (id) => console.log(`[pg] openDepartment ${id}`));
   engine.on('openStaff', (id) => console.log(`[pg] openStaff ${id}`));
 }
@@ -638,13 +667,20 @@ function preset(name: string): void {
   }
   else if (name === 'team') agents = team();
   else if (name === 'empty') agents = [];
+  else if (name === 'idle') agents = idlers(num('n') ?? 8);
   else if (name === 'story') {
     agents = [mk({ id: 'story-bg1', name: 'Mochi', project: 1, status: 'working', activity: 'writing' }), mk({ id: 'story-bg2', name: '阿蓝', project: 1, status: 'working', activity: 'reading' })];
     story = { start: performance.now(), steps: storySteps(), next: 0 };
   } else agents = showcase();
   createEngine();
   if (params.get('meeting') === '1') (engine as unknown as { setMeetingLights?: (on: boolean) => void } | null)?.setMeetingLights?.(true);
+  const only = params.get('pastime');
+  const pastimes = (engine as unknown as { sim?: { plays?: { pastimes?: { only: string | null } } } } | null)?.sim?.plays?.pastimes;
+  if (only && pastimes) pastimes.only = only;
+  // who was away comes in a moment after the others
+  const late = memory && num('back') ? agents.pop() : undefined;
   push();
+  if (late) setTimeout(() => ((agents = [...agents, late]), push()), 4000);
 }
 
 // ------------------------------------------------------------------ panel
@@ -721,7 +757,7 @@ function buildPanel(): HTMLElement {
         engine?.setLocale(locale);
       })
     ]),
-    el('div', { className: 'row' }, ['showcase', 'team', 'space', 'deliveries', 'tenure', 'lunch', 'crowd', 'story', 'empty', 'w1', 'w5', 'w20'].map((p) => button(p, () => preset(p)))),
+    el('div', { className: 'row' }, ['showcase', 'team', 'space', 'deliveries', 'tenure', 'lunch', 'crowd', 'story', 'empty', 'idle', 'w1', 'w5', 'w20'].map((p) => button(p, () => preset(p)))),
     el('h3', { textContent: 'Add agent' }),
     el('div', { className: 'row' }, [statusSel, actSel, projSel]),
     el('div', { className: 'row' }, [
@@ -928,9 +964,16 @@ function boot(): void {
   if (presetParam === 'avatars') return bootAvatars();
   if (presetParam === 'sprites') return bootSprites();
   if (presetParam === 'figures') return bootFigures();
+  if (params.has('study')) {
+    document.body.style.overflow = 'auto';
+    bootStudy(params, root);
+    window.__playgroundReady = true;
+    return;
+  }
   root.append(canvas);
   if (showPanel) root.append(buildPanel());
   preset(presetParam);
+  parkStudy(engine, params);
   const sel = num('select');
   const stepMs = num('step');
   if (sel !== null && engine && agents[sel]) {

@@ -7,6 +7,9 @@
  *   is disabled, so a zoom shortcut in another window cannot blur its whole-pixel rendering.
  *   Background throttling is off while it is shown (an unfocused page must still paint every
  *   change) and on while it is hidden.
+ * - (v0.1.2) It is used with the mouse. A click on it is an ordinary click on a window: it gets the focus,
+ *   no window is moved or brought forward for it. On macOS the click that finds it without the focus counts
+ *   too (`acceptFirstMouse`), and the pointer is told to the page before that (./boardPointer.ts).
  * - It is destroyed (not hidden) when the board is turned off or its display goes away: no
  *   renderer, engine or timer runs while it is not shown. No polling, no keep-awake.
  * - Timing: `display-removed` is handled at once (the window goes before the OS can move it onto
@@ -38,6 +41,8 @@ import {
   type BoardState,
   type DisplayInfo
 } from './board';
+import { BoardPointer } from './boardPointer';
+import { ON_EVERY_DESKTOP } from './macWindow';
 import { hardenWindow } from './windows';
 import { HEARTBEAT_E2E, RendererGuard } from './rendererGuard';
 import { keepThrottlingInStep } from './throttling';
@@ -268,6 +273,8 @@ export class BoardController {
       fullscreenable: false,
       skipTaskbar: true,
       hasShadow: false,
+      // macOS: the click that finds it without the focus reaches the page (else it would only bring the app forward)
+      acceptFirstMouse: true,
       backgroundColor: BG,
       title: 'Agent Park Board',
       ...(process.platform === 'darwin' ? { roundedCorners: false, hiddenInMissionControl: true } : {}),
@@ -277,7 +284,7 @@ export class BoardController {
         nodeIntegration: false,
         sandbox: true,
         spellcheck: false,
-        // shown inactive and never focused, on a display nobody looks at all the time: with
+        // shown inactive and seldom focused, on a display nobody looks at all the time: with
         // throttling on, Chromium may treat the page as background or hidden (macOS: from the
         // window's occlusion state) and the on-demand frame loop then never paints its first frame
         // or a later change. Off while shown; back on while hidden (below)
@@ -290,6 +297,13 @@ export class BoardController {
     });
     this.win = win;
     hardenWindow(win);
+    if (process.platform === 'darwin') {
+      // with displays that share their Spaces, a swipe to the next one must not take the board along
+      win.setVisibleOnAllWorkspaces(true, ON_EVERY_DESKTOP);
+      // it cannot be brought to the front to be worked with, so it is not in the Window menu
+      win.excludedFromShownWindowsMenu = true;
+      this.showPointer(win);
+    }
     win.once('ready-to-show', () => {
       if (win.isDestroyed()) return;
       // the OS may have adjusted the rect while the window was hidden: put it where the board is
@@ -330,6 +344,18 @@ export class BoardController {
     });
     this.deps.log(`board: shown on #${display.id} "${display.label}" ${rect.width}x${rect.height} at ${rect.x},${rect.y}`);
     this.relocateMain(display);
+  }
+
+  /** macOS: who is under the pointer is named also before the first click (./boardPointer.ts) */
+  private showPointer(win: BrowserWindow): void {
+    const pointer = new BoardPointer({
+      waits: () => !win.isDestroyed() && win.isVisible() && !win.isFocused(),
+      area: () => win.getContentBounds(),
+      cursor: () => screen.getCursorScreenPoint(),
+      move: (x, y) => win.webContents.sendInputEvent({ type: 'mouseMove', x, y })
+    });
+    win.webContents.on('before-mouse-event', (_e, mouse) => pointer.heard(mouse.type));
+    win.once('closed', () => pointer.stop());
   }
 
   private close(): void {

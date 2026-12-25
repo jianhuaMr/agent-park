@@ -55,7 +55,8 @@ const AWAY_SHOW_MS = 10_000;
 
 type Pinned =
   | { kind: 'quick'; id: AgentId; center: number; delivery?: Delivery; acked: boolean }
-  | { kind: 'away'; since: number; awayMs: number }
+  /** `rest`: the pointer has not moved since; who comes to stand under it does not cover this card */
+  | { kind: 'away'; since: number; awayMs: number; rest: boolean }
   /** `folded`: the people behind "+N"; else who needs the user (the status bar) */
   | { kind: 'pillList'; folded?: AgentId[] };
 
@@ -116,7 +117,7 @@ export function WidgetApp(): React.JSX.Element {
       window.office.onReturned((r) => {
         if (!awayEnabled.current) return;
         setHover(null);
-        setPinned((p) => (p?.kind === 'quick' ? p : { kind: 'away', since: r.since, awayMs: r.awayMs }));
+        setPinned((p) => (p?.kind === 'quick' ? p : { kind: 'away', since: r.since, awayMs: r.awayMs, rest: true }));
       }),
     []
   );
@@ -260,7 +261,10 @@ export function WidgetApp(): React.JSX.Element {
   );
   useEffect(() => {
     const onMove = (e: MouseEvent): void => {
+      const was = pointer.current;
       pointer.current = { x: e.clientX, y: e.clientY };
+      // Chromium also tells of a move when only the page under the pointer changed
+      if (was?.x !== e.clientX || was.y !== e.clientY) setPinned((p) => (p?.kind === 'away' && p.rest ? { ...p, rest: false } : p));
       hoverCard.moved();
     };
     const onLeave = (): void => {
@@ -374,13 +378,14 @@ export function WidgetApp(): React.JSX.Element {
       clear();
     };
   }, []);
+  const awaySince = pinned?.kind === 'away' ? pinned.since : null;
   useEffect(() => {
-    if (pinned?.kind !== 'away') return;
+    if (awaySince === null) return;
     const timer = setTimeout(() => {
       if (!pointerInside.current) setPinned((q) => (q?.kind === 'away' ? null : q));
     }, AWAY_SHOW_MS);
     return () => clearTimeout(timer);
-  }, [pinned]);
+  }, [awaySince]);
   useEffect(() => {
     const onBlur = (): void => setPinned((p) => (p?.kind === 'quick' || p?.kind === 'pillList' ? null : p));
     const onKey = (e: KeyboardEvent): void => {
@@ -487,7 +492,7 @@ export function WidgetApp(): React.JSX.Element {
   if (pinned?.kind === 'quick' && quickEntry) {
     overlay = <QuickCard {...common} entry={quickEntry} delivery={pinned.delivery} acked={pinned.acked} actions={quickActions} />;
     overlayMargin = overlayOffset(pinned.center, OVERLAY_WIDTH.quick, bodyWidth, anchor);
-  } else if (hover && hoverEntry) {
+  } else if (hover && hoverEntry && !(pinned?.kind === 'away' && pinned.rest)) {
     overlay = <HoverCard {...common} entry={hoverEntry} />;
     overlayMargin = overlayOffset(hover.center, OVERLAY_WIDTH.hover, bodyWidth, anchor);
   } else if (pinned?.kind === 'away') {

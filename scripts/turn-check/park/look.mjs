@@ -29,7 +29,8 @@ piece('look.front', async ({ open, say, pictures }) => {
       ['fifteen at work', (t) => Array.from({ length: 15 }, (_, i) => Park.agent(`a${String(i).padStart(2, '0')}`, t))]
     ])) {
       const s = await open({ query: '&empty=1', fresh: true });
-      const old = await Park.start(b, at.url, { query: '&empty=1', fresh: true }, null);
+      // v0.1.0 had a side bar and bars around the park, now the window is the park (V012 A1): the same picture, not the same window
+      const old = await Park.start(b, at.url, { query: '&empty=1', fresh: true, w: 1424 + 380, h: 861 + 88 }, null);
       /** @type {string[]} */
       const sheets = [];
       for (const p of [old, s]) {
@@ -104,8 +105,8 @@ const SHADES = `(() => {
   const e = __park.e(), g = e.gpu, real = g.render;
   let dark = false;
   g.render = function (w, h, v, l, o) { return real.call(g, w, h, v, dark ? l.map((d) => ({ ...d, shadow: false })) : l, o); };
-  const again = () => { g.keptOf.scale = 0; if (!dark) g.sunYaw = NaN; __park.paint(); };
-  const sun = (on) => { dark = !on; if (on) delete g.sunMap; else { g.sunMap = () => undefined; g.sunM.fill(0); g.sunM[12] = 9; g.sunM[15] = 1; } again(); };
+  const again = () => { g.keptOf.scale = 0; if (!dark) g.sun.yaw = NaN; __park.paint(); };
+  const sun = (on) => { dark = !on; if (on) delete g.sunMap; else { g.sunMap = () => undefined; g.sun.m.fill(0); g.sun.m[12] = 9; g.sun.m[15] = 1; } again(); };
   const own = document.createElement('canvas'), [W, H] = [(own.width = g.canvas.width), (own.height = g.canvas.height)], c = own.getContext('2d', { willReadFrequently: true });
   const read = () => { c.clearRect(0, 0, W, H); c.drawImage(g.canvas, 0, 0); return c.getImageData(0, 0, W, H).data; };
   const items = __park.actors().filter((a) => !a.outside && a.kind !== 'me').slice(0, 12).map((a) => ({ name: a.id, foot: e.orbit.toScreen(a.x, 0, a.z), off: () => { const y = a.y; a.y = -60; return () => { a.y = y; }; } }));
@@ -205,8 +206,8 @@ piece('look.ink', async ({ open, say, map, root }) => {
   const segs = [];
   for (let i = 0; i < lines.length; i += LINE) {
     const v = [...lines.subarray(i, i + 6)];
-    // lines that are drawn as wide at both ends as the pen is
-    if (Math.hypot((v[3] ?? 0) - (v[0] ?? 0), (v[4] ?? 0) - (v[1] ?? 0), (v[5] ?? 0) - (v[2] ?? 0)) > 0.45 && lines[i + 9] === lines[i + 10] && (v[1] ?? 0) > 0.05) segs.push(v);
+    // lines that are drawn as wide at both ends as the pen is, the pieces of the bunting rope among them (0.434 m and more): nothing stands before those
+    if (Math.hypot((v[3] ?? 0) - (v[0] ?? 0), (v[4] ?? 0) - (v[1] ?? 0), (v[5] ?? 0) - (v[2] ?? 0)) > 0.43 && lines[i + 9] === lines[i + 10] && (v[1] ?? 0) > 0.05) segs.push(v);
   }
   need(segs.length >= 10, 'no lines to measure');
   const s = await open({ fresh: true, query: '&empty=1' });

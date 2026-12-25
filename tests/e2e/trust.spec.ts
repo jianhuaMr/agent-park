@@ -20,7 +20,8 @@ import {
   postJson,
   recordAgents,
   SCREENSHOT_DIR,
-  showRoster,
+  showDetail,
+  showFeed,
   statusHistory,
   test,
   waitForUi,
@@ -88,8 +89,8 @@ test('session ends while a permission wait is pending: offline at once, late tra
     .toMatchObject({ reason: 'permission', certain: true });
 
   // the detail panel says where to answer; it has nothing that would answer for the user
-  await (await showRoster(page)).locator(`[data-agent-id="${SESSION}"]`).click();
-  const detail = page.getByTestId('agent-detail');
+  const detail = await showDetail(page, SESSION);
+  await detail.getByTestId('detail-handle').click();
   await expect(detail.locator('.ao-waiting')).toBeVisible();
   await expect(detail.getByRole('button', { name: /批准|拒绝|中断|结束/ })).toHaveCount(0);
   await expect(detail.locator('textarea')).toHaveCount(0);
@@ -110,7 +111,8 @@ test('session ends while a permission wait is pending: offline at once, late tra
   expect((await agentsOf(page)).find((a) => a.id === SESSION)?.status ?? 'offline').toBe('offline');
   const texts = (await feedOf(page)).filter((f) => f.agentId === SESSION).map((f) => `${f.kind}:${f.params?.activity ?? ''}:${f.text}`);
   expect(texts.filter((t) => t.startsWith('tool:writing')), texts.join('\n')).toEqual([]);
-  await expect(page.getByTestId('feed')).not.toContainText('修改了');
+  await expect(await showFeed(page)).not.toContainText('修改了');
+  await expect(page.getByTestId('toasts')).not.toContainText('修改了');
   mkdirSync(join(SCREENSHOT_DIR, 'wp9'), { recursive: true });
   await page.screenshot({ path: join(SCREENSHOT_DIR, 'wp9', 'e2e-end-during-permission-wait.png') });
 

@@ -157,7 +157,7 @@ export class SessionMachine extends LifecycleLayer {
       const offlineMs =
         (a.status === 'waiting' && a.waiting?.certain) || a.longRun ? Math.max(REGISTRY_TIMING.certainWaitOfflineMinMs, activeMs * 4) : activeMs;
       // (v0.3.0) signals we cannot read keep a live session present (but never "working")
-      let offlineAt = Math.max(a.lastActivityAt, a.lastSeenAt) + offlineMs;
+      let offlineAt = this.awake(Math.max(a.lastActivityAt, a.lastSeenAt), offlineMs);
       if (keepUntil !== undefined) offlineAt = Math.max(offlineAt, keepUntil);
       if (now >= offlineAt) {
         const crossing = Math.min(now, offlineAt);
@@ -175,9 +175,9 @@ export class SessionMachine extends LifecycleLayer {
         }
         if (
           (a.status === 'done' || a.status === 'idle' || a.status === 'resting' || a.status === 'error') &&
-          idleFor >= REGISTRY_TIMING.subagentOfflineMs
+          now >= this.awake(a.lastActivityAt, REGISTRY_TIMING.subagentOfflineMs)
         ) {
-          const crossing = Math.min(now, a.lastActivityAt + REGISTRY_TIMING.subagentOfflineMs);
+          const crossing = this.awake(a.lastActivityAt, REGISTRY_TIMING.subagentOfflineMs);
           this.goOffline(a, crossing, liveAt(crossing));
           continue;
         }

@@ -123,7 +123,7 @@ export async function more(run) {
       // everybody waits; then the view is so close that some are out of it
       await s.eval(`(() => { const o = window.office; const l = o.simulation.list(); o.setAgents(l.map((a) => (a.kind === 'main' ? { ...a, status: 'waiting', statusSince: Date.now(), waiting: { reason: 'permission', certain: true, message: 'x' } } : a))); })()`);
       await s.rest(9000);
-      const find = `(() => { const e = __probe.engine(), r = __probe.pageCanvas().getBoundingClientRect(); const d = e.orbit.view.dpr; for (let y = 24; y < r.height - 20; y += 12) for (const x of [30, r.width - 34]) { const h = e.tags.at(x * d, y * d); if (h?.away) return { x: r.x + x, y: r.y + y, id: h.id }; } for (let x = 30; x < r.width - 30; x += 12) for (const y of [30, r.height - 34]) { const h = e.tags.at(x * d, y * d); if (h?.away) return { x: r.x + x, y: r.y + y, id: h.id }; } return null; })()`;
+      const find = `(() => { const e = __probe.engine(), r = __probe.pageCanvas().getBoundingClientRect(); const d = e.orbit.view.dpr; for (let y = 24; y < r.height - 20; y += 12) for (const x of [30, r.width - 34]) { const h = e.tags.at(x * d, y * d); if (h?.away) return { x: r.x + x, y: r.y + y, id: h.id }; } for (let x = 30; x < r.width - 30; x += 12) for (const y of [30, 76, r.height - 76, r.height - 34]) { const h = e.tags.at(x * d, y * d); if (h?.away) return { x: r.x + x, y: r.y + y, id: h.id }; } return null; })()`;
       let turned = 0;
       let worst = 0;
       let n = 0;

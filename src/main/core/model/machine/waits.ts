@@ -179,7 +179,7 @@ export class WaitLayer extends WorkLayer {
 
   protected hooksActive(a: AgentState, now: number): boolean {
     const t = this.hookSeen.get(a.ref.sessionId);
-    return t !== undefined && now - t <= REGISTRY_TIMING.hookSuppressMs;
+    return t !== undefined && now <= this.awake(t, REGISTRY_TIMING.hookSuppressMs);
   }
 
   /**
@@ -198,7 +198,7 @@ export class WaitLayer extends WorkLayer {
     if (!tool || tool.endedAt !== undefined || !LONG_ACTIVITIES.has(tool.activity)) return;
     const from = this.collab.allowableSince(a.id);
     if (from === undefined) return;
-    const crossing = Math.max(from, a.waitingSince) + COLLAB_TIMING.longRunMs;
+    const crossing = this.awake(Math.max(from, a.waitingSince), COLLAB_TIMING.longRunMs);
     if (now < crossing) return;
     const toolId = a.waitToolId;
     this.collab.longRun(a, crossing, live);
@@ -227,11 +227,11 @@ export class WaitLayer extends WorkLayer {
     // (WP9) hooks were live when this tool started: a permission prompt for it would arrive as a
     // hook event, so a long silence is a long tool (see "unconfirmed"), not a hidden prompt
     const hookAt = this.hookSeen.get(a.ref.sessionId);
-    if (hookAt !== undefined && hookAt >= candidate.startedAt - REGISTRY_TIMING.hookSuppressMs) return;
+    if (hookAt !== undefined && candidate.startedAt <= this.awake(hookAt, REGISTRY_TIMING.hookSuppressMs)) return;
     const threshold = policy === 'slow' ? REGISTRY_TIMING.autoModePermissionWaitMs : REGISTRY_TIMING.permissionWaitMs;
-    if (now - a.lastActivityAt < threshold) return;
+    const crossing = this.awake(a.lastActivityAt, threshold);
+    if (now < crossing) return;
     const message = candidate.summary && candidate.summary !== candidate.name ? `${candidate.name}: ${candidate.summary}` : candidate.name;
-    const crossing = a.lastActivityAt + threshold;
     const feedLive = live && now - crossing <= REGISTRY_TIMING.catchUpMs;
     this.setWaiting(a, { reason: 'permission', certain: false, message }, Math.min(now, crossing), feedLive, candidate.name);
     this.markDirty(a);

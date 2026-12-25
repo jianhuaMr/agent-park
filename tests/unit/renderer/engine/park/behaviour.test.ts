@@ -2,11 +2,12 @@
 import { describe, expect, it } from 'vitest';
 import { P } from '../../../../../src/renderer/src/engine/park/art/person';
 import { turn } from '../../../../../src/renderer/src/engine/park/render/math';
+import { FlagRows } from '../../../../../src/renderer/src/engine/park/sim/flags';
 import type { Actor } from '../../../../../src/renderer/src/engine/park/sim/sim';
-import { DROP, PARK_MAP, ROUND, STROLLS, TABLE } from '../../../../../src/renderer/src/engine/park/world/map';
+import { DROP, PARK_MAP, ROUND, STROLLS, TABLE, type Spot } from '../../../../../src/renderer/src/engine/park/world/map';
 import { PathFinder, WAYS_A_STEP } from '../../../../../src/renderer/src/engine/park/world/path';
 import { ME_ID, residentId } from '../../../../../src/renderer/src/engine/sim/presence';
-import { agent, delivered, dist, failed, idle, known, NOW, steps, waiting, World } from './people';
+import { agent, delivered, dist, failed, idle, known, NOW, spread, steps, waiting, World } from './people';
 
 type Agents = ReturnType<typeof agent>[];
 const many = (n: number, id = 'a'): Agents => Array.from({ length: n }, (_, i) => agent(`${id}${String(i).padStart(2, '0')}`));
@@ -27,11 +28,11 @@ const twice = (w: World): boolean => {
   });
   return two;
 };
-/** who was seen before something happened and is not there any more, although they are not at the gate */
+/** who was seen before something happened and is not there any more, although they are not at the way out */
 const vanished = (w: World, f: () => void): string[] => {
   const seen = all(w).filter((a) => !a.outside);
   f();
-  const [x, z] = PARK_MAP.gate!.outside;
+  const [x, z] = PARK_MAP.exit!.outside;
   return seen.filter((a) => !all(w).includes(a) && dist(a, { x, z }) > 0.3).map((a) => a.id);
 };
 
@@ -150,6 +151,22 @@ describe('one place, one person', () => {
     expect(dist(v.me.to!, back)).toBeGreaterThan(0.5);
     v.run(1);
     expect(v.a('i').goal).toBe(back);
+  });
+  it('a click right beside me when I have almost arrived is over soon: I stand, and nothing moves any more', () => {
+    for (const [x, z] of [[0.3, 4.1], [4, 4.5]] as const) {
+      for (let k = 0; k < 20; k++) {
+        const w = new World([], true, []);
+        w.sim.settle();
+        w.run(1);
+        w.sim.walkMe(x, z);
+        w.until(() => w.me.way.length > 0 && Math.hypot(w.me.x - x, w.me.z - z) < 0.5, 40);
+        w.run(k / 60, undefined, 1 / 60);
+        w.sim.walkMe(w.me.x, w.me.z);
+        w.run(6);
+        expect(w.me.spot, `${x} ${k}`).not.toBeNull();
+        expect(w.sim.moving, `${x} ${k}`).toBe(false);
+      }
+    }
   });
   it('who waits around me stands on nobody else\'s place', () => {
     for (const [x, z] of [[4.2, -4.3], [-0.6, 1.2], [6.4, -1.2], [-5.2, 4.6]] as const) {
@@ -313,7 +330,8 @@ describe('walking', () => {
           if (a.outside || a.v < top * 0.99) {
             was = null;
             sum = 0;
-            return a.spot !== null;
+            // (under the arch they only stop for a look)
+            return a.spot !== null && a.spot === a.goal;
           }
           // the lower foot, in the world
           const left = a.pose[P.fly]! <= a.pose[P.fry]!;
@@ -325,7 +343,7 @@ describe('walking', () => {
             sum = 0;
           }
           was = now;
-          return a.spot !== null;
+          return a.spot !== null && a.spot === a.goal;
         }, 1 / hz);
         expect(slid.length, who).toBeGreaterThan(3);
         expect(Math.max(...slid), `${who} at ${hz}`).toBeLessThan(0.04);
@@ -445,15 +463,18 @@ describe('the gate', () => {
       expect(w.sim.moving).toBe(true);
       let last = 0;
       const from = w.now;
-      w.run(9, () => {
+      // each of them stops under the arch for a look, and the next one comes when they have gone on (V012 D2)
+      w.run(1.7 * n + 3, () => {
         if (all(w).some((a) => a.outside)) last = (w.now - from) / 1000;
+        expect(all(w).filter((a) => !a.outside && (a.play?.kind === 'arrive' || a.to?.id === 'arch')).length).toBeLessThanOrEqual(1);
       });
-      expect(last).toBeLessThan(8);
+      expect(last).toBeLessThan(1.7 * n + 1.5);
+      expect(last).toBeGreaterThan(1.1 * (n - 1));
       const v = new World([agent('x')]);
       v.run(5);
       v.set([agent('x'), ...many(n, 'n')]);
       // they part later, on the way
-      expect(apart(v, 0.6 * n + 1.5)).toBeGreaterThan(0.4);
+      expect(apart(v, 1.7 * n + 1.5)).toBeGreaterThan(0.4);
     }
   });
   it('helpers as well', () => {
@@ -744,18 +765,18 @@ describe('the same person', () => {
     w.run(1);
     w.sim.touch('basket', 0, 0, 0);
     w.run(1.5);
-    const bread = w.props('sandwich').length;
+    const bread = w.foods().length;
     expect(bread).toBeGreaterThan(0);
     expect(w.a('s1').spot).toBeNull();
     w.set([]);
     const a = w.a(residentId('st'));
     expect(a.play?.kind).toBe('picnic');
     w.until(() => {
-      if (!a.spot) expect(w.props('sandwich').length).toBe(bread);
+      if (!a.spot) expect(w.foods().length).toBe(bread);
       return a.spot !== null;
     }, 30);
     w.run(1);
-    expect(w.props('sandwich').length).toBe(bread - 1);
+    expect(w.foods().length).toBe(bread - 1);
   });
 });
 
@@ -887,11 +908,11 @@ describe('the state says what is shown', () => {
   });
   it('eight around me as well, wherever I stand; the others raise a hand at their seat', () => {
     for (const [x, z] of [[0.3, 4.1], [3.6, 0.6], [7.2, 0.7]] as const) {
-      const w = new World(many(10));
+      const w = new World(spread(many(10)));
       w.run(1);
       w.sim.walkMe(x, z);
       w.until(() => w.me.spot?.id === 'mine', 30);
-      w.set(many(10).map((a) => agent(a.id, { ...waiting, statusSince: w.now })));
+      w.set(spread(many(10)).map((a) => agent(a.id, { ...waiting, statusSince: w.now, project: a.project })));
       w.run(25);
       const there = all(w).filter((a) => a.spot?.id.startsWith('ask'));
       expect(there.length).toBe(8);
@@ -1104,7 +1125,7 @@ describe('the clock is set back by an hour', () => {
 describe('rows of flags', () => {
   it('a full row is no wider than the seat, and nearer to it than to any other', () => {
     const seats = [...PARK_MAP.desks, PARK_MAP.me!, ...PARK_MAP.teams.flat(), ...PARK_MAP.leisure, ...PARK_MAP.naps];
-    const w = new World(many(17).map((a) => agent(a.id, steps(8, 8))));
+    const w = new World(spread(many(17).map((a) => agent(a.id, steps(8, 8)))));
     w.run(1);
     const flags = w.props('flag');
     expect(flags.length).toBe(17 * 8);
@@ -1126,11 +1147,11 @@ describe('rows of flags', () => {
     const w = new World([agent('x')]);
     // nothing goes on: the places for later are worked out
     w.run(3);
-    w.set([agent('x'), ...many(10).map((a) => agent(a.id, steps(2, 8)))]);
+    w.set(spread([agent('x'), ...many(10).map((a) => agent(a.id, steps(2, 8)))]));
     expect(w.props('flag').length).toBe(20);
     // without that time: one more with every step, and none is forgotten
     const v = new World([]);
-    v.set(many(10).map((a) => agent(a.id, steps(2, 8))));
+    v.set(spread(many(10).map((a) => agent(a.id, steps(2, 8)))));
     let had = v.props('flag').length;
     expect(had).toBeLessThanOrEqual(2);
     v.run(0.5, () => {
@@ -1139,6 +1160,39 @@ describe('rows of flags', () => {
       had = n;
     });
     expect(had).toBe(20);
+  });
+});
+
+describe('flags on a patch of the lawn', () => {
+  it('are closer to whose they are than to the others who sit there', () => {
+    const w = new World(['a', 'b', 'c', 'd', 'e', 'f'].flatMap((key) => [0, 1, 2, 3].map((i) => agent(`${key}${i}`, { ...steps(3, 8), project: { key, cwd: `/${key}`, name: key } }))));
+    w.sim.settle();
+    w.run(20);
+    const rows = (w.sim as unknown as { plays: { flags: { sets: Map<string, { row: unknown; total: number }>; place(row: unknown, n: number, i: number): [number, number] } } }).plays.flags;
+    const lawn = all(w).filter((a) => a.spot?.id.startsWith('glade'));
+    expect(lawn.length).toBeGreaterThan(7);
+    for (const a of lawn) {
+      const s = rows.sets.get(a.id)!;
+      const [[x0, z0], [x1, z1]] = [rows.place(s.row, s.total, 0), rows.place(s.row, s.total, s.total - 1)];
+      const to = (b: Actor): number => Math.hypot(b.x - (x0 + x1) / 2, b.z - (z0 + z1) / 2);
+      for (const b of lawn) if (b !== a) expect(to(b), `${a.id} ${b.id}`).toBeGreaterThan(to(a));
+    }
+  });
+});
+
+describe('the flags of somebody alone on a patch of the lawn', () => {
+  it('do not stand close behind their own back, seen from the front', () => {
+    const rows = new FlagRows(PARK_MAP) as unknown as { rowOf(s: Spot): { x: number; z: number; dx: number; dz: number; gap: number } };
+    // on the second patch there is a tree and a path around it: three of eight at most, there is no better place
+    for (const [zone, most] of PARK_MAP.zones.slice(-2).map((z, i) => [z, i ? 3 : 0] as const)) {
+      const s = zone.seats[0]!;
+      const row = rows.rowOf(s);
+      const hidden = Array.from({ length: 8 }, (_, i) => (i - 3.5) * row.gap).filter((o) => {
+        const [x, z] = [row.x + row.dx * o - s.x, row.z + row.dz * o - s.z];
+        return x + z < 0 && x + z > -1.5 && Math.abs(x - z) < 0.4;
+      });
+      expect(hidden.length, zone.id).toBeLessThanOrEqual(most);
+    }
   });
 });
 

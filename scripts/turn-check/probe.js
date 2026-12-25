@@ -345,6 +345,10 @@
       c.end(t);
       if (t === c.ext?.TIME_ELAPSED_EXT && c.parts) ownQuery(c);
     };
+    // on the rig's own clock the card is done at once: the real milliseconds it takes are hundreds of made-up
+    // ones there, and the engine would rest after every picture as for a very slow card (view/pace.ts, Breath)
+    const sync = raw('getSyncParameter');
+    gl.getSyncParameter = (s, what) => (clocked && what === gl.SYNC_STATUS ? gl.SIGNALED : sync(s, what));
     const info = gl.getExtension('WEBGL_debug_renderer_info');
     if (!S.gpuName) S.gpuName = info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
     return c;

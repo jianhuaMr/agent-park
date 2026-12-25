@@ -77,3 +77,49 @@ export class Pace {
     this.quick = 0;
   }
 }
+
+/** a picture this much later than it was due (s) asks whether the card is behind; and a card that needs less than this for one (ms) is not */
+const BEHIND = 0.1;
+const QUICK = 50;
+/** the longest the card is left alone after a picture, and the longest one is waited for (ms) */
+const REST_MOST = 1000;
+const GIVE_UP = 4000;
+
+/**
+ * Time for everything else. Without a graphics card, or with a very slow one, a picture takes tenths of a
+ * second. Somebody who walks across the park then has one picture after the other wait in the line, and
+ * whatever the window itself shows, a button that was pressed or a dialog that closes, waits behind them:
+ * for seconds. So what moves by itself gets half of such a card's time at most: after each picture it
+ * rests for as long as that one took. A card that keeps up never comes in here.
+ */
+export class Breath {
+  /** the card needs far too long: from now on every picture is looked after */
+  behind = false;
+  private from = 0;
+  private there: (() => boolean) | null = null;
+  private until = 0;
+
+  /** a picture came this much later than it was due, s */
+  late(by: number): void {
+    if (by > BEHIND) this.behind = true;
+  }
+  /** one went to the card, at `now` (ms); `there`: whether the card is done with it */
+  painted(now: number, there: () => boolean): void {
+    this.from = now;
+    this.there = there;
+  }
+  /** looks at the card; false: it is still at it, and somebody has to look again soon */
+  look(now: number): boolean {
+    if (!this.there) return true;
+    const took = now - this.from;
+    if (!this.there() && took < GIVE_UP) return false;
+    this.there = null;
+    this.behind = took > QUICK;
+    this.until = this.behind ? now + Math.min(took, REST_MOST) : 0;
+    return true;
+  }
+  /** the next picture may go to the card now */
+  free(now: number): boolean {
+    return !this.behind || (this.there === null && now >= this.until);
+  }
+}

@@ -52,7 +52,8 @@ describe('dictionaries', () => {
   });
 
   it('carries the required product copy', () => {
-    expect(zhCN['office.empty.strip']).toBe('现在没有人在工作，你开工后这里就能看见');
+    // (v0.1.2, V012 A5) the line shown while nobody works is gone from the canvas, and so are its words
+    expect(Object.keys(zhCN)).not.toContain('office.empty.strip');
     expect(zhCN['about.privacyBody']).toContain('所有数据都在本地处理，不上传任何内容');
   });
 });

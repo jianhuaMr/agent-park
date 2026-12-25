@@ -148,3 +148,29 @@ export function useStaffOf(a: Pick<AgentSnapshot, 'id' | 'staffId'> | undefined)
   const staffId = a?.staffId;
   return useOffice((s) => (id ? staffOfAgent(s.staff, { id, staffId }) : undefined));
 }
+
+/** as long as the park goes on when the window has lost the focus (engine/park) */
+const AWAY_MS = 3000;
+/** (v0.1.2) without the focus nothing in the window goes on moving: `is-away` on the page */
+export function useAway(): void {
+  useEffect(() => {
+    const { classList } = document.documentElement;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const back = (): void => {
+      clearTimeout(timer);
+      classList.remove('is-away');
+    };
+    const gone = (): void => {
+      clearTimeout(timer);
+      timer = setTimeout(() => classList.add('is-away'), AWAY_MS);
+    };
+    if (!document.hasFocus()) gone();
+    window.addEventListener('focus', back);
+    window.addEventListener('blur', gone);
+    return () => {
+      back();
+      window.removeEventListener('focus', back);
+      window.removeEventListener('blur', gone);
+    };
+  }, []);
+}

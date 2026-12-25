@@ -1,5 +1,5 @@
 /** Platform-dependent strings: shortcut labels, resume commands. */
-import { resumeArgs, resumeProgram } from '@shared/resume';
+import { isSafeSessionId, resumeArgs, resumeProgram } from '@shared/resume';
 import type { AgentSnapshot } from '@shared/types';
 
 export const CLAUDE_DOCS_URL = 'https://docs.claude.com/en/docs/claude-code/setup';
@@ -26,9 +26,11 @@ export function shellQuote(path: string, platform: string): string {
  * their own tool's command (`codex resume`, `agy --conversation`).
  */
 export function resumeCommand(agent: Pick<AgentSnapshot, 'sessionId' | 'project'>, platform: string): string {
+  if (!isSafeSessionId(agent.sessionId)) throw new Error('INVALID_ARGS: unexpected session id');
   const resume = `${resumeProgram(agent.sessionId)} ${resumeArgs(agent.sessionId)}`;
   if (platform === 'win32') {
-    return `Set-Location -LiteralPath '${agent.project.cwd.replace(/'/g, "''")}'; ${resume}`;
+    // PowerShell ends a quoted text at the curly quotes too; each is doubled as itself
+    return `Set-Location -LiteralPath '${agent.project.cwd.replace(/['\u2018-\u201b]/g, '$&$&')}'; ${resume}`;
   }
   return `cd ${shellQuote(agent.project.cwd, platform)} && ${resume}`;
 }

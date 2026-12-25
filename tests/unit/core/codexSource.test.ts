@@ -123,6 +123,23 @@ describe('CodexSource', () => {
     ]);
   });
 
+  it("a helper's helper of today belongs to the thread of yesterday that began it all", async () => {
+    const s = setup();
+    const by = (parent: string): Rec => ({ session_id: undefined, parent_thread_id: parent, source: { subagent: { thread_spawn: { parent_thread_id: parent } } } });
+    const day = (n: string, id: string, text: string): void => {
+      const dir = join(s.home, 'sessions', '2026', '01', n);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, `rollout-2026-01-${n}T10-00-00-${id}.jsonl`), text);
+    };
+    day('04', 'a', meta('a') + says('a', 'one'));
+    day('04', 'b', meta('b', by('a')) + says('b', 'two'));
+    day('05', 'c', meta('c', by('b')) + says('c', 'three'));
+    await s.src.start();
+    expect(ofType(s.events, 'assistant.text').map((e) => e.ref)).toEqual(
+      expect.arrayContaining([{ sessionId: 'codex:a' }, { sessionId: 'codex:a', subagentId: 'b' }, { sessionId: 'codex:a', subagentId: 'c' }])
+    );
+  });
+
   it('an archived thread has ended; a deleted one is only no longer followed', async () => {
     const s = setup();
     const a = s.write('a', meta('a') + says('a', 'x'));

@@ -211,7 +211,7 @@
     const list = e().tags?.list;
     if (!list) return null;
     const [b, k, r] = [box(), dpr(), (e().tags.heads?.[0]?.w ?? 0) / 2];
-    return list.map((t) => ({ box: { x: b.x + t.b.x / k, y: b.y + t.b.y / k, w: t.b.w / k, h: t.b.h / k }, brief: t.brief, head: { x: b.x + (t.ex.at + r) / k, y: b.y + (t.ey.at + r) / k, r: r / k }, id: t.a.id, says: t.say && t.talk.at > 0.05 ? t.text : '', level: t.level, name: t.call.at > 0.05 || (t.say && t.talk.at > 0.05) ? t.a.snap.displayName : '', away: t.away || t.edge.at > 0.05, strong: t.edge.at}));
+    return list.map((t) => ({ box: { x: b.x + t.b.x / k, y: b.y + t.b.y / k, w: t.b.w / k, h: t.b.h / k }, brief: t.brief, mark: t.m && { x: b.x + t.m.x / k, y: b.y + t.m.y / k, w: t.m.w / k, h: t.m.h / k }, head: { x: b.x + (t.ex.at + r) / k, y: b.y + (t.ey.at + r) / k, r: r / k }, id: t.a.id, says: t.say && t.talk.at > 0.05 ? t.text : '', level: t.level, name: t.call.at > 0.05 || (t.say && t.talk.at > 0.05) ? t.a.snap.displayName : '', away: t.away || t.edge.at > 0.05, strong: t.edge.at}));
   };
   window.__park = { e, tags, sim, box, to, ground, props, actors, plain, me, pixels, changed, paint, without, drawn, person, faces, body, crown, nothing, spy, taps, around, view, heard: [] };
   // what the engine tells the page, from now on

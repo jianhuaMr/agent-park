@@ -1,5 +1,5 @@
 /**
- * The board's read-only strip (docs/BOARD.md §5): who needs the user, who is working, who just
+ * The board's strip (docs/BOARD.md §5): who needs the user, who is working, who just
  * finished. Pure, unit-tested; only data the renderer already has (agents, the feed it received,
  * the staff directory), worded with the widget's status helpers so a guess stays a guess.
  *

@@ -39,15 +39,15 @@ describe('pill', () => {
   it('calm: working + deliveries; hot: who needs me (certain and maybe apart) and who failed', () => {
     const w5 = buildRoster(buildWidgetPreset('w5', NOW));
     // (WP9) a guessed wait is never added to the certain count (TRUST.md §2.4)
-    expect(pillText(countAttention(w5), 'zh-CN')).toMatchObject({ hot: true, text: '1 人等你 · 1 人可能在等你 · 1 人出错' });
-    expect(pillText(countAttention(w5), 'en')).toMatchObject({ hot: true, text: '1 need you · 1 may need you · 1 error' });
+    expect(pillText(countAttention(w5), 'zh-CN')).toMatchObject({ hot: true, text: '1 人等你，1 人可能在等你，1 人出错' });
+    expect(pillText(countAttention(w5), 'en')).toMatchObject({ hot: true, text: '1 need you, 1 may need you, 1 error' });
     expect(pillHeads(w5).map((e) => e.level)).toEqual(['waiting', 'error', 'maybeWaiting']);
     const calm = buildRoster([
       ...cast(5),
       makeFakeAgent({ id: 'd', status: 'idle', delivery: { at: NOW, durationSec: 60, edits: 1, commands: 1 } }, NOW),
       makeFakeAgent({ id: 'd2', status: 'done', delivery: { at: NOW, durationSec: 60, edits: 1, commands: 1 } }, NOW)
     ]);
-    expect(pillText(countAttention(calm), 'zh-CN')).toMatchObject({ hot: false, text: '5 人工作中 · 2 份交付' });
+    expect(pillText(countAttention(calm), 'zh-CN')).toMatchObject({ hot: false, text: '5 人工作中，2 份交付' });
     expect(pillText(countAttention([]), 'zh-CN').text).toBe('公园没人');
     expect(pillText(countAttention(buildRoster([makeFakeAgent({ id: 'i', status: 'idle' }, NOW)])), 'zh-CN').text).toBe('1 人空闲');
   });
@@ -111,9 +111,9 @@ describe('text', () => {
     );
     const [e] = buildRoster([a]);
     if (!e) throw new Error('no entry');
-    expect(statusLine(e, NOW, 'zh-CN')).toBe('正在运行 npm test · 42 秒');
+    expect(statusLine(e, NOW, 'zh-CN')).toBe('正在运行 npm test，42 秒');
     const thinking = makeFakeAgent({ id: 'y', status: 'working', activity: 'thinking', turnStartedAt: NOW - 12_000 }, NOW);
-    expect(activityWithElapsed(thinking, NOW, 'zh-CN')).toBe('思考中 · 12 秒');
+    expect(activityWithElapsed(thinking, NOW, 'zh-CN')).toBe('思考中，12 秒');
     const live = { ...thinking, liveText: { text: '  先把 parser 的\n错误分支拆出来  ', kind: 'thinking' as const, at: NOW } };
     const [le] = buildRoster([live]);
     if (!le) throw new Error('no entry');

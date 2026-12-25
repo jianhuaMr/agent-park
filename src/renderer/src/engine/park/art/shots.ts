@@ -10,7 +10,7 @@ import type { FigurePose } from '../../api';
 import type { Appearance } from '../../core/appearance';
 import { Mesher, type MeshData } from '../render/mesher';
 import { mul, trs, VF, VR, VU, type M4 } from '../render/math';
-import { newPose, P, poseAt, type Pose, type PoseName, type SeatKind } from './person';
+import { newPose, P, poseAt, STAND, type Pose, type PoseName, type SeatKind } from './person';
 
 export type Framing = 'portrait' | 'bust' | 'stand' | 'sit';
 
@@ -44,8 +44,6 @@ export function modelOf(c: Camera): M4 {
 /** something on top of the head: the picture steps back a little */
 const tall = (a: Appearance): boolean => a.accessory === 'beanie' || a.accessory === 'bow' || a.hairStyle === 'bun' || a.hairStyle === 'spiky';
 
-const HIP = 0.6;
-
 export function portraitShot(a: Appearance): Shot {
   const pose = poseAt(newPose(), 'stand', 'stand', 0, 0, 0.3);
   pose[P.headY] = 0;
@@ -53,7 +51,7 @@ export function portraitShot(a: Appearance): Shot {
   const tail = a.hairStyle === 'ponytail';
   const wide = tail || a.hairStyle === 'curly' || a.accessory === 'headphones' || a.accessory === 'cap';
   const span = tall(a) ? 0.86 : wide ? 0.8 : 0.76;
-  return { pose, cam: { yaw: -0.4, elev: 0.16, x: tail ? 0.045 : 0, y: HIP + (tall(a) ? 0.7 : 0.655), span }, table: false, ghost: 0 };
+  return { pose, cam: { yaw: -0.4, elev: 0.16, x: tail ? 0.045 : 0, y: STAND + (tall(a) ? 0.7 : 0.655), span }, table: false, ghost: 0 };
 }
 
 /** pose of a figure → how it sits still or moves: `n` drawn frames, played in the order `seq` */

@@ -1,11 +1,10 @@
 /**
- * Agent detail panel: identity header (inline rename), actions, waiting card, current action,
- * todos, task, last reply (markdown-lite), stats, interns and timeline. Read-only towards the
- * session: the office never sends it anything (the user answers in Claude itself).
+ * One person's details in the panel. Read-only towards the session: the park never sends it
+ * anything (the user answers in the tool itself).
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { deliveryKind, type AgentSnapshot, type Locale, type TimelineEntry, type TodoItem } from '@shared/types';
-import { activityLabel, statusLabel } from '@shared/tools';
+import { deliveryKind, type AgentSnapshot, type DeliveryItem, type DeliveryKind, type Locale, type TimelineEntry, type TodoItem } from '@shared/types';
+import { statusLabel } from '@shared/tools';
 import { agentPhrase, maybePhrase, waitingPhrase } from '../../i18n/agentText';
 import { formatClock, formatCount, formatDateTime, formatDuration, formatTokens } from '../../i18n/format';
 import type { MessageKey } from '../../i18n';
@@ -18,6 +17,8 @@ import { localizeError } from '../lib/errors';
 import { resumeCommand } from '../lib/platform';
 import { canResumeInTerminal, handleWhereKey } from '../lib/handleWhere';
 import { AgentAvatar, Avatar, Badge, OriginBadge, ProviderMark, SectionTitle, StatusPill } from './common';
+import { SideHead } from './SidePanel';
+import { choosePerson } from './AgentList';
 import { Icon, type IconName } from './Icon';
 import { useStaffReadOnly } from './TeamPanel';
 import { Markdown } from './Markdown';
@@ -53,81 +54,84 @@ export function AgentDetail({ agent }: { agent: AgentSnapshot }): React.JSX.Elem
   return <DetailPage agent={agent} timeline={useTimeline(agent)} />;
 }
 
-/** what it looks like, with a timeline that is there already (also drawn ahead of its time: panelAhead.tsx) */
+/**
+ * (v0.1.2) One person in the panel (docs/tasks/V012.md C2), always the same three parts: 现在
+ * (who, one sentence, one button), 这件事 (what was asked, the steps, what was handed in) and
+ * 经过 (the latest lines of the timeline). Everything else is behind 更多 at the top right.
+ * Also drawn ahead of its time, with a timeline that is there already (panelAhead.tsx).
+ */
 export function DetailPage({ agent, timeline }: { agent: AgentSnapshot; timeline: Timeline }): React.JSX.Element {
+  const t = useT();
   const locale = useOffice((s) => s.locale);
+  const [editing, setEditing] = useState(false);
   return (
     <div className="ao-detail" data-testid="agent-detail">
+      <SideHead aside={<MoreMenu agent={agent} locale={locale} onRename={() => setEditing(true)} />}>
+        <button type="button" className="ao-icon-btn sm" onClick={() => officeActions().closeDetail()} title={t('detail.back')} aria-label={t('detail.back')} data-testid="detail-back">
+          <Icon name="chevronLeft" size={14} />
+        </button>
+      </SideHead>
       <div className="ao-detail-scroll">
-        <DetailHeader agent={agent} locale={locale} />
-        {/* (v0.2.1) the result comes before the actions: "查看成果" is what one comes for */}
-        <LatestDeliveryCard agent={agent} />
-        <ActionsBar agent={agent} locale={locale} />
-        {agent.kind === 'subagent' ? <SubagentInfo agent={agent} /> : null}
-        {agent.status === 'waiting' ? <WaitingCard agent={agent} locale={locale} /> : null}
-        {agent.status === 'working' && agent.unconfirmedSince !== undefined ? <UnconfirmedCard agent={agent} locale={locale} /> : null}
-        {agent.status === 'working' && agent.unconfirmedSince === undefined ? <CurrentActionCard agent={agent} locale={locale} /> : null}
-        {agent.status === 'error' ? <ErrorCard agent={agent} entries={timeline.entries} /> : null}
-        {agent.todos && agent.todos.length > 0 ? <TodosCard todos={agent.todos} /> : null}
-        {agent.lastPrompt || agent.firstPrompt ? <TaskCard text={agent.lastPrompt ?? agent.firstPrompt ?? ''} /> : null}
-        {agent.lastText ? <LastTextCard text={agent.lastText} /> : null}
-        <StatsCard agent={agent} />
-        <InternsCard agent={agent} locale={locale} />
-        <TimelineCard timeline={timeline} locale={locale} agent={agent} />
+        <NowSection agent={agent} locale={locale} entries={timeline.entries} editing={editing} setEditing={setEditing} />
+        <MatterSection agent={agent} locale={locale} />
+        <section className="ao-dsec" data-testid="detail-course">
+          <h3 className="ao-dsec-title">{t('detail.course')}</h3>
+          <TimelineCard timeline={timeline} locale={locale} agent={agent} />
+        </section>
       </div>
     </div>
   );
 }
 
-/* ------------------------------------------------------------------ latest delivery */
+/* ------------------------------------------------------------------ what was handed in */
+
+interface Handed {
+  kind: DeliveryKind;
+  items: DeliveryItem[];
+  at: number;
+  /** not looked at yet: it still lies on the desk */
+  unseen: boolean;
+  open: () => void;
+}
 
 /**
  * (WP10) The person's latest deliverable: the unseen one on the desk, else the newest of today
  * from their history (opening a delivery acknowledges it, so it usually lives there).
  */
-function LatestDeliveryCard({ agent: a }: { agent: AgentSnapshot }): React.JSX.Element | null {
-  const t = useT();
-  const locale = useOffice((s) => s.locale);
+function useHanded(a: AgentSnapshot): Handed | null {
   const staff = useStaffOf(a);
   const now = useNow(60_000);
   const current = a.delivery;
   const record = staff?.recent[0];
   const fresh = record && now - record.at < 12 * 3_600_000 ? record : undefined;
-  if (!current && !fresh) return null;
-  const kind = current ? deliveryKind(current) : fresh!.kind;
-  const items = current ? (current.items ?? []) : (fresh!.items ?? []);
-  const at = current ? current.at : fresh!.at;
-  const first = items[0];
-  const name = first ? (items.length > 1 ? `${first.name} +${items.length - 1}` : first.name) : t(`dk.${kind}` as MessageKey);
-  const open = (): void => {
-    if (current) openAgentDelivery(a.id);
-    else if (staff && fresh) openRecordDelivery(staff.id, fresh, 'seen');
-  };
-  return (
-    <div className="ao-detail-dlv" data-testid="detail-delivery">
-      <KindIcon kind={kind} size={28} count={items.length} />
-      <span className="ao-detail-dlv-text">
-        <b title={name}>{name}</b>
-        <span>
-          {current ? t('wdg.level.delivered') : t('dlv.latest')} {formatClock(at)}
-          {current?.durationSec ? `${locale === 'en' ? ', ' : '，'}${t('dlv.took', { duration: formatDuration(current.durationSec * 1000, locale) })}` : ''}
-        </span>
-      </span>
-      <button type="button" className="ao-btn sm primary" onClick={open} data-testid="detail-delivery-open">
-        {t('dlv.view')}
-      </button>
-    </div>
-  );
+  if (current) return { kind: deliveryKind(current), items: current.items ?? [], at: current.at, unseen: true, open: () => openAgentDelivery(a.id) };
+  if (staff && fresh) return { kind: fresh.kind, items: fresh.items ?? [], at: fresh.at, unseen: false, open: () => openRecordDelivery(staff.id, fresh, 'seen') };
+  return null;
 }
 
-/* ------------------------------------------------------------------ header */
+/* ------------------------------------------------------------------ 现在 */
 
-function DetailHeader({ agent: a, locale }: { agent: AgentSnapshot; locale: Locale }): React.JSX.Element {
+function NowSection({
+  agent: a,
+  locale,
+  entries,
+  editing,
+  setEditing
+}: {
+  agent: AgentSnapshot;
+  locale: Locale;
+  entries: TimelineEntry[] | null;
+  editing: boolean;
+  setEditing: (v: boolean) => void;
+}): React.JSX.Element {
   const t = useT();
   const now = useNow(1000);
-  const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(a.displayName);
   const inputRef = useRef<HTMLInputElement>(null);
+  const level = toneOf(a);
+  // what is asked, or what went wrong, opens under the button; a new state starts closed again
+  const [open, setOpen] = useState(false);
+  useEffect(() => setOpen(false), [a.id, level]);
 
   useEffect(() => {
     if (!editing) setDraft(a.displayName);
@@ -142,13 +146,13 @@ function DetailHeader({ agent: a, locale }: { agent: AgentSnapshot; locale: Loca
   const readOnly = useStaffReadOnly();
   useEffect(() => {
     if (readOnly) setEditing(false);
-  }, [readOnly]);
+  }, [readOnly, setEditing]);
   const commit = async (): Promise<void> => {
     setEditing(false);
     const name = draft.trim();
     if (name === a.displayName) return;
     try {
-      // (WP12) the name belongs to the person: rename them in the directory (office and list follow)
+      // (WP12) the name belongs to the person: rename them in the directory (park and list follow)
       if (staff) officeActions().mergeStaffInfo(await window.office.editStaff(staff.id, { name: name ? name.slice(0, 24) : null }));
       else await window.office.renameAgent(a.id, name ? name.slice(0, 24) : null);
       if (name) officeActions().pushToast({ level: 'success', text: t('detail.renamed', { name }) });
@@ -160,23 +164,29 @@ function DetailHeader({ agent: a, locale }: { agent: AgentSnapshot; locale: Loca
     }
   };
   const openProfile = staff ? (): void => officeActions().openPanel({ kind: 'profile', staffId: staff.id }) : undefined;
+  const parent = useOffice((s) => (a.parentId ? s.agents[a.parentId] : undefined));
 
-  const permKey = a.permissionMode ? (`perm.${a.permissionMode}` as MessageKey) : null;
-  const permLabel = permKey && ['default', 'acceptEdits', 'plan', 'bypassPermissions'].includes(a.permissionMode ?? '') ? t(permKey) : providerOf(a.sessionId) === 'claude' ? a.permissionMode : undefined; // the other tools' own words say nothing here
+  // one button, and only when there is something for the person to do
+  const main: { label: string; onClick: () => void; expands?: boolean; testId: string } | null =
+    a.status === 'waiting'
+      ? { label: t('detail.goHandle'), onClick: () => setOpen((v) => !v), expands: true, testId: 'detail-handle' }
+      : a.status === 'error'
+        ? { label: t('detail.seeError'), onClick: () => setOpen((v) => !v), expands: true, testId: 'detail-see-error' }
+        : level === 'delivered'
+          ? { label: t('detail.openDelivery'), onClick: () => openAgentDelivery(a.id), testId: 'detail-delivery-open' }
+          : null;
 
   return (
-    <div className="ao-detail-head">
-      <div className="ao-detail-avatar">
+    <section className={`ao-dsec ao-now st-${level}`} data-testid="detail-now">
+      <div className="ao-now-head">
         {openProfile ? (
           <button type="button" className="ao-detail-avatar-btn" onClick={openProfile} title={t('detail.openProfile')} aria-label={t('detail.openProfile')} data-testid="detail-open-profile">
-            <Avatar seed={a.avatarSeed} kind={a.kind} size={64} appearance={staff?.appearance} />
+            <Avatar seed={a.avatarSeed} kind={a.kind} size={56} appearance={staff?.appearance} />
           </button>
         ) : (
-          <Avatar seed={a.avatarSeed} kind={a.kind} size={64} />
+          <Avatar seed={a.avatarSeed} kind={a.kind} size={56} />
         )}
-      </div>
-      <div className="ao-detail-id">
-        <div className="ao-detail-name-row">
+        <div className="ao-now-id">
           {editing ? (
             <input
               ref={inputRef}
@@ -201,72 +211,14 @@ function DetailHeader({ agent: a, locale }: { agent: AgentSnapshot; locale: Loca
               }}
             />
           ) : (
-            <>
+            <div className="ao-now-name-row">
               <h2 className="ao-detail-name" title={a.displayName}>
                 {a.displayName}
               </h2>
-              <button
-                type="button"
-                className="ao-icon-btn sm"
-                onClick={() => setEditing(true)}
-                disabled={readOnly}
-                title={readOnly ? t('staff.readOnly') : staff ? t('detail.renameStaff') : t('detail.rename')}
-                aria-label={t('detail.rename')}
-                data-testid="detail-rename"
-              >
-                <Icon name="pencil" size={14} />
-              </button>
-            </>
+              {a.kind === 'subagent' ? <Badge tone="violet">{t('kind.subagent')}</Badge> : <ProviderMark sessionId={a.sessionId} />}
+              <OriginBadge origin={a.origin} />
+            </div>
           )}
-          <button
-            type="button"
-            className="ao-icon-btn sm ao-detail-close"
-            onClick={() => officeActions().select(null)}
-            title={`${t('detail.close')} (Esc)`}
-            aria-label={t('detail.close')}
-          >
-            <Icon name="close" size={14} />
-          </button>
-        </div>
-        {a.title ? (
-          <div className="ao-detail-title" title={a.title}>
-            {a.title}
-          </div>
-        ) : null}
-        {staff && openProfile ? (
-          <div className="ao-detail-who">
-            <span>{staff.title}</span>
-            <button type="button" className="ao-link-btn" onClick={openProfile} data-testid="detail-profile-link">
-              {t('detail.openProfile')}
-            </button>
-          </div>
-        ) : null}
-        <div className="ao-detail-meta">
-          <ProviderMark sessionId={a.sessionId} />
-          <span className="ao-meta-item" title={a.project.cwd}>
-            <Icon name="folder" size={14} />
-            {a.project.name}
-          </span>
-          {a.project.gitBranch ? (
-            <span className="ao-meta-item" title={t('detail.branch', { branch: a.project.gitBranch })}>
-              <Icon name="branch" size={14} />
-              {a.project.gitBranch}
-            </span>
-          ) : null}
-          {sourceOf(a) === 'unknown' ? null : (
-            <span className="ao-meta-item" title={t('detail.source')} data-testid="agent-source">
-              <Icon name="widget" size={14} />
-              {t(sourceI18nKey(sourceOf(a)) as MessageKey, { raw: a.entrypoint ?? '' })}
-            </span>
-          )}
-          {a.model ? (
-            <span className="ao-meta-item" title={t('detail.model')}>
-              <Icon name="chip" size={14} />
-              {a.model.replace(/^claude-/, '')}
-            </span>
-          ) : null}
-        </div>
-        <div className="ao-detail-badges">
           <StatusPill
             agent={a}
             locale={locale}
@@ -279,28 +231,113 @@ function DetailHeader({ agent: a, locale }: { agent: AgentSnapshot; locale: Loca
                   : t('detail.statusFor', { duration: formatDuration(now - a.statusSince, locale) })
             }
           />
-          {a.kind === 'subagent' ? <Badge tone="violet">{t('kind.subagent')}</Badge> : <OriginBadge origin={a.origin} />}
-          {permLabel ? (
-            <Badge tone={a.permissionMode === 'bypassPermissions' ? 'danger' : 'neutral'} icon="shield" title={t('detail.permission')}>
-              {permLabel}
-            </Badge>
-          ) : null}
         </div>
       </div>
-    </div>
+      <p className="ao-now-line" data-testid="detail-now-line">
+        {agentPhrase(a, locale)}
+      </p>
+      {parent ? (
+        <p className="ao-now-parent">
+          {t('detail.parent')}
+          <button type="button" className="ao-link-chip" onClick={() => officeActions().showDetail(parent.id)}>
+            <AgentAvatar agent={parent} size={16} />
+            {parent.displayName}
+          </button>
+        </p>
+      ) : null}
+      {main ? (
+        <button type="button" className="ao-btn primary ao-now-main" onClick={main.onClick} aria-expanded={main.expands ? open : undefined} data-testid={main.testId}>
+          {main.label}
+        </button>
+      ) : null}
+      {open && a.status === 'waiting' ? <WaitingCard agent={a} locale={locale} /> : null}
+      {open && a.status === 'error' ? <ErrorCard agent={a} entries={entries} /> : null}
+      {a.status === 'working' && a.unconfirmedSince !== undefined ? <UnconfirmedCard agent={a} locale={locale} /> : null}
+    </section>
   );
 }
 
-/* ------------------------------------------------------------------ actions */
+/* ------------------------------------------------------------------ 这件事 */
 
-function ActionsBar({ agent: a, locale }: { agent: AgentSnapshot; locale: Locale }): React.JSX.Element | null {
+function MatterSection({ agent: a, locale }: { agent: AgentSnapshot; locale: Locale }): React.JSX.Element | null {
   const t = useT();
+  const handed = useHanded(a);
+  const task = a.lastPrompt ?? a.firstPrompt;
+  const kids = useOffice((s) => s.order.some((id) => s.agents[id]?.parentId === a.id));
+  const todos = a.todos && a.todos.length > 0 ? a.todos : null;
+  if (!a.title && !a.role && !task && !todos && !handed && !kids && !a.lastText) return null;
+  return (
+    <section className="ao-dsec" data-testid="detail-matter">
+      <h3 className="ao-dsec-title">{t('detail.matter')}</h3>
+      {a.title ? (
+        <p className="ao-matter-title" title={a.title}>
+          {a.title}
+        </p>
+      ) : null}
+      {a.kind === 'subagent' && a.role ? (
+        <p className="ao-matter-role">
+          {t('detail.subagentType')} <code>{a.role}</code>
+        </p>
+      ) : null}
+      {task ? <TaskCard text={task} /> : null}
+      {todos ? <TodosCard todos={todos} /> : null}
+      {handed ? <HandedCard handed={handed} locale={locale} duration={a.delivery?.durationSec} /> : null}
+      <InternsCard agent={a} locale={locale} />
+      {a.lastText ? <LastTextCard text={a.lastText} /> : null}
+    </section>
+  );
+}
+
+function HandedCard({ handed, locale, duration }: { handed: Handed; locale: Locale; duration?: number }): React.JSX.Element {
+  const t = useT();
+  const { kind, items, at } = handed;
+  return (
+    <Card className="ao-handed">
+      <SectionTitle icon="check" aside={<span className="ao-count-chip">{formatClock(at)}</span>}>
+        {t('detail.handed')}
+      </SectionTitle>
+      <button type="button" className="ao-handed-open" onClick={handed.open} data-testid="detail-delivery" title={t('dlv.view')}>
+        <KindIcon kind={kind} size={28} count={items.length} />
+        <span className="ao-handed-text">
+          {items.length > 0 ? (
+            items.slice(0, 5).map((it) => (
+              <b key={it.path} title={it.name}>
+                {it.name}
+              </b>
+            ))
+          ) : (
+            <b>{t(`dk.${kind}` as MessageKey)}</b>
+          )}
+          {items.length > 5 ? <span>{t('detail.handedMore', { n: items.length - 5 })}</span> : null}
+          {duration ? <span>{t('dlv.took', { duration: formatDuration(duration * 1000, locale) })}</span> : null}
+        </span>
+        <Icon name="chevronRight" size={14} />
+      </button>
+    </Card>
+  );
+}
+
+/* ------------------------------------------------------------------ 更多 */
+
+function MoreMenu({ agent: a, locale, onRename }: { agent: AgentSnapshot; locale: Locale; onRename: () => void }): React.JSX.Element {
+  const t = useT();
+  const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const staff = useStaffOf(a);
+  const readOnly = useStaffReadOnly();
+  useEffect(() => setOpen(false), [a.id]);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent): void => {
+      if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [open]);
 
   const real = a.origin !== 'demo';
-  const isMain = a.kind === 'main';
   const platform = window.office.platform;
-
   const run = async (key: string, fn: () => Promise<void>): Promise<void> => {
     setBusy(key);
     try {
@@ -311,14 +348,12 @@ function ActionsBar({ agent: a, locale }: { agent: AgentSnapshot; locale: Locale
       setBusy(null);
     }
   };
-
   const copyResume = (): Promise<void> =>
     run('copy', async () => {
       const cmd = resumeCommand(a, platform);
       await window.office.copyText(cmd);
       officeActions().pushToast({ level: 'success', text: t('detail.copied', { text: cmd }) });
     });
-
   const resumeTerminal = (): Promise<void> =>
     run('resume', async () => {
       const res = await window.office.resumeInTerminal(a.id);
@@ -332,44 +367,98 @@ function ActionsBar({ agent: a, locale }: { agent: AgentSnapshot; locale: Locale
       }
     });
 
-  const buttons: ReactNode[] = [];
-  if (real) {
-    buttons.push(
-      <button key="dir" type="button" className="ao-btn sm" onClick={() => void run('dir', () => window.office.openPath(a.project.cwd))} title={a.project.cwd}>
-        <Icon name="folder" size={14} />
-        {t('detail.openDir')}
-      </button>
-    );
-  }
-  if (real && isMain) {
-    buttons.push(
-      <button key="copy" type="button" className="ao-btn sm" onClick={() => void copyResume()} disabled={busy === 'copy'}>
-        <Icon name="copy" size={14} />
-        {t('detail.copyResume')}
-      </button>
-    );
-  }
+  const permKey = a.permissionMode ? (`perm.${a.permissionMode}` as MessageKey) : null;
+  const permLabel = permKey && ['default', 'acceptEdits', 'plan', 'bypassPermissions'].includes(a.permissionMode ?? '') ? t(permKey) : providerOf(a.sessionId) === 'claude' ? a.permissionMode : undefined; // the other tools' own words say nothing here
+  const source = sourceOf(a);
   // (v0.3.0) only a session that runs in a terminal is continued in one
   const resumable = canResumeInTerminal(a);
-  if (resumable) {
-    buttons.push(
-      <button key="term" type="button" className="ao-btn sm" title={t('detail.resumeNote')} onClick={() => void resumeTerminal()} disabled={busy === 'resume'}>
-        <Icon name="terminal" size={14} />
-        {t('detail.resumeTerminal')}
-      </button>
-    );
-  }
-  if (buttons.length === 0) return null;
+  const item = (key: string, icon: IconName, label: string, onClick: () => void, opts: { disabled?: boolean; title?: string; testId?: string } = {}): React.JSX.Element => (
+    <button
+      key={key}
+      type="button"
+      role="menuitem"
+      className="ao-menu-item"
+      disabled={opts.disabled}
+      title={opts.title}
+      data-testid={opts.testId}
+      onClick={() => {
+        setOpen(false);
+        onClick();
+      }}
+    >
+      <Icon name={icon} size={14} />
+      {label}
+    </button>
+  );
+
   return (
-    <>
-      <div className="ao-detail-actions">{buttons}</div>
-      {/* (v0.2.1) resuming starts a second process when the session is still open somewhere */}
-      {resumable ? (
-        <p className="ao-hint ao-resume-note" data-testid="detail-resume-note">
-          {t('detail.resumeNote')}
-        </p>
+    <div
+      className="ao-moremenu"
+      ref={box}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && open) {
+          e.stopPropagation();
+          setOpen(false);
+        }
+      }}
+    >
+      <button type="button" className={`ao-icon-btn sm${open ? ' is-toggled' : ''}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)} title={t('detail.more')} aria-label={t('detail.more')} data-testid="detail-more">
+        <Icon name="dots" size={14} />
+      </button>
+      {open ? (
+        <div className="ao-menu" role="menu" data-testid="detail-menu">
+          <dl className="ao-kv ao-menu-facts">
+            <dt>{t('detail.project')}</dt>
+            <dd title={a.project.cwd}>{a.project.name}</dd>
+            {staff ? (
+              <>
+                <dt>{t('detail.post')}</dt>
+                <dd>{staff.title}</dd>
+              </>
+            ) : null}
+            {a.project.gitBranch ? (
+              <>
+                <dt>{t('detail.branchLabel')}</dt>
+                <dd title={a.project.gitBranch}>{a.project.gitBranch}</dd>
+              </>
+            ) : null}
+            {a.model ? (
+              <>
+                <dt>{t('detail.model')}</dt>
+                <dd>{a.model.replace(/^claude-/, '')}</dd>
+              </>
+            ) : null}
+            {source === 'unknown' ? null : (
+              <>
+                <dt>{t('detail.source')}</dt>
+                <dd data-testid="agent-source">{t(sourceI18nKey(source) as MessageKey, { raw: a.entrypoint ?? '' })}</dd>
+              </>
+            )}
+            {permLabel ? (
+              <>
+                <dt>{t('detail.permission')}</dt>
+                <dd className={a.permissionMode === 'bypassPermissions' ? 'is-danger' : undefined}>{permLabel}</dd>
+              </>
+            ) : null}
+          </dl>
+          <StatsCard agent={a} />
+          <div className="ao-menu-items">
+            {item('rename', 'pencil', staff ? t('detail.renameStaff') : t('detail.rename'), onRename, { disabled: readOnly, title: readOnly ? t('staff.readOnly') : undefined, testId: 'detail-rename' })}
+            {staff ? item('wardrobe', 'shirt', t('detail.wardrobe'), () => officeActions().openPanel({ kind: 'wardrobe', staffId: staff.id }), { disabled: readOnly, title: readOnly ? t('staff.readOnly') : undefined, testId: 'detail-wardrobe' }) : null}
+            {staff ? item('profile', 'user', t('detail.openProfile'), () => officeActions().openPanel({ kind: 'profile', staffId: staff.id }), { testId: 'detail-profile-link' }) : null}
+            {real ? item('dir', 'folder', t('detail.openDir'), () => void run('dir', () => window.office.openPath(a.project.cwd)), { title: a.project.cwd }) : null}
+            {real && a.kind === 'main' ? item('copy', 'copy', t('detail.copyResume'), () => void copyResume(), { disabled: busy === 'copy' }) : null}
+            {resumable ? item('term', 'terminal', t('detail.resumeTerminal'), () => void resumeTerminal(), { disabled: busy === 'resume', title: t('detail.resumeNote') }) : null}
+          </div>
+          {/* (v0.2.1) resuming starts a second process when the session is still open somewhere */}
+          {resumable ? (
+            <p className="ao-hint ao-resume-note" data-testid="detail-resume-note">
+              {t('detail.resumeNote')}
+            </p>
+          ) : null}
+        </div>
       ) : null}
-    </>
+    </div>
   );
 }
 
@@ -377,82 +466,6 @@ function ActionsBar({ agent: a, locale }: { agent: AgentSnapshot; locale: Locale
 
 function Card({ children, className, tone }: { children: ReactNode; className?: string; tone?: string }): React.JSX.Element {
   return <section className={`ao-card-sec${tone ? ` tone-${tone}` : ''}${className ? ` ${className}` : ''}`}>{children}</section>;
-}
-
-function SubagentInfo({ agent: a }: { agent: AgentSnapshot }): React.JSX.Element {
-  const t = useT();
-  const parent = useOffice((s) => (a.parentId ? s.agents[a.parentId] : undefined));
-  return (
-    <Card className="ao-sub-info">
-      <dl className="ao-kv">
-        {parent ? (
-          <>
-            <dt>{t('detail.parent')}</dt>
-            <dd>
-              <button type="button" className="ao-link-chip" onClick={() => officeActions().select(parent.id, { focus: true })}>
-                <AgentAvatar agent={parent} size={16} />
-                {parent.displayName}
-              </button>
-            </dd>
-          </>
-        ) : null}
-        {a.title ? (
-          <>
-            <dt>{t('detail.description')}</dt>
-            <dd>{a.title}</dd>
-          </>
-        ) : null}
-        {a.role ? (
-          <>
-            <dt>{t('detail.subagentType')}</dt>
-            <dd>
-              <code>{a.role}</code>
-            </dd>
-          </>
-        ) : null}
-      </dl>
-    </Card>
-  );
-}
-
-function CurrentActionCard({ agent: a, locale }: { agent: AgentSnapshot; locale: Locale }): React.JSX.Element {
-  const t = useT();
-  const now = useNow(1000);
-  const tool = a.currentTool && !a.currentTool.endedAt ? a.currentTool : undefined;
-  const activity = tool?.activity ?? a.activity;
-  return (
-    <Card className="ao-current" tone="working">
-      <SectionTitle icon="bolt">{t('detail.current')}</SectionTitle>
-      <div className="ao-current-body">
-        <span className="ao-current-icon">
-          <Icon name={ACTIVITY_ICON[activity] ?? 'gear'} size={14} />
-        </span>
-        <div className="ao-current-text">
-          {tool ? (
-            <>
-              <div className="ao-current-line">
-                <b>{activityLabel(tool.activity, locale) || tool.name}</b>
-                <code className="ao-tool-name">{tool.name}</code>
-              </div>
-              <div className="ao-current-summary" title={tool.summary}>
-                {tool.summary}
-              </div>
-            </>
-          ) : (
-            <div className="ao-current-line">
-              <b>{agentPhrase(a, locale)}</b>
-            </div>
-          )}
-        </div>
-        <span className="ao-current-elapsed">
-          {t('detail.elapsed', { duration: formatDuration(now - (tool?.startedAt ?? a.statusSince), locale) })}
-        </span>
-      </div>
-      <div className="ao-progress" aria-hidden="true">
-        <span />
-      </div>
-    </Card>
-  );
 }
 
 /** (WP9) working, but no evidence for minutes: say so, and what was last seen — no progress bar */
@@ -577,7 +590,7 @@ function TaskCard({ text }: { text: string }): React.JSX.Element {
   return (
     <Card className="ao-task">
       <SectionTitle icon="user">{t('detail.task')}</SectionTitle>
-      <ClippedText text={text} lines={3} />
+      <ClippedText text={text} lines={4} />
     </Card>
   );
 }
@@ -676,7 +689,7 @@ function InternsCard({ agent, locale }: { agent: AgentSnapshot; locale: Locale }
       <ul>
         {kids.map((k) => (
           <li key={k.id}>
-            <button type="button" className="ao-intern" onClick={() => officeActions().select(k.id, { focus: true })}>
+            <button type="button" className="ao-intern" onClick={() => choosePerson(k)}>
               <AgentAvatar agent={k} size={24} status={toneOf(k)} />
               <span className="ao-intern-name">{k.displayName}</span>
               <span className="ao-intern-phrase">{agentPhrase(k, locale)}</span>
@@ -689,6 +702,9 @@ function InternsCard({ agent, locale }: { agent: AgentSnapshot; locale: Locale }
 }
 
 /* ------------------------------------------------------------------ timeline */
+
+/** 经过 shows this many lines until all are asked for */
+export const COURSE_LINES = 5;
 
 const TL_ICON: Record<TimelineEntry['kind'], IconName> = {
   prompt: 'user',
@@ -773,15 +789,12 @@ function TimelineCard({
     () => (entries ? entries.map((e, i) => ({ e, i })).sort((a, b) => b.e.at - a.e.at || b.i - a.i).map(({ e }) => e) : []),
     [entries]
   );
-  const visible = showAll ? sorted : sorted.slice(0, 40);
+  const visible = showAll ? sorted : sorted.slice(0, COURSE_LINES);
   // the tool the agent asks permission for has not started: not drawn as running (TRUST.md §2.5)
   const awaitingId = useMemo(() => awaitingToolEntry(sorted, agent), [sorted, agent]);
 
   return (
     <Card className="ao-timeline-card">
-      <SectionTitle icon="clock" aside={entries ? <span className="ao-count-chip">{entries.length}</span> : null}>
-        {t('detail.timeline')}
-      </SectionTitle>
       {failed ? (
         <p className="ao-muted">{t('detail.timelineFailed')}</p>
       ) : entries === null ? (
@@ -795,9 +808,9 @@ function TimelineCard({
           ))}
         </ol>
       )}
-      {sorted.length > 40 ? (
-        <button type="button" className="ao-more" onClick={() => setShowAll((v) => !v)}>
-          {showAll ? t('common.showLess') : t('common.showMore')}
+      {sorted.length > COURSE_LINES ? (
+        <button type="button" className="ao-more" onClick={() => setShowAll((v) => !v)} data-testid="detail-course-all">
+          {showAll ? t('common.showLess') : t('detail.courseAll', { n: sorted.length })}
         </button>
       ) : null}
     </Card>

@@ -287,7 +287,15 @@ export interface Who {
 }
 const whoKey = (seed: number, o: Who): string => `${seed >>> 0}|${o.kind ?? 'main'}|${o.colorHint ?? ''}|${overrideKey(o.appearance)}`;
 const lookOf = (seed: number, o: Who): Appearance => appearanceFor(seed >>> 0, o.kind ?? 'main', o.appearance, o.colorHint);
+/** by person: the key of a portrait of them */
+const faces = new Map<string, string>();
 const density = (): number => Math.max(1, window.devicePixelRatio || 1);
+
+/** the same person as last drawn, whatever the size: until the right one is there */
+export function parkFace(seed: number, o: Who = {}): string | null {
+  const key = faces.get(whoKey(seed, o));
+  return key ? studio.get(key)?.url ?? null : null;
+}
 
 /**
  * Head and shoulders for a `size` × `size` CSS px tile: a PNG data URL, or null while it is being
@@ -298,7 +306,10 @@ export function parkAvatar(seed: number, size: number, o: Who = {}, ask = true):
   const px = Math.min(MAX_H, Math.max(16, Math.round(size * dpr)));
   const key = `p|${whoKey(seed, o)}|${px}`;
   const hit = studio.get(key);
-  if (hit) return hit.url;
+  if (hit) {
+    faces.set(whoKey(seed, o), key);
+    return hit.url;
+  }
   if (ask) {
     const look = lookOf(seed, o);
     studio.want({ key, look, shots: [portraitShot(look)], w: px, h: px, dpr: px / size, url: true });

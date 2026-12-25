@@ -76,7 +76,7 @@ describe('buildToday', () => {
       '11:30 阿绿 交付了 季度分析.pptx',
       '11:05 阿蓝 来找你确认（已同意）',
       '10:50 你和 阿蓝 一起在做',
-      '10:42 你交代给 阿蓝 · 财务'
+      '10:42 你交代给 阿蓝：财务'
     ]);
   });
 
@@ -94,16 +94,16 @@ describe('buildToday', () => {
       m('handover', 'green', at(9, 40))
     ]);
     const list = buildToday(s, NOW, AGENTS, 'zh-CN');
-    expect(texts(list.today)).toEqual(['09:40 你交代给 阿绿 · 官网']);
+    expect(texts(list.today)).toEqual(['09:40 你交代给 阿绿：官网']);
     // a delivery whose files are no longer on the desk keeps its line, without a count
-    expect(texts(list.yesterday)).toEqual(['18:00 阿蓝 交付了文件', '09:00 你交代给 阿蓝 · 财务']);
+    expect(texts(list.yesterday)).toEqual(['18:00 阿蓝 交付了文件', '09:00 你交代给 阿蓝：财务']);
   });
 
   it('a colleague who left is "a colleague", demo moments say so, English works', () => {
     const s = state([m('handover', 'gone', at(10, 0)), m('handover', 'blue', at(11, 0), { demo: true })]);
-    expect(texts(buildToday(s, NOW, AGENTS, 'zh-CN').today)).toEqual(['11:00 你交代给 阿蓝 · 财务（演示）', '10:00 你交代给 一位同事']);
+    expect(texts(buildToday(s, NOW, AGENTS, 'zh-CN').today)).toEqual(['11:00 你交代给 阿蓝：财务（演示）', '10:00 你交代给 一位同事']);
     const r = buildToday(s, NOW, AGENTS, 'en').today;
-    expect(r.map((x) => x.text)).toEqual(['You handed 阿蓝 a task · 财务 (demo)', 'You handed a colleague a task']);
+    expect(r.map((x) => x.text)).toEqual(['You handed 阿蓝 a task: 财务 (demo)', 'You handed a colleague a task']);
     expect(r[0]).toMatchObject({ agentId: 'blue', demo: true });
   });
 

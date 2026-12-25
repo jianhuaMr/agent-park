@@ -211,7 +211,7 @@ piece('thing.mixed', async ({ open, say }) => {
     const q = (await touches(s)).filter((t) => t.kind === kind)[0];
     if (!q) continue;
     await aside(s, q.x, q.z);
-    // where the thing ends: two places 3 px apart, one on it and one not; around a duck there is the water
+    // where the thing ends: two places 3 px apart, one on it and one not; around a duck there is the water, around a basket its blanket (V012 D4)
     /** @type {[Pt, Pt] | null} */
     const pair = await s.eval(`(() => {
       const t = [], c = __probe.pageCanvas(), k = __park.e().orbit.view.scale / __park.e().orbit.view.dpr;
@@ -220,7 +220,7 @@ piece('thing.mixed', async ({ open, say }) => {
       const on = (p) => { if (document.elementFromPoint(p.x, p.y) !== c) return 'page'; const h = __park.e().pick(p.x, p.y); return h?.kind === 'touch' ? h.touch.kind : h?.kind ?? 'beside'; };
       for (let i = 0; i < 72; i++) {
         const a = i * 2.4, at = (d) => ({ x: Math.round(m.x + Math.cos(a) * d), y: Math.round(m.y + Math.sin(a) * d) });
-        for (let d = 2; d < q.r * k * 1.4 + 20; d += 2) { const [p, o] = [at(d), at(d + 3)]; if (on(p) === ${JSON.stringify(kind)} && (on(o) === 'ground' || on(o) === 'beside'${kind === 'duck' ? " || on(o) === 'pond'" : ''})) return [p, o]; }
+        for (let d = 2; d < q.r * k * 1.4 + 20; d += 2) { const [p, o] = [at(d), at(d + 3)]; if (on(p) === ${JSON.stringify(kind)} && (on(o) === 'ground' || on(o) === 'beside'${kind === 'duck' ? " || on(o) === 'pond'" : kind === 'basket' ? " || on(o) === 'perch'" : ''})) return [p, o]; }
       }
       return null;
     })()`);
@@ -466,6 +466,8 @@ piece('thing.first', async ({ open, say }) => {
   say('thing.first', worst, n, notes.join(', '));
 });
 
+/** what a basket gives: one of five (V012 list 5), on its own blanket: colleagues have picnics elsewhere @param {number} k which basket */
+const FOOD = (k) => `(() => { const b = __park.props('lid')[${k}]; return (p) => ['sandwich', 'apple', 'riceBall', 'cookie', 'melon'].includes(p.kind) && Math.hypot(p.x - b.x, p.z - b.z) < 1.6; })()`;
 piece('basket.lid', async ({ open, say }) => {
   const s = await garden(open);
   let [late, n] = [0, 0];
@@ -477,15 +479,16 @@ piece('basket.lid', async ({ open, say }) => {
     if (!p) continue;
     const rest = (await s.props('lid'))[b.index].pitch;
     await s.click(p);
-    const t = await s.until(`(() => { const o = __park.props(); return o.filter((p) => p.kind === 'lid')[${b.index}].pitch < ${rest} - 1 && o.some((p) => p.kind === 'sandwich'); })()`, 6, 50);
-    let seen = (await s.drawn('sandwich')).n;
+    const t = await s.until(`(() => { const o = __park.props(); return o.filter((p) => p.kind === 'lid')[${b.index}].pitch < ${rest} - 1 && o.some(${FOOD(b.index)}); })()`, 6, 50);
+    const food = () => s.eval(`__park.drawn(${FOOD(b.index)})`);
+    let seen = (await food()).n;
     // out of the basket, and still behind its edge
-    if (!seen) await s.stage.play({ hz: 60, ms: 400 }), (seen = (await s.drawn('sandwich')).n);
+    if (!seen) await s.stage.play({ hz: 60, ms: 400 }), (seen = (await food()).n);
     if (seen) n++;
     late = Math.max(late, Number.isFinite(t) ? t : 6);
     await s.skip(75_000);
   }
-  need(n, 'no sandwich comes into the picture');
+  need(n, 'nothing to eat comes into the picture');
   say('basket.lid', late, n);
 });
 
@@ -556,8 +559,11 @@ piece('pond.ring', async ({ open, say, map }) => {
     // a duck, or a tree in front of the water, is the nearer one
     const h = await s.eval(`(() => { const h = __park.e().pick(${p.x}, ${p.y}); return h?.kind === 'touch' ? h.touch.kind : null; })()`);
     if (h !== 'pond') continue;
+    // somebody free may throw stones or feed the ducks (V012 E2): only a ring that was not there before the click is the click's
+    const place = (/** @type {{ x: number, z: number }} */ r) => `${r.x} ${r.z}`;
+    const old = new Set((await s.props('ripple')).map(place));
     await s.click(p);
-    const q = (await s.props('ripple'))[0];
+    const q = (await s.props('ripple')).find((r) => !old.has(place(r)));
     if (!q) {
       off = 60;
       continue;

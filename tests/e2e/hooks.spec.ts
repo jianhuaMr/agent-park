@@ -11,7 +11,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { HTTP_HOOKS, agentsOf, collectPageErrors, expect, launchApp, postJson, showRoster, startProgram, test, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
+import { HTTP_HOOKS, agentsOf, collectPageErrors, expect, launchApp, postJson, showDetail, showRoster, startProgram, test, waitForUi, type LaunchedApp, type OfficeWindow } from './helpers';
 
 let app: LaunchedApp | undefined;
 
@@ -133,9 +133,12 @@ test('install hooks, hook events show a certain wait, uninstall restores setting
       return a ? { status: a.status, certain: a.waiting?.certain, reason: a.waiting?.reason } : undefined;
     })
     .toEqual({ status: 'waiting', certain: true, reason: 'permission' });
-  const row = (await showRoster(page)).locator(`[data-agent-id="${sessionId}"]`);
+  // among those who wait for certain, not among those who may (the "!" itself is over their head in the park)
+  const row = (await showRoster(page)).locator(`[data-level="waiting"] [data-agent-id="${sessionId}"]`);
   await expect(row).toHaveClass(/st-waiting/);
-  await expect(row.locator('.ao-pill')).toContainText('!');
+  const detail = await showDetail(page, sessionId);
+  await expect(detail.locator('.ao-pill')).toHaveAttribute('data-level', 'waiting');
+  await expect(detail.locator('.ao-pill-q')).toHaveCount(0);
   await expect(page.getByTestId('count-waiting')).toHaveText('1');
   // hooks installed and events arriving: the light says so (no popup, no toast)
   await expect(page.getByTestId('signal-light')).toHaveAttribute('data-level', 'precise');

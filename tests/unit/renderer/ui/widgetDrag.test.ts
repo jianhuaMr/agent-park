@@ -38,3 +38,33 @@ describe('moving the window', () => {
     drag.detach();
   });
 });
+
+it('ends when the button came up unseen, and does not follow the bare pointer', () => {
+  vi.stubGlobal('requestAnimationFrame', () => 1);
+  vi.stubGlobal('cancelAnimationFrame', () => undefined);
+  const el = Object.assign(new EventTarget(), { classList: { add: () => undefined, remove: () => undefined }, setPointerCapture: () => undefined, hasPointerCapture: () => false });
+  const fire = (type: string, screenX: number, buttons: number): void => void el.dispatchEvent(Object.assign(new Event(type), { button: 0, buttons, pointerId: 1, screenX, screenY: 0 }));
+  const log: string[] = [];
+  const drag = attachDrag(el as unknown as HTMLElement, { canStart: () => true, onStart: () => log.push('start'), move: (dx) => log.push(`move ${dx}`), end: () => log.push('end'), onEnd: () => log.push('free') });
+  fire('pointerdown', 0, 1);
+  fire('pointermove', 40, 1);
+  fire('pointermove', 300, 0);
+  expect(log).toEqual(['start', 'move 40', 'end', 'free']);
+  expect(drag.active).toBe(false);
+  drag.detach();
+});
+
+it('taken away in the middle of a drag, it lets go', () => {
+  vi.stubGlobal('requestAnimationFrame', () => 1);
+  vi.stubGlobal('cancelAnimationFrame', () => undefined);
+  const el = Object.assign(new EventTarget(), { classList: { add: () => undefined, remove: () => undefined }, setPointerCapture: () => undefined, hasPointerCapture: () => false });
+  const fire = (type: string, screenX: number, buttons: number): void => void el.dispatchEvent(Object.assign(new Event(type), { button: 0, buttons, pointerId: 1, screenX, screenY: 0 }));
+  const log: string[] = [];
+  const drag = attachDrag(el as unknown as HTMLElement, { canStart: () => true, onStart: () => log.push('start'), move: (dx) => log.push(`move ${dx}`), end: () => log.push('end'), onEnd: () => log.push('free') });
+  fire('pointerdown', 0, 1);
+  fire('pointermove', 40, 1);
+  drag.detach();
+  expect(log).toEqual(['start', 'move 40', 'end', 'free']);
+  drag.detach();
+  expect(log).toHaveLength(4);
+});

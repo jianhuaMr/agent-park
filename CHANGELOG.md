@@ -3,6 +3,296 @@
 每个版本的改动。格式：给使用者看的说明在前，“开发记录”列出每个提交和原因。
 分家之前的历史见 Agent Office 的 CHANGELOG（本仓库 git 历史中也保留着）。
 
+## v0.1.2 — 2026-12-24
+
+还在开发中。整个窗口变成一张画布，功能悬浮在边缘；岛上的人有自己的事做，东西之间有来有往，日子久了岛上留下痕迹。范围和规矩见 `docs/tasks/V012.md`。
+
+### 新功能
+
+- 整个窗口都是公园，按钮和面板悬浮在边上。
+- 没有活的人会起来做自己的事：下棋、喂鸭子、打水漂、看风景、打盹。
+- 东西之间有来往：叶子落在打盹的人头上，小鸟来啄碎屑，同事顺手帮忙。
+- 岛有记忆：合影挂在彩旗绳上，坐久的位子上有各人的东西，老朋友回来有人挥手。
+- 副屏上的公园和主窗口一样能点、能转、能缩放。
+- 开专注时主窗口也安静下来。
+
+### 改进
+
+- 人站、走、坐和拿东西的动作重新调过；走路会绕开别人和东西。
+- 野餐篮里有五种吃的。
+- 没人看着、没有东西在动时不再画，省电。
+- 草地上工作的人，步骤小旗从正面看得清；合影时脸不再被松树挡住。
+
+### 修复
+
+- macOS：合上盖子睡一夜后，等你授权的人还在等你，不会从公园里消失。
+- macOS：鼠标滚轮慢慢滚一格也能缩放，和其他系统一样。
+- macOS：全屏时关窗口再打开，页面不用重新加载，也不留下空的桌面。
+- macOS：输入框和选中的文字有右键菜单；菜单栏图标的菜单打开时内容不再变动。
+- macOS：设置等对话框不再压住左上角的红绿灯；系统的“降低透明度”生效；焦点框不再可能是橙色。
+- 离开一阵回来，桌面挂件上“你不在时”的摘要不再被走到鼠标底下的人的小卡片盖住。
+- 从菜单再次打开的欢迎页可以按 Esc 关掉。
+
+### 注意事项
+
+- macOS 目前只有试用包，没有 Apple 的签名认证，第一次打开要按 `docs/MACOS.md` 第 1 节允许一次。更新前先按 ⌘Q 退出。
+- 没有在这些机器上试过：Intel 处理器的 Mac、高刷新率屏幕、触摸屏、有独立显卡的电脑。
+
+### 开发记录
+
+- `0fb266e` [Docs] v0.1.2: where v0.1.1 stopped, what is left, what holds for the next round
+- `7ba2e7b` [Docs] v0.1.2: the window as one canvas, what is decided so far
+- `d4d8ecc` [Docs] v0.1.2: the main view changes in this version
+- `ca1c3e9` [Docs] v0.1.2: what free people do, when they leave, and when the park may stay alive
+- `4b33ccb` [Docs] v0.1.2: the side panel is to be defined anew; two proposals dropped
+- `53fb309` [Docs] v0.1.2: the widget's heartbeat test fails twice in the cloud; to be looked into
+- `447aede` [Docs] v0.1.2: the side panel's layout is decided; the main view stays as it is
+  - 为什么：范围已经够大，主视角这一版不动。
+- `5ace5bb` [Docs] v0.1.2: the whole scope, its rules and how it is judged
+  - 为什么：多个部分同时做，先把范围、文件归属和验收写死。
+- `0d7f9ef` [Park] Version 0.1.2, with its section in the CHANGELOG
+- `8d1e4b3` [Park] v0.1.2: names kept for the new poses, things, settings and what the island remembers
+  - 为什么：行为、模型、界面和记忆同时做，名字和接口先占好位；现有画面不变。
+- `95ae40f` [Park] v0.1.2: the page's side of the island's memory, by name
+- `f2e840a` [Docs] CHANGELOG: the first commits of v0.1.2
+- `abcc088` [Docs] v0.1.2: macOS is adapted in this version; what is decided so far
+- `cfe4162` [Park] Island memory: checking, adding up, fading and photos as pure logic
+- `b3a8393` [Park] Island memory: the store in the app's data folder and its channels
+- `83e1552` [Park] Island memory: the park's link to it, the small picture, the mock
+- `4b12638` [Park] Island memory: the small picture shows the park, not the card's paper
+- `6974759` [Test] Island memory through the real preload and main process
+- `198dd44` [Park] Merge the island's memory: store, channels and the page's link
+- `4d375c5` [Park] v0.1.2: the rules of the people page, the activity page, the name card, the notes and Esc, as pure modules with tests
+- `4b82250` [Park] v0.1.2: settings for how long free people stay, and a button that clears what the park remembers
+- `b691dd3` [Park] v0.1.2: the window is one canvas; corners, floating panel, name card and notes replace the bar, the side panel and the ticker
+- `2d7232b` [Park] v0.1.2: the words over a head and on a board, as pure text rules
+- `15a83f7` [Park] v0.1.2: marks, a word on a change, a name under the pointer, names on the boards
+- `b096bfc` [Park] v0.1.2: drop the strings of the bar, the side panel, the ticker and the empty-park line
+- `ddd1cdc` [Park] Board names a little larger and lighter
+- `a079e86` [Park] Merge the words over heads: marks, a word on a change, names under the pointer, board names
+- `17b4000` [Park] Add the way out, room for photos on the bunting line, and the door's place on the big tree
+- `def6f1f` [Park] Model the v0.1.2 props instead of stand-in balls
+- `9bbd080` [Park] Make the 21 v0.1.2 poses real, with headphones and four more foods in the hand
+- `4c05386` [Park] Add the photo card that hangs on the line of memories
+- `3175461` [Park] Add a study sheet to the playground for looking at poses and props up close
+- `29cc282` [Test] Cover the new poses, props, exit, photo line and photo card
+- `fca14d9` [Park] Merge the canvas: floating corners, panel, name card and notes
+- `1c0655b` [Park] Mock: one clearParkMemory after the merge
+- `71145f6` [Park] Merge the models and poses of v0.1.2
+- `c78527a` [Park] Add a helper that puts a prop in a hand or on a head
+- `8a6c8c5` [Park] Add the rule for where each project sits
+- `88d5e4a` [Park] Add the rule for who has left the park
+- `b92d774` [Park] Seat projects together, add the way out, places to sit and the rest when nobody watches
+- `886d62a` [Park] Merge the park's order: projects together, a way in and a way out, places to sit, rest when nobody watches
+  - 为什么（以上第一轮）：界面、人头上的字、模型与姿势、公园秩序、记忆五个部分各自在独立的工作目录里做，做完逐个并入；合并提交里解决了它们之间的冲突。
+- `b252e32` [Park] macOS: hide the title bar, put the traffic lights on the canvas, tell the page about full screen
+- `222689d` [Park] macOS: an app icon on Apple's grid, and a menu bar icon that shows when somebody waits
+- `1d3d0e4` [Park] macOS: the whole menu bar, a Dock menu, and a Dock number for who waits only
+- `b7d0a73` [Park] macOS: a click in Notification Center still finds its person hours later
+- `eaba930` [Park] Board: a tablet used as a display comes first, and on macOS it stays when the Space changes
+- `9f781aa` [Park] macOS: two fingers on a touchpad turn the island, a pinch zooms, a double tap goes to the main view
+- `4ede853` [Park] macOS: two disk images, opened, checked and started by CI on every change
+- `b2f95ce` [Docs] v0.1.2: what moves to the next version
+- `4853363` [Docs] macOS: what was adapted, how to open the trial build, and what to look at on a real Mac
+- `11a3cdd` [Test] The number on the Dock is counted in dock.ts: the rule about one shared selector looks there
+- `d255cc0` [Park] macOS: the island stands under fingers that stop, and the small one only turns, up and down as well
+- `e1b5e9b` [Docs] v0.1.2: a candidate for the next version, people who walk over to another project
+- `9cba6c4` [Park] macOS: more room for the traffic lights, and every number in sight in the narrowest window beside a panel
+- `724ac92` [Park] Tray and notifications: commas and brackets instead of the middle dot
+- `5e2377f` [Docs] macOS: name the four things that are written but wait for a Mac in the next version
+- `d9b5b5d` [Park] Merge the macOS work into v0.1.2
+  - 为什么（以上）：把推到下一个版本的内容写进任务书；macOS 上按系统的规矩来（隐藏标题栏和红绿灯、完整的菜单栏、程序坞菜单和角标、菜单栏图标、通知、触控板、平板副屏、挂件面板窗口、两个试用磁盘映像和对应的检查）。托盘和通知里的中间点换成逗号和括号，Windows 上相同。macOS 上的效果都还没有在真机上验证，见 `docs/MACOS.md`。
+- `58d003b` [Docs] CHANGELOG: the macOS work and what moves to the next version
+- `86ea40d` [Park] Add what each person is like, and the feelings their work gives them
+- `151508a` [Park] Add places to spend a while, short gestures, cups that change hands and stones over the pond
+- `888a760` [Park] Give free people things to do, alone and together, and let them care about me
+- `2308498` [Park] Tell the park when I am back after a long time and when the pointer rests on somebody
+- `715772e` [Park] Add free people and a single pastime to the playground
+- `3a706a1` [Park] Relief after an error only when the work goes on or is done
+- `fed86fb` [Park] Turn round when the others are gone, walk back from a step aside, and do not set out into somebody
+- `d9a2536` [Park] Keep the second screen to a stroll now and then
+- `e53c9d4` [Park] Bring the coffee to my side, also on a blanket; one cup a hand; count lifts from lift to lift
+- `e3a1ec0` [Docs] PARK.md: what free people do, and what the second screen shows
+- `18dd0f8` [Park] Keep the laptop shut while the next task is still in the air
+- `16f4c61` [Park] Begin at once what is done where somebody already stands
+- `f31503b` [Park] Walk softly past somebody asleep
+- `d644495` [Park] Show what the island remembers: photos, own seats, old friends, a young tree
+- `1a1d4bb` [Park] Let one thing lead to another: leaf, crumbs and birds, ducks and stones
+- `a3492e5` [Docs] PARK.md: what leads to what, and what the island remembers
+- `57a2aba` [Park] A project sits where there is room for it, not where one of them used to
+- `8031933` [Park] Drop the rule that takes a new project to one member's old table
+- `c408f13` [Park] Stand still after a click right beside me
+- `615370f` [Park] Begin the notes anew when the memory was emptied
+- `1e9811b` [Park] Give two of a kind at one table two colours
+- `8e276c9` [Park] Walk softly in the main window alone
+- `63229ee` [Test] Notes of an emptied memory are not told
+- `c9ae37c` [Park] Time what only waits by the clock, and take the leaf off with air between the heads
+- `c668281` [Park] Let who leaves on their last steps walk out instead of vanishing
+- `d7ac6bf` [Test] Check the time of a note only where it has one
+- `9edd904` [Docs] PARK.md: what waits by the clock, tables with room, colours of the things
+- `f361084` [Park] Merge w2-sim into v0.1.2
+- `44a5bd5` [Test] Look for words that leap where people sit close: one project at the long table
+- `d8d780c` [Park] Boards as wide as their names, with the name painted on the face
+- `7cd30e4` [Park] A name under the pointer hides no neighbour, and old news gets no word
+- `ee2fc1f` [Park] The card goes round faces and controls; a narrow window's panel leaves the buttons free
+- `9ab2879` [Park] A board's name is there or not, never half gone at rest
+- `d8b4d7d` [Park] Dialogs, the detail menu and the follow note fit every window
+- `8bb53e0` [Park] The boards step aside for the group photo
+- `0069006` [Park] The follow note is always under the numbers; a note's focus ring is round
+- `b087741` [Park] Merge w2-polish into v0.1.2
+- `88849c7` [Park] Unwatched, a park at rest sleeps after three seconds by the clock
+- `26d8081` [Test] Window tests follow the window that is one canvas
+- `75020e0` [Test] The screenshots of the main window open the panel first
+- `1a7043f` [Test] The widget's watchdog is tested on the widget alone
+- `25cb7f4` [Test] A window without the focus: three seconds later nothing is painted, and it goes on afterwards
+- `ee69f6c` [Test] One project at one table under its name, and I sit down where I click
+- `a6ef22b` [Test] The four corners, the panel, the card, the details, the notes, Esc and the new settings
+- `082b15a` [Test] The photo's zoom is tested in a window that leaves room to come closer
+- `3bee01d` [Test] A click on somebody waits until the island rests
+- `3eea79f` [Test] Unwatched, the word about a change may have its three seconds first
+- `0fe5910` [Park] Merge w2-e2e into v0.1.2
+- `f04cbad` [Park] Let the size that is on its way change around the hand that moves the island aside
+- `49aaf82` [Park] Let two photos that are painted at once end each on their own
+- `be4a56a` [Park] Leave half of a very slow card's time to the rest of the window
+- `7899e0d` [Park] Give back the memory of the island's models and, while the window is away, of its pictures
+- `25311a3` [Park] The photo keeps a sun map of its own while it is painted beside a moving island
+- `371000d` [Park] Merge w2-old into v0.1.2
+- `4103fcf` [Park] Engine: a window that is looked at without the focus can play on
+- `06ca229` [Park] The canvas of the main window becomes one that another window can use
+- `d82d36a` [Park] The main window opens a person, a delivery or a profile that another window asks for
+- `d11e073` [Park] Board mode takes the mouse: names, the card, turning and zooming as in the main window
+- `e3dfe57` [Test] Board: the mouse does on it what it does in the main window, and no window moves
+- `ed7e613` [Docs] Board mode: what the mouse can do on it, and what is still to be tried on a Mac
+- `67a0d04` [Park] Merge w2-board into v0.1.2
+- `99d5cd7` [Docs] v0.1.2: the handover, one list of what is open, and the merged streams in the record
+  - 为什么（以上）：没事的人有自己的事做，东西之间有来往，岛记得发生过的事；界面按试用反馈打磨；真窗口测试跟上新界面；留下的旧问题；副屏原来按只读设计，在平板当显示器时点不了，改成和主窗口一样能用鼠标。
+- `b295631` [Park] People stand up straight, and an elbow never flips over
+  - 为什么：髋太低，人人半蹲着站和走；手抬过肩时肘部一下子翻过去；托腮的手和手里的纸挡住脸。
+- `6026037` [Park] Who has had nothing to do for long naps between two things, not for good
+  - 为什么：空闲 5 分钟后就一直睡，做好的那些闲事几乎看不到。现在打一会儿盹，起来做点事，再回去。
+- `abaebe1` [Test] Pointer: the three longest tests become many short ones, with the same cases
+  - 为什么：机器忙时其中一项超时，它还在后台拨同一个时钟，后面几项跟着失败。时限不变。
+- `a532dbb` [Test] Real windows: the button of the details is looked for in the details, and today may span two hours
+  - 为什么：面板会提前排好一份看不见的页面，里面有同样的按钮；动态按小时分段，跨整点就有两段。
+- `88a14a1` [Park] Bushes, stones, poles and bench ends are in the way
+  - 为什么：寻路只认得树、桌子和池塘，人会从灌木、石头、彩旗杆里穿过去。池塘边唯一的窄道被一丛灌木占着，绕池塘走必然穿过它，所以把它挪到长椅后面；一个聊天的位置也从灌木边挪开。
+- `a3afe74` [Park] Who walks steps aside for others
+  - 为什么：以前只绕开坐着和站着的人，两个都在走的人会互相穿过。现在走路的人往前看两秒，提前绕开，绕不开就稍微让一让；合影散场改成一个接一个走。
+- `ab10aaf` [Park] On a slow graphics card the picture becomes clear with the next one
+  - 为什么：没有显卡或显卡很慢时一秒只画一张，转完岛以后的“变清晰”每张只推进二十分之一秒，停下后要再画五张、糊五秒。现在按真正过去的时间推进，一两张就清楚。
+- `6cefd99` [Park] On a slow graphics card the park comes to rest in time when nobody watches
+  - 为什么：没人看时 3 秒后一张也不该画；显卡很慢时一秒才出一张，最后一两张落到 3 秒以后。这时让人早一点停下。
+- `0f2480a` [Park] Who has finished does not wait at the table until somebody looks
+  - 为什么：交付了、还没被看过的人一直坐在桌边，可能坐几小时。文件夹放好并满一分钟后，和空闲的人一样去做自己的事；状态不变，有新任务或又有交付时马上让位。
+- `b29af78` [Docs] The list: who has finished, and pictures that came late
+  - 为什么：清单第 4、15 条写明现在的状态、查实的原因和没查实的部分。
+- `0e773ae` [Park] What is eaten is held in the hand, not in front of it
+  - 为什么：吃的东西比手大，把手挡住了，看着像浮在手前面。
+- `f327917` [Park] After a long piece of work they turn round before the small cheer
+  - 为什么：放文件夹时背对着看的人，握拳被身体挡住，等于没演。
+- `26c8a74` [Test] The app held open for looking at, and window tests in a container
+  - 为什么：单张截图看不出动作；试用工具让应用一直开着、能连拍。真窗口测试放进容器跑，不在正在用的电脑上弹窗口。
+- `f07ca0d` [Docs] The list: food, feelings, and pictures when it should be quiet
+  - 为什么：写明在应用里看过什么、改了什么，以及一项测试偶尔失败的原因。
+- `5337b05` [Park] Put down on somebody, they stand beside them, not in them
+  - 为什么：把人放到别人身上时，落地只隔 0.4 米，头宽 0.54 米，两个头嵌在一起。
+- `e02a2aa` [Park] Who likes to nap is met by an old friend before they fall asleep
+  - 为什么：爱打盹的人一闲下来就睡着，老朋友只找醒着的人，所以他们回来后永远没人来击掌。
+- `12891bc` [Park] The face is on the name card when it opens
+  - 为什么：头像只在岛停稳时才画，点人时镜头正在移动，卡片上的头像空 1.25 秒。
+- `23a076a` [Park] No middle dots in sentences, and the note on clearing the memory is true
+  - 为什么：界面定过不用中间点拼句子；清空记忆的说明写了这一版没有的小径，合影也不只存缩略图。
+- `54fb4a3` [Test] The fitted park waits for whoever still stands outside the gate
+  - 为什么：刚接上的会话会在门外站一瞬间，慢机器上测试正好拍在那一刻。
+- `7dd4b40` [Fix] A widget hidden under the board stops drawing, also on macOS
+  - 为什么：macOS 只在看得见的东西变了时才通知“显示/隐藏”。挂件先被副屏盖住再隐藏时收不到通知，会一直白画；反过来重新出现时可能停在省电状态。
+- `515a855` [Test] Board: the place of the pointer is given, and the hidden widget is seen to rest
+  - 为什么：鼠标测试假造一次移动时，副屏同时在查真鼠标的位置，33 毫秒后按真的更正，在 macOS 上必红。
+- `dde1314` [Fix] Draw no faces ahead where the graphics card is far behind
+  - 为什么：很慢的电脑上，提前画头像会占掉小岛的时间；先看显卡跟不跟得上，跟不上就不提前画
+- `6d72b28` [Fix] End a goodbye when the session comes back, and a pastime at one's own seat
+  - 为什么：走到一半会话又回来的人会一直呆站、不显示工作；在自己座位上下棋的人永远不结束，画面一直在画
+- `919fd64` [Fix] Hang all photos in a quiet park, paint lost words anew, and draw no picture for the clock
+  - 为什么：安静时绳子上只挂出一张照片；显卡重置后名字可能是空白；没人看时每分钟多画一张
+- `094c2cc` [Fix] Never write over a memory that cannot be read, and say when emptying it failed
+  - 为什么：文件被别的程序占用时会被当成空的、把小岛记忆覆盖掉；清空失败却说清空了
+- `289c017` [Fix] Choose the only match of a search once, not with every piece of news
+  - 为什么：搜索只剩一个人时，关掉的卡片会自己又弹出来，合影也会被打断
+- `8b206df` [Fix] Let the pulse of who waits rest while the window is not in use
+  - 为什么：没人看窗口时，“等你”的圆点还一直在动，白费电
+- `fd8a12b` [Fix] Treat a photo from the line as the window it is
+  - 为什么：看挂绳照片时，快捷键会操作到照片后面；副屏点“详情”会开在照片下面
+- `2ebd7b9` [Fix] Remove a kept photo only when the memory without it is on disk
+  - 为什么：记忆文件损坏后再拍一张，会把旧照片全删掉；写盘失败时也照样删最旧的一张；退出时还没写完的旧内容会盖住最后一次保存。
+- `0d6291f` [Fix] Make a late-named Antigravity helper join its parent, and lose no steps to a failed read
+  - 为什么：帮手超过 30 秒才认出上级时，会一直当成独立的人；读到一半出错时，前面读到的内容会丢。
+- `d60fe91` [Fix] Read Codex threads oldest first, so a helper's helper finds its root
+  - 为什么：先读当天再读前一天，跨天的下级帮手会挂到错误的人名下。
+- `085efe3` [Fix] Refuse a Claude Code event whose session id reads like another tool's
+  - 为什么：会话编号的前缀决定它属于哪个工具，带别的工具前缀的事件会改到别人的状态。
+- `472a4a0` [Park] Send a helper home when the leaf is gone before they arrive
+  - 为什么：赶来摘叶子的人还没走到叶子就掉了，到了以后会一直站着不走。
+- `8da5321` [Test] Let the turn check use an installed browser
+  - 为什么：macOS 上原来必须另外下载一个浏览器才能量手感。
+- `8756150` [Fix] Let go of the widget when the button came up unseen
+  - 为什么：按住挂件时系统把鼠标抢走（切换窗口、锁屏），松手没人知道：排队的挂件从此不理鼠标，或者不按键也跟着鼠标跑。
+- `4bd888a` [Park] Paint nothing for news nobody can see while the window is not in use
+  - 为什么：窗口切走以后，会话每写一行都白画一张一样的图；状态提示滑进滑出又画几十张；打开着的名片一直按屏幕刷新率算位置。
+- `8fe5258` [Fix] Bring the card back after the details, and leave nothing of the panel behind
+  - 为什么：关掉详情后名片不回来；点已离开的帮手没反应；一个人展开的内容串到下一个人；按住分隔条时按 Esc，光标和选字一直不对。
+- `422cf15` [Fix] Quote curly quotes in the copied command, and check the session id there too
+  - 为什么：Windows 上文件夹名里有弯引号时，复制的恢复命令粘贴后报错；会话编号原来只有主进程检查。
+- `1a2b4a6` [Park] Focus mode quiets the park in the main window too
+  - 为什么：右键挂件开“专注”以后，主窗口和副屏的公园还在散步、野餐；现在一起安静下来，到时间自己恢复。
+- `a5c6464` [Fix] The widget's bubble is one line again
+  - 为什么：公园里的气泡改成名字单独一行时，挂件的气泡跟着变成了两行；挂件本来不该变。
+- `f637701` [Fix] Heads at the edge stay clear of the buttons in the corners
+  - 为什么：画面铺满整个窗口以后，角上的按钮浮在画面上，等你的人的头像可能正好被盖住，看不见也点不到。
+- `9a9ba58` [Fix] Flags on a patch of the lawn stand by the one they belong to
+  - 为什么：草地上那几块项目座位是这一版新加的，摆小旗时没算进去，一排旗子可能离旁边的人更近，看着像是别人的。
+- `ee1127e` [Fix] The second screen is as quiet between two strolls as it was
+  - 为什么：主窗口的闲事加快了节奏，副屏也跟着变勤了；规则是副屏不变，没人工作时两次散步之间至少安静两分钟。
+- `70f765b` [Fix] Who sits waves when they can see me
+  - 为什么：坐在长椅上的人会在我从背后走过时挥手，脸却朝着别处；去做闲事路上的人反而不挥手。
+- `1db3109` [Fix] On macOS dialogs keep clear of the traffic lights, and scrollbars have the ground of the paper
+  - 为什么：窗口小的时候，设置和欢迎页的边角伸到红绿灯下面；接着鼠标时系统滚动条一直显示，白底在纸面上很显眼。
+- `abb006d` [Fix] Esc closes the welcome pages when they were opened again
+  - 为什么：从帮助菜单再打开欢迎页时，按 Esc 没有反应；第一次打开仍然要选一个按钮。
+- `b3d94ef` [Test] The measurements follow the rules of this version
+  - 为什么：有些量法还停在上一版的规则；限值和见证数都没有放宽，新增两项。
+- `08f1b57` [Fix] The time the computer slept is nobody's silence
+  - 为什么：合盖睡一夜后，等授权的人和正在干活的人都从公园里消失了：时限是按墙上的钟算的，现在扣掉电脑睡着的时间。
+- `fe91684` [Fix] On macOS a slow notch of a mouse wheel does as much as elsewhere
+  - 为什么：macOS 上慢慢滚一格只有 4 像素，几乎不缩放；现在和其他系统一样。
+- `0875346` [Fix] On macOS a window closed in full screen is put away like any other, and text has its menu
+  - 为什么：全屏时关窗口会把整页丢掉，下次重新加载；输入框和选中的文字上点右键没有菜单。
+- `605ea68` [Fix] The menu of the menu bar icon is not replaced while it is open
+  - 为什么：同事在干活时菜单每秒重建，打开着的那份会被换掉。
+- `aab4c6a` [Fix] Nothing is see-through where macOS is told to reduce transparency
+  - 为什么：系统设置里开了“降低透明度”，悬浮的条和按钮仍然半透明。
+- `2fa9211` [Test] Two window tests no longer depend on how fast the machine draws
+  - 为什么：没有显卡的机器画一张要 140 到 250 毫秒，转速按岛自己的钟量，限值不变；镜头跟着的那个人中途不再站起来。
+- `2e93b56` [Park] The flags of somebody alone on the lawn, and faces behind a pine in the photo, can be seen
+  - 为什么：草地上一个人的小旗排在自己背后，正面看不清；合影站位不知道有松树，有人的脸被树枝挡住。
+- `9760efe` [Docs] How to update and remove the app on macOS, and what is new there
+  - 为什么：macOS 上把应用拖进废纸篓，精准模式的条目和开机启动会留下，要写清先收走的步骤。
+- `ca2dcde` [Fix] Helpers and guesses go by the time the computer was awake as well, and a window always gets out of full screen
+  - 为什么：复查发现：睡醒后子代理马上下线；睡前有效的信号睡后被当成失效；时钟往回调会留下一段假的睡眠；全屏结束的通知万一不来，窗口就关不掉。
+- `1cba503` [Fix] On macOS the ring of the focus has the park's own colour
+  - 为什么：系统的焦点框用系统强调色，是橙色时会和“有人在等你”混在一起。
+- `2698da8` [Docs] What the comment on the focus ring says is so again
+  - 为什么：注释还写着用系统的颜色。
+- `4ccf164` [Docs] The whole was used in one go, and the package for macOS was tried
+  - 为什么：清单要写明看过什么、没看过什么。
+- `b02eb3c` [Fix] Whatever is asked for while the window leaves full screen is done, and it never gets stuck there
+  - 为什么：退出全屏的动画途中再按快捷键会当场收起；刚要进全屏就关窗口，之后可能关不掉；启动时读很长的历史会被当成睡过。
+- `13796db` [Test] The details are asked for once the card has the keyboard
+  - 为什么：很慢的机器上按键有一次落到了页面上，详情没打开，重试就过；推断是人正走进来时卡片有一瞬间没有位置。
+- `d7f88c7` [Fix] The summary when I come back is not covered by whoever walks under a resting pointer
+  - 为什么：人回来时鼠标没动，小人走到指针底下就把“你不在时”的摘要盖住了。
+- `99bfe72` [Test] The speed of a yank is taken by the steps the island was given
+  - 为什么：很慢的机器上按画面拼出来的时间会差一步，把 90 度算成 114 度；限值不变。
+
 ## v0.1.1 — 2026-12-24
 
 公园变成一座可以转着看的小岛。岛上的人和东西会回应你的鼠标，你交代的事、做到哪一步、交了什么，都看得见过程。

@@ -341,11 +341,17 @@ async function flights(run) {
     }
     // typed into a field: nothing happens
     {
+      // the search field is on the page of the colleagues, and the panel is closed until it is asked for (V012 C)
+      await s.eval(`document.querySelector('[data-testid="open-people"]')?.click()`);
+      await s.rest(300);
       await s.front(40);
       const has = await s.eval(`(() => { const i = document.querySelector('input:not([type=checkbox]):not([type=range])'); i?.focus(); return !!i; })()`);
       const r = await s.play({ hz: 60, ms: 700, at: [{ ms: 50, do: () => s.key('0') }, { ms: 150, do: () => s.key('Home') }] });
       say('home.typing', has ? Math.abs(last(r).yaw - first(r).yaw) : NaN);
       await s.eval('document.activeElement?.blur()');
+      // nothing lies over the canvas for what follows
+      await s.eval(`document.querySelector('[data-testid="side-close"]')?.click()`);
+      await s.rest(300);
     }
     // a hand takes hold on the way home, and pulls the other way
     {
@@ -645,6 +651,8 @@ async function life(run) {
   const s = await run.open();
   try {
     const from = await s.empty(0.06, 0.88);
+    // the notes of the opening leave by their own clock, turned or not (V012 A6): they are closed before the hand goes down
+    await s.eval("document.querySelectorAll('.ao-toast-close').forEach((b) => b.click())");
     await s.front();
     const r = await s.play({ hz: 60, ms: 2300, words: true, hands: [{ down: 100, path: steady(from, NORMAL * WINDOW.w * 0.9) }] });
     await s.mouse('mouseReleased', s.at, { button: 'left', clickCount: 1 });

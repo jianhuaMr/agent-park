@@ -39,8 +39,6 @@ export function connectOffice(api: OfficeAPI, store: StoreApi<OfficeStore>, opts
     api.onEnv((env) => s().setEnv(env)),
     api.onFocusAgent((id) => {
       s().select(id, { focus: true });
-      s().setDrawerOpen(true);
-      if (s().ui.panelCollapsed) s().setPanelCollapsed(false);
     }),
     api.onOpenSettings((tab) => {
       if (tab === 'hooks' || tab === 'about') s().openDialog({ kind: 'settings', tab });

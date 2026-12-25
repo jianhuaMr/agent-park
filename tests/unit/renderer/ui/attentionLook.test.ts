@@ -239,9 +239,9 @@ describe('widget "+N" card (WP9)', () => {
     const more = moreOf(buildRoster(cast).slice(1));
     expect(more?.count).toBe(4);
     // a1 (certain wait) takes the only card; the error and the guess are worded apart, not as 等你
-    expect(moreLine(more!, 'zh-CN')).toBe('1 人出错 · 1 人可能在等你');
+    expect(moreLine(more!, 'zh-CN')).toBe('1 人出错，1 人可能在等你');
     const mixed = moreOf(buildRoster([agent('d0', { status: 'working' }), ...cast.slice(1, 4), agent('d9', { status: 'waiting', waiting: { reason: 'input', certain: true } })]).slice(1));
-    expect(moreLine(mixed!, 'zh-CN')).toBe('含 1 人等你 · 1 人出错 · 1 人可能在等你');
+    expect(moreLine(mixed!, 'zh-CN')).toBe('含 1 人等你，1 人出错，1 人可能在等你');
     const onlyError = moreOf(buildRoster([agent('b0', { status: 'working' }), agent('b1', { status: 'error' })]).slice(1));
     // b1 (error) outranks b0 and takes the card; b0 is the "+1"
     expect(moreLine(onlyError!, 'zh-CN')).toBe('1 人工作中');
@@ -260,7 +260,7 @@ describe('widget "+N" card (WP9)', () => {
     // the two deliveries take the shown cards first; one more delivery stays hidden with the others
     const more = moreOf(buildRoster([...cast, agent('x5', { status: 'idle', delivery: { ...delivery, at: NOW - 20_000 } })]).slice(2));
     expect(more?.needsMe).toBe(0);
-    expect(moreLine(more!, 'zh-CN')).toBe('2 人工作中 · 含 1 份交付 · 1 人无动静');
+    expect(moreLine(more!, 'zh-CN')).toBe('2 人工作中，含 1 份交付，1 人无动静');
   });
 });
 

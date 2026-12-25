@@ -907,7 +907,7 @@ export class Engine implements OfficeEngine {
       c.addEventListener(type, fn, o);
       this.cleanups.push(() => c.removeEventListener(type, fn, o));
     };
-    // (v0.3.0) the read-only board listens to nothing: no hover, select, zoom or pan
+    // (v0.3.0) without it the canvas listens to nothing: no hover, select, zoom or pan
     if (this.pointerInput) {
       add('pointerdown', (e) => this.onDown(e));
       add('pointermove', (e) => this.onMove(e));

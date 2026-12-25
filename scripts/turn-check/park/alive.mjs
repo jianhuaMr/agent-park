@@ -236,6 +236,8 @@ piece('play.uploads', async ({ open, say }) => {
 
 piece('play.still', async ({ open, say }) => {
   const s = await open({ query: '&empty=1', fresh: true });
+  // who is free has things of their own to do (V012): not here, only what was played may move. What those cost: free.paints
+  await s.eval('__park.sim().leisure?.(false)');
   await s.people((t) => [Park.agent('d', t, { status: 'done', activity: 'none', delivery: { at: t - 60_000, durationSec: 9, edits: 1, commands: 0, summary: 'made up' } }), Park.agent('s', t, { status: 'resting', activity: 'none', statusSince: t - 600_000 })]);
   await s.wait(20_000);
   /** @type {[string, string, number][]} */

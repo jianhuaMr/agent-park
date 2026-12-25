@@ -18,6 +18,10 @@ function covered(p: Shape, all: readonly Shape[], yaw: number, pitch: number, ah
     [see(o.x, 0.2 * o.scale, o.z), see(o.x, (o.hip + 0.36) * o.scale, o.z), 0.2 * o.scale]
   ] as [number[], number[], number][]);
   posts.push([see(TREE.x, 0, TREE.z), see(TREE.x, 2.7, TREE.z), 0.34]);
+  for (const t of PARK_MAP.trees) if (t.kind === 'pine') for (let i = 0; i < 4; i++) {
+    const at = see(t.x, (0.72 + i * 0.55) * t.s, t.z);
+    posts.push([at, at, (0.84 - i * 0.18) * t.s]);
+  }
   let n = 0;
   for (let i = 0; i < 40; i++) {
     const r = Math.sqrt((i + 0.5) / 40) * size * p.scale;

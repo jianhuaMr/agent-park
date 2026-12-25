@@ -91,6 +91,7 @@ const api: OfficeAPI = {
   onEnv: (cb) => subscribe('env:changed', cb),
   onFocusAgent: (cb) => subscribe('ui:focusAgent', cb),
   onOpenSettings: (cb) => subscribe('ui:openSettings', cb),
+  onOpen: (cb) => subscribe('ui:open', cb),
   onUpdateStatus: (cb) => subscribe('update:status', cb),
   onReturned: (cb) => subscribe('ui:returned', cb),
   onWidgetAnchor: (cb) => subscribe('widget:anchor', cb),
@@ -106,7 +107,16 @@ const api: OfficeAPI = {
   boardStatus: () => invoke('board:status'),
   onBoardStatus: (cb) => subscribe('board:status', cb),
   getMeState: () => invoke('me:get'),
-  onMeState: (cb) => subscribe('me:state', cb)
+  onMeState: (cb) => subscribe('me:state', cb),
+
+  parkMemory: () => invoke('park:memory'),
+  noteParkMemory: (notes) => send('park:note', notes),
+  addParkPhoto: (png, thumb) => invoke('park:addPhoto', png, thumb),
+  parkPhoto: (id) => invoke('park:photo', id),
+  clearParkMemory: () => invoke('park:clear'),
+  onParkMemory: (cb) => subscribe('park:memory', cb),
+  onMenu: (cb) => subscribe('ui:menu', cb),
+  onWindowState: (cb) => subscribe('ui:window', cb)
 };
 
 if (process.contextIsolated) {

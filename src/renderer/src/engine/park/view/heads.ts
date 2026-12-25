@@ -10,22 +10,25 @@ import { INK } from '../render/mesher';
 const R = 20;
 const EDGE = 14;
 const GAP = 6;
-/** the zoom buttons of the page stand in the lower right corner */
+/** what the page has in its corners floats in a strip along the top and the bottom: a head under a button is neither seen nor clicked */
+const STRIP = 56;
+/** the zoom buttons of the page stand in the lower right corner, and reach higher */
 const CORNER = { w: 64, h: 172 };
 
 /** the box of a head for somebody at (x, y); all of them device px, `d` = device px per CSS px */
 export function headBox(x: number, y: number, w: number, h: number, d: number, taken: readonly LabelBox[]): LabelBox {
   const r = R * d;
   const lo = r + EDGE * d;
-  const [mx, my] = [Math.max(lo, w - lo), Math.max(lo, h - lo)];
+  const top = r + STRIP * d;
+  const [mx, my] = [Math.max(lo, w - lo), Math.max(top, h - top)];
   let cx = Math.min(mx, Math.max(lo, x));
-  let cy = Math.min(my, Math.max(lo, y));
+  let cy = Math.min(my, Math.max(top, y));
   if (cx === x && cy === y) {
     // inside, but behind something: the nearest edge
-    const d4 = [x - lo, mx - x, y - lo, my - y];
+    const d4 = [x - lo, mx - x, y - top, my - y];
     const k = d4.indexOf(Math.min(...d4));
     if (k < 2) cx = k ? mx : lo;
-    else cy = k === 3 ? my : lo;
+    else cy = k === 3 ? my : top;
   }
   const side = cx === lo || cx === mx;
   if (cx > w - CORNER.w * d - r && cy > h - CORNER.h * d - r) {

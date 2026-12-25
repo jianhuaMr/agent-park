@@ -51,8 +51,10 @@ import {
   type Size,
   type WindowState
 } from './windowState';
+import { mainPageLook, mainWindowLook, ON_EVERY_SPACE, tellFullScreen, widgetWindowLook } from './macWindow';
 import { HEARTBEAT_E2E, RendererGuard } from './rendererGuard';
-import { keepThrottlingInStep } from './throttling';
+import { keepThrottlingInStep, type ThrottlingHandle } from './throttling';
+import { installTextMenu } from './textMenu';
 import { bringAppForwardOnShow, dragArea, isBlockedDevShortcut, isHttpUrl, willNavigatePlan, mainCloseAction, pendingMainMovePlan, toggleMainPlan, widgetClosedOutsideApp } from './windowPolicy';
 
 function samePlacement(a: WidgetPlacement | undefined, b: WidgetPlacement | undefined): boolean {
@@ -102,8 +104,13 @@ export interface WindowManagerDeps {
   widgetMenu: (agentId?: string) => MenuItemConstructorOptions[];
   /** (v0.3.0) the widget window was closed by something other than the app (see widgetClosedOutsideApp) */
   onWidgetClosedOutsideApp?: () => void;
+  /** (v0.1.2, macOS) the main window went into full screen or out of it, or closed there */
+  onMainFullScreen?: () => void;
   log?: (line: string) => void;
 }
+
+/** ms; the way out of full screen takes well under a second */
+const LEAVE_AT_MOST = 4000;
 
 export class WindowManager {
   private main: BrowserWindow | null = null;
@@ -125,6 +132,7 @@ export class WindowManager {
   private boardDisplayId: number | null = null;
   /** (v0.3.0) the widget is hidden because of the board (only then does the board show it again) */
   private hiddenByBoard = false;
+  private widgetThrottling: ThrottlingHandle | null = null;
   private readonly onDisplaysChanged = (): void => this.keepOnScreen();
   /** (v0.3.0) shrink-to-fit of the main window, once the displays have settled */
   private readonly fitMainSettled = debounce(() => this.fitMain(), DISPLAY_SETTLE_MS);
@@ -171,6 +179,7 @@ export class WindowManager {
       title: 'Agent Park',
       backgroundColor: BG,
       autoHideMenuBar: true,
+      ...mainWindowLook(process.platform),
       ...(process.platform !== 'darwin' && existsSync(icon) ? { icon } : {}),
       webPreferences: {
         preload: preloadPath(),
@@ -178,11 +187,16 @@ export class WindowManager {
         nodeIntegration: false,
         sandbox: true,
         spellcheck: false,
+        ...mainPageLook(process.platform),
         additionalArguments: ['--office-window=main']
       }
     });
     this.main = win;
     hardenWindow(win);
+    tellFullScreen(win, process.platform, (s) => {
+      sendTo(win.webContents, 'ui:window', s);
+      this.deps.onMainFullScreen?.();
+    });
     win.once('ready-to-show', () => {
       if (win.isDestroyed()) return;
       if (opts.show === false && !win.isVisible()) {
@@ -221,6 +235,7 @@ export class WindowManager {
       });
       if (action === 'close') return;
       event.preventDefault();
+      if (action === 'leaveAndHide' || this.leaving) return this.leaveFullScreen(win, () => win.hide());
       win.hide();
       if (action === 'hideToTray' && !this.state.closeHintShown) {
         this.state.closeHintShown = true;
@@ -229,8 +244,14 @@ export class WindowManager {
       }
     });
     win.on('closed', () => {
-      if (this.main === win) this.main = null;
+      if (this.main === win) {
+        this.main = null;
+        this.putAway = null;
+        this.leaving = null;
+      }
+      if (!this.disposed) this.deps.onMainFullScreen?.();
     });
+    installTextMenu(win, process.platform, () => this.deps.settings.locale());
     // (v0.3.0) a crashed / hung / failed page is loaded again, then a static fallback page
     new RendererGuard({
       win,
@@ -246,8 +267,34 @@ export class WindowManager {
     return win;
   }
 
+  /** what happens to the main window once it is out of full screen; null: it stays */
+  private putAway: (() => void) | null = null;
+  /** ends the way out of full screen, null: it is not on it */
+  private leaving: (() => void) | null = null;
+  private leaveFullScreen(win: BrowserWindow, then: () => void): void {
+    this.putAway = then;
+    if (this.leaving) return;
+    const end = (out: boolean): void => {
+      if (this.leaving !== done) return;
+      clearTimeout(limit);
+      win.off('leave-full-screen', done);
+      const go = this.putAway;
+      this.putAway = null;
+      this.leaving = null;
+      // the system did not let it out (it was still on its way in): it stays, and can be asked again
+      if (out && !win.isDestroyed()) go?.();
+    };
+    const done = (): void => end(true);
+    const limit = setTimeout(() => end(!win.isDestroyed() && !win.isFullScreen()), LEAVE_AT_MOST);
+    this.leaving = done;
+    win.once('leave-full-screen', done);
+    win.setFullScreen(false);
+  }
+
   showMain(): BrowserWindow | null {
     if (this.disposed) return null;
+    // asked for again while it was still leaving full screen to be put away
+    this.putAway = null;
     const win = this.createMain();
     // (v0.3.0) take the pending move and the window's state before app.show() / restore(): both
     // make it visible again (and fire 'show' / 'restore', which clear the pending move)
@@ -287,6 +334,11 @@ export class WindowManager {
   }
 
   toggleMain(): void {
+    // on its way to be put away: it is to stay after all
+    if (this.putAway) {
+      this.showMain();
+      return;
+    }
     const win = this.mainWindow;
     const plan = toggleMainPlan({
       platform: process.platform,
@@ -306,10 +358,8 @@ export class WindowManager {
       if (plan.hideApp) app.hide();
       else win.hide();
     };
-    if (plan.leaveFullScreen) {
-      win.once('leave-full-screen', hide);
-      win.setFullScreen(false);
-    } else hide();
+    if (plan.leaveFullScreen || this.leaving) this.leaveFullScreen(win, hide);
+    else hide();
   }
 
   isMainFocused(): boolean {
@@ -368,7 +418,7 @@ export class WindowManager {
       acceptFirstMouse: true,
       alwaysOnTop: s.alwaysOnTop,
       title: 'Agent Park Widget',
-      ...(process.platform === 'darwin' ? { roundedCorners: false, hiddenInMissionControl: true } : {}),
+      ...widgetWindowLook(process.platform),
       webPreferences: {
         preload: preloadPath(),
         contextIsolation: true,
@@ -384,12 +434,15 @@ export class WindowManager {
     });
     this.widget = win;
     this.hiddenByBoard = false;
+    // the "Window" menu lists windows one works in
+    if (process.platform === 'darwin') win.excludedFromShownWindowsMenu = true;
     hardenWindow(win);
-    if (s.alwaysOnTop) win.setAlwaysOnTop(true, 'floating');
-    if (process.platform === 'darwin') win.setVisibleOnAllWorkspaces(true);
+    // a panel (macOS) floats by itself, so it is also told when it should not
+    if (s.alwaysOnTop || process.platform === 'darwin') win.setAlwaysOnTop(s.alwaysOnTop, 'floating');
+    if (process.platform === 'darwin') win.setVisibleOnAllWorkspaces(true, ON_EVERY_SPACE);
     if (s.clickThrough) win.setIgnoreMouseEvents(true, { forward: true });
     // (v0.3.0) without background throttling while shown, with it while hidden (./throttling.ts)
-    const throttling = keepThrottlingInStep(win);
+    const throttling = (this.widgetThrottling = keepThrottlingInStep(win));
     win.once('ready-to-show', () => {
       if (win.isDestroyed()) return;
       // under the board: not shown, and the board shows it when it leaves. It was created without
@@ -397,8 +450,8 @@ export class WindowManager {
       // drawing for nobody until the board leaves
       if (this.widgetUnderBoard()) {
         this.hiddenByBoard = this.widget === win;
-        throttling.check();
       } else win.showInactive();
+      throttling.check();
     });
     win.webContents.on('did-finish-load', () => {
       win.webContents.setZoomMode('disabled'); // also after a reload
@@ -591,6 +644,8 @@ export class WindowManager {
       win.showInactive();
       this.log('widget shown again');
     }
+    // macOS tells of neither when the window cannot be seen anyway (the board already lies over it)
+    if (step.action !== 'none') this.widgetThrottling?.check();
   }
 
   /* --------------------------------- misc --------------------------------- */

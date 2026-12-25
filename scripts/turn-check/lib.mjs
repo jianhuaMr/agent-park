@@ -87,10 +87,11 @@ export function serve(folder) {
   );
 }
 
-/** never a window: headless, with the graphics card of this computer */
+/** never a window: headless, with the graphics card of this computer; TURN_BROWSER=chrome takes the installed one */
 export function browser() {
+  const channel = process.env.TURN_BROWSER ?? (process.platform === 'win32' ? 'msedge' : undefined);
   return chromium.launch({
-    ...(process.platform === 'win32' ? { channel: 'msedge' } : {}),
+    ...(channel ? { channel } : {}),
     headless: true,
     args: [...(process.platform === 'win32' ? ['--use-angle=d3d11'] : []), '--ignore-gpu-blocklist', '--disable-background-timer-throttling', '--disable-renderer-backgrounding']
   });

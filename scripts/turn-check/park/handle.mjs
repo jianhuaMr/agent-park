@@ -315,14 +315,16 @@ piece('second.pointer', async ({ open, say }) => {
     const b = await s.stage.box();
     const mid = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
     lawn ??= await s.lawn(3.6, 0.9);
-    const p = await s.to(lawn.gx, 0, lawn.gz);
-    const who = await s.eval("(() => { const r = __park.e().agentScreenRect('a01'), b = __park.box(); return { x: b.x + r.x + r.width / 2, y: b.y + r.y + r.height * 0.35 }; })()");
+    const at = lawn;
+    const p = await s.to(at.gx, 0, at.gz);
+    // where they are now: the drag before has turned the island
+    const who = () => s.body('a01');
     /** @type {[string, () => Promise<unknown>][]} */
     const acts = [
       ['a drag', () => s.stage.play({ hz: 60, ms: 500, hands: [{ down: 20, up: 420, path: (ms) => ({ x: p.x + ms * 0.5, y: p.y }) }] })],
-      ['a click on somebody', () => s.click(who)],
-      ['a click on the lawn', async () => (await s.eval('__park.e().select(null)'), await s.click(p), await s.stage.rest(400))],
-      ['a double click', () => s.click(who, { n: 2 })],
+      ['a click on somebody', async () => s.click(await who())],
+      ['a click on the lawn', async () => (await s.eval('__park.e().select(null)'), await s.click(await s.to(at.gx, 0, at.gz)), await s.stage.rest(400))],
+      ['a double click', async () => (await s.click(await who(), { n: 2 }), await s.stage.rest(400))],
       ['the wheel', () => s.stage.mouse('mouseWheel', mid, { deltaX: 0, deltaY: -240 }).then(() => s.stage.rest(300))]
     ];
     for (const [name, act] of acts) {
@@ -334,7 +336,8 @@ piece('second.pointer', async ({ open, say }) => {
   };
   const main = await run(await open({ fresh: true }));
   const board = await run(await open({ page: 'board', fresh: true }));
-  say('second.pointer', board.n, main.n, board.what.join(', ') || `in the main window: ${main.what.join(', ')}`);
+  const deaf = main.what.filter((w) => !board.what.includes(w));
+  say('second.pointer', deaf.length, main.n, deaf.length ? `nothing happens on the second screen: ${deaf.join(', ')}` : `on both: ${board.what.join(', ')}`);
 });
 
 /** three people who all want something stand in the line and do not walk about: `edge` px around whatever is ever drawn of them */
@@ -434,6 +437,6 @@ export const SPOILS = {
   lavish: `(e) => { const go = e.sim.step.bind(e.sim); const again = () => { if (e.sim.moving) e.flow(); requestAnimationFrame(again); }; requestAnimationFrame(again); }`,
   thrifty: `(e) => { let [at, n] = [0, 0]; const paint = e.paint; e.paint = function (rest) { if (!rest && e.sim.moving && performance.now() - at < 32) return; at = performance.now(); return paint.call(this, rest); }; }`,
   partial: `(e) => { if (!window.__aoBoardEngine) return; e.sim.props = () => undefined; }`,
-  touchable: `(e) => { if (!window.__aoBoardEngine) return; let x = null; const at = (q) => e.pick(q.clientX, q.clientY); addEventListener('pointerdown', (q) => { x = q.clientX; const k = at(q); e.select(k?.kind === 'person' ? k.id : null); }, true); addEventListener('pointermove', (q) => { if (x !== null) e.setPose({ yaw: e.getPose().yaw + (q.clientX - x) / 200 }, 0), (x = q.clientX); }, true); addEventListener('pointerup', () => { x = null; }, true); addEventListener('wheel', () => e.setPose({ yaw: e.getPose().yaw + 0.2 }, 0), true); }`,
+  untouchable: `() => { if (!window.__aoBoardEngine) return; for (const t of ['pointerdown', 'pointermove', 'pointerup', 'mousedown', 'mousemove', 'mouseup', 'click', 'dblclick', 'wheel']) addEventListener(t, (q) => q.stopImmediatePropagation(), true); }`,
   spill: `(e) => { let list = []; const set = e.setAgents.bind(e); e.setAgents = (l) => { list = l; set(l); }; let k = 0; const go = () => { const c = __probe.pageCanvas()?.getContext('2d'); if (c && list.some((a) => a.todos?.length)) { c.fillStyle = '#a9d3b3'; c.fillRect(10, 10, 12, 18); } if (c && list.some((a) => a.status === 'error')) { c.fillStyle = '#aeabaa'; c.fillRect(30, 40 - (k++ % 20), 10, 10); } requestAnimationFrame(go); }; requestAnimationFrame(go); }`
 };

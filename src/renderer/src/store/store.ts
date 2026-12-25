@@ -2,6 +2,7 @@
  * Renderer store (zustand). State + actions; pure transitions live in ./reducers.ts.
  * `createOfficeStore()` builds an isolated store (tests); `officeStore` is the app singleton.
  */
+import { createContext, useContext } from 'react';
 import { useStore } from 'zustand';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import { collabView, type CollabState, type CollabView } from '@shared/collab';
@@ -20,16 +21,9 @@ import type {
 import { navigatorLocale, resolveLocale } from '../i18n';
 import type { DeliveryView } from './delivery';
 import { PHOTO_OFF, photoStep, photoWithoutPark, type PhotoState, type PhotoStep } from './photo';
-import {
-  applyAgentsUpdate,
-  initialAgentsSlice,
-  pushCapped,
-  pushFeed,
-  reconcileSelection,
-  TOAST_LIMIT,
-  type AgentsSlice,
-  type SelectionState
-} from './reducers';
+import { applyAgentsUpdate, initialAgentsSlice, pushFeed, reconcileSelection, type AgentsSlice, type SelectionState } from './reducers';
+import { addToast, MORE_ID } from './toasts';
+import type { Provider } from '@shared/provider';
 
 /** (v0.3.0) 'me': Settings → 我 (ui/components/MeSettings.tsx) */
 export type SettingsTab = 'general' | 'me' | 'office' | 'claude' | 'hooks' | 'widget' | 'about';
@@ -61,6 +55,8 @@ export interface Toast {
   /** already-localized text for app-generated toasts */
   text?: string;
   agentId?: AgentId;
+  /** (v0.1.2) the folded line "又有 N 件完成": this many finished turns besides the ones shown */
+  more?: number;
 }
 
 /** Feed kinds that pop an in-app toast while the window is focused. */
@@ -82,13 +78,33 @@ export const TOAST_KINDS: ReadonlySet<FeedItem['kind']> = new Set(['waiting', 'e
 
 export const PANEL_MIN = 320;
 export const PANEL_MAX = 520;
-export const PANEL_DEFAULT = 380;
+export const PANEL_DEFAULT = 360;
+
+/** (v0.1.2) the card is up: somebody is chosen, and the panel is not showing that same person */
+export function cardShown(s: Pick<OfficeState, 'selectedId'> & { ui: Pick<UiState, 'card' | 'side'> }): boolean {
+  return !!s.selectedId && s.ui.card && !(s.ui.side.open && s.ui.side.detailId === s.selectedId);
+}
+
+/** (v0.1.2) the two pages of the floating panel */
+export type SideTab = 'people' | 'feed';
+
+/** (v0.1.2) the panel floating at the right edge of the canvas; closed until asked for */
+export interface SideState {
+  open: boolean;
+  tab: SideTab;
+  /** pinned: a click on the canvas does not put it away */
+  pinned: boolean;
+  /** the person whose details it shows instead of its pages */
+  detailId: AgentId | null;
+}
 
 export interface UiState {
-  panelCollapsed: boolean;
+  side: SideState;
   panelWidth: number;
-  /** narrow layouts (< 1100px): the side panel is an overlay drawer */
-  drawerOpen: boolean;
+  /** (v0.1.2) the card next to the chosen person is up (put away by Esc, kept away while the panel shows that person) */
+  card: boolean;
+  /** (v0.1.2) 同事: only the people of this tool */
+  toolFilter: 'all' | Provider;
   dialog: Dialog;
   hooksPreviewOpen: boolean;
   /** (v0.3.0) what the open hooks preview is for ('install' unless opened for a repair) */
@@ -96,19 +112,21 @@ export interface UiState {
   /** onboarding forced open (URL param / "show again") regardless of settings.onboardingDone */
   onboardingOpen: boolean;
   search: string;
+  /** groups of the 同事 page folded (true) or opened (false) by hand; unset: as they come */
   collapsedGroups: Record<string, boolean>;
-  feedExpanded: boolean;
   /** (WP10/WP12) stacked panels, bottom first */
   panels: Panel[];
   /** (v0.1.1) the park is on the canvas (not the pixel office, not an error) */
   parkDrawn: boolean;
   /** (v0.1.1) the group photo (./photo.ts); never written to disk */
   photo: PhotoState;
+  /** (v0.1.2) a photo from the line between the flags, looked at again */
+  keptPhoto: { blob: Blob; at: number } | null;
 }
 
 /** One-shot camera commands for the office canvas (consumed by nonce). */
 export interface ViewCommand {
-  kind: 'focus' | 'reset';
+  kind: 'focus' | 'reset' | 'in' | 'out';
   id?: AgentId;
   nonce: number;
 }
@@ -167,15 +185,28 @@ export interface OfficeActions {
   setHooksPreviewOpen(open: boolean, action?: HooksAction): void;
   setOnboardingOpen(open: boolean): void;
   setSearch(q: string): void;
-  toggleGroup(key: string): void;
-  setPanelCollapsed(collapsed: boolean): void;
+  /** `folded`: how the group is shown right now */
+  toggleGroup(key: string, folded?: boolean): void;
+  setToolFilter(filter: 'all' | Provider): void;
   setPanelWidth(width: number): void;
-  setDrawerOpen(open: boolean): void;
-  setFeedExpanded(open: boolean): void;
+  /** (v0.1.2) the panel on that page; asked for again while it shows that page, it closes */
+  toggleSide(tab: SideTab): void;
+  openSide(tab: SideTab): void;
+  closeSide(): void;
+  setSidePinned(pinned: boolean): void;
+  /** (v0.1.2) the panel on one person's details (they are chosen, the card gives way) */
+  showDetail(id: AgentId): void;
+  /** back from the details to the page they were opened from */
+  closeDetail(): void;
+  hideCard(): void;
+  /** (v0.1.2) a click on the canvas that chose nobody: an unpinned panel is put away */
+  canvasTap(): void;
   /** (v0.1.1) told by the canvas */
   setParkDrawn(drawn: boolean): void;
   /** (v0.1.1) one step of the group photo */
   photo(step: PhotoStep): void;
+  /** (v0.1.2) null: put away */
+  showKeptPhoto(photo: UiState['keptPhoto']): void;
   /** (WP12) */
   setStaff(dir: StaffDirectory): void;
   /** (WP12) an edit's answer, merged at once (the `staff:update` push is throttled and comes later) */
@@ -192,7 +223,8 @@ export type OfficeStore = OfficeState & OfficeActions;
 const UI_STORAGE_KEY = 'agent-park.ui.v1';
 
 interface PersistedUi {
-  panelCollapsed?: boolean;
+  sidePinned?: boolean;
+  sideTab?: SideTab;
   panelWidth?: number;
   collapsedGroups?: Record<string, boolean>;
 }
@@ -211,7 +243,8 @@ function writePersistedUi(ui: UiState): void {
   try {
     if (typeof localStorage === 'undefined') return;
     const data: PersistedUi = {
-      panelCollapsed: ui.panelCollapsed,
+      sidePinned: ui.side.pinned,
+      sideTab: ui.side.tab,
       panelWidth: ui.panelWidth,
       collapsedGroups: ui.collapsedGroups
     };
@@ -228,23 +261,27 @@ export function clampPanelWidth(w: number): number {
 export function initialUi(persist = true): UiState {
   const p = persist ? readPersistedUi() : {};
   return {
-    panelCollapsed: p.panelCollapsed === true,
+    // a pinned panel is where it was left; an unpinned one starts closed
+    side: { open: p.sidePinned === true, tab: p.sideTab === 'feed' ? 'feed' : 'people', pinned: p.sidePinned === true, detailId: null },
     panelWidth: clampPanelWidth(typeof p.panelWidth === 'number' ? p.panelWidth : PANEL_DEFAULT),
-    drawerOpen: false,
+    card: false,
+    toolFilter: 'all',
     dialog: null,
     hooksPreviewOpen: false,
     hooksPreviewAction: 'install',
     onboardingOpen: false,
     search: '',
     collapsedGroups: p.collapsedGroups && typeof p.collapsedGroups === 'object' ? { ...p.collapsedGroups } : {},
-    feedExpanded: false,
     panels: [],
     parkDrawn: false,
-    photo: PHOTO_OFF
+    photo: PHOTO_OFF,
+    keptPhoto: null
   };
 }
 
 let toastCounter = 0;
+
+const foldDone = (more: number, at: number): Toast => ({ id: MORE_ID, level: 'success', at, more });
 
 export function createOfficeStore(opts: { persistUi?: boolean; now?: () => number } = {}): StoreApi<OfficeStore> {
   const persist = opts.persistUi ?? true;
@@ -307,6 +344,9 @@ export function createOfficeStore(opts: { persistUi?: boolean; now?: () => numbe
         const sel = reconcileSelection({ selectedId: st.selectedId, followId: st.followId }, next.agents);
         // (v0.3.0) the record comes whole, and only when it changed
         set({ ...next, ...sel, ...(u.collab ? { collab: u.collab } : {}) });
+        // the person whose details are open is gone: back to the page
+        const d = st.ui.side.detailId;
+        if (d && !(d in next.agents)) setUi({ side: { ...get().ui.side, detailId: null } });
       },
       setSettings(s) {
         set({ settings: s, locale: resolveLocale(s.locale, get().systemLocale) });
@@ -322,14 +362,14 @@ export function createOfficeStore(opts: { persistUi?: boolean; now?: () => numbe
         if (toast && TOAST_KINDS.has(item.kind)) {
           const level = feedLook(item);
           const t: Toast = { id: `feed:${item.id}`, level, at: now(), feed: item, agentId: item.agentId };
-          set({ feed, toasts: pushCapped(get().toasts, t, TOAST_LIMIT) });
+          set({ feed, toasts: addToast(get().toasts, t, foldDone) });
         } else {
           set({ feed });
         }
       },
       pushToast(t) {
         const toast: Toast = { ...t, id: t.id ?? `toast:${++toastCounter}`, at: now() };
-        set({ toasts: pushCapped(get().toasts, toast, TOAST_LIMIT) });
+        set({ toasts: addToast(get().toasts, toast, foldDone) });
       },
       dismissToast(id) {
         set({ toasts: get().toasts.filter((x) => x.id !== id) });
@@ -344,6 +384,8 @@ export function createOfficeStore(opts: { persistUi?: boolean; now?: () => numbe
           followId,
           viewCommand: o?.focus && selectedId ? { kind: 'focus', id: selectedId, nonce: (st.viewCommand?.nonce ?? 0) + 1 } : st.viewCommand
         });
+        // (v0.1.2) the card comes with the choice and goes with it
+        if (get().ui.card !== !!selectedId) setUi({ card: !!selectedId });
         if (selectedId) get().photo({ type: 'elsewhere' });
       },
       setFollow(id) {
@@ -376,24 +418,45 @@ export function createOfficeStore(opts: { persistUi?: boolean; now?: () => numbe
       setSearch(q) {
         setUi({ search: q });
       },
-      toggleGroup(key) {
+      toggleGroup(key, folded) {
         const cur = get().ui.collapsedGroups;
-        const collapsedGroups = { ...cur };
-        if (collapsedGroups[key]) delete collapsedGroups[key];
-        else collapsedGroups[key] = true;
-        setUi({ collapsedGroups }, true);
+        setUi({ collapsedGroups: { ...cur, [key]: !(folded ?? cur[key] === true) } }, true);
       },
-      setPanelCollapsed(collapsed) {
-        setUi({ panelCollapsed: collapsed }, true);
+      setToolFilter(filter) {
+        setUi({ toolFilter: filter });
       },
       setPanelWidth(width) {
         setUi({ panelWidth: clampPanelWidth(width) }, true);
       },
-      setDrawerOpen(open) {
-        setUi({ drawerOpen: open });
+      toggleSide(tab) {
+        const side = get().ui.side;
+        if (side.open && side.tab === tab && !side.detailId) get().closeSide();
+        else get().openSide(tab);
       },
-      setFeedExpanded(open) {
-        setUi({ feedExpanded: open });
+      openSide(tab) {
+        setUi({ side: { ...get().ui.side, open: true, tab, detailId: null } }, true);
+      },
+      closeSide() {
+        const side = get().ui.side;
+        if (side.open || side.detailId) setUi({ side: { ...side, open: false, detailId: null } });
+      },
+      setSidePinned(pinned) {
+        setUi({ side: { ...get().ui.side, pinned } }, true);
+      },
+      showDetail(id) {
+        if (!(id in get().agents)) return;
+        if (get().selectedId !== id) get().select(id);
+        setUi({ side: { ...get().ui.side, open: true, detailId: id } });
+      },
+      closeDetail() {
+        setUi({ side: { ...get().ui.side, detailId: null } });
+      },
+      hideCard() {
+        if (get().ui.card) setUi({ card: false });
+      },
+      canvasTap() {
+        const { selectedId, ui } = get();
+        if (!selectedId && ui.side.open && !ui.side.pinned) get().closeSide();
       },
       setParkDrawn(drawn) {
         const { parkDrawn, photo } = get().ui;
@@ -403,9 +466,13 @@ export function createOfficeStore(opts: { persistUi?: boolean; now?: () => numbe
         const { photo: cur, parkDrawn } = get().ui;
         const photo = photoStep(cur, step, parkDrawn);
         if (photo === cur) return;
-        // the photo is of everybody: nobody is chosen or followed, and no drawer covers the tree
+        // the photo is of everybody: nobody is chosen or followed, and no unpinned panel covers the tree
         if (step.type === 'open') set({ selectedId: null, followId: null });
-        setUi({ photo, ...(step.type === 'open' ? { drawerOpen: false } : {}) });
+        const side = get().ui.side;
+        setUi({ photo, ...(step.type === 'open' ? { card: false, ...(side.pinned ? {} : { side: { ...side, open: false, detailId: null } }) } : {}) });
+      },
+      showKeptPhoto(keptPhoto) {
+        setUi({ keptPhoto });
       },
       setStaff(dir) {
         set({ staff: dir });
@@ -438,8 +505,16 @@ export function createOfficeStore(opts: { persistUi?: boolean; now?: () => numbe
 /** App-wide singleton store. */
 export const officeStore = createOfficeStore();
 
-export function useOffice<T>(selector: (s: OfficeStore) => T): T {
-  return useStore(officeStore, selector);
+/** (v0.1.2) the store of the page a component stands on: the app's, unless the page brings its own (the board) */
+export const StoreContext = createContext<StoreApi<OfficeStore>>(officeStore);
+
+export function useOfficeStore(): StoreApi<OfficeStore> {
+  return useContext(StoreContext);
 }
 
+export function useOffice<T>(selector: (s: OfficeStore) => T): T {
+  return useStore(useOfficeStore(), selector);
+}
+
+/** the main window's store; a component that the board shows too asks `useOfficeStore` */
 export const officeActions = (): OfficeStore => officeStore.getState();

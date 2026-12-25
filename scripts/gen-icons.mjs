@@ -5,14 +5,15 @@
  *   resources/logo.svg               the logo: tree, island, person with a laptop (40 px and up)
  *   resources/logo-small.svg         the tree alone with a thick line (up to 32 px)
  *   resources/tray/trayTemplate.svg  macOS menu bar silhouette
+ *   resources/tray/trayWaitingTemplate.svg  … while somebody waits for you
  *
  * into
  *
  *   resources/icon.png                 512       window / notification icon, Linux
- *   resources/icon-1024.png            1024      macOS (.icns with a sharp 512@2x)
+ *   resources/icon.icns                16…1024   macOS: the logo on a tile of Apple's grid (lib/mac-icon.mjs)
  *   resources/icon.ico                 16…256    Windows (exe, installer, taskbar)
  *   resources/tray/tray.png, @2x       16, 32    colour (Windows / Linux)
- *   resources/tray/trayTemplate.png, @2x  16, 32 macOS template (black on transparent)
+ *   resources/tray/trayTemplate.png, @2x  16, 32 macOS template (black on transparent), and trayWaitingTemplate
  *
  * A headless browser is the SVG renderer (Playwright's Chromium, else an installed Edge or
  * Chrome); every size is drawn from the vector, never scaled from another bitmap.
@@ -21,6 +22,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
+import { encodeIcns, ICNS, macIconSvg } from './lib/mac-icon.mjs';
 
 const resources = join(dirname(fileURLToPath(import.meta.url)), '..', 'resources');
 /** sizes in icon.ico; up to SMALL_MAX the simplified drawing is used */
@@ -42,13 +44,16 @@ async function launch() {
 const browser = await launch();
 const page = await browser.newPage();
 
+/** @param {string} file SVG below resources/ @param {number} size */
+const render = (file, size) => draw(readFileSync(join(resources, file), 'utf8'), size);
+
 /**
- * @param {string} file SVG below resources/
+ * @param {string} svg
  * @param {number} size
  * @returns {Promise<{ size: number, png: Buffer, rgba: Buffer }>}
  */
-async function render(file, size) {
-  const src = `data:image/svg+xml;base64,${readFileSync(join(resources, file)).toString('base64')}`;
+async function draw(svg, size) {
+  const src = `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
   const out = await page.evaluate(
     async ({ src, size }) => {
       const web = /** @type {any} */ (globalThis);
@@ -127,16 +132,21 @@ try {
   /** @type {[string, string, number][]} */
   const pngs = [
     ['icon.png', 'logo.svg', 512],
-    ['icon-1024.png', 'logo.svg', 1024],
     ['tray/tray.png', 'logo-small.svg', 16],
     ['tray/tray@2x.png', 'logo-small.svg', 32],
     ['tray/trayTemplate.png', 'tray/trayTemplate.svg', 16],
-    ['tray/trayTemplate@2x.png', 'tray/trayTemplate.svg', 32]
+    ['tray/trayTemplate@2x.png', 'tray/trayTemplate.svg', 32],
+    ['tray/trayWaitingTemplate.png', 'tray/trayWaitingTemplate.svg', 16],
+    ['tray/trayWaitingTemplate@2x.png', 'tray/trayWaitingTemplate.svg', 32]
   ];
   for (const [rel, svg, size] of pngs) write(rel, (await render(svg, size)).png, `${size}x${size}`);
   const images = [];
   for (const size of ICO_SIZES) images.push(await render(size <= SMALL_MAX ? 'logo-small.svg' : 'logo.svg', size));
   write('icon.ico', encodeIco(images), ICO_SIZES.join(','));
+  const drawings = { logo: readFileSync(join(resources, 'logo.svg'), 'utf8'), small: readFileSync(join(resources, 'logo-small.svg'), 'utf8') };
+  const mac = new Map();
+  for (const px of new Set(ICNS.map(([, size]) => size))) mac.set(px, await draw(macIconSvg(px, drawings), px));
+  write('icon.icns', encodeIcns(mac), [...mac.keys()].join(','));
 } finally {
   await browser.close();
 }

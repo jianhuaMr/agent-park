@@ -8,6 +8,7 @@ import type { AgentId } from '@shared/types';
 import type { EngineOptions, OfficeEngine } from '../../engine/api';
 import { watchDevicePixelRatio } from '../lib/dpr';
 import { exposeForE2E } from '../lib/e2e';
+import { isMac } from '../lib/platform';
 import type { BodyProps } from './body';
 import { attachDrag } from './drag';
 
@@ -72,7 +73,8 @@ export function useWidgetEngine(p: BodyProps, key: unknown, make: (common: Commo
     ];
     // only a scene that turns has a yaw
     const onWheel = (e: WheelEvent): void => {
-      if (engine.getYaw && e.deltaY !== 0) h().wheel();
+      // sideways only two fingers on a touchpad turn it (macOS)
+      if (engine.getYaw && (e.deltaY !== 0 || (e.deltaX !== 0 && isMac(window.office.platform)))) h().wheel();
     };
     canvas.addEventListener('wheel', onWheel, { passive: true });
     const ro = new ResizeObserver(() => engine.resize());

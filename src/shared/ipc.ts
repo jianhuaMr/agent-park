@@ -25,7 +25,7 @@ import type {
   UpdateStatus
 } from './types';
 
-/** (v0.3.0) 'board': the read-only office on a second display (docs/BOARD.md) */
+/** (v0.3.0) 'board': the park on a second display (docs/BOARD.md) */
 export type WindowKind = 'main' | 'widget' | 'playground' | 'board';
 
 /** (v0.3.0) an optional object key (`board?`, `me?`, `dnd?`) is partial too */
@@ -154,6 +154,15 @@ export interface IpcInvoke {
   'diagnostics:openLogFolder': { args: []; ret: void };
   /** (v0.3.0) "me": whether the computer is in use, do-not-disturb (src/shared/me.ts) */
   'me:get': { args: []; ret: import('./me').MeState };
+  /**
+   * (v0.1.2) what the island remembers (src/shared/parkMemory.ts): main window only, kept in the app's own
+   * data folder. `park:addPhoto` takes a whole PNG and its small picture (base64 of 48×32 RGB), the main
+   * process names it; `park:photo` takes such a name only, never a path; null: that photo is gone
+   */
+  'park:memory': { args: []; ret: import('./parkMemory').ParkMemory };
+  'park:addPhoto': { args: [png: Uint8Array, thumb: string]; ret: import('./parkMemory').ParkMemory };
+  'park:photo': { args: [id: string]; ret: Uint8Array | null };
+  'park:clear': { args: []; ret: import('./parkMemory').ParkMemory };
 }
 
 /** (v0.3.0) where a renderer error was caught: a React render, `window.onerror`, an unhandled rejection */
@@ -183,6 +192,8 @@ export interface IpcSend {
    * main process restarts a page that stops beating (shell/rendererGuard.ts)
    */
   'shell:heartbeat': [];
+  /** (v0.1.2) the park tells what is new to remember (main window only; added up in the main process) */
+  'park:note': [notes: import('./parkMemory').MemoryNote[]];
 }
 
 /** (v0.3.0) how often the widget and the board send 'shell:heartbeat' */
@@ -198,6 +209,8 @@ export interface IpcEvents {
   'ui:focusAgent': AgentId;
   /** (WP9) the widget asked the main window to open a settings tab (ShowMainOptions.settingsTab) */
   'ui:openSettings': ShowMainSettingsTab;
+  /** (v0.1.2) the board asked the main window to open something it has no room for (ShowMainOptions.open) */
+  'ui:open': OpenInMain;
   'update:status': UpdateStatus;
   /** (WP8) the user came back after >= 5 min of system idle (sent to the widget) */
   'ui:returned': { awayMs: number; since: number };
@@ -209,14 +222,41 @@ export interface IpcEvents {
   'board:status': BoardStatus;
   /** (v0.3.0) "me" changed: presence, do-not-disturb (src/shared/me.ts) */
   'me:state': import('./me').MeState;
+  /** (v0.1.2) the island's memory changed (to the main window; after notes at most once a second) */
+  'park:memory': import('./parkMemory').ParkMemory;
+  /**
+   * (v0.1.2, macOS) a choice from the menu bar that the main window's page carries out; the camera's also go
+   * to the board while that has the focus (shell/windowPolicy.ts `menuCommandWindow`)
+   */
+  'ui:menu': MenuCommand;
+  /** (v0.1.2, macOS) how the main window stands: in full screen its traffic lights are gone */
+  'ui:window': MainWindowState;
+}
+
+/** (v0.1.2, macOS) what the menu bar asks of the main window's page (src/main/shell/appMenu.ts) */
+export type MenuCommand = 'settings' | 'home' | 'zoomIn' | 'zoomOut' | 'people' | 'feed' | 'search' | 'photo' | 'welcome' | 'selfCheck';
+
+export interface MainWindowState {
+  fullScreen: boolean;
 }
 
 /** (WP9) settings tabs another window may open in the main window */
 export type ShowMainSettingsTab = 'hooks' | 'about';
 export const SHOW_MAIN_SETTINGS_TABS: readonly ShowMainSettingsTab[] = ['hooks', 'about'];
 
+/** (v0.1.2) what a click on the board opens in the main window: the board has a card, but no panels */
+export type OpenInMain =
+  /** a person's details (the card's 详情); the delivery they have for the user */
+  | { kind: 'detail' | 'delivery'; agentId: AgentId }
+  /** somebody without a session */
+  | { kind: 'profile'; staffId: string }
+  /** a department's sign (the pixel office) */
+  | { kind: 'department'; departmentId: string };
+
 export interface ShowMainOptions {
   settingsTab?: ShowMainSettingsTab;
+  /** (v0.1.2) */
+  open?: OpenInMain;
 }
 
 export type InvokeChannel = keyof IpcInvoke;
@@ -256,7 +296,11 @@ export const INVOKE_CHANNELS: InvokeChannel[] = [
   'diagnostics:selfCheck',
   'office:pastSessions',
   'diagnostics:openLogFolder',
-  'me:get'
+  'me:get',
+  'park:memory',
+  'park:addPhoto',
+  'park:photo',
+  'park:clear'
 ];
 export const SEND_CHANNELS: SendChannel[] = [
   'shell:widgetInteractive',
@@ -265,7 +309,8 @@ export const SEND_CHANNELS: SendChannel[] = [
   'shell:widgetDragEnd',
   'shell:widgetResize',
   'diagnostics:rendererError',
-  'shell:heartbeat'
+  'shell:heartbeat',
+  'park:note'
 ];
 export const EVENT_CHANNELS: EventChannel[] = [
   'agents:update',
@@ -274,12 +319,16 @@ export const EVENT_CHANNELS: EventChannel[] = [
   'env:changed',
   'ui:focusAgent',
   'ui:openSettings',
+  'ui:open',
   'update:status',
   'ui:returned',
   'widget:anchor',
   'staff:update',
   'board:status',
-  'me:state'
+  'me:state',
+  'park:memory',
+  'ui:menu',
+  'ui:window'
 ];
 
 export type Unsubscribe = () => void;
@@ -352,6 +401,8 @@ export interface OfficeAPI {
   onFocusAgent(cb: (id: AgentId) => void): Unsubscribe;
   /** (WP9) */
   onOpenSettings(cb: (tab: ShowMainSettingsTab) => void): Unsubscribe;
+  /** (v0.1.2) 'ui:open' (main window); optional: absent from older preloads */
+  onOpen?(cb: (what: OpenInMain) => void): Unsubscribe;
   onUpdateStatus(cb: (s: UpdateStatus) => void): Unsubscribe;
   /** (WP8) */
   onReturned(cb: (r: { awayMs: number; since: number }) => void): Unsubscribe;
@@ -367,6 +418,21 @@ export interface OfficeAPI {
   /** (v0.3.0) "me" (presence, do-not-disturb); optional: absent in the renderer mock */
   getMeState?(): Promise<import('./me').MeState>;
   onMeState?(cb: (s: import('./me').MeState) => void): Unsubscribe;
+  /**
+   * (v0.1.2) What the island remembers (src/shared/parkMemory.ts, main window only); optional: absent from
+   * older preloads and from the widget. `parkMemory` reads it, `noteParkMemory` adds what is new,
+   * `addParkPhoto` keeps a group photo (its PNG and the small picture, base64 RGB) and answers the memory
+   * with it, `parkPhoto` gives a kept photo's PNG back (null: gone), `clearParkMemory` empties everything.
+   */
+  parkMemory?(): Promise<import('./parkMemory').ParkMemory>;
+  noteParkMemory?(notes: import('./parkMemory').MemoryNote[]): void;
+  addParkPhoto?(png: Uint8Array, thumb: string): Promise<import('./parkMemory').ParkMemory>;
+  parkPhoto?(id: string): Promise<Uint8Array | null>;
+  clearParkMemory?(): Promise<import('./parkMemory').ParkMemory>;
+  onParkMemory?(cb: (m: import('./parkMemory').ParkMemory) => void): Unsubscribe;
+  /** (v0.1.2) 'ui:menu', 'ui:window': only macOS sends them; optional: absent from older preloads */
+  onMenu?(cb: (command: MenuCommand) => void): Unsubscribe;
+  onWindowState?(cb: (s: MainWindowState) => void): Unsubscribe;
 }
 
 declare global {

@@ -54,8 +54,8 @@ describe('width-aware truncation', () => {
 describe('phrases', () => {
   it('describes work without live text as activity + elapsed time — never a bare "…"', () => {
     const running = snap({ activity: 'running', currentTool: { id: 't', name: 'Bash', activity: 'running', summary: 'npm test', startedAt: NOW - 42_000 } });
-    expect(activityLine(running, NOW, 'zh-CN')).toBe('运行 npm test · 42 秒');
-    expect(workingLine(snap(), NOW, 'zh-CN')).toBe('思考中 · 12 秒');
+    expect(activityLine(running, NOW, 'zh-CN')).toBe('运行 npm test，42 秒');
+    expect(workingLine(snap(), NOW, 'zh-CN')).toBe('思考中，12 秒');
     expect(workingLine(snap(), NOW, 'en')).not.toMatch(/^…$/);
   });
 

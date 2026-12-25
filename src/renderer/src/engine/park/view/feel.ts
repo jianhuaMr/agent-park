@@ -45,6 +45,8 @@ export const KEY_AHEAD = 35;
 
 /** the wheel, for one of its px (a notch is 100 or 120 of them) */
 export const WHEEL = {
+  /** px of a notch, where the system does not say it itself */
+  notch: 100,
   /** closer or further, share of the size; two fingers on a touchpad say more with less */
   size: 0.0012,
   pinch: 0.01,

@@ -36,6 +36,8 @@ import { systemTempDirs } from './staff/departments';
 import { clearStartupIssue, recordStartupIssue, softStep } from '../diagnostics/startupIssues';
 
 const TICK_MS = 1000;
+/** a step of the clock this long is a sleep of the computer, no busy moment */
+const SLEPT_MS = 30_000;
 /** boot waits at most this long for the initial transcript load before showing windows */
 const INITIAL_LOAD_WAIT_MS = 4000;
 const MAX_ID = 512;
@@ -83,6 +85,7 @@ export const SETTINGS_KEYS: ReadonlySet<string> = new Set<string>([
   'me',
   'dnd',
   'place',
+  'parkLeaveMinutes',
   'sources'
 ]);
 
@@ -223,7 +226,15 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
     now
   });
 
-  const tickTimer = setInterval(() => registry.tick(now()), TICK_MS);
+  let ticked = now();
+  const tickTimer = setInterval(() => {
+    const at = now();
+    // nothing ran for so long: the computer slept (a history that is still being read holds things up as well)
+    if (registry.isInitialLoadDone && at - ticked > SLEPT_MS) registry.slept(ticked, at);
+    if (at < ticked) registry.clockBack(at);
+    ticked = at;
+    registry.tick(at);
+  }, TICK_MS);
   tickTimer.unref?.();
   // acks older than 48 h are dropped at start (AckStore.open) and then hourly
   const pruneTimer = setInterval(() => acks.prune(now()), 3_600_000);
@@ -239,6 +250,8 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
     .then(async () => {
       if (disposed) return;
       registry.finishInitialLoad(now());
+      // reading a long history can hold everything up: that was no sleep
+      ticked = now();
       // bind the replayed sessions to their people and let the replayed deliveries be verified
       // before the windows show the office — but never longer than STARTUP_SETTLE_MS: a slow
       // disk or network mount only means names / deliveries arrive a little later

@@ -13,13 +13,16 @@ export interface TrayDeps {
   onAction: (action: TrayAction) => void;
   /** left click on Windows/Linux */
   onClick: () => void;
+  /** (v0.1.2) somebody certainly waits for the user: on macOS the icon has another shape then */
+  waiting?: () => boolean;
   log?: (line: string) => void;
 }
 
-export function trayIconImage(): Electron.NativeImage {
+export function trayIconImage(waiting = false): Electron.NativeImage {
   if (process.platform === 'darwin') {
-    // "Template" suffix + @2x sibling are picked up automatically
-    const img = nativeImage.createFromPath(resourcePath('tray', 'trayTemplate.png'));
+    // "Template" suffix + @2x sibling are picked up automatically; the menu bar colours it, so only the
+    // shape can say that somebody waits
+    const img = nativeImage.createFromPath(resourcePath('tray', waiting ? 'trayWaitingTemplate.png' : 'trayTemplate.png'));
     img.setTemplateImage(true);
     return img;
   }
@@ -50,12 +53,18 @@ export function toMenuTemplate(
   });
 }
 
+/** ms */
+const OPEN_AT_MOST = 600_000;
+
 export class TrayController {
   private tray: Tray | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private lastBuild = 0;
   private lastSignature = '';
+  private waits = false;
   private disposed = false;
+  /** the menu is open since then (ms), 0: it is not. Another one put under it would leave its lines without effect */
+  private openedAt = 0;
 
   constructor(private readonly deps: TrayDeps) {
     try {
@@ -95,12 +104,28 @@ export class TrayController {
     const tray = this.tray;
     if (!tray || tray.isDestroyed() || this.disposed) return;
     this.lastBuild = Date.now();
+    const waits = process.platform === 'darwin' && this.deps.waiting?.() === true;
+    if (waits !== this.waits) {
+      this.waits = waits;
+      tray.setImage(trayIconImage(waits));
+    }
     const items = this.deps.model();
     const tooltip = this.deps.tooltip();
     const signature = JSON.stringify([items, tooltip]);
     if (signature === this.lastSignature) return;
+    // (v0.1.2) not while somebody reads it; the end of it asks again. In case that is never said, not for ever
+    if (this.openedAt && Date.now() - this.openedAt < OPEN_AT_MOST) return;
     this.lastSignature = signature;
     tray.setToolTip(tooltip);
-    tray.setContextMenu(Menu.buildFromTemplate(toMenuTemplate(items, this.deps)));
+    const menu = Menu.buildFromTemplate(toMenuTemplate(items, this.deps));
+    if (process.platform === 'darwin') {
+      menu.on('menu-will-show', () => (this.openedAt = Date.now()));
+      menu.on('menu-will-close', () => {
+        this.openedAt = 0;
+        this.refresh();
+      });
+    }
+    this.openedAt = 0;
+    tray.setContextMenu(menu);
   }
 }

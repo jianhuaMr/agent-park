@@ -8,12 +8,14 @@
  * no-op inside Electron.
  */
 import type { EventChannel, IpcEvents, OfficeAPI, Unsubscribe, WindowKind } from '@shared/ipc';
+import { addPhoto, applyNotes, decay, emptyParkMemory, isThumb, type ParkMemory } from '@shared/parkMemory';
 import { defaultSettings, sanitizeSettings } from '@shared/settings';
 import type { AgentSnapshot, BoardDisplayOption, BoardStatus, ClaudeEnvInfo, Locale, Settings, UpdateStatus } from '@shared/types';
 import { providerOf } from '@shared/provider';
 import { resumeCommand } from '../ui/lib/platform';
 import { readMockParams } from './params';
 import { buildEnv, buildHooksPreview, HOME, PROJECTS } from './scenario';
+import { usedMemory } from './fakeMemory';
 import { OfficeSimulation } from './simulation';
 import { StaffMock } from './staffMock';
 import { buildWidgetPreset } from './widgetPresets';
@@ -35,8 +37,12 @@ export interface OfficeApiMockOptions {
   cliFound?: boolean;
   /** (WP12) the staff record cannot be read: `readOnly` directory, every edit refused ('staff:unavailable') */
   staffReadOnly?: boolean;
+  /** `process.platform` as the preload would tell it (default: guessed from the browser) */
+  platform?: string;
   /** send `ui:returned` this many minutes after connecting (widget away digest) */
   awayMin?: number;
+  /** (v0.1.2) the island was in use for so many days before (fakeMemory.ts) */
+  memoryDays?: number;
 }
 
 /** OfficeAPI + helpers to push main->renderer events from tests/scenarios. */
@@ -79,12 +85,19 @@ function mockSettings(locale: Locale | undefined): Settings {
 export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiMock {
   const appVersion = opts.appVersion ?? '0.1.0';
   let updateStatus: UpdateStatus = { supported: true, state: 'idle', currentVersion: appVersion };
-  const platform = guessPlatform();
+  const platform = opts.platform ?? guessPlatform();
   let settings = opts.settings ?? mockSettings(opts.locale);
   let hooksInstalled = false;
   const cliFound = opts.cliFound ?? true;
   const listeners = new Map<EventChannel, Set<(payload: never) => void>>();
   const originalNames = new Map<string, string>();
+
+  // (v0.1.2) what the island remembers, for as long as the page lives: the same adding up as the main process
+  let memory: ParkMemory = decay(emptyParkMemory(), Date.now());
+  let aged = false;
+  const photos = new Map<string, Uint8Array>();
+  let photoCount = 0;
+  const isPng = (v: unknown): v is Uint8Array => v instanceof Uint8Array && v.length > 8 && v[0] === 0x89 && v[1] === 0x50 && v[2] === 0x4e && v[3] === 0x47;
 
   // (WP10/WP12) set right after the simulation exists (before anything is emitted)
   let staff: StaffMock | null = null;
@@ -253,6 +266,7 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
     openExternal: async (url) => {
       if (/^https?:\/\//.test(url)) window.open(url, '_blank', 'noopener');
     },
+    // (v0.1.2) the browser mock keeps no memory: forgetting gives the empty one back
     copyText: async (text) => {
       await navigator.clipboard?.writeText(text).catch(() => undefined);
     },
@@ -262,7 +276,7 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
       return { ok: false, command, error: 'no terminal in the browser mock' };
     },
     showMainWindow: async (focusAgentId, opts) => {
-      console.info('[mock] showMainWindow', focusAgentId, opts);
+      console.info('[mock] showMainWindow', focusAgentId, JSON.stringify(opts));
     },
     setWidgetEnabled: async (enabled) => {
       applySettings(sanitizeSettings({ widget: { enabled } }, settings));
@@ -317,15 +331,53 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
     onEnv: (cb) => on('env:changed', cb),
     onFocusAgent: (cb) => on('ui:focusAgent', cb),
     onOpenSettings: (cb) => on('ui:openSettings', cb),
+    onOpen: (cb) => on('ui:open', cb),
     onUpdateStatus: (cb) => on('update:status', cb),
     onReturned: (cb) => on('ui:returned', cb),
     onWidgetAnchor: (cb) => on('widget:anchor', cb),
     onStaff: (cb) => on('staff:update', cb),
+    onMenu: (cb) => on('ui:menu', cb),
+    onWindowState: (cb) => on('ui:window', cb),
 
     boardDisplays: async () => MOCK_DISPLAYS.map((d) => ({ ...d, current: boardStatus.display?.id === d.id })),
     setBoard: async (on, displayId, opts) => setBoard(on, displayId, opts),
     boardStatus: async () => boardStatus,
-    onBoardStatus: (cb) => on('board:status', cb)
+    onBoardStatus: (cb) => on('board:status', cb),
+
+    parkMemory: async () => {
+      // once: when it is emptied it is empty
+      if (opts.memoryDays && !aged) {
+        aged = true;
+        const project = new Map(sim.list().map((a) => [a.id, a.project.key]));
+        memory = usedMemory(opts.memoryDays, Date.now(), staffMock.directory().staff.map((s) => ({ staffId: s.id, project: project.get(s.presentAgentId ?? '') })));
+      }
+      return memory;
+    },
+    noteParkMemory: (notes) => {
+      const next = applyNotes(memory, notes, Date.now());
+      if (next === memory) return;
+      memory = next;
+      emit('park:memory', memory);
+    },
+    addParkPhoto: async (png, thumb) => {
+      if (!isPng(png) || !isThumb(thumb)) throw new Error('INVALID_ARGS: not a picture to keep');
+      const at = Date.now();
+      const id = `${at.toString(36).padStart(8, '0')}-${(++photoCount).toString(16).padStart(8, '0')}`;
+      const kept = addPhoto(decay(memory, at), { id, at, thumb });
+      memory = kept.memory;
+      photos.set(id, Uint8Array.from(png));
+      for (const gone of kept.dropped) photos.delete(gone);
+      emit('park:memory', memory);
+      return memory;
+    },
+    parkPhoto: async (id) => photos.get(id) ?? null,
+    clearParkMemory: async () => {
+      memory = decay(emptyParkMemory(), Date.now());
+      photos.clear();
+      emit('park:memory', memory);
+      return memory;
+    },
+    onParkMemory: (cb) => on('park:memory', cb)
   };
 }
 
@@ -358,8 +410,10 @@ export function installOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeAPI
       freeze: p.freeze || !!preset,
       cliFound: p.cliFound,
       staffReadOnly: p.staffReadOnly,
+      platform: p.platform,
       settings,
       awayMin: p.awayMin,
+      memoryDays: p.memoryDays,
       ...(preset ? { agents: preset, living: false } : {}),
       ...opts
     });

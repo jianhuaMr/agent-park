@@ -160,7 +160,7 @@ export function WardrobeEditor({
           return (
             <div className="ao-wd-row" key={dim} data-dim={dim}>
               <span className="ao-wd-label">{t(`wd.${dim}` as MessageKey)}</span>
-              <button type="button" className="ao-icon-btn sm" aria-label={`${t(`wd.${dim}` as MessageKey)} · ${t('wd.prev')}`} onClick={() => onLook(stepChoice(look, dim, -1))}>
+              <button type="button" className="ao-icon-btn sm" aria-label={`${t(`wd.${dim}` as MessageKey)} ${t('wd.prev')}`} onClick={() => onLook(stepChoice(look, dim, -1))}>
                 <Icon name="chevronLeft" size={14} />
               </button>
               <span className={`ao-wd-value${v === undefined ? ' is-natural' : ''}`} data-testid={`wardrobe-${dim}`}>
@@ -170,7 +170,7 @@ export function WardrobeEditor({
               <button
                 type="button"
                 className="ao-icon-btn sm"
-                aria-label={`${t(`wd.${dim}` as MessageKey)} · ${t('wd.next')}`}
+                aria-label={`${t(`wd.${dim}` as MessageKey)} ${t('wd.next')}`}
                 data-testid={`wardrobe-next-${dim}`}
                 onClick={() => onLook(stepChoice(look, dim, 1))}
               >

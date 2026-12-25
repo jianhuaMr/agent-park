@@ -6,7 +6,7 @@ import { hiddenFaces, PHOTO_PITCH_MIN, type Shape } from '../../../../../src/ren
 import { Flight } from '../../../../../src/renderer/src/engine/park/sim/lift';
 import { pull, spring } from '../../../../../src/renderer/src/engine/park/sim/spring';
 import { edge, PARK_MAP, PILE, POND, TREE } from '../../../../../src/renderer/src/engine/park/world/map';
-import { agent, delivered, dist, failed, idle, known, NOW, steps, waiting, World } from './people';
+import { agent, delivered, dist, failed, idle, known, NOW, steps, waiting, World, Leisure } from './people';
 
 /** open ground where nobody has a place */
 const LAWN = { x: 0, z: 4 };
@@ -213,6 +213,21 @@ describe('in the hand', () => {
     w.run(3, undefined, 1 / 60);
     expect(w.a('a').y).toBe(0);
     expect(edge(PARK_MAP, w.a('a').x, w.a('a').z)).toBeLessThan(1);
+  });
+  it('put down on somebody: beside them, with no head in the other', () => {
+    const w = new World([agent('a', { status: 'idle' }), agent('b', { status: 'idle' })]);
+    w.sim.settle();
+    w.run(1);
+    const b = w.a('b');
+    for (const [dx, dz] of [[0, 0], [0.25, 0.1], [-0.2, 0.3]] as const) {
+      expect(w.sim.lift('a')).toBe(true);
+      w.sim.carry(b.x + dx, b.z + dz);
+      w.run(1, undefined, 1 / 60);
+      w.sim.drop();
+      w.until(() => !w.a('a').air, 5);
+      expect(dist(w.a('a'), b)).toBeGreaterThan(0.54);
+      w.run(1);
+    }
   });
   it('is the same at 60 and at 144 steps a second', () => {
     const ways = [60, 144].map((hz) => {
@@ -512,24 +527,27 @@ describe('the photo from any side', () => {
 });
 
 describe('a quiet park', () => {
-  it('nothing moves for at least 70 of 100 minutes, and two minutes at a stretch', () => {
+  // (docs/tasks/V012.md, "when the island is alive" and E2, in place of V011 E.9: who is free always has something to do, and
+  // what they do where they are costs as few pictures as work does. Nothing goes anywhere most of the time)
+  it('with nobody at the pointer: somebody finds something else every one to two minutes, never more than two walk for it, and most of the time nobody does', () => {
     for (const n of [1, 5, 10, 15]) {
       const w = new World([], true, Array.from({ length: n }, (_, i) => `r${i}`), n);
       w.run(60);
       let moved = 0;
       let all = 0;
-      let last = 0;
-      let shortest = Infinity;
+      let most = 0;
+      const l = new Leisure();
       w.run(3600, () => {
         all++;
-        const strolls = [...w.sim.actors.values()].some((a) => a.play?.kind === 'stroll');
-        if (strolls && last && w.now - last > 200) shortest = Math.min(shortest, w.now - last);
-        if (strolls) last = w.now;
-        if (w.sim.moving || w.sim.life(w.now) !== 'none') moved++;
+        l.step(w);
+        most = Math.max(most, l.walking);
+        if (w.sim.moving) moved++;
       }, 1 / 10);
-      expect(1 - moved / all, `${n} people`).toBeGreaterThan(0.7);
-      expect(shortest, `${n} people`).toBeGreaterThanOrEqual(120_000);
-      expect(shortest).toBeLessThan(Infinity);
+      const mean = l.gaps.reduce((a, b) => a + b, 0) / l.gaps.length;
+      expect(mean, `${n} people`).toBeGreaterThanOrEqual(60_000);
+      expect(mean, `${n} people`).toBeLessThanOrEqual(120_000);
+      expect(most, `${n} people`).toBeLessThanOrEqual(2);
+      expect(1 - moved / all, `${n} people`).toBeGreaterThan(0.5);
     }
   });
 });

@@ -486,4 +486,8 @@ describe('mapHookInput (shapes from the SDK *HookInput types)', () => {
     expect(mapHookInput(null, at)).toEqual([]);
     expect(mapHookInput('x', at)).toEqual([]);
   });
+
+  it("an id that reads like another tool's is none of Claude Code's", () => {
+    for (const session_id of ['codex:abc', 'agy:abc']) expect(map({ hook_event_name: 'Stop', session_id })).toEqual([]);
+  });
 });

@@ -1,106 +1,14 @@
 /* Agent Park — main window layout and components. Tokens live in theme.css. */
 
 .ao-app {
-  display: grid;
-  grid-template-rows: 52px minmax(0, 1fr) 36px;
+  position: relative;
   height: 100%;
   min-width: 0;
+  overflow: hidden;
+  background: var(--paper);
 }
 
-/* ================================================================== top bar */
-.ao-topbar {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-4);
-  min-width: 0;
-  padding: 0 var(--sp-3) 0 var(--sp-4);
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
-  position: relative;
-  z-index: 5;
-}
-.ao-brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex: none;
-}
-.ao-brand-name {
-  font-size: 15px;
-  font-weight: 800;
-  letter-spacing: 0.01em;
-}
-.ao-counters {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-}
-.ao-counter {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: var(--r-pill);
-  background: transparent;
-  font-size: 12.5px;
-  color: var(--text-2);
-  transition: background var(--dur) var(--ease);
-}
-.ao-counter b {
-  color: var(--text);
-  font-size: 14px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  min-width: 8px;
-}
-.ao-counter.is-button:not(:disabled):hover {
-  background: var(--surface-3);
-}
-/* a level that wants the user (certain waits amber, errors red, unseen deliveries blue) */
-.ao-counter.is-hot {
-  background: color-mix(in srgb, var(--c) 20%, var(--surface));
-  color: var(--ct);
-}
-.ao-counter.is-hot b {
-  color: inherit;
-}
-/* certain waits: the same solid amber as the bubble in the scene */
-.ao-counter.st-waiting.is-hot {
-  background: var(--lg-waiting);
-  color: var(--on-waiting);
-}
-.ao-counter.st-waiting.is-hot:not(:disabled):hover {
-  background: #ffcd4f;
-}
-.ao-counter.st-waiting.is-hot .ao-dot {
-  background: var(--on-waiting);
-}
-.ao-counter.st-maybeWaiting {
-  background: color-mix(in srgb, var(--c) 40%, var(--surface));
-  color: var(--ct);
-}
-.ao-counter.st-maybeWaiting b {
-  color: inherit;
-}
-.ao-counter.st-error.is-hot:hover,
-.ao-counter.st-delivered.is-hot:hover {
-  background: color-mix(in srgb, var(--c) 32%, var(--surface));
-}
-.ao-counter:disabled {
-  cursor: default;
-}
-/* demo mode on: the bar says the people are a demo (the demo badge's colour) */
-.ao-counter.st-demo {
-  --ct: var(--tx-demo);
-  background: color-mix(in srgb, var(--ct) 11%, var(--surface));
-  color: var(--ct);
-}
-.ao-demo-short {
-  display: none;
-}
+/* ================================================================== signal light */
 /* (v0.3.0) signal light: precise = filled dot, estimating = ring (a guess is never drawn as
    certain), not connected = faint ring. Still, no animation: it is read, not noticed. */
 .ao-signal {
@@ -131,14 +39,6 @@
   font-size: 13px;
   color: var(--text);
 }
-.ao-top-actions {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  flex: none;
-}
-
 /* ================================================================== main */
 .ao-main {
   position: relative;
@@ -315,30 +215,6 @@
   }
 }
 
-/* ================================================================== empty office */
-/* (v0.3.0) one unobtrusive line on a small card at the top; the scene stays visible and needs no click */
-.ao-empty-strip {
-  position: absolute;
-  top: var(--sp-3);
-  left: 50%;
-  max-width: calc(100% - 24px);
-  transform: translateX(-50%);
-  padding: 6px var(--sp-4);
-  color: var(--text-2);
-  font-size: 12.5px;
-  line-height: 1.4;
-  text-align: center;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  pointer-events: none;
-  border: 1px solid var(--border);
-  border-radius: var(--r-pill);
-  background: var(--surface);
-  box-shadow: var(--shadow-2);
-  z-index: 3;
-}
-
 /* ================================================================== toasts */
 .ao-toasts {
   position: absolute;
@@ -350,12 +226,6 @@
   width: min(340px, calc(100% - 24px));
   z-index: 6;
   pointer-events: none;
-}
-/* narrow layout with the drawer open: next to the drawer (same width rule), above its scrim */
-.ao-toasts.is-beside-drawer {
-  right: calc(min(420px, 94vw) + var(--sp-3));
-  width: min(340px, calc(100% - min(420px, 94vw) - 24px));
-  z-index: 31;
 }
 .ao-toast {
   --c: var(--accent-2);
@@ -493,119 +363,6 @@
 }
 
 /* ================================================================== side panel */
-.ao-panel {
-  position: relative;
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  background: var(--surface);
-  border-left: 1px solid var(--border);
-  z-index: 2;
-}
-.ao-panel.is-drawer {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: min(420px, 94vw);
-  z-index: 30;
-  box-shadow: -12px 0 32px rgba(59, 51, 44, 0.16);
-  animation: ao-drawer-in 200ms var(--ease);
-}
-@keyframes ao-drawer-in {
-  from {
-    transform: translateX(24px);
-    opacity: 0;
-  }
-}
-.ao-drawer-scrim {
-  position: absolute;
-  inset: 0;
-  background: rgba(244, 238, 224, 0.62);
-  z-index: 29;
-}
-.ao-panel-resize {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: -5px;
-  width: 8px;
-  cursor: col-resize;
-  z-index: 3;
-}
-.ao-panel-resize::after {
-  content: '';
-  position: absolute;
-  top: 50%;
-  left: 3px;
-  width: 3px;
-  height: 32px;
-  margin-top: -16px;
-  border-radius: 2px;
-  background: transparent;
-  transition: background var(--dur) var(--ease);
-}
-.ao-panel-resize:hover::after,
-.ao-panel-resize:focus-visible::after,
-body.is-resizing .ao-panel-resize::after {
-  background: var(--accent);
-}
-.ao-panel-resize:focus-visible {
-  outline: none;
-}
-body.is-resizing {
-  cursor: col-resize;
-}
-body.is-resizing * {
-  user-select: none !important;
-}
-.ao-panel-head {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  height: 44px;
-  flex: none;
-  padding: 0 var(--sp-2) 0 var(--sp-4);
-}
-.ao-panel-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  font-weight: 700;
-}
-.ao-panel-title .ao-icon {
-  color: var(--accent);
-}
-.ao-panel-count {
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--text-2);
-  font-variant-numeric: tabular-nums;
-  margin-right: auto;
-  padding: 1px 8px;
-  border-radius: var(--r-pill);
-  background: var(--surface-3);
-}
-.ao-panel-list {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-.ao-panel.has-selection .ao-panel-list {
-  /* content-sized up to the cap, so the detail below never squeezes it */
-  flex: 0 0 auto;
-  max-height: min(32%, 280px);
-}
-.ao-panel-detail {
-  flex: 1 1 0;
-  min-height: 0;
-  border-top: 1px solid var(--border);
-  background: var(--surface);
-}
-
 /* a page laid out before anybody opens it (ui/lib/ahead.ts): out of sight, and nothing around it moves */
 .ao-ahead {
   position: absolute;
@@ -621,96 +378,7 @@ body.is-resizing * {
   animation: none !important;
 }
 
-/* (v0.3.0) 【今天】 below the list while nobody is selected */
-.ao-panel.has-today .ao-panel-list {
-  flex: 0 1 auto;
-  max-height: 55%;
-}
-/* nothing to tell yet: the people get the room */
-.ao-panel.has-today:has(.ao-today-empty) .ao-panel-list {
-  max-height: calc(100% - 144px);
-}
-.ao-panel-today {
-  overflow-y: auto;
-}
-.ao-today {
-  padding: var(--sp-3) var(--sp-4) var(--sp-4);
-}
-.ao-today-title {
-  margin: 0 0 var(--sp-2);
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text);
-}
-.ao-today-empty {
-  margin: 0;
-  color: var(--text-dim);
-  font-size: 12px;
-  line-height: 1.6;
-}
-.ao-today-rows {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.ao-today-btn {
-  display: flex;
-  gap: var(--sp-2);
-  width: calc(100% + 12px);
-  margin: 0 -6px;
-  padding: 4px 6px;
-  border: 0;
-  border-radius: var(--r-sm);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: 12px;
-  line-height: 1.5;
-  text-align: left;
-}
-button.ao-today-btn {
-  cursor: pointer;
-}
-button.ao-today-btn:hover,
-button.ao-today-btn:focus-visible {
-  background: var(--surface-3);
-}
-button.ao-today-btn:focus-visible {
-  outline-offset: -2px;
-}
-.ao-today-time {
-  flex: 0 0 auto;
-  color: var(--text-dim);
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
-.ao-today-text {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.ao-today-row.is-demo .ao-today-text {
-  color: var(--text-dim);
-}
-.ao-today-yesterday {
-  margin-top: var(--sp-3);
-}
-.ao-today-yesterday > summary {
-  cursor: pointer;
-  color: var(--text-dim);
-  font-size: 12px;
-}
-
 /* ================================================================== agent list */
-.ao-list {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-.ao-list-head {
-  flex: none;
-  padding: 0 var(--sp-3) var(--sp-2);
-}
 .ao-search {
   flex: 1;
   display: flex;
@@ -761,215 +429,11 @@ button.ao-today-btn:focus-visible {
   color: var(--text-2);
   border-radius: 50%;
 }
-.ao-list-scroll {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  padding-bottom: var(--sp-2);
-}
 .ao-list-empty {
   padding: var(--sp-8) var(--sp-4);
   text-align: center;
   color: var(--text-dim);
 }
-.ao-list-foot {
-  display: none;
-}
-
-.ao-group + .ao-group {
-  margin-top: 2px;
-}
-.ao-group-head {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  height: 30px;
-  padding: 0 var(--sp-3) 0 var(--sp-2);
-  border: 0;
-  background: var(--surface);
-  color: var(--text-dim);
-  font-size: 12px;
-  font-weight: 700;
-  text-align: left;
-}
-.ao-group-head:hover {
-  color: var(--text);
-}
-.ao-group-head:focus-visible {
-  outline-offset: -2px;
-}
-.ao-group-chevron {
-  color: var(--text-dim);
-}
-.ao-group-icon {
-  color: var(--wood);
-}
-span.ao-group-icon {
-  display: inline-flex;
-  flex: none;
-}
-/* a department's colour, inked down so that the thin icon reads on paper */
-:is(.ao-group-icon, .ao-team-theme, .ao-link-chip > span, .ao-dept-theme > span) > .ao-icon {
-  color: color-mix(in srgb, currentcolor 58%, var(--ink));
-}
-.ao-group.is-offline .ao-group-icon {
-  color: var(--text-dim);
-}
-.ao-group-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ao-group-badge {
-  min-width: 18px;
-  height: 17px;
-  padding: 0 5px;
-  border-radius: var(--r-pill);
-  font-size: 10.5px;
-  font-weight: 700;
-  line-height: 17px;
-  text-align: center;
-  color: var(--ct);
-  background: color-mix(in srgb, var(--c) 28%, var(--surface));
-}
-.ao-group-badge.st-waiting {
-  color: var(--on-waiting);
-  background: var(--c);
-}
-.ao-group-badge.st-maybeWaiting {
-  background: color-mix(in srgb, var(--c) 55%, var(--surface));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct) 40%, var(--c));
-}
-.ao-group-count {
-  min-width: 18px;
-  text-align: right;
-  color: var(--text-dim);
-  font-variant-numeric: tabular-nums;
-}
-.ao-rows {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.ao-row {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  padding: 7px var(--sp-3) 7px var(--sp-3);
-  margin: 0 var(--sp-2);
-  cursor: pointer;
-  border-radius: var(--r-ctl);
-  transition: background var(--dur) var(--ease);
-}
-.ao-row:hover {
-  background: var(--surface-2);
-}
-.ao-row:focus-visible {
-  outline-offset: -2px;
-}
-.ao-row.is-selected {
-  background: var(--accent-soft);
-  box-shadow: inset 0 0 0 1px #b3ccaa;
-}
-.ao-row.is-child {
-  padding-left: 34px;
-}
-.ao-row-branch {
-  position: absolute;
-  left: 20px;
-  top: 0;
-  width: 8px;
-  height: 50%;
-  border-left: 1.5px solid var(--border-strong);
-  border-bottom: 1.5px solid var(--border-strong);
-  border-bottom-left-radius: 6px;
-}
-.ao-row.st-offline .ao-avatar {
-  opacity: 0.6;
-  filter: saturate(0.5);
-}
-.ao-row-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.ao-row-top,
-.ao-row-bottom {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.ao-row-name {
-  font-weight: 700;
-  font-size: 13px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  flex: 0 1 auto;
-}
-.ao-row.st-offline .ao-row-name {
-  color: var(--text-dim);
-}
-.ao-row-time {
-  margin-left: auto;
-  flex: none;
-  padding-left: 6px;
-  color: var(--text-dim);
-  font-size: 11px;
-  white-space: nowrap;
-}
-.ao-row-phrase {
-  flex: 1;
-  min-width: 0;
-  color: var(--text-dim);
-  font-size: 12px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.ao-row-phrase-inline {
-  flex: 1 1 auto;
-  min-width: 0;
-  color: var(--text-dim);
-  font-size: 12px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.ao-list.is-compact .ao-row {
-  padding-top: 5px;
-  padding-bottom: 5px;
-  gap: 8px;
-}
-.ao-list.is-compact .ao-row-name {
-  flex: none;
-  max-width: 45%;
-  font-size: 12.5px;
-}
-.ao-list.is-compact .ao-provider,
-.ao-list.is-compact .ao-badge {
-  display: none;
-}
-.ao-list.is-compact .ao-row-time {
-  display: none;
-}
-.ao-list.is-compact .ao-avatar-dot {
-  width: 8px;
-  height: 8px;
-}
-
 /* ================================================================== detail */
 .ao-detail {
   display: flex;
@@ -1717,199 +1181,14 @@ span.ao-group-icon {
   min-width: 0;
 }
 
-/* ================================================================== feed ticker */
-.ao-feed {
-  position: relative;
-  z-index: 8;
-  min-width: 0;
-}
-.ao-feed-bar {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-3);
-  height: 36px;
-  padding: 0 var(--sp-2) 0 var(--sp-3);
-  background: var(--surface);
-  border-top: 1px solid var(--border);
-  min-width: 0;
-}
-.ao-feed-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-  height: 22px;
-  padding: 0 10px 0 8px;
-  border-radius: var(--r-pill);
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--accent-shade);
-  background: var(--accent-soft);
-}
-.ao-feed-track {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  overflow: hidden;
-  mask-image: linear-gradient(90deg, #000 85%, transparent);
-}
-.ao-feed-empty {
-  color: var(--text-dim);
-  font-size: 12px;
-}
-.ao-tick {
-  --ct: var(--text-dim);
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-  height: 26px;
-  padding: 0 8px;
-  border: 0;
-  background: transparent;
-  color: var(--text-2);
-  font-size: 12.5px;
-  white-space: nowrap;
-  border-radius: var(--r-ctl);
-  transition: background var(--dur) var(--ease);
-}
-.ao-tick:hover {
-  background: var(--surface-2);
-}
-.ao-tick + .ao-tick::before {
-  content: '';
-  width: 1px;
-  height: 12px;
-  margin-right: 6px;
-  margin-left: -8px;
-  background: var(--border);
-}
-.ao-tick time {
-  color: var(--text-dim);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-.ao-tick-icon {
-  color: var(--ct);
-}
-.ao-tick.lv-warning {
-  --c: var(--lg-waiting);
-  --ct: var(--tx-waiting);
-}
-.ao-tick.lv-maybe {
-  --c: var(--lg-maybeWaiting);
-  --ct: var(--tx-maybeWaiting);
-}
-.ao-tick.lv-error {
-  --c: var(--lg-error);
-  --ct: var(--tx-error);
-}
-.ao-tick.lv-success {
-  --c: var(--lg-delivered);
-  --ct: var(--tx-delivered);
-}
-.ao-tick.lv-info {
-  --ct: var(--accent-2);
-}
-.ao-tick.is-fresh .ao-tick-text {
-  color: var(--text);
-}
-.ao-tick.is-fresh {
-  animation: ao-tick-in 400ms var(--ease);
-}
-@keyframes ao-tick-in {
-  from {
-    transform: translateY(6px);
-    opacity: 0;
-  }
-}
-.ao-feed-list {
-  position: absolute;
-  left: var(--sp-3);
-  bottom: 40px;
-  width: min(620px, calc(100% - 24px));
-  max-height: min(340px, 60vh);
-  overflow-y: auto;
-  padding: var(--sp-2);
-  border: 1px solid var(--border);
-  border-radius: var(--r-card);
-  background: var(--surface);
-  box-shadow: var(--shadow-pop);
-  animation: ao-toast-in 160ms var(--ease);
-}
-.ao-feed-list ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.ao-feed-row {
-  --c: var(--border-strong);
-  --ct: var(--text-2);
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 6px 8px;
-  border: 0;
-  background: transparent;
-  text-align: left;
-  border-radius: var(--r-ctl);
-}
-.ao-feed-row:hover {
-  background: var(--surface-3);
-}
-.ao-feed-row.lv-warning {
-  --c: var(--lg-waiting);
-  --ct: var(--tx-waiting);
-}
-.ao-feed-row.lv-maybe {
-  --c: var(--lg-maybeWaiting);
-  --ct: var(--tx-maybeWaiting);
-}
-.ao-feed-row.lv-error {
-  --c: var(--lg-error);
-  --ct: var(--tx-error);
-}
-.ao-feed-row.lv-success {
-  --c: var(--lg-delivered);
-  --ct: var(--tx-delivered);
-}
-.ao-feed-icon {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  flex: none;
-  border-radius: 50%;
-  color: var(--ct);
-  background: color-mix(in srgb, var(--c) 28%, var(--surface));
-}
-.ao-feed-text {
-  flex: 1;
-  min-width: 0;
-  color: var(--text-2);
-  font-size: 12.5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ao-feed-row time {
-  display: inline-flex;
-  flex: none;
-  gap: 10px;
-  color: var(--text-dim);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-
 /* ================================================================== modal */
 .ao-modal-backdrop {
   position: fixed;
   inset: 0;
   z-index: 50;
   display: grid;
+  /* the one cell is the window: a dialog wider than it gives way */
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   padding: var(--sp-6);
   background: rgba(240, 232, 214, 0.78);
@@ -2147,7 +1426,7 @@ span.ao-group-icon {
 .ao-settings-layout {
   display: grid;
   grid-template-columns: 184px minmax(0, 1fr);
-  min-height: 500px;
+  min-height: min(500px, calc(100vh - 130px));
   height: min(600px, calc(100vh - 160px));
   border-top: 1px solid var(--border);
 }
@@ -2837,46 +2116,19 @@ span.ao-group-icon {
 }
 
 /* ================================================================== responsive */
-@media (max-width: 1280px) {
-  /* the words that matter stay: who waits, what failed, what is done */
-  :is(.st-working, .st-idle, .st-unconfirmed, .st-demo) > .ao-counter-label,
-  .st-waiting:not(.is-hot) > .ao-counter-label,
-  .ao-signal-label,
-  .ao-tokens-label {
-    display: none;
-  }
-  .ao-demo-short {
-    display: inline;
-  }
-}
 @media (max-width: 1099px) {
-  .st-delivered > .ao-counter-label,
-  :lang(en) .st-maybeWaiting > .ao-counter-label {
-    display: none;
-  }
-  .ao-topbar {
-    gap: var(--sp-3);
-  }
-  .ao-brand-name {
-    display: none;
-  }
   .ao-field-row {
     grid-template-columns: 1fr;
     gap: var(--sp-4);
   }
   .ao-settings-layout {
-    grid-template-columns: 150px minmax(0, 1fr);
+    grid-template-columns: 172px minmax(0, 1fr);
   }
   .ao-onb-steps {
     gap: var(--sp-3);
   }
 }
 @media (max-width: 860px) {
-  .ao-top-actions .ao-btn:not(.primary) {
-    padding: 0 9px;
-    font-size: 0;
-    gap: 0;
-  }
   .ao-onb-steps {
     grid-template-columns: 1fr;
   }

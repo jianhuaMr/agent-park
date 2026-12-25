@@ -34,7 +34,7 @@ describe('unconfirmed copy', () => {
     const [e] = buildRoster([unconfirmed()]);
     expect(e!.level).toBe('unconfirmed');
     expect(poseFor(e!)).toEqual({ pose: 'idle', uncertain: true });
-    expect(statusLine(e!, NOW, 'zh-CN')).toBe('暂时无法确认 · 已 6 分钟没有新动静（最后在：运行 npm test）');
+    expect(statusLine(e!, NOW, 'zh-CN')).toBe('暂时无法确认，已 6 分钟没有新动静（最后在：运行 npm test）');
     expect(timeLabel(e!, NOW, 'zh-CN')).toBe('6分无动静');
     expect(agentPhrase(unconfirmed(), 'zh-CN')).toBe('暂时无法确认（最后在：运行 npm test）');
     for (const s of [statusLine(e!, NOW, 'zh-CN'), agentPhrase(unconfirmed(), 'zh-CN')]) {
@@ -44,14 +44,14 @@ describe('unconfirmed copy', () => {
 
   it('the calm pill counts unconfirmed agents apart from the working ones', () => {
     const c = countAttention(buildRoster([unconfirmed(), makeFakeAgent({ id: 'w', status: 'working', activity: 'writing' }, NOW)]));
-    expect(pillText(c, 'zh-CN')).toMatchObject({ hot: false, text: '1 人工作中 · 1 人暂时无法确认' });
+    expect(pillText(c, 'zh-CN')).toMatchObject({ hot: false, text: '1 人工作中，1 人暂时无法确认' });
   });
 });
 
 describe('certain and guessed waits are counted and worded apart', () => {
   it('pill: "1 人等你 · 1 人可能在等你"', () => {
     const c = countAttention(buildRoster([sure('a'), maybe('b')]));
-    expect(pillText(c, 'zh-CN').text).toBe('1 人等你 · 1 人可能在等你');
+    expect(pillText(c, 'zh-CN').text).toBe('1 人等你，1 人可能在等你');
   });
 
   it('away digest: separate rows', () => {

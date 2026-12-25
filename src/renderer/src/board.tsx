@@ -1,5 +1,5 @@
 /**
- * Board page entry (docs/BOARD.md): the read-only office on a second display. In a plain browser
+ * Board page entry (docs/BOARD.md): the park on a second display. In a plain browser
  * (no preload) the OfficeAPI mock is installed first.
  */
 import { StrictMode } from 'react';

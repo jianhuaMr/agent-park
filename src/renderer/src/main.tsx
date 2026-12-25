@@ -5,6 +5,7 @@ import { installRendererErrorReporting, RootErrorBoundary } from './ui/RootError
 import { App } from './ui/App';
 import { officeStore } from './store/store';
 import './ui/theme.css';
+import { installMacWindow } from './ui/mac/macWindow';
 
 async function bootstrap(): Promise<void> {
   let mocked = false;
@@ -14,6 +15,7 @@ async function bootstrap(): Promise<void> {
     mocked = true;
   }
   installRendererErrorReporting();
+  installMacWindow(window.office);
   const root = document.getElementById('root');
   if (!root) throw new Error('#root element missing');
   createRoot(root).render(

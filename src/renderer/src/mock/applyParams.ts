@@ -14,13 +14,15 @@ declare global {
 
 function applyNow(store: StoreApi<OfficeStore>, p: MockParams): void {
   const s = store.getState();
+  if (p.fullScreen) document.documentElement.classList.add('is-fullscreen');
   if (p.select !== undefined) {
     const id = s.order[p.select];
-    if (id) {
-      s.select(id, { focus: true });
-      s.setDrawerOpen(true); // only visible in the narrow layout
-    }
+    if (id) s.select(id, { focus: true });
   }
+  if (p.pin) s.setSidePinned(true);
+  if (p.panel) s.openSide(p.panel);
+  const chosen = store.getState().selectedId;
+  if (p.detail && chosen) s.showDetail(chosen);
   const d = p.dialog;
   if (d === 'onboarding') s.setOnboardingOpen(true);
   else if (d === 'hooksPreview') {

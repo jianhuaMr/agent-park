@@ -1,48 +1,109 @@
-/** Top bar: logo, live status counters, today's tokens, primary actions. */
+/**
+ * (v0.1.2) What floats in the corners of the canvas (docs/tasks/V012.md A2–A4): top left the mark,
+ * the name and the numbers that are not zero; top right three small buttons; bottom left the
+ * button of the 动态 page. Nothing here has a bar of its own: the park lies under all of it.
+ */
 import { useMemo, useState } from 'react';
-import { formatCount, formatTokens } from '../../i18n/format';
-import { countAttention, type AttentionLevel } from '@shared/attention';
+import type { AttentionLevel } from '@shared/attention';
 import { signalFactsFromEnv, signalLevel } from '@shared/signal';
-import { firstAtLevel, officeRoster } from '../../store/selectors';
+import type { MessageKey } from '../../i18n';
+import { officeRoster } from '../../store/selectors';
 import { officeActions, useOffice } from '../../store/store';
 import { useNow, useT } from '../hooks';
 import { localizeError } from '../lib/errors';
+import { cornerCounts, nextAtLevel, type CornerLevel } from '../lib/people';
 import { signalText } from '../lib/signalText';
 import { Icon, LogoMark } from './Icon';
-import { PhotoButton } from './PhotoButton';
 
-export function TopBar({ narrow }: { narrow: boolean }): React.JSX.Element {
+const COUNT: Record<CornerLevel, { label: MessageKey; hint: MessageKey; testId: string }> = {
+  waiting: { label: 'top.waiting', hint: 'top.waitingHint', testId: 'waiting' },
+  error: { label: 'top.error', hint: 'top.errorHint', testId: 'error' },
+  delivered: { label: 'top.delivered', hint: 'top.deliveredHint', testId: 'delivered' },
+  working: { label: 'top.working', hint: 'top.workingHint', testId: 'working' },
+  maybeWaiting: { label: 'top.maybe', hint: 'top.maybeHint', testId: 'maybe' }
+};
+
+/** to the one who has been at that level longest; pressed again, to the next */
+function jumpTo(level: AttentionLevel): void {
+  const s = officeActions();
+  const id = nextAtLevel(officeRoster(s.agents), level, s.selectedId);
+  if (id) s.select(id, { focus: true });
+}
+
+export function TopBar(): React.JSX.Element {
+  return (
+    <>
+      <Corner />
+      <Actions />
+      <FeedButton />
+    </>
+  );
+}
+
+function Corner(): React.JSX.Element {
   const t = useT();
-  const stats = useOffice((s) => s.stats);
   const agents = useOffice((s) => s.agents);
-  // one way to count (TRUST.md §2.6): the roster the info screen, the widget and the tray count
+  // one way to count (TRUST.md §2.6): the roster the widget and the tray count
   const roster = useMemo(() => officeRoster(agents), [agents]);
-  const lc = useMemo(() => countAttention(roster), [roster]);
-  // demo people are counted above like everyone else, so the bar says plainly that they are a demo
+  const counts = useMemo(() => cornerCounts(roster), [roster]);
+  // demo people are counted like everyone else, so the corner says plainly that they are a demo
   const demoCount = useMemo(() => roster.filter((e) => e.agent.origin === 'demo').length, [roster]);
-  const locale = useOffice((s) => s.locale);
-  const widgetEnabled = useOffice((s) => s.settings.widget.enabled);
-  const panelCollapsed = useOffice((s) => s.ui.panelCollapsed);
-  const drawerOpen = useOffice((s) => s.ui.drawerOpen);
-  const [widgetBusy, setWidgetBusy] = useState(false);
-  // (v0.3.0) where the picture comes from: precise / estimating / not connected (the same words as
-  // the self-check card); unknown until the environment info has arrived
+  // where the picture comes from: precise / estimating / not connected; unknown until the environment info has arrived
   const env = useOffice((s) => s.env);
   const now = useNow(60_000);
   const signal = env ? signalLevel(signalFactsFromEnv(env), now) : null;
   const signalWords = signal ? signalText(signal, t) : null;
 
-  const panelVisible = narrow ? drawerOpen : !panelCollapsed;
+  return (
+    <header className="ao-corner" data-testid="topbar">
+      <div className="ao-float ao-brand">
+        <LogoMark size={22} />
+        <span className="ao-brand-name">{t('app.title')}</span>
+        {signal && signalWords ? (
+          <span className={`ao-signal is-${signal}`} role="img" aria-label={signalWords.line} title={signalWords.line} data-testid="signal-light" data-level={signal}>
+            <span className="ao-signal-dot" aria-hidden="true" />
+          </span>
+        ) : null}
+      </div>
+      {counts.length > 0 || demoCount > 0 ? (
+        <div className="ao-float ao-counts" role="group" aria-label={t('top.counts')}>
+          {counts.map(({ level, n }) => (
+            <button
+              key={level}
+              type="button"
+              className={`ao-count st-${level}`}
+              onClick={() => jumpTo(level)}
+              title={t(COUNT[level].hint)}
+              data-testid={`counter-${COUNT[level].testId}`}
+            >
+              <span className={`ao-dot st-${level}`} aria-hidden="true" />
+              <span className="ao-count-label">{t(COUNT[level].label)}</span>
+              <b data-testid={`count-${COUNT[level].testId}`}>{n}</b>
+            </button>
+          ))}
+          {demoCount > 0 ? (
+            <button
+              type="button"
+              className="ao-count st-demo"
+              onClick={() => officeActions().openDialog({ kind: 'settings', tab: 'office' })}
+              title={t('top.demoHint')}
+              data-testid="demo-indicator"
+            >
+              <span className="ao-count-label">{t('top.demoShort', { n: demoCount })}</span>
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </header>
+  );
+}
 
-  // each counter jumps only to its own kind: 等你 to a certain wait, 可能在等 to a guess, 出错 to an error
-  const jumpTo = (level: AttentionLevel): void => {
-    const s = officeActions();
-    const id = firstAtLevel(officeRoster(s.agents), level);
-    if (!id) return;
-    s.select(id, { focus: true });
-    if (narrow) s.setDrawerOpen(true);
-    else if (s.ui.panelCollapsed) s.setPanelCollapsed(false);
-  };
+function Actions(): React.JSX.Element {
+  const t = useT();
+  const locale = useOffice((s) => s.locale);
+  const widgetEnabled = useOffice((s) => s.settings.widget.enabled);
+  const peopleOpen = useOffice((s) => s.ui.side.open && s.ui.side.tab === 'people' && !s.ui.side.detailId);
+  const [widgetBusy, setWidgetBusy] = useState(false);
 
   const toggleWidget = async (): Promise<void> => {
     setWidgetBusy(true);
@@ -55,147 +116,61 @@ export function TopBar({ narrow }: { narrow: boolean }): React.JSX.Element {
     }
   };
 
-  const togglePanel = (): void => {
-    const s = officeActions();
-    if (narrow) s.setDrawerOpen(!s.ui.drawerOpen);
-    else s.setPanelCollapsed(!s.ui.panelCollapsed);
-  };
-
   return (
-    <header className="ao-topbar" data-testid="topbar">
-      <div className="ao-brand">
-        <LogoMark size={32} />
-        <span className="ao-brand-name">{t('app.title')}</span>
-      </div>
+    <div className="ao-float ao-actions" role="toolbar" aria-label={t('top.actions')}>
+      <button
+        type="button"
+        className={`ao-tool-btn${peopleOpen ? ' is-toggled' : ''}`}
+        aria-pressed={peopleOpen}
+        onClick={() => officeActions().toggleSide('people')}
+        title={t('top.people')}
+        aria-label={t('top.people')}
+        data-testid="open-people"
+      >
+        <Icon name="team" size={16} />
+      </button>
+      <button
+        type="button"
+        className={`ao-tool-btn${widgetEnabled ? ' is-toggled' : ''}`}
+        aria-pressed={widgetEnabled}
+        disabled={widgetBusy}
+        onClick={() => void toggleWidget()}
+        title={widgetEnabled ? t('top.widgetOnHint') : t('top.widgetOffHint')}
+        aria-label={t('top.widget')}
+        data-testid="toggle-widget"
+      >
+        <Icon name="widget" size={16} />
+      </button>
+      <button
+        type="button"
+        className="ao-tool-btn"
+        onClick={() => officeActions().openDialog({ kind: 'settings', tab: 'general' })}
+        title={t('top.settings')}
+        aria-label={t('top.settings')}
+        data-testid="open-settings"
+      >
+        <Icon name="gear" size={16} />
+      </button>
+    </div>
+  );
+}
 
-      <div className="ao-counters" role="group">
-        <span className="ao-counter st-working" title={t('top.working')}>
-          <span className="ao-dot st-working" />
-          <span className="ao-counter-label">{t('top.working')}</span>
-          <b data-testid="count-working">{lc.working}</b>
-        </span>
-        <button
-          type="button"
-          className={`ao-counter st-waiting is-button${lc.waiting > 0 ? ' is-hot' : ''}`}
-          onClick={() => jumpTo('waiting')}
-          disabled={lc.waiting === 0}
-          title={t('top.waitingHint')}
-          data-testid="counter-waiting"
-        >
-          <span className={`ao-dot st-waiting${lc.waiting > 0 ? ' is-pulsing' : ''}`} />
-          <span className="ao-counter-label">{t('top.waiting')}</span>
-          <b data-testid="count-waiting">{lc.waiting}</b>
-        </button>
-        {lc.maybeWaiting > 0 ? (
-          <button type="button" className="ao-counter st-maybeWaiting is-button" onClick={() => jumpTo('maybeWaiting')} title={t('top.maybeHint')} data-testid="counter-maybe">
-            <span className="ao-dot st-maybeWaiting" />
-            <span className="ao-counter-label">{t('top.maybe')}</span>
-            <b data-testid="count-maybe">{lc.maybeWaiting}</b>
-          </button>
-        ) : null}
-        {lc.error > 0 ? (
-          <button type="button" className="ao-counter st-error is-button is-hot" onClick={() => jumpTo('error')} title={t('top.errorHint')} data-testid="counter-error">
-            <span className="ao-dot st-error" />
-            <span className="ao-counter-label">{t('top.error')}</span>
-            <b data-testid="count-error">{lc.error}</b>
-          </button>
-        ) : null}
-        {lc.delivered > 0 ? (
-          <button type="button" className="ao-counter st-delivered is-button is-hot" onClick={() => jumpTo('delivered')} title={t('top.deliveredHint')} data-testid="counter-delivered">
-            <span className="ao-dot st-delivered" />
-            <span className="ao-counter-label">{t('top.delivered')}</span>
-            <b data-testid="count-delivered">{lc.delivered}</b>
-          </button>
-        ) : null}
-        {lc.unconfirmed > 0 ? (
-          <span className="ao-counter st-unconfirmed" title={t('top.unconfirmedHint')}>
-            <span className="ao-dot st-unconfirmed" />
-            <span className="ao-counter-label">{t('top.unconfirmed')}</span>
-            <b data-testid="count-unconfirmed">{lc.unconfirmed}</b>
-          </span>
-        ) : null}
-        <span className="ao-counter st-idle" title={t('top.idleHint')}>
-          <span className="ao-dot st-idle" />
-          <span className="ao-counter-label">{t('top.idle')}</span>
-          <b data-testid="count-idle">{lc.calm}</b>
-        </span>
-        {demoCount > 0 ? (
-          <button
-            type="button"
-            className="ao-counter st-demo is-button"
-            onClick={() => officeActions().openDialog({ kind: 'settings', tab: 'office' })}
-            title={t('top.demoHint')}
-            data-testid="demo-indicator"
-          >
-            <span className="ao-counter-label">{t('top.demo', { n: demoCount })}</span>
-            <span className="ao-demo-short">{t('top.demoShort', { n: demoCount })}</span>
-          </button>
-        ) : null}
-      </div>
-
-      {signal && signalWords ? (
-        <span
-          className={`ao-signal is-${signal}`}
-          role="img"
-          aria-label={signalWords.line}
-          title={signalWords.line}
-          data-testid="signal-light"
-          data-level={signal}
-        >
-          <span className="ao-signal-dot" aria-hidden="true" />
-          <span className="ao-signal-label" aria-hidden="true">
-            {signalWords.label}
-          </span>
-        </span>
-      ) : null}
-
-
-      <div className="ao-top-actions">
-        <PhotoButton />
-        <button
-          type="button"
-          className="ao-btn"
-          onClick={() => officeActions().openPanel({ kind: 'team' })}
-          title={t('top.teamHint')}
-          data-testid="open-team"
-        >
-          <Icon name="team" size={14} />
-          {t('top.team')}
-        </button>
-        <button
-          type="button"
-          className={`ao-btn${widgetEnabled ? ' is-toggled' : ''}`}
-          aria-pressed={widgetEnabled}
-          disabled={widgetBusy}
-          data-testid="toggle-widget"
-          onClick={() => void toggleWidget()}
-          title={widgetEnabled ? t('top.widgetOnHint') : t('top.widgetOffHint')}
-        >
-          <Icon name="widget" size={14} />
-          {t('top.widget')}
-        </button>
-        <button
-          type="button"
-          className="ao-btn"
-          onClick={() => officeActions().openDialog({ kind: 'settings', tab: 'general' })}
-          title={t('top.settings')}
-          data-testid="open-settings"
-        >
-          <Icon name="gear" size={14} />
-          {t('top.settings')}
-        </button>
-        <button
-          type="button"
-          className={`ao-icon-btn${panelVisible ? ' is-toggled' : ''}`}
-          aria-pressed={panelVisible}
-          onClick={togglePanel}
-          data-testid="toggle-panel"
-          title={panelVisible ? t('top.panelHide') : t('top.panelShow')}
-          aria-label={panelVisible ? t('top.panelHide') : t('top.panelShow')}
-        >
-          <Icon name="sidebar" size={14} />
-        </button>
-      </div>
-    </header>
+function FeedButton(): React.JSX.Element {
+  const t = useT();
+  const open = useOffice((s) => s.ui.side.open && s.ui.side.tab === 'feed' && !s.ui.side.detailId);
+  return (
+    <div className="ao-float ao-feed-open">
+      <button
+        type="button"
+        className={`ao-tool-btn${open ? ' is-toggled' : ''}`}
+        aria-pressed={open}
+        onClick={() => officeActions().toggleSide('feed')}
+        title={t('feed.title')}
+        aria-label={t('feed.title')}
+        data-testid="open-feed"
+      >
+        <Icon name="bolt" size={16} />
+      </button>
+    </div>
   );
 }

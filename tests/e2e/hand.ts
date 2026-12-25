@@ -10,9 +10,9 @@ export interface Point {
   y: number;
 }
 
-type Which = Exclude<SceneWindow, 'board'>;
-export const ENGINE = { main: '__aoEngine', widget: '__aoWidgetEngine' } as const;
-export const CANVAS = { main: '[data-testid="office-canvas"]', widget: '[data-testid="widget-office"] canvas' } as const;
+type Which = SceneWindow;
+export const ENGINE = { main: '__aoEngine', widget: '__aoWidgetEngine', board: '__aoBoardEngine' } as const;
+export const CANVAS = { main: '[data-testid="office-canvas"]', widget: '[data-testid="widget-office"] canvas', board: '[data-testid="board"] > canvas' } as const;
 
 /** the main view (docs/tasks/V011.md A1, A9): from the front, looking down by this many degrees */
 export const FRONT_PITCH = 34;
@@ -21,7 +21,7 @@ export const FRONT_PITCH = 34;
 export interface EngineLike {
   getPose(): { yaw: number; pitch: number; scale: number | 'auto'; x: number; z: number };
   /** `w`, `h`: the size it works with, device px */
-  orbit: { home: boolean; busy: boolean; w: number; h: number };
+  orbit: { home: boolean; busy: boolean; w: number; h: number; step(dt: number): boolean; __told?: (dt: number) => void };
   pick(x: number, y: number): { kind: string; id?: string; bubble?: boolean } | null;
   agentScreenRect(id: string): { x: number; y: number; width: number; height: number } | null;
   gpu: { lost: boolean; canvas: { getContext(kind: string): { getExtension(name: string): { loseContext(): void; restoreContext(): void } | null } | null } };
@@ -112,7 +112,7 @@ export async function groundPoint(page: Page, which: Which = 'main', wanted: Poi
               }
             return best;
           },
-          [ENGINE[which], CANVAS[which], wanted, which === 'main' ? 12 : 5] as const
+          [ENGINE[which], CANVAS[which], wanted, which === 'widget' ? 5 : 12] as const
         )),
       { timeout: 15_000, message: 'a free place on the ground' }
     )
@@ -153,6 +153,8 @@ export async function notch(page: Page, dy: 100 | -100): Promise<number> {
 
 export interface Sample {
   t: number;
+  /** ms the island went on by since the notes began */
+  island: number;
   yaw: number;
   pitch: number;
 }
@@ -163,10 +165,21 @@ export function note(page: Page): Promise<void> {
     const g = globalThis as unknown as { __notes: { on: boolean; list: Sample[] }; __aoEngine: EngineLike; requestAnimationFrame(f: (t: number) => void): number };
     const notes = (g.__notes = { on: true, list: [] as Sample[] });
     const deg = 180 / Math.PI;
+    // the time the island itself went on by: every step of its camera, whatever the pictures cost
+    const orbit = g.__aoEngine.orbit;
+    let gone = 0;
+    if (!orbit.__told) {
+      const step = orbit.step.bind(orbit);
+      orbit.step = (dt: number) => {
+        orbit.__told!(dt);
+        return step(dt);
+      };
+    }
+    orbit.__told = (dt) => void (gone += dt * 1000);
     const look = (t: number): void => {
       if (!notes.on) return;
       const p = g.__aoEngine.getPose();
-      notes.list.push({ t, yaw: p.yaw * deg, pitch: p.pitch * deg });
+      notes.list.push({ t, island: gone, yaw: p.yaw * deg, pitch: p.pitch * deg });
       g.requestAnimationFrame(look);
     };
     g.requestAnimationFrame(look);
@@ -184,6 +197,15 @@ export async function noted(page: Page, what: string): Promise<Sample[]> {
   const at = (q: number): string => (gaps[Math.min(gaps.length - 1, Math.floor(gaps.length * q))] ?? 0).toFixed(1);
   console.log(`[park] ${what}: ${list.length} pictures, ms between two: middle ${at(0.5)}, 95% ${at(0.95)}, longest ${at(1)}`);
   return list;
+}
+
+/**
+ * The same way by the clock of the island: the steps its camera was given. Where pictures come fast that is
+ * the clock on the wall; a machine without a graphics card needs 140 to 450 ms for one, the island goes on
+ * by 50 ms at most, and there the wall says nothing about the hand.
+ */
+export function byIsland(list: Sample[]): Sample[] {
+  return list.map((s) => ({ ...s, t: s.island }));
 }
 
 /** the fastest it went over any tenth of a second, degrees a second */

@@ -1,4 +1,5 @@
 /** The camera around people, the heads at the edge of the picture, the button for the way home; and the system asking for less motion. */
+import { sleep } from '../lib.mjs';
 import { max, reach } from '../motion.mjs';
 import { need, Park } from './park.mjs';
 import { SEATED } from './steps.mjs';
@@ -21,7 +22,7 @@ piece('pan.shift', async ({ open, say }) => {
   const notes = [];
   for (const [what, hand] of /** @type {const} */ ([['right button', { button: 'right' }], ['Shift', { modifiers: 8 }]])) for (const dir of [1, -1]) {
     // from close by: while all of the island is in the window it stays where it is
-    await s.eval("__probe.engine().setPose({ yaw: 0.3, scale: 3, x: 0, y: 0.6, z: 0 }, 0)");
+    await s.eval("__probe.engine().setPose({ yaw: 0.3, scale: 5, x: 0, y: 0.6, z: 0 }, 0)");
     await s.stage.rest(600);
     const p = await s.stage.empty(0.5, 0.6);
     const O = '(() => { const p = __park.to(0, 0, 0); return p; })()';
@@ -186,14 +187,14 @@ piece('edge.missing edge.false edge.click', async ({ open, say, map }) => {
 
 // ---------------------------------------------------------------- the button for the way home
 
-/** the buttons of the corner by their names, and how strong the one for the way home is to the eye */
+/** the buttons of the corner by their names, and how strong the one for the way home is to the eye. A mixed colour is told as color(srgb …), from 0 to 1 */
 const HOME = `(() => {
   const all = [...document.querySelectorAll('.ao-office-controls button, .ao-office button')].filter((b, i, l) => l.indexOf(b) === i && b.getBoundingClientRect().width > 0);
   const name = (b) => (b.getAttribute('aria-label') ?? '') + '|' + b.title + '|' + b.innerText.trim();
   const now = all.filter((b) => /回到主视角|front view/i.test(name(b))), old = all.filter((b) => /适应窗口|fit to window/i.test(name(b)));
   const b = now[0];
   if (!b) return { now: 0, old: old.length };
-  const lum = (c) => { const m = c.match(/[\\d.]+/g)?.map(Number) ?? [0, 0, 0]; return { l: 0.3 * m[0] + 0.59 * m[1] + 0.11 * m[2], a: m[3] ?? 1 }; };
+  const lum = (c) => { const m = c.match(/[\\d.]+/g)?.map(Number) ?? [0, 0, 0]; if (c.startsWith('color(')) for (let i = 0; i < 3; i++) m[i] *= 255; return { l: 0.3 * m[0] + 0.59 * m[1] + 0.11 * m[2], a: m[3] ?? 1 }; };
   let op = 1, back = null;
   for (let q = b; q && q !== document.body; q = q.parentElement) { const c = getComputedStyle(q); op *= Number(c.opacity); const g = lum(c.backgroundColor); if (!back && g.a > 0.5) back = g; }
   const i = b.querySelector('svg, img, canvas') ?? b, ink = lum(getComputedStyle(i).color), r = b.getBoundingClientRect();
@@ -212,6 +213,8 @@ piece('home.button home.faint home.state', async ({ open, say }) => {
     // the mouse on the button changes its look
     await s.stage.mouse('mouseMoved', { x: 300, y: 3 });
     await s.stage.rest(600);
+    // here and below: its look fades on the browser's own clock (140 ms), which the rig does not move
+    await sleep(300);
     const at = await s.eval(HOME);
     need(at.now || at.old, 'no button for the way home');
     const same = (/** @type {any} */ h, /** @type {string} */ what) => {
@@ -242,6 +245,7 @@ piece('home.button home.faint home.state', async ({ open, say }) => {
       await s.stage.mouse('mouseMoved', { x: 300, y: 3 });
       await s.eval('document.activeElement?.blur()');
       await s.stage.rest(1800);
+      await sleep(300);
       const away = await s.eval(HOME);
       same(away, what);
       // under its old name there is nothing to compare: the button itself is the miss
@@ -257,6 +261,7 @@ piece('home.button home.faint home.state', async ({ open, say }) => {
       await s.stage.mouse('mouseMoved', { x: 300, y: 3 });
       await s.eval('document.activeElement?.blur()');
       await s.stage.rest(4500);
+      await sleep(300);
       const home = await s.eval(HOME);
       changes++;
       if (Math.abs(home.strength - at.strength) > 0.05 * at.strength) wrong++, notes.push(`home from ${what}: still strong`);

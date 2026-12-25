@@ -31,6 +31,9 @@ import { CLAUDE_CODE_DIALECT } from '../../sources/claudeCodeDialect';
 import type { SourceDialect } from '../../sources/sessionSource';
 import type { AgentPresence } from '../identity';
 
+/** a sleeping Mac wakes for a moment several times an hour: enough for more than a week of nights */
+const PAUSES_KEPT = 1000;
+
 export class RegistryStore {
   protected readonly clock: () => number;
   protected readonly platform: string;
@@ -58,6 +61,28 @@ export class RegistryStore {
   );
   /** sessionId -> last time a hook event was seen */
   protected readonly hookSeen = new Map<string, number>();
+  /** (v0.1.2) when the computer slept, oldest first: the sessions stood still as well, so it is no silence of theirs */
+  private readonly pauses: { from: number; to: number }[] = [];
+
+  /** The computer slept from `from` to `to`. */
+  slept(from: number, to: number): void {
+    if (to <= from) return;
+    this.pauses.push({ from, to });
+    while (this.pauses.length > PAUSES_KEPT) this.pauses.shift();
+  }
+
+  /** The clock was set back to `at`: no sleep is known of the time after it. */
+  clockBack(at: number): void {
+    while (this.pauses.length && this.pauses[this.pauses.length - 1]!.to > at) this.pauses.pop();
+  }
+
+  /** the moment at which `ms` have passed since `since`, without the time the computer slept */
+  protected awake(since: number, ms: number): number {
+    let end = since + ms;
+    for (const p of this.pauses) if (p.to > since && p.from < end) end += p.to - Math.max(p.from, since);
+    return end;
+  }
+
 
   protected initialLoaded = false;
   /** (WP10) units of work that ended during the history replay, verified after it */

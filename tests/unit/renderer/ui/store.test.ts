@@ -12,7 +12,7 @@ import {
   reconcileSelection,
   TOAST_LIMIT
 } from '../../../../src/renderer/src/store/reducers';
-import { clampPanelWidth, createOfficeStore, PANEL_MAX, PANEL_MIN } from '../../../../src/renderer/src/store/store';
+import { cardShown, clampPanelWidth, createOfficeStore, PANEL_MAX, PANEL_MIN } from '../../../../src/renderer/src/store/store';
 import { buildGroups, firstWaiting, navigableIds, OFFLINE_GROUP, presentCount } from '../../../../src/renderer/src/store/selectors';
 
 const NOW = 1_765_000_000_000;
@@ -207,7 +207,8 @@ describe('office store', () => {
     expect(store.getState().followId).toBe('c');
   });
 
-  it('addFeed toasts only toastable kinds when asked, max 3 toasts', () => {
+  // (v0.1.2, V012 A6) a finished turn is said too, two at a time; what does not fit is folded into one line
+  it('addFeed toasts only toastable kinds when asked; finished turns fold, the rest keep their three', () => {
     const store = readyStore();
     store.getState().addFeed(feed('f1', 'tool'), true);
     expect(store.getState().toasts).toHaveLength(0);
@@ -215,13 +216,101 @@ describe('office store', () => {
     expect(store.getState().toasts).toHaveLength(0);
     for (let i = 0; i < 5; i++) store.getState().addFeed(feed(`w${i}`, i % 2 ? 'error' : 'finished'), true);
     const toasts = store.getState().toasts;
-    expect(toasts).toHaveLength(3);
-    expect(toasts[0]?.feed?.id).toBe('w4');
+    expect(toasts.map((t) => t.feed?.id ?? t.id)).toEqual(['w4', 'done:more', 'w3', 'w1']);
     expect(toasts[0]?.level).toBe('success');
-    expect(toasts[1]?.level).toBe('error');
+    expect(toasts[1]?.more).toBe(2);
+    expect(toasts[2]?.level).toBe('error');
     expect(store.getState().feed).toHaveLength(7);
     store.getState().dismissToast(toasts[0]?.id ?? '');
-    expect(store.getState().toasts).toHaveLength(2);
+    expect(store.getState().toasts).toHaveLength(3);
+  });
+
+  // (v0.1.2, V012 C1, C3) the floating panel and the card next to a person
+  describe('the panel and the card', () => {
+  it('the card is back when the details of the chosen person are put away, by either way', () => {
+    const store = three();
+    for (const away of ['closeDetail', 'closeSide'] as const) {
+      store.getState().select('a');
+      store.getState().showDetail('a');
+      expect(cardShown(store.getState())).toBe(false);
+      store.getState()[away]();
+      expect(store.getState().selectedId).toBe('a');
+      expect(cardShown(store.getState())).toBe(true);
+    }
+  });
+    const three = (): ReturnType<typeof readyStore> => {
+      const store = readyStore();
+      store.getState().applyUpdate(update(5, { full: [agent('a'), agent('b'), agent('gone', { status: 'offline' })] }));
+      return store;
+    };
+
+    it('the panel starts closed, opens on a page, and the same button closes it again', () => {
+      const store = three();
+      expect(store.getState().ui.side).toEqual({ open: false, tab: 'people', pinned: false, detailId: null });
+      store.getState().toggleSide('feed');
+      expect(store.getState().ui.side).toMatchObject({ open: true, tab: 'feed' });
+      store.getState().toggleSide('people');
+      expect(store.getState().ui.side).toMatchObject({ open: true, tab: 'people' });
+      store.getState().toggleSide('people');
+      expect(store.getState().ui.side.open).toBe(false);
+    });
+
+    it('choosing somebody brings their card up; choosing nobody takes it away', () => {
+      const store = three();
+      store.getState().select('a');
+      expect(cardShown(store.getState())).toBe(true);
+      store.getState().select('b');
+      expect(cardShown(store.getState())).toBe(true);
+      store.getState().select(null);
+      expect(cardShown(store.getState())).toBe(false);
+    });
+
+    it('details open the panel on that person and the card gives way; another choice brings a card back', () => {
+      const store = three();
+      store.getState().select('a');
+      store.getState().showDetail('a');
+      expect(store.getState().ui.side).toMatchObject({ open: true, detailId: 'a' });
+      expect(cardShown(store.getState())).toBe(false);
+      store.getState().select('b');
+      expect(store.getState().ui.side.detailId).toBe('a');
+      expect(cardShown(store.getState())).toBe(true);
+      store.getState().closeDetail();
+      expect(store.getState().ui.side).toMatchObject({ open: true, detailId: null });
+    });
+
+    it('details of somebody unknown are not opened, and go when the person goes', () => {
+      const store = three();
+      store.getState().showDetail('nobody');
+      expect(store.getState().ui.side.open).toBe(false);
+      store.getState().showDetail('b');
+      store.getState().applyUpdate(update(6, { removed: ['b'] }));
+      expect(store.getState().ui.side).toMatchObject({ open: true, detailId: null });
+    });
+
+    it('a click on the canvas that chose nobody puts an unpinned panel away, never a pinned one', () => {
+      const store = three();
+      store.getState().openSide('people');
+      store.getState().select('a');
+      store.getState().canvasTap();
+      expect(store.getState().ui.side.open).toBe(true); // the click chose somebody
+      store.getState().select(null);
+      store.getState().canvasTap();
+      expect(store.getState().ui.side.open).toBe(false);
+      store.getState().openSide('people');
+      store.getState().setSidePinned(true);
+      store.getState().canvasTap();
+      expect(store.getState().ui.side.open).toBe(true);
+    });
+
+    it('a group is folded and opened by hand, whichever way it started', () => {
+      const store = three();
+      store.getState().toggleGroup('offline', true);
+      expect(store.getState().ui.collapsedGroups.offline).toBe(false);
+      store.getState().toggleGroup('working', false);
+      expect(store.getState().ui.collapsedGroups.working).toBe(true);
+      store.getState().toggleGroup('working');
+      expect(store.getState().ui.collapsedGroups.working).toBe(false);
+    });
   });
 
   it('closing the dialog also closes the hooks preview', () => {

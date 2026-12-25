@@ -505,15 +505,29 @@ export class Orbit {
     this.settleIfCalm();
   }
 
-  /** px of the screen: right under the hand; beyond the end it gives a little */
-  pan(dx: number, dy: number): void {
+  /**
+   * px of the screen: right under the hand; beyond the end it gives a little. `ox`, `oy`: where that hand
+   * is now (px from the middle of the window, up = +). While the size is still on its way it changes
+   * around the hand, wherever that goes
+   */
+  pan(dx: number, dy: number, ox: number, oy: number): void {
     if (this.fixed) return;
     this.leave();
     this.halt();
+    const { hold } = this;
     const { scale } = this.view;
-    this.y ??= this.middle();
-    this.shift(this.overX - dx / scale, this.overY + dy / scale);
     const wanted = this.wanted();
+    this.y ??= this.middle();
+    if (hold.on) {
+      // the picture as it is, held at another place of it: where the hand was before this
+      const k = 1 / wanted - 1 / scale;
+      this.shift((hold.x - ox + dx) * k, (hold.y - oy - dy) * k);
+      hold.x = ox;
+      hold.y = oy;
+    }
+    // around a place that is held the middle goes as far as it will at the size that is wanted
+    const px = hold.on ? wanted : scale;
+    this.shift(this.overX - dx / px, this.overY + dy / px);
     this.keep(wanted);
     // the hand is as far beyond the end as the wish is; the wish itself goes no further than where the end is reached
     const f = this.frame(this.around.at, this.tilt.at);

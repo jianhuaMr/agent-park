@@ -12,15 +12,10 @@ import { spawn as nodeSpawn } from 'node:child_process';
 import { readdirSync, statSync, unlinkSync } from 'node:fs';
 import { chmod, mkdir, unlink, writeFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
-import { nativeSessionId, providerOf } from '@shared/provider';
-import { resumeArgs, resumeProgram } from '@shared/resume';
+import { providerOf } from '@shared/provider';
+import { isSafeSessionId, resumeArgs, resumeProgram } from '@shared/resume';
 
-const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
-
-/** The id the tool itself knows (our `codex:` / `agy:` prefix aside) is a plain token. */
-export function isSafeSessionId(id: string): boolean {
-  return SESSION_ID_RE.test(nativeSessionId(id));
-}
+export { isSafeSessionId };
 
 /** POSIX single-quoting: safe for any string. */
 export function shellSingleQuote(s: string): string {

@@ -7,6 +7,7 @@
  * a request open, an error).
  */
 import type { CollabBeatKind } from '../../../../../shared/collab';
+import type { MemoryNote, ParkMemory } from '../../../../../shared/parkMemory';
 import type { AgentId } from '../../../../../shared/types';
 
 /** things that come and go or move; each is one model of art/props.ts */
@@ -23,7 +24,26 @@ export type PropKind =
   | 'sandwich'
   | 'duck' // swimming
   | 'duckWalk' // the same duck on land, waddling
-  | 'paper'; // a sheet on the ground or in the air
+  | 'paper' // a sheet on the ground or in the air
+  // ---- v0.1.2 (docs/tasks/V012.md). Until its model is made, each of these is drawn as a small stand-in
+  | 'sign' // a small wooden board: a project's name is written on it (Stage.signs), and is as wide as its tint says
+  | 'cup' // a mug, standing or in a hand
+  | 'apple' | 'riceBall' | 'cookie' | 'melon' // what a picnic basket gives besides sandwiches
+  | 'crumbs' // what is left of a picnic
+  | 'birdSit' // a small bird on its feet: pitch > 0 = it pecks
+  | 'stone' // a pebble that skips over the pond
+  | 'boat' // a paper boat
+  | 'frog'
+  | 'squirrel' // tint = what it does: SQUIRREL.run or SQUIRREL.sit (art/props.ts)
+  | 'acorn'
+  | 'butterfly' // tint = its colour and how far the wings are open: butterflyTint(colour, open) (art/props.ts)
+  | 'board' // a chess board with its pieces
+  | 'worn' // a patch of pressed grass, flat on the ground: fade says how faint
+  | 'trail' // a short stretch of a trodden path, flat on the ground, along +z
+  | 'keepBooks' | 'keepCushion' | 'keepFlask' | 'keepPlant' | 'keepHat' | 'keepToy' // what somebody leaves at their place
+  | 'sapling' // tint = how far it has grown, 0 … 5
+  | 'duckling' // swimming
+  | 'door'; // the small door in the big tree, at TREE_DOOR: tint = how far it is open, doorTint(open) (the closed one is part of the tree)
 
 export interface Prop {
   kind: PropKind;
@@ -41,7 +61,26 @@ export interface Prop {
 }
 
 /** what the pointer can touch besides people */
-export type TouchKind = 'tree' | 'pond' | 'basket' | 'duck' | 'folders';
+export type TouchKind =
+  | 'tree' | 'pond' | 'basket' | 'duck' | 'folders'
+  // ---- v0.1.2
+  | 'perch' // somewhere I can sit: a bench, the ring under the tree, a blanket, my own seat (index: which one)
+  | 'birds' // the birds on the ground or on a back rest
+  | 'frog'
+  | 'door'
+  | 'photo'; // a photo on the line (index: which one, 0 = the newest)
+
+/** a project's board: where it stands, and what is written over it (the engine writes, never the photo) */
+export interface Sign {
+  /** the middle of the board */
+  x: number;
+  y: number;
+  z: number;
+  text: string;
+  /** which board it is (`signFace` in art/props.ts), and how much of it is not there: 0 = it stands, 1 = gone */
+  tint: number;
+  fade: number;
+}
 export interface Touch {
   kind: TouchKind;
   /** which one: tree number (0 = the big one), blanket number, duck number; 0 otherwise */
@@ -69,8 +108,8 @@ export interface Touch {
  * `calm` (focus mode, and also set with reduced motion): no planes, no strolls, no waving. People
  * still walk to where their state wants them and bring their folders, and the pointer is answered.
  *
- * A second screen gets all of this without the pointer: it steps its own ParkSim with the same
- * states and calls `play` for the same moments. The widget (map kind 'widget') gets `props` with smoke
+ * A second screen gets all of this without the pointer, and without the pastimes (`leisure`): it steps
+ * its own ParkSim with the same states and calls `play` for the same moments. The widget (map kind 'widget') gets `props` with smoke
  * only and no `touches`; every method below answers false or does nothing there. Whoever only draws
  * portraits (queue, status bar) needs nothing of this.
  */
@@ -120,9 +159,9 @@ export interface Stage {
   /**
    * Let go. They keep the speed of that moment and land on the nearest free ground of the island; from
    * the middle of the water, or from beyond the edge, they glide there first. No fixed time: about
-   * 0.4 s on open ground.
+   * 0.4 s on open ground. `yaw`: the way to whoever looks at the picture (as in `gather`).
    */
-  drop(): void;
+  drop(yaw?: number): void;
 
   /**
    * A live moment of the record, by the record's own kind (engine/api.ts OfficeBeat); false: not played.
@@ -156,4 +195,31 @@ export interface Stage {
   readonly gathered: boolean;
   /** the newest delivery on my table, for a click on the pile */
   readonly topFolder: AgentId | null;
+
+  // ------------------------------------------------------------------ v0.1.2 (docs/tasks/V012.md)
+
+  /** the boards of the projects that have people here, appended to `out` */
+  signs(out: Sign[]): void;
+  /**
+   * Whether somebody watches: the main window is in front and can be seen. Off: nobody begins anything
+   * of their own, everybody comes to rest where they are within 3 s, and `moving` is false then.
+   */
+  live(on: boolean): void;
+  /**
+   * How much free people do of their own accord. On, as it is from the start: all of it (pastimes.ts). Off, for the
+   * second screen: a stroll now and then, as in v0.1.1, so that it rests most of the time.
+   */
+  leisure(on: boolean): void;
+  /** the pointer moved over the picture (epoch ms): for a while people change what they do more often. `yaw`: the way to whoever looks (as in `gather`) */
+  attend(now: number, yaw?: number): void;
+  /** the user is back after a long time away: one or two who are free look up and wave towards `yaw` (as in `gather`) */
+  welcome(yaw: number): void;
+  /** the pointer rests on somebody: if they are free they look up towards `yaw` for a moment; false: they do not */
+  notice(id: AgentId, yaw: number): boolean;
+  /** what the island remembers, whenever it changed; null: nothing. True: something in the park looks different now */
+  remember(memory: ParkMemory | null, now?: number): boolean;
+  /** what is new to remember since the last call, appended to `out` */
+  notes(out: MemoryNote[]): void;
+  /** the photo of the line that was touched last (`touch('photo', index)`): its id in the memory, once */
+  takePhotoId(): string | null;
 }

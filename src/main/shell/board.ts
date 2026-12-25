@@ -1,5 +1,5 @@
 /**
- * Board mode (UI name 副屏模式, docs/BOARD.md): the office, read-only and chrome-free, on a chosen
+ * Board mode (UI name 副屏模式, docs/BOARD.md): the office without panels and buttons, on a chosen
  * display. Pure logic, Electron-free (unit-tested): which display, how to find it again after a
  * reconnect, and the off / shown / waiting state machine. boardController.ts runs the effects.
  *
@@ -55,12 +55,21 @@ export function matchDisplay(saved: BoardDisplayRef, displays: readonly DisplayI
   return null;
 }
 
-/** The display the board would use if nothing was chosen: non-primary, external first, then larger, then lower id. */
+/**
+ * (v0.1.2) A tablet lent to the computer as a display: on macOS an iPad is named "Sidecar Display",
+ * in the language of the system. It stands beside the work, and nobody works on it: the board's best place.
+ */
+export function isTablet(d: Pick<DisplayInfo, 'label'>): boolean {
+  return /sidecar|\bipad\b|随航|隨航/i.test(d.label);
+}
+
+/** The display the board would use if nothing was chosen: non-primary, external first, a tablet before others, then larger, then lower id. */
 export function bestCandidate(displays: readonly DisplayInfo[]): DisplayInfo | null {
   const list = displays.filter((d) => !d.primary);
   list.sort(
     (a, b) =>
       Number(a.internal) - Number(b.internal) ||
+      Number(isTablet(b)) - Number(isTablet(a)) ||
       b.bounds.width * b.bounds.height - a.bounds.width * a.bounds.height ||
       a.id - b.id
   );

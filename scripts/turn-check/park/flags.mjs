@@ -9,11 +9,13 @@ const piece = (rows, run) => PIECES.push({ rows, run });
 const SITS = "__park.actors().filter((a) => /^a\\d/.test(a.id)).every((a) => !a.outside && a.spot && a.spot === a.goal)";
 /**
  * The flags and sticks of the picture, each by the pixels that change when it alone is left out:
- * [kind, px, height, width, whose row it stands in]. `near`: only that person's.
+ * [kind, px, height, width, whose row it stands in]. `near`: only that person's. Whose it is the simulation
+ * says: the outer ones of a row may be nearer to a neighbour. Whether its middle is, is asked by flag.whose.
  */
 const EACH = (/** @type {string} */ near = '') => `(() => {
   const all = __park.props().filter((p) => p.kind === 'flag' || p.kind === 'stick');
-  const whose = (p) => __park.actors().filter((q) => q.kind === 'agent' && q.spot).sort((q, r) => Math.hypot(q.x - p.x, q.z - p.z) - Math.hypot(r.x - p.x, r.z - p.z))[0]?.id;
+  const rows = __park.sim().plays.flags;
+  const whose = (p) => { for (const [id, s] of rows.sets) if (s.row && !s.stale) for (let i = 0; i < s.total; i++) { const [x, z] = rows.place(s.row, s.total, i); if (Math.hypot(x - p.x, z - p.z) < 1e-6) return id; } };
   return all.map((p) => [p, whose(p)]).filter(([, id]) => !${JSON.stringify(near)} || id === ${JSON.stringify(near)}).map(([p, id]) => {
     const s = __park.e().orbit.view.scale / __park.e().orbit.view.dpr;
     const q = __park.to(p.x, 0.32, p.z);
@@ -45,6 +47,11 @@ piece('flag.count', async ({ open, say }) => {
       /** @type {[string, number, number, number, string][]} */
       const each = await s.eval(EACH());
       if (!yaw) for (const [kind, , , , id] of each) {
+        // one that stands in nobody's row is one too many
+        if (!id) {
+          diff++, notes.push(`a ${kind} in nobody's row`);
+          continue;
+        }
         const r = rows.get(id) ?? { flag: 0, stick: 0, seen: new Set(), all: 0 };
         r[/** @type {'flag' | 'stick'} */ (kind)]++;
         rows.set(id, r);

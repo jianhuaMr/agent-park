@@ -1,28 +1,76 @@
 /**
- * Right side panel: agent list on top (compact when an agent is selected) and the detail
- * of the selected agent below; (v0.3.0) with nobody selected, 【今天】 below the list. Resizable (320–520px) and collapsible on wide windows; an
- * overlay drawer below 1100px.
+ * (v0.1.2) The panel floating at the right edge of the canvas (docs/tasks/V012.md C3): closed
+ * until asked for; two pages, 同事 and 动态, or one person's details; pin and close at the top
+ * right. In a wide window it stands beside the park (the canvas makes room, App.tsx); in a narrow
+ * one it lies over it. Unpinned, a click on the canvas puts it away.
  */
-import { useRef } from 'react';
-import { clampPanelWidth, officeActions, useOffice } from '../../store/store';
+import { useEffect, useRef, type ReactNode } from 'react';
+import { clampPanelWidth, officeActions, useOffice, type SideTab } from '../../store/store';
 import { useT } from '../hooks';
+import { ActivityPage } from './ActivityPage';
 import { AgentDetail } from './AgentDetail';
 import { AgentList } from './AgentList';
 import { Icon } from './Icon';
-import { TodayPanel } from './TodayPanel';
+
+/** pin and close: the same two at the top right of every page of the panel */
+export function SideControls(): React.JSX.Element {
+  const t = useT();
+  const pinned = useOffice((s) => s.ui.side.pinned);
+  return (
+    <>
+      <button
+        type="button"
+        className={`ao-icon-btn sm${pinned ? ' is-toggled' : ''}`}
+        aria-pressed={pinned}
+        onClick={() => officeActions().setSidePinned(!pinned)}
+        title={pinned ? t('side.unpin') : t('side.pin')}
+        aria-label={pinned ? t('side.unpin') : t('side.pin')}
+        data-testid="side-pin"
+      >
+        <Icon name="pin" size={14} />
+      </button>
+      <button type="button" className="ao-icon-btn sm" onClick={() => officeActions().closeSide()} title={`${t('common.close')} (Esc)`} aria-label={t('common.close')} data-testid="side-close">
+        <Icon name="close" size={14} />
+      </button>
+    </>
+  );
+}
+
+/** `aside`: what stands at the right, before pin and close */
+export function SideHead({ children, aside }: { children: ReactNode; aside?: ReactNode }): React.JSX.Element {
+  return (
+    <div className="ao-side-head">
+      {children}
+      <span className="ao-side-gap" />
+      {aside}
+      <SideControls />
+    </div>
+  );
+}
+
+const TABS: readonly { tab: SideTab; label: 'list.title' | 'feed.title' }[] = [
+  { tab: 'people', label: 'list.title' },
+  { tab: 'feed', label: 'feed.title' }
+];
 
 export function SidePanel({ narrow }: { narrow: boolean }): React.JSX.Element | null {
   const t = useT();
   const width = useOffice((s) => s.ui.panelWidth);
-  const collapsed = useOffice((s) => s.ui.panelCollapsed);
-  const drawerOpen = useOffice((s) => s.ui.drawerOpen);
-  const selected = useOffice((s) => (s.selectedId ? s.agents[s.selectedId] : undefined));
+  const side = useOffice((s) => s.ui.side);
+  const detail = useOffice((s) => (s.ui.side.detailId ? s.agents[s.ui.side.detailId] : undefined));
   const drag = useRef<{ startX: number; startW: number } | null>(null);
+  // the divider can go away in the hand (Esc, a narrow window): nobody is told of the release then
+  useEffect(
+    () => () => {
+      drag.current = null;
+      document.body.classList.remove('is-resizing');
+    },
+    [side.open, narrow]
+  );
 
-  if (narrow ? !drawerOpen : collapsed) return null;
+  if (!side.open) return null;
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>): void => {
-    if (narrow) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
     drag.current = { startX: e.clientX, startW: width };
@@ -30,6 +78,8 @@ export function SidePanel({ narrow }: { narrow: boolean }): React.JSX.Element | 
   };
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>): void => {
     if (!drag.current) return;
+    // the button went up where nobody told us
+    if (e.buttons === 0) return onPointerUp();
     officeActions().setPanelWidth(clampPanelWidth(drag.current.startW + (drag.current.startX - e.clientX)));
   };
   const onPointerUp = (): void => {
@@ -37,15 +87,11 @@ export function SidePanel({ narrow }: { narrow: boolean }): React.JSX.Element | 
     document.body.classList.remove('is-resizing');
   };
 
-  const panel = (
-    <aside
-      className={`ao-panel${narrow ? ' is-drawer' : ''}${selected ? ' has-selection' : ' has-today'}`}
-      style={narrow ? undefined : { width }}
-      data-testid="side-panel"
-    >
+  return (
+    <aside className={`ao-side${side.pinned ? ' is-pinned' : ''}`} style={narrow ? undefined : { width }} data-testid="side-panel" data-tab={detail ? 'detail' : side.tab}>
       {narrow ? null : (
         <div
-          className="ao-panel-resize"
+          className="ao-side-resize"
           role="separator"
           aria-orientation="vertical"
           aria-valuemin={320}
@@ -58,61 +104,40 @@ export function SidePanel({ narrow }: { narrow: boolean }): React.JSX.Element | 
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerUp}
-          onDoubleClick={() => officeActions().setPanelWidth(380)}
+          onLostPointerCapture={onPointerUp}
+          onDoubleClick={() => officeActions().setPanelWidth(360)}
           onKeyDown={(e) => {
             if (e.key === 'ArrowLeft') officeActions().setPanelWidth(width + 16);
             if (e.key === 'ArrowRight') officeActions().setPanelWidth(width - 16);
           }}
         />
       )}
-      <div className="ao-panel-head">
-        <span className="ao-panel-title">
-          <Icon name="user" size={14} />
-          {t('list.title')}
-        </span>
-        <AgentCount />
-        <button
-          type="button"
-          className="ao-icon-btn sm"
-          onClick={() => (narrow ? officeActions().setDrawerOpen(false) : officeActions().setPanelCollapsed(true))}
-          title={t('panel.collapse')}
-          aria-label={t('panel.collapse')}
-        >
-          <Icon name={narrow ? 'close' : 'chevronRight'} size={14} />
-        </button>
-      </div>
-      <div className="ao-panel-list">
-        <AgentList compact={!!selected} />
-      </div>
-      {selected ? (
-        <div className="ao-panel-detail">
-          <AgentDetail agent={selected} />
-        </div>
+      {detail ? (
+        <AgentDetail key={detail.id} agent={detail} />
       ) : (
-        // (v0.3.0) nobody selected: 【今天】
-        <div className="ao-panel-detail ao-panel-today">
-          <TodayPanel />
-        </div>
+        <>
+          <SideHead>
+            <div className="ao-side-tabs" role="tablist">
+              {TABS.map(({ tab, label }) => (
+                <button
+                  key={tab}
+                  type="button"
+                  role="tab"
+                  aria-selected={side.tab === tab}
+                  className={`ao-side-tab${side.tab === tab ? ' is-active' : ''}`}
+                  onClick={() => officeActions().openSide(tab)}
+                  data-testid={`side-tab-${tab}`}
+                >
+                  {t(label)}
+                </button>
+              ))}
+            </div>
+          </SideHead>
+          <div className="ao-side-body" role="tabpanel">
+            {side.tab === 'people' ? <AgentList /> : <ActivityPage />}
+          </div>
+        </>
       )}
     </aside>
-  );
-
-  if (!narrow) return panel;
-  return (
-    <>
-      <div className="ao-drawer-scrim" onClick={() => officeActions().setDrawerOpen(false)} aria-hidden="true" />
-      {panel}
-    </>
-  );
-}
-
-function AgentCount(): React.JSX.Element {
-  const total = useOffice((s) => s.order.length);
-  const present = useOffice((s) => s.stats.total - s.stats.offline);
-  return (
-    <span className="ao-panel-count" title={`${present} / ${total}`}>
-      {present}
-      <span className="ao-dim">/{total}</span>
-    </span>
   );
 }

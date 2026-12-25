@@ -2,25 +2,12 @@
  * The window put away and taken out again, made larger and smaller, and the switch for less motion, while
  * the park is busy (docs/tasks/V011.md D9, E1, E11, E17).
  *
- * Here the page learns from its window whether it is on view, as without Playwright (`hearsItsWindow`):
+ * Here the page learns from its window whether it is on view, as without Playwright (helpers.ts `hearsItsWindow`):
  * the other tests tell it themselves (helpers.ts `setPageHidden`).
  */
 import type { Page } from '@playwright/test';
 import { atRest, backHome, CANVAS, drag, expectNothingPainted, expectPicture, groundPoint, openPark, turnAway, viewOf, type EngineLike, type Point } from './hand';
-import { agentsOf, collectPageErrors, expect, personOf, personPoint, sceneState, setWindowSize, test, type LaunchedApp } from './helpers';
-
-/**
- * Playwright tells Chromium that every page it is attached to has the focus, and such a page is on view
- * whatever its window does. Only the session that said so can take it back, and that one is Playwright's own:
- * there is no public way to it. Should it move in another version, the tests here stop at `outOfSight`.
- */
-async function hearsItsWindow(page: Page): Promise<void> {
-  interface Impl {
-    delegate: { _mainFrameSession: { _client: { send(method: string, params: object): Promise<unknown> } } };
-  }
-  const { _connection } = page as unknown as { _connection: { toImpl(o: unknown): Impl } };
-  await _connection.toImpl(page).delegate._mainFrameSession._client.send('Emulation.setFocusEmulationEnabled', { enabled: false });
-}
+import { agentsOf, collectPageErrors, expect, hearsItsWindow, personOf, personPoint, sceneState, setWindowSize, test, type LaunchedApp } from './helpers';
 
 type Way = 'hidden' | 'minimised';
 /** it is the window manager that minimises, and the virtual screen of a Linux machine in the cloud has none */
@@ -219,26 +206,29 @@ test('minimised before my walk begins: I stay; in the middle of it: I am there w
   const home = await placeOf(page, '@me');
   const at = await groundPoint(page, 'main', { x: 0.62, y: 0.6 });
 
-  // the first step comes 240 ms after the click (E1): the window has to be away before that
-  await page.evaluate(() => {
-    const g = globalThis as unknown as { __up: number; __away: number; performance: { now(): number }; document: { hidden: boolean; addEventListener(t: string, f: () => void, o?: boolean): void } };
-    g.document.addEventListener('pointerup', () => (g.__up = g.performance.now()), true);
-    g.document.addEventListener('visibilitychange', () => g.document.hidden && (g.__away = g.performance.now()), true);
-  });
-  await page.mouse.move(at.x, at.y);
-  await page.mouse.down();
-  await Promise.all([page.mouse.up(), putAway(app, 'minimised')]);
-  await outOfSight(page);
-  const late = await page.evaluate(() => {
-    const g = globalThis as unknown as { __up: number; __away: number };
-    return g.__away - g.__up;
-  });
-  console.log(`[park] the window was away ${late.toFixed(0)} ms after the click`);
-  expect(late, 'away before the first step').toBeLessThan(240);
-  await page.waitForTimeout(4_000);
-  await takeOut(app, page, 'minimised');
-  await page.waitForTimeout(2_000);
-  expect(apart(await placeOf(page, '@me'), home), 'I stayed').toBeLessThan(0.1);
+  // the way into the Dock takes macOS longer than those 240 ms: there I have set out before the window is away
+  if (process.platform !== 'darwin') {
+    // the first step comes 240 ms after the click (E1): the window has to be away before that
+    await page.evaluate(() => {
+      const g = globalThis as unknown as { __up: number; __away: number; performance: { now(): number }; document: { hidden: boolean; addEventListener(t: string, f: () => void, o?: boolean): void } };
+      g.document.addEventListener('pointerup', () => (g.__up = g.performance.now()), true);
+      g.document.addEventListener('visibilitychange', () => g.document.hidden && (g.__away = g.performance.now()), true);
+    });
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await Promise.all([page.mouse.up(), putAway(app, 'minimised')]);
+    await outOfSight(page);
+    const late = await page.evaluate(() => {
+      const g = globalThis as unknown as { __up: number; __away: number };
+      return g.__away - g.__up;
+    });
+    console.log(`[park] the window was away ${late.toFixed(0)} ms after the click`);
+    expect(late, 'away before the first step').toBeLessThan(240);
+    await page.waitForTimeout(4_000);
+    await takeOut(app, page, 'minimised');
+    await page.waitForTimeout(2_000);
+    expect(apart(await placeOf(page, '@me'), home), 'I stayed').toBeLessThan(0.1);
+  }
 
   await page.mouse.click(at.x, at.y);
   await expect.poll(async () => apart(await placeOf(page, '@me'), home), { timeout: 10_000, message: 'on my way' }).toBeGreaterThan(0.3);
