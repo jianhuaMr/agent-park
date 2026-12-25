@@ -24,6 +24,9 @@ export interface Cup {
   /** where it comes from, and since when (sim time); null: it is there */
   from: Place | null;
   since: number;
+  /** how it stands where it is put down, and how it stood when it left: its handle never jumps */
+  yaw: number;
+  was: number;
   tint: number;
   /** nobody has it any more, since then (sim time) */
   left: number | null;
@@ -34,6 +37,13 @@ const where = (p: Place, out: Held): Held => {
   if ('a' in p) return heldAt(p.a, p.hand, GRIP.up, GRIP.ahead, out);
   return Object.assign(out, { x: p.x, y: p.y, z: p.z, yaw: 0 });
 };
+/** how it is turned now: with the hand that has it; put down, it stays as it was */
+const turned = (c: Cup, t: number): number => {
+  const to = 'a' in c.at ? where(c.at, p1).yaw : c.yaw;
+  if (!c.from) return to;
+  const by = Math.atan2(Math.sin(to - c.was), Math.cos(to - c.was));
+  return c.was + by * ease(Math.min(1, (t - c.since) / CUP_S));
+};
 /** it is the figure's own mug that shows it */
 const own = (c: Cup): boolean => c.from === null && 'a' in c.at && c.at.hand === 'right';
 
@@ -42,11 +52,12 @@ export class Cups {
 
   /** `a` has a cup in that hand from now on */
   give(a: Actor, hand: Hold, t: number, tint = 0): Cup {
-    const c: Cup = { owner: a, at: { a, hand }, from: null, since: t, tint, left: null };
+    const c: Cup = { owner: a, at: { a, hand }, from: null, since: t, yaw: where({ a, hand }, p1).yaw, was: 0, tint, left: null };
     this.list.push(c);
     return c;
   }
   move(c: Cup, to: Place, t: number): void {
+    c.was = c.yaw = turned(c, t);
     c.from = c.at;
     c.at = to;
     c.since = t;
@@ -103,7 +114,7 @@ export class Cups {
         const u = ease(Math.min(1, (t - c.since) / CUP_S));
         [x, y, z] = [f.x + (x - f.x) * u, f.y + (y - f.y) * u + Math.sin(u * Math.PI) * 0.05, f.z + (z - f.z) * u];
       }
-      out.put('cup', x, y, z, 0, 0, 0, 1, c.left === null ? 0 : Math.min(1, (t - c.left) / FADE_S), c.tint);
+      out.put('cup', x, y, z, turned(c, t), 0, 0, 1, c.left === null ? 0 : Math.min(1, (t - c.left) / FADE_S), c.tint);
     }
   }
 }

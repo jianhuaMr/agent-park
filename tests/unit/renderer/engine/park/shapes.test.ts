@@ -1,8 +1,10 @@
 /** How the models are made: round where one can come close, closed, nothing over the edge of the island. */
 import { describe, expect, it } from 'vitest';
+import { cupOn } from '../../../../../src/renderer/src/engine/park/art/cup';
 import { crownMeshes, joined, sceneryMesh } from '../../../../../src/renderer/src/engine/park/art/scenery';
-import { personMesh } from '../../../../../src/renderer/src/engine/park/art/person';
+import { B, newPose, personMesh, poseAt, setBones } from '../../../../../src/renderer/src/engine/park/art/person';
 import type { V3 } from '../../../../../src/renderer/src/engine/park/render/math';
+import { MAX_BONES } from '../../../../../src/renderer/src/engine/park/render/bones';
 import { AFAR, around, LINE, Mesher, NEARBY, PAINT, RIM, VERT, type MeshData } from '../../../../../src/renderer/src/engine/park/render/mesher';
 import { CORNER, packing, STROKE } from '../../../../../src/renderer/src/engine/park/render/pack';
 import { atOnce } from '../../../../../src/renderer/src/engine/park/later';
@@ -35,8 +37,8 @@ describe('round things', () => {
   it('have so many corners that no edge shows from as close as one gets, and no more than they need', () => {
     for (const r of [0.02, 0.07, 0.15, 0.3, 0.6, 1, 2.1, 4]) {
       const n = around(r);
-      expect(r * (1 - Math.cos(Math.PI / n)) * CLOSEST, `${r} m`).toBeLessThan(1);
-      if (n > 8) expect(r * (1 - Math.cos(Math.PI / (n - 1))) * CLOSEST, `${r} m`).toBeGreaterThan(0.7);
+      expect(r * (1 - Math.cos(Math.PI / n)) * CLOSEST, `${r} m`).toBeLessThan(0.3);
+      if (n > 8) expect(r * (1 - Math.cos(Math.PI / (n - 1))) * CLOSEST, `${r} m`).toBeGreaterThan(0.2);
     }
   });
   const way = [0, 1, 2, 3, 4].map((k): V3 => [Math.sin(k * 0.7) * 0.8, -k * 0.3, k * 0.2]);
@@ -219,6 +221,67 @@ describe('packed for the graphics card', () => {
           expect(astray).toBe(0);
           if (d === still) expect(p.level).toBeGreaterThan(100);
         }
+    }
+  });
+});
+
+describe('hands', () => {
+  // cups, papers and food are placed against a ball of 5 cm at the end of the arm: a finger that leaves it toward them comes through
+  it('do not reach further toward what they hold than the ball things are placed against', () => {
+    for (const seed of [1, 7, 20, 33, 46]) {
+      const { verts: v, afar } = personMesh(appearanceFor(seed));
+      for (const list of [v, afar!]) {
+        let n = 0;
+        for (let i = 0; i < list.length; i += VERT) {
+          if ((list[i + 14] !== B.foreL && list[i + 14] !== B.foreR) || list[i + 1]! > -0.17) continue;
+          n++;
+          expect(list[i + 2], `${seed} forward`).toBeLessThan(0.05);
+          expect(list[i + 1], `${seed} down`).toBeGreaterThan(-0.2555);
+          expect(Math.abs(list[i]!), `${seed} aside`).toBeLessThan(0.055);
+        }
+        expect(n).toBeGreaterThan(50);
+      }
+    }
+  });
+});
+
+describe('sand', () => {
+  it('is all painted as level ground, also where a way sinks to the grass at the end of the lawn', () => {
+    const { verts: v } = sceneryMesh(PARK_MAP);
+    let n = 0;
+    for (let i = 0; i < v.length; i += VERT) {
+      if (v[i + 15] !== PAINT.sand || v[i + 4]! < 0.5) continue;
+      n++;
+      expect([v[i + 4], v[i + 12]]).toEqual([1, 1]);
+    }
+    expect(n).toBeGreaterThan(300);
+  });
+});
+
+describe('shoes', () => {
+  it('of somebody who stands do not go into the lawn', () => {
+    const { verts: v } = personMesh(appearanceFor(3));
+    const m = new Float32Array(MAX_BONES * 16);
+    setBones(m, poseAt(newPose(), 'stand', 'stand', 0, 0, 0));
+    for (const bone of [B.shinL, B.shinR]) {
+      const o = bone * 16;
+      let low = 1;
+      for (let i = 0; i < v.length; i += VERT) if (v[i + 14] === bone) low = Math.min(low, m[o + 1]! * v[i]! + m[o + 5]! * v[i + 1]! + m[o + 9]! * v[i + 2]! + m[o + 13]!);
+      expect(low).toBeGreaterThan(-0.014);
+      expect(low).toBeLessThan(0.002);
+    }
+  });
+});
+
+describe('a cup', () => {
+  it('is lit from inside where one looks into it', () => {
+    const v = make((m) => cupOn(m, '#ffffff')).verts;
+    for (let i = 0; i < v.length; i += VERT * 3) {
+      const p = [0, 1, 2].map((k) => [v[i + k * VERT]!, v[i + k * VERT + 1]!, v[i + k * VERT + 2]!]);
+      const [a, b] = [1, 2].map((k) => p[k]!.map((q, j) => q - p[0]![j]!));
+      const n = [a![1]! * b![2]! - a![2]! * b![1]!, a![2]! * b![0]! - a![0]! * b![2]!, a![0]! * b![1]! - a![1]! * b![0]!];
+      const mean = [3, 4, 5].map((k) => v[i + k]! + v[i + VERT + k]! + v[i + 2 * VERT + k]!);
+      expect(n[0]! * mean[0]! + n[1]! * mean[1]! + n[2]! * mean[2]!).toBeGreaterThan(-1e-9);
     }
   });
 });

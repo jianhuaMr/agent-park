@@ -1,8 +1,9 @@
 /** Everything in the park that stands still, and the ducks (pure models, no GPU). */
 import { mixHex } from '../../core/palette';
 import { mulberry32 } from '../../core/rng';
-import { AFAR, around, LINE, Mesher, PAINT, VERT, type MeshData } from '../render/mesher';
+import { AFAR, around, LINE, Mesher, PAINT, VERT, type MeshData, type Ring } from '../render/mesher';
 import { cross, dot, norm, type V3 } from '../render/math';
+import { cupOn } from './cup';
 import { BASKET, BLANKET_W, BENCHES, BLANKETS, BUSHES, edge, EXIT, GATE, LINE_END, PATH, PATH2, POND, ROUND, STONES, TABLE, toLine, TREE, type ParkMap, type Pt, type TreeDef } from '../world/map';
 
 const C = {
@@ -177,8 +178,24 @@ function wayAlong(map: ParkMap, pts: readonly Pt[], w: number, y: number, rnd: (
       const l = Math.hypot(p[0] - q[0], p[1] - q[1]);
       S[end] = [p[0] + ((p[0] - q[0]) / l) * 0.4, p[1] + ((p[1] - q[1]) / l) * 0.4];
     }
-  return { L, R, y };
+  return { L: bent(L), R: bent(R), y };
 }
+/** the same points with a curve between them instead of corners */
+function bent(S: readonly Pt[]): Pt[] {
+  const at = (i: number): Pt => S[Math.max(0, Math.min(S.length - 1, i))]!;
+  const out: Pt[] = [];
+  for (let i = 0; i + 1 < S.length; i++) {
+    const [a, b, c, d] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
+    for (let k = 0; k < BENT; k++) {
+      const t = k / BENT;
+      const on = (j: 0 | 1): number => b[j] + 0.5 * t * (c[j] - a[j] + t * (2 * a[j] - 5 * b[j] + 4 * c[j] - d[j] + t * (3 * (b[j] - c[j]) + d[j] - a[j])));
+      out.push([on(0), on(1)]);
+    }
+  }
+  out.push(at(S.length - 1));
+  return out;
+}
+const BENT = 4;
 /** the sand between its edges, and the edges, but not across the way it runs into */
 function ribbon(m: Mesher, map: ParkMap, { L, R, y }: Way, other: Way): void {
   // at the end of the lawn it lies flat: nothing stands out over its edge
@@ -188,7 +205,10 @@ function ribbon(m: Mesher, map: ParkMap, { L, R, y }: Way, other: Way): void {
   };
   for (let i = 0; i + 1 < L.length; i++) {
     const cut = onLawn(map, [L[i]!, L[i + 1]!, R[i + 1]!, R[i]!]).map(up);
-    for (let k = 1; k + 1 < cut.length; k++) m.tri(cut[0]!, cut[k]!, cut[k + 1]!, C.sand);
+    m.paint = PAINT.sand;
+    // painted as level to its very end, where it sinks to the grass: else the brush changes there
+    for (let k = 1; k + 1 < cut.length; k++) m.leaf(cut[0]!, cut[k]!, cut[k + 1]!, [0, 1, 0], C.sand, 1);
+    m.paint = PAINT.thing;
   }
   for (const S of [L, R]) {
     let run: V3[] = [];
@@ -311,8 +331,8 @@ function onto(p: V3, c: V3, r: number, bump: Bump): V3 {
   return q;
 }
 
-/** little curved leaf marks all over a crown ball: the ones at the front first, exactly where they always were */
-function leafMarks(m: Mesher, c: V3, r: number, count: number, col: string, size: number, bump: Bump): void {
+/** little curved leaf marks all over a crown ball: the ones at the front first, exactly where they always were. Without a colour only the dice are thrown: whatever is made after it stays where it was */
+function leafMarks(m: Mesher, c: V3, r: number, count: number, col: string | null, size: number, bump: Bump): void {
   for (const back of [false, true]) {
     const dice = back ? far : m.rnd;
     for (let i = 0; i < count; i++) {
@@ -333,7 +353,7 @@ function leafMarks(m: Mesher, c: V3, r: number, count: number, col: string, size
         const e = r * 1.012 * bump(Math.acos(n[1]), Math.atan2(n[0], n[2]));
         return [c[0] + n[0] * e, c[1] + n[1] * e * 0.9, c[2] + n[2] * e];
       };
-      (back ? extra : m).line([pt(-1, 0), pt(-0.5, 0.45), pt(0, 0.6), pt(0.5, 0.45), pt(1, 0)], 0.9, col, 0.6);
+      if (col) (back ? extra : m).line([pt(-1, 0), pt(-0.5, 0.45), pt(0, 0.6), pt(0.5, 0.45), pt(1, 0)], 0.9, col, 0.6);
     }
   }
 }
@@ -346,6 +366,62 @@ function within(balls: Balls, p: V3, k: number): number {
     if (Math.hypot(p[0] - b[0], (p[1] - b[1]) / 0.9, p[2] - b[2]) < b[3] * k) bits |= 1 << i;
   });
   return bits;
+}
+
+/**
+ * Leaves all over a crown ball, three by three, a lighter one for each two darker: small painted shapes that lie on it.
+ * They have no ink of their own, and none lies where the crown ends: there the ink keeps running
+ */
+function leaves(m: Mesher, c: V3, r: number, count: number, cols: readonly [string, string], bump: Bump, hidden: (p: V3) => boolean): void {
+  const dice = mulberry32(count * 31 + Math.round(c[0] * 97));
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < count; i++) {
+    const u = 1 - (2 * (i + 0.5)) / count;
+    const s = Math.sqrt(1 - u * u);
+    const a = i * golden + (dice() - 0.5) * 0.5;
+    const d: V3 = [Math.cos(a) * s, u, Math.sin(a) * s];
+    // from below nobody looks at it
+    if (u < -0.8) continue;
+    const t1 = norm(cross(d, [0.2, 1, 0.1]));
+    const t2 = cross(d, t1);
+    const turn = dice() * Math.PI * 2;
+    const size = 0.05 + dice() * 0.022;
+    const on = (x: number, y: number): V3 => {
+      const n = norm([d[0] + (t1[0] * x + t2[0] * y) / r, d[1] + (t1[1] * x + t2[1] * y) / r, d[2] + (t1[2] * x + t2[2] * y) / r]);
+      const e = r * 1.012 * bump(Math.acos(n[1]), Math.atan2(n[0], n[2]));
+      return [c[0] + n[0] * e, c[1] + n[1] * e * 0.9, c[2] + n[2] * e];
+    };
+    if (hidden(on(0, 0))) continue;
+    for (let k = 0; k < 3; k++) {
+      const b = turn + (k - 1) * 0.95;
+      const [cs, sn] = [Math.cos(b), Math.sin(b)];
+      const w = size * (k === 1 ? 1.15 : 0.9);
+      const at = (along: number, across: number): V3 => on((cs * along - sn * across) * w, (sn * along + cs * across) * w);
+      const rim = [at(0.35, 0), at(0.6, 0.24), at(0.95, 0.38), at(1.3, 0.4), at(1.65, 0.29), at(2.1, 0), at(1.65, -0.29), at(1.3, -0.4), at(0.95, -0.38), at(0.6, -0.24)];
+      // whichever way it was laid, it looks outward
+      const col = cols[k === 1 ? 0 : 1];
+      for (let j = 1; j + 1 < rim.length; j++) {
+        const [p, q, z] = [rim[0]!, rim[j]!, rim[j + 1]!];
+        const out = dot(cross([q[0] - p[0], q[1] - p[1], q[2] - p[2]], [z[0] - p[0], z[1] - p[1], z[2] - p[2]]), d) > 0;
+        m.leaf(p, out ? q : z, out ? z : q, d, col);
+      }
+    }
+  }
+}
+
+const ROUNDED: Balls = [[0, 1.95, 0, 0.82], [0.62, 1.68, 0.12, 0.55], [-0.6, 1.72, 0.18, 0.56], [0.12, 1.62, 0.56, 0.52], [-0.1, 2.5, -0.05, 0.55], [0.42, 2.25, 0.1, 0.5]];
+/** a crown in full leaf: every ball has soft humps, and leaves on them */
+function leafy(m: Mesher, balls: Balls, cols: readonly string[]): void {
+  let cy = 0;
+  for (const b of balls) cy += b[1] / balls.length;
+  balls.forEach((b, i) => {
+    const bump: Bump = (t, p) => 1 + Math.sin(t) * (Math.sin(p * 6 + i * 1.7 + Math.sin(t * 3 + i)) * 0.032 + Math.sin(p * 10 - t * 7 + i * 2.3) * 0.018) + Math.sin(t * 7 + i * 1.3) * Math.sin(t) * 0.02;
+    const col = cols[i % cols.length]!;
+    const n = around(b[3]);
+    m.ball(b[0], b[1], b[2], b[3], b[3] * 0.9, b[3], col, { nLon: Math.round(n * 1.3), nLat: Math.round(n * 0.65), lean: { c: [0, cy - 0.3, 0], k: 0.55 }, bump, inside: (p) => within(balls, p, 0.93) & ~(1 << i) });
+    leafMarks(m, [b[0], b[1], b[2]], b[3], Math.round(26 * b[3] * b[3]), null, 0.085, bump);
+    leaves(m, [b[0], b[1], b[2]], b[3], Math.round(125 * b[3] * b[3]), [mixHex(col, '#fff6c9', 0.17), mixHex(col, '#2f5a3c', 0.13)], bump, (p) => (within(balls, p, 0.99) & ~(1 << i)) !== 0);
+  });
 }
 
 function crown(m: Mesher, balls: Balls, cols: readonly string[], vein: string, marks: number): void {
@@ -396,20 +472,38 @@ function tree(m: Mesher, t: TreeDef, top: number): void {
       return;
     }
     const pink = t.kind === 'blossom';
-    m.limb([0, 0, 0], [0.04, 1.15, 0], 0.17, 0.12, C.trunk, around(0.17));
+    if (pink) m.limb([0, 0, 0], [0.04, 1.15, 0], 0.17, 0.12, C.trunk, around(0.17));
+    else {
+      // it widens toward the ground
+      m.paint = PAINT.wood;
+      m.tube([{ y: -0.02, rx: 0.246 }, { y: 0.02, rx: 0.226 }, { y: 0.06, rx: 0.207 }, { y: 0.12, rx: 0.184 }, { y: 0.22, rx: 0.165 }, { y: 0.5, rx: 0.15, cx: 0.012 }, { y: 0.9, rx: 0.135, cx: 0.03 }, { y: 1.25, rx: 0.12, cx: 0.04 }], C.trunk, { n: around(0.17) });
+      m.paint = PAINT.thing;
+      for (const [a, y0, y1] of [[0.35, 0.28, 0.52], [0.95, 0.45, 0.82], [1.5, 0.25, 0.44], [2.6, 0.4, 0.75], [3.6, 0.26, 0.5], [4.6, 0.42, 0.78], [5.7, 0.3, 0.55]] as const) {
+        const on = (y: number, b: number): V3 => {
+          const q = (y < 0.5 ? 0.168 - (y - 0.2) * 0.055 : 0.153 - (y - 0.5) * 0.037) + 0.002;
+          return [Math.sin(b) * q + 0.03 * y, y, Math.cos(b) * q];
+        };
+        m.line([on(y0, a), on(y0 * 0.6 + y1 * 0.4, a + 0.07), on(y1, a + 0.02)], 0.9, '#7b5e49', 0.7);
+      }
+    }
     m.limb([0.02, 0.85, 0], [0.4, 1.45, 0.1], 0.08, 0.05, C.trunk, around(0.08));
     m.limb([0.02, 0.8, 0], [-0.38, 1.4, 0.1], 0.08, 0.05, C.trunk, around(0.08));
     mark(m, top);
+    if (!pink) {
+      leafy(m, ROUNDED, [C.leaf, C.leaf2, C.leaf3]);
+      mark(m, 0);
+      return;
+    }
     crown(
       m,
-      [[0, 1.95, 0, 0.82], [0.62, 1.68, 0.12, 0.55], [-0.6, 1.72, 0.18, 0.56], [0.12, 1.62, 0.56, 0.52], [-0.1, 2.5, -0.05, 0.55], [0.42, 2.25, 0.1, 0.5]],
-      pink ? [C.pink, C.pink2, '#e9b3ba'] : [C.leaf, C.leaf2, C.leaf3],
-      pink ? '#c98c95' : C.mark,
+      ROUNDED,
+      [C.pink, C.pink2, '#e9b3ba'],
+      '#c98c95',
       26
     );
     mark(m, 0);
     m.outline = 0;
-    if (pink) for (let k = 0; k < 14; k++) m.ball((m.rnd() - 0.35) * 1.5, 0.02, (m.rnd() - 0.35) * 1.5, 0.035, 0.008, 0.028, C.pink2, { nLon: 6, nLat: 4 });
+    for (let k = 0; k < 14; k++) m.ball((m.rnd() - 0.35) * 1.5, 0.02, (m.rnd() - 0.35) * 1.5, 0.035, 0.008, 0.028, C.pink2, { nLon: 6, nLat: 4 });
     m.outline = 1;
   }, 0, t.s);
 }
@@ -508,10 +602,12 @@ const BIG: Balls = [
 /** the big tree in the middle of the plaza, with a bench around it */
 function bigTree(m: Mesher): void {
   const R = TREE.plaza;
-  m.prism(loop(72, (a) => [TREE.x + Math.cos(a) * R, TREE.z + Math.sin(a) * R]), 0.0, 0.028, C.sand, '#cfc0a2', 0.9);
+  m.paint = PAINT.sand;
+  m.prism(loop(144, (a) => [TREE.x + Math.cos(a) * R, TREE.z + Math.sin(a) * R]), 0.0, 0.028, C.sand, '#cfc0a2', 0.9);
+  m.paint = PAINT.thing;
   for (let k = 0; k < 2; k++) {
     const r = R - 0.3 - k * 0.62;
-    m.line(loop(73, (a) => [TREE.x + Math.cos(a * (73 / 72)) * r, TREE.z + Math.sin(a * (73 / 72)) * r]).map((p): V3 => [p[0], 0.031, p[1]]), 0.7, '#c9b796');
+    m.line(loop(145, (a) => [TREE.x + Math.cos(a * (145 / 144)) * r, TREE.z + Math.sin(a * (145 / 144)) * r]).map((p): V3 => [p[0], 0.031, p[1]]), 0.7, '#c9b796');
   }
   for (let k = 0; k < 28; k++) {
     const a = (k / 28) * Math.PI * 2;
@@ -563,7 +659,7 @@ function bigTree(m: Mesher): void {
 }
 
 function mug(m: Mesher, x: number, y: number, z: number, col: string): void {
-  m.at(x, y, z, () => m.tube([{ y: 0, rx: 0.042 }, { y: 0.095, rx: 0.046 }], col, { n: 12, edge: 0.7 }));
+  m.at(x, y, z, () => cupOn(m, col, x * 7));
 }
 
 function longTable(m: Mesher): void {
@@ -594,15 +690,28 @@ function longTable(m: Mesher): void {
   for (let k = 0; k < 3; k++) m.at(x + 0.85, 0.765 + k * 0.022, z + 0.04, () => m.box(0, 0.011, 0, 0.3, 0.02, 0.21, ['#8fb0b8', '#f3ead8', '#cfa3a8'][k]!, { ink: 0.7 }), k * 0.25);
 }
 
+/** a round board with a rounded edge, on its own height; `soft`: how much of it is round */
+const disc = (y0: number, y1: number, r: number, soft: number): Ring[] => [
+  { y: y0, rx: r - soft }, { y: y0 + soft * 0.3, rx: r - soft * 0.3 }, { y: y0 + soft, rx: r },
+  { y: y1 - soft, rx: r }, { y: y1 - soft * 0.6, rx: r - soft * 0.08 }, { y: y1 - soft * 0.3, rx: r - soft * 0.3 }, { y: y1, rx: r - soft }
+];
+
 function roundTable(m: Mesher, x: number, z: number): void {
   m.at(x, 0, z, () => {
-    m.tube([{ y: 0, rx: 0.32 }, { y: 0.06, rx: 0.3 }, { y: 0.09, rx: 0.08 }, { y: 0.7, rx: 0.08 }], C.wood2, { n: around(0.32) });
-    m.tube([{ y: 0.7, rx: 0.68 }, { y: 0.76, rx: 0.68 }], C.white, { n: around(0.68), edge: 1 });
+    // one turned foot, wide on the ground and wide again under the top
+    m.paint = PAINT.wood;
+    m.tube([{ y: 0, rx: 0.3 }, { y: 0.015, rx: 0.318 }, { y: 0.04, rx: 0.318 }, { y: 0.06, rx: 0.295 }, { y: 0.085, rx: 0.17 }, { y: 0.12, rx: 0.1 }, { y: 0.2, rx: 0.075 }, { y: 0.5, rx: 0.07 }, { y: 0.61, rx: 0.095 }, { y: 0.665, rx: 0.17 }, { y: 0.7, rx: 0.24 }], C.wood2, { n: around(0.32) });
+    m.paint = PAINT.thing;
+    m.tube(disc(0.7, 0.76, 0.68, 0.022), C.white, { n: around(0.68) });
+    // a ring let into the top
+    m.line(loop(65, (a) => [Math.cos(a * (65 / 64)) * 0.6, Math.sin(a * (65 / 64)) * 0.6]).map((p): V3 => [p[0], 0.7605, p[1]]), 0.8, '#ddd2c2');
     for (const a of [-2.36, 2.75, -1.2, 0.8]) {
       const r = 0.98;
       m.at(Math.sin(a) * r, 0, Math.cos(a) * r, () => {
-        m.tube([{ y: 0, rx: 0.15 }, { y: 0.34, rx: 0.13 }], '#a9bfb2', { n: around(0.15) });
-        m.tube([{ y: 0.34, rx: 0.215 }, { y: 0.42, rx: 0.215 }], '#c5d6c9', { n: around(0.215), edge: 0.7 });
+        m.tube([{ y: 0, rx: 0.142 }, { y: 0.02, rx: 0.155 }, { y: 0.05, rx: 0.155 }, { y: 0.12, rx: 0.13 }, { y: 0.26, rx: 0.122 }, { y: 0.35, rx: 0.15 }], '#a9bfb2', { n: around(0.155) });
+        // a cushion with a seam
+        m.tube([{ y: 0.33, rx: 0.19 }, { y: 0.342, rx: 0.212 }, { y: 0.362, rx: 0.22 }, { y: 0.385, rx: 0.217 }, { y: 0.405, rx: 0.2 }, { y: 0.413, rx: 0.17 }, { y: 0.418, rx: 0.1 }, { y: 0.42, rx: 0.01 }], '#c5d6c9', { n: around(0.215) });
+        m.line(loop(41, (b) => [Math.cos(b * (41 / 40)) * 0.2185, Math.sin(b * (41 / 40)) * 0.2185]).map((p): V3 => [p[0], 0.364, p[1]]), 0.7, '#8fa89a');
       });
     }
     // beside the middle, between two places: the middle is for a chess board
