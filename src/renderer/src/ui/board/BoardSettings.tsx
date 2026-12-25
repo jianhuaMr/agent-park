@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { BoardDisplayOption, BoardDisplayRef, BoardStatus } from '@shared/types';
 import type { TFunction } from '../../i18n';
+import { comma } from '../../engine/text';
 import { officeActions, useOffice } from '../../store/store';
 import { SettingRow, SwitchRow } from '../components/common';
 import { Icon } from '../components/Icon';
@@ -104,7 +105,7 @@ export function BoardSettingsGroup(): React.JSX.Element | null {
               {displays.map((d) => (
                 <option key={d.id} value={String(d.id)}>
                   {displayName(d, t)}
-                  {d.primary ? ` · ${t('board.display.primary')}` : ''}
+                  {d.primary ? `${comma(locale)}${t('board.display.primary')}` : ''}
                 </option>
               ))}
             </select>

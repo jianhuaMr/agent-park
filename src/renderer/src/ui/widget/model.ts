@@ -8,6 +8,7 @@ import { deliveryKind, type AgentId, type AgentSnapshot, type Delivery, type Loc
 import { awayDigestIds } from '@shared/collab';
 import { KIND_PRIORITY, type DeliveryKind } from '@shared/delivery';
 import type { FigurePose } from '../../engine/api';
+import { comma } from '../../engine/text';
 import { WIDGET_MAP } from '../../engine/park/world/map';
 import { activityPhrase, agentPhrase, lastSeenPhrase, maybePhrase, waitingPhrase } from '../../i18n/agentText';
 import { formatDuration } from '../../i18n/format';
@@ -97,7 +98,7 @@ export function foldedParts(more: MoreCard, locale: Locale): CountPart[] {
 
 /**
  * (WP9) The line under "+N": certain waits, errors and guessed waits are worded apart
- * ("含 1 人等你 · 1 人出错 · 1 人可能在等你") — an errored agent is not "waiting for you", and a
+ * ("含 1 人等你，1 人出错，1 人可能在等你") — an errored agent is not "waiting for you", and a
  * guess is not a certain wait (TRUST.md §2.4). Without anyone needing the user: what most do.
  */
 export function moreLine(more: MoreCard, locale: Locale): string {
@@ -107,7 +108,7 @@ export function moreLine(more: MoreCard, locale: Locale): string {
     if (c.waiting > 0) parts.push(translate(locale, c.waiting === more.count ? 'wdg.more.allNeed' : 'wdg.more.needs', { n: c.waiting }));
     if (c.error > 0) parts.push(translateCount(locale, 'wdg.more.error', c.error));
     if (c.maybeWaiting > 0) parts.push(translate(locale, 'wdg.more.maybe', { n: c.maybeWaiting }));
-    return parts.join(' · ');
+    return parts.join(comma(locale));
   }
   if (c.working === more.count) return translate(locale, 'wdg.more.working', { n: more.count });
   if (c.calm === more.count) return translate(locale, 'wdg.more.calm', { n: more.count });
@@ -116,7 +117,7 @@ export function moreLine(more: MoreCard, locale: Locale): string {
   if (c.working > 0) parts.push(translate(locale, 'wdg.more.working', { n: c.working }));
   if (c.delivered > 0) parts.push(translate(locale, 'wdg.more.delivered', { n: c.delivered }));
   if (c.unconfirmed > 0) parts.push(translate(locale, 'wdg.more.unconfirmed', { n: c.unconfirmed }));
-  return parts.length > 0 ? parts.join(' · ') : translate(locale, 'wdg.more.mixed', { n: more.count });
+  return parts.length > 0 ? parts.join(comma(locale)) : translate(locale, 'wdg.more.mixed', { n: more.count });
 }
 
 /**
@@ -329,7 +330,7 @@ export function waitingDetail(a: AgentSnapshot, locale: Locale): string | null {
 
 export interface PillText {
   hot: boolean;
-  /** the whole text, e.g. "2 人等你 · 1 人出错" or "5 人工作中 · 2 份交付" */
+  /** the whole text, e.g. "2 人等你，1 人出错" or "5 人工作中，2 份交付" */
   text: string;
   /** the same, state by state, most important first (empty: nobody is there) */
   parts: CountPart[];
@@ -352,7 +353,7 @@ export function pillText(c: AttentionCounts, locale: Locale): PillText {
     add('unconfirmed', c.unconfirmed, translate(locale, 'wdg.pill.unconfirmed', { n: c.unconfirmed }));
     if (parts.length === 0) add('calm', c.calm, translate(locale, 'wdg.pill.calm', { n: c.calm }));
   }
-  return { hot: c.needsMe > 0, text: parts.map((p) => p.text).join(' · '), parts };
+  return { hot: c.needsMe > 0, text: parts.map((p) => p.text).join(comma(locale)), parts };
 }
 
 /* ------------------------------------------------------------------ away digest */

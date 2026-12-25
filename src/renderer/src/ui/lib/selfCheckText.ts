@@ -117,17 +117,17 @@ export function selfCheckText(sc: SelfCheck, t: TFunction, locale: Locale, now: 
   const lines: string[] = [];
   lines.push(t('sc.text.header'));
   lines.push(
-    `${t('sc.section.app')}: ${a.version} · ${a.os}${a.osMajor ? ` ${a.osMajor}` : ''} · ${a.arch} · Electron ${a.electron} · ${a.packaged ? t('sc.app.packaged') : t('sc.app.dev')}`
+    `${t('sc.section.app')}: ${a.version}, ${a.os}${a.osMajor ? ` ${a.osMajor}` : ''}, ${a.arch}, Electron ${a.electron}, ${a.packaged ? t('sc.app.packaged') : t('sc.app.dev')}`
   );
   if (sc.startup?.length) {
     lines.push(`${t('sc.section.startup')}:`);
     for (const s of sc.startup) lines.push(`  ${startupLine(s, t)}`);
   }
-  lines.push(`${t('sc.section.cli')}: ${sc.cli.found ? t('sc.cli.found') : t('sc.cli.notFound')}${sc.cli.version ? ` · ${t('sc.cli.version', { v: sc.cli.version })}` : ''}`);
+  lines.push(`${t('sc.section.cli')}: ${sc.cli.found ? t('sc.cli.found') : t('sc.cli.notFound')}${sc.cli.version ? `, ${t('sc.cli.version', { v: sc.cli.version })}` : ''}`);
   lines.push(`${t('sc.signal')}: ${signalText(signalLevel(signalFactsFromSelfCheck(sc), now), t).line}`);
   lines.push(`${t('sc.text.lights')}:`);
   for (const k of LIGHT_KEYS) {
-    lines.push(`  ${t(`sc.light.${k}` as MessageKey)} = ${t(`sc.state.${sc.lights[k]}` as MessageKey)} · ${lightLine(k, sc, t, locale, now)}`);
+    lines.push(`  ${t(`sc.light.${k}` as MessageKey)} = ${t(`sc.state.${sc.lights[k]}` as MessageKey)}, ${lightLine(k, sc, t, locale, now)}`);
   }
   if (sc.sources) {
     lines.push(`${t('sc.section.sources')}:`);
@@ -143,7 +143,7 @@ export function selfCheckText(sc: SelfCheck, t: TFunction, locale: Locale, now: 
   lines.push(`${t('sc.section.precise')}: ${p.installed ? t('sc.precise.installed') : p.partial ? t('sc.precise.partial') : t('sc.precise.notInstalled')}`);
   if (p.transport) lines.push(`  ${t('sc.precise.transport')}: ${p.transport}`);
   lines.push(`  ${t('sc.precise.hookPorts')}: ${p.hookPorts.length ? p.hookPorts.join(', ') : '—'}`);
-  lines.push(`  ${t('sc.precise.serverPort')}: ${p.serverPort ?? '—'} · ${t('sc.precise.server')} ${p.serverRunning ? t('sc.precise.running') : t('sc.precise.stopped')}`);
+  lines.push(`  ${t('sc.precise.serverPort')}: ${p.serverPort ?? '—'}, ${t('sc.precise.server')} ${p.serverRunning ? t('sc.precise.running') : t('sc.precise.stopped')}`);
   for (const [label, c] of [
     [t('sc.sinceStart'), p.sinceStart],
     [t('sc.window.7d'), p.last7d]

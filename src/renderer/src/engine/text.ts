@@ -231,16 +231,19 @@ function shortTarget(activity: AgentActivity, summary: string): string {
   return summary;
 }
 
-/** "运行 npm test · 42 秒" / "思考中 · 12 秒": what a working agent does when it has no live text */
+/** between two things said in one line */
+export const comma = (locale: Locale): string => (locale === 'zh-CN' ? '，' : ', ');
+
+/** "运行 npm test，42 秒" / "思考中，12 秒": what a working agent does when it has no live text */
 export function activityLine(a: AgentSnapshot, nowMs: number, locale: Locale): string {
   const S = engineStrings(locale);
   const tool = a.currentTool;
   const act = tool && a.activity !== 'thinking' ? tool.activity : a.activity;
   const since = tool && a.activity !== 'thinking' ? tool.startedAt : (a.turnStartedAt ?? a.statusSince);
   const dur = shortDuration(nowMs - since, locale);
-  if (act === 'thinking' || act === 'none' || !tool) return `${S.verb[act] || S.thinking} · ${dur}`;
+  if (act === 'thinking' || act === 'none' || !tool) return `${S.verb[act] || S.thinking}${comma(locale)}${dur}`;
   const target = oneLine(shortTarget(act, tool.summary || tool.name));
-  return target ? `${S.verb[act]} ${target} · ${dur}` : `${S.verb[act]} · ${dur}`;
+  return target ? `${S.verb[act]} ${target}${comma(locale)}${dur}` : `${S.verb[act]}${comma(locale)}${dur}`;
 }
 
 /** (WP9) what the agent was last seen doing, without a duration: "运行 npm test" / "思考中" */
@@ -254,15 +257,15 @@ export function lastActivityPhrase(a: AgentSnapshot, locale: Locale): string {
 
 /**
  * (WP9) docs/TRUST.md §2.3 — an unconfirmed agent, honestly:
- *   short  "暂时无法确认 · 已 6 分钟没有新动静"
- *   full   "暂时无法确认 · 已 6 分钟没有新动静（最后在：运行 npm test） · 进程仍在运行"
+ *   short  "暂时无法确认，已 6 分钟没有新动静"
+ *   full   "暂时无法确认，已 6 分钟没有新动静（最后在：运行 npm test），进程仍在运行"
  * The process clause is only added for office agents whose process the office knows runs.
  * Never "正在 X": nothing here claims work is happening.
  */
 export function unconfirmedLine(a: AgentSnapshot, nowMs: number, locale: Locale, full = false): string {
   const S = engineStrings(locale);
   const m = Math.max(1, Math.floor((nowMs - a.lastActivityAt) / 60_000));
-  let line = `${S.unconfirmed} · ${S.silentFor(S.min(m))}`;
+  let line = `${S.unconfirmed}${comma(locale)}${S.silentFor(S.min(m))}`;
   if (!full) return line;
   line += S.lastAt(lastActivityPhrase(a, locale));
   return line;
@@ -285,7 +288,7 @@ export function waitingDetail(a: AgentSnapshot): string {
  *   maybeWaiting  "可能在等你：npm publish"
  *   error         "出错了：<lastError>"
  *   delivered     "交付了：<summary>"
- *   unconfirmed   "暂时无法确认 · 已 6 分钟没有新动静"
+ *   unconfirmed   "暂时无法确认，已 6 分钟没有新动静"
  *   working/calm  live text or activity line
  * `who` is the snapshot the level came from (a subagent when it escalated its parent).
  */

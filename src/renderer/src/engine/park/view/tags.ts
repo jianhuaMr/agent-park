@@ -562,7 +562,7 @@ export class Tags {
     if (widget) {
       const now = this.host.now();
       const hot = needsMe(a.level) || a.id === hovered || a.id === selected;
-      const line = a.level === 'delivered' && !hot ? engineStrings(locale).toReview : a.level === 'unconfirmed' && !hot ? '' : a.level === 'calm' ? (a.snap.status === 'resting' ? statusLabel('resting', locale) : engineStrings(locale).idle) : levelLine(a.level, a.who, now, locale).replace(/ · /g, ' ');
+      const line = a.level === 'delivered' && !hot ? engineStrings(locale).toReview : a.level === 'unconfirmed' && !hot ? '' : a.level === 'calm' ? (a.snap.status === 'resting' ? statusLabel('resting', locale) : engineStrings(locale).idle) : levelLine(a.level, a.who, now, locale);
       name = clipUnits(a.snap.displayName, 14);
       // the widget says only what it is ("等你授权"); what exactly is on the hover card
       say = needsMe(a.level) ? line.split(/[：:]/)[0]! : line;

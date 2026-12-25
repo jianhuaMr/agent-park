@@ -170,7 +170,7 @@ test('explicit display: frameless, unfocused, over the work area; the park; stri
   for (const g of ['needs', 'busy', 'done']) await expect(strip.locator(`[data-group="${g}"]`)).toHaveCount(1);
   await expect(strip.locator('[data-group="busy"] .ao-board-row').first()).toBeVisible({ timeout: 20_000 });
   // demo on: everyone here is invented, and the board says so on the board and on every row
-  await expect(board.getByTestId('board-demo')).toHaveText(/^演示中 · \d+ 位演示同事$/);
+  await expect(board.getByTestId('board-demo')).toHaveText(/^演示中，\d+ 位演示同事$/);
   await expect(strip.locator('[data-group="needs"] .ao-board-row').first()).toBeVisible({ timeout: 20_000 });
   for (const row of await strip.locator('.ao-board-row').all()) {
     await expect(row).toHaveAttribute('data-demo', 'true');
@@ -398,7 +398,7 @@ test('display lost: window destroyed, waiting, still on; back with a new id: sho
   // Settings says the same, live
   await main.getByTestId('open-settings').click();
   await main.getByTestId('settings-tab-widget').click();
-  await expect(main.getByTestId('board-status')).toHaveText('等待显示器连接：Second Display · 1180×820');
+  await expect(main.getByTestId('board-status')).toHaveText('等待显示器连接：Second Display，1180×820');
 
   // a different display arriving is not the board's: it keeps waiting
   await fake([P, { ...second(600), label: 'Other Monitor', bounds: { ...second(600).bounds, width: 1920, height: 1080 } }], 'display-added');
@@ -411,7 +411,7 @@ test('display lost: window destroyed, waiting, still on; back with a new id: sho
   await expect.poll(phase, { timeout: 10_000 }).toBe('shown');
   await boardPage(electronApp);
   await expect.poll(async () => (await settingsOf(main)).board?.display?.id).toBe(777);
-  await expect(main.getByTestId('board-status')).toHaveText('正在显示：Second Display · 1180×820');
+  await expect(main.getByTestId('board-status')).toHaveText('正在显示：Second Display，1180×820');
   expect((await settingsOf(main)).board?.enabled).toBe(true);
 
   await fake(null);
@@ -446,7 +446,7 @@ test('"automatic" picked in Settings moves the board off a saved primary display
   await expect(main.getByTestId('board-status')).toContainText('正在显示');
   await main.locator('#set-board-display').selectOption('auto');
   await expect.poll(async () => (await settingsOf(main)).board?.display?.id).toBe(601);
-  await expect(main.getByTestId('board-status')).toHaveText('正在显示：Second Display · 1180×820');
+  await expect(main.getByTestId('board-status')).toHaveText('正在显示：Second Display，1180×820');
   await expect.poll(async () => (await boardWindow(electronApp))?.bounds).toEqual(second.workArea);
   // the select names where the board is now
   await expect(main.locator('#set-board-display')).toHaveValue('601');
@@ -460,7 +460,7 @@ test('"automatic" picked in Settings moves the board off a saved primary display
   await expect(main.locator('#set-board-display')).toHaveValue(String(primary.id));
   await main.locator('#set-board-display').selectOption('auto');
   await main.getByTestId('board-settings').getByRole('switch').click();
-  await expect(main.getByTestId('board-status')).toHaveText('正在显示：Second Display · 1180×820');
+  await expect(main.getByTestId('board-status')).toHaveText('正在显示：Second Display，1180×820');
   await expect(main.locator('#set-board-display')).toHaveValue('601');
   await expect.poll(async () => (await settingsOf(main)).board?.display?.id).toBe(601);
 

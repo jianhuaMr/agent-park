@@ -60,7 +60,7 @@ function Counts({ label, c, testId }: { label: string; c: SelfCheckHookCounts; t
     <>
       <dt>{label}</dt>
       <dd data-testid={testId} data-events={hookEventTotal(c)} data-rejected={hookRejectedTotal(c)}>
-        {t('sc.precise.events')} {hookEventTotal(c)} ({list(c.events)}) · {t('sc.precise.rejected')} {hookRejectedTotal(c)} ({list(c.rejected)})
+        {t('sc.precise.events')} {hookEventTotal(c)} ({list(c.events)}); {t('sc.precise.rejected')} {hookRejectedTotal(c)} ({list(c.rejected)})
       </dd>
     </>
   );
@@ -201,13 +201,13 @@ export function SelfCheck(): React.JSX.Element {
                 <dt>{t('hooks.status')}</dt>
                 <dd>
                   {p.installed ? t('sc.precise.installed') : p.partial ? t('sc.precise.partial') : t('sc.precise.notInstalled')}
-                  {p.transport ? ` · ${t('sc.precise.transport')} ${p.transport}` : ''}
+                  {p.transport ? `, ${t('sc.precise.transport')} ${p.transport}` : ''}
                 </dd>
                 <dt>{t('sc.precise.hookPorts')}</dt>
                 <dd>{p.hookPorts.length ? p.hookPorts.join(', ') : '—'}</dd>
                 <dt>{t('sc.precise.serverPort')}</dt>
                 <dd>
-                  {p.serverPort ?? '—'} · {t('sc.precise.server')} {p.serverRunning ? t('sc.precise.running') : t('sc.precise.stopped')}
+                  {p.serverPort ?? '—'}, {t('sc.precise.server')} {p.serverRunning ? t('sc.precise.running') : t('sc.precise.stopped')}
                 </dd>
                 <Counts label={t('sc.sinceStart')} c={p.sinceStart} testId="selfcheck-since-start" />
                 <Counts label={t('sc.window.7d')} c={p.last7d} testId="selfcheck-7d" />
@@ -233,7 +233,7 @@ export function SelfCheck(): React.JSX.Element {
                     : Object.entries(p.last7d.waiting)
                         .map(([e, n]) => `${entranceName(e, t)} ${n}`)
                         .join(', ')}
-                  {' · '}
+                  {'; '}
                   {t('sc.waiting.ever')}: {p.waitingEntrances.length ? p.waitingEntrances.map((e) => entranceName(e, t)).join(', ') : t('sc.none')}
                 </dd>
               </dl>
@@ -244,12 +244,12 @@ export function SelfCheck(): React.JSX.Element {
             <dt>{t('sc.section.cli')}</dt>
             <dd data-testid="selfcheck-cli">
               {data.cli.found ? t('sc.cli.found') : t('sc.cli.notFound')}
-              {data.cli.version ? ` · ${t('sc.cli.version', { v: data.cli.version })}` : ''}
+              {data.cli.version ? `, ${t('sc.cli.version', { v: data.cli.version })}` : ''}
             </dd>
             <dt>{t('sc.section.app')}</dt>
             <dd>
-              {data.app.version} · {data.app.os}
-              {data.app.osMajor ? ` ${data.app.osMajor}` : ''} · {data.app.arch} · Electron {data.app.electron} ·{' '}
+              {data.app.version}, {data.app.os}
+              {data.app.osMajor ? ` ${data.app.osMajor}` : ''}, {data.app.arch}, Electron {data.app.electron},{' '}
               {data.app.packaged ? t('sc.app.packaged') : t('sc.app.dev')}
             </dd>
           </dl>
