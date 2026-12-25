@@ -100,6 +100,17 @@ describe('a leaf for who naps under the tree (F1)', () => {
     w.until(() => !b.play && !a.play, 60);
     expect(b.spot).toBe(b.goal);
   });
+  it('who came to help and is not needed any more goes back, and does not stand there for good', () => {
+    const w = world();
+    luck(w, 0.3);
+    touch(w);
+    w.until(() => leaf(w)!.part === 'comes', 60);
+    const b = leaf(w)!.b!;
+    leaf(w)!.till = 0; // it falls off by itself while they are on the way
+    w.until(() => leaf(w)?.b !== b, 5);
+    w.until(() => !b.play, 60);
+    expect(b.spot).toBe(b.goal);
+  });
   it('who really rests is not woken by it, and it falls off by itself in the end', () => {
     const w = new World([], true, []);
     w.set(names(6).map((id) => agent(id, { status: 'resting', activity: 'none', statusSince: 0 })));

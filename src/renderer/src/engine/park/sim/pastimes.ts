@@ -264,7 +264,8 @@ export class Pastimes {
   }
   private begins(a: Actor, d: Doing): void {
     // (the others are not there any more: that was all)
-    d.till = d.group || led(d.what) ? Infinity : this.now + (shared(d.what) ? 0 : d.span);
+    // an errand that was called off on the way there stays called off
+    if (d.what !== 'errand') d.till = d.group || led(d.what) ? Infinity : this.now + (shared(d.what) ? 0 : d.span);
     d.next = this.h.t;
     d.pose = a.spot?.seat === 'stand' ? 'stand' : d.cup ? 'mug' : 'rest';
   }
