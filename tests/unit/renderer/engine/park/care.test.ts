@@ -349,7 +349,7 @@ describe('what their work does to them', () => {
     expect(w.props('plane')).toHaveLength(1);
     expect(w.a('a').pose[P.laptop]).toBeLessThan(0.15);
   });
-  it('a long piece of work on my table: a small cheer before they go; a short one: none', () => {
+  it('a long piece of work on my table: a small cheer before they go, turned to whoever looks; a short one: none', () => {
     for (const [durationSec, want] of [[900, true], [100, false]] as const) {
       const w = new World([agent('a', { staffId: 'a' })]);
       w.sim.settle();
@@ -358,7 +358,9 @@ describe('what their work does to them', () => {
       let cheered = false;
       w.run(60, () => {
         const p = w.a('a').play;
-        if (p?.kind === 'deliver' && p.part === 2) cheered = true;
+        if (p?.kind !== 'deliver' || p.part !== 3) return;
+        cheered = true;
+        expect(Math.cos(w.a('a').yaw - plays(w).viewer)).toBeGreaterThan(0.8);
       });
       expect(cheered).toBe(want);
       expect(w.a('a').play?.kind).not.toBe('deliver');

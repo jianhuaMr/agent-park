@@ -55,6 +55,9 @@ const DUST_S = 1.3;
 const CATCH_S = 0.35;
 const HALT_S = 0.25;
 const UNFOLD_S = 1.25;
+/** before the small cheer they turn to whoever looks: so near to it is enough (rad), and no longer than this (s) */
+const CHEER_FACES = 0.5;
+const CHEER_TURN_S = 1.5;
 const PUT_S = 1.1;
 /** … and the folder leaves the hands in the middle of it */
 const PUT_AT = 0.6;
@@ -449,7 +452,7 @@ export class Plays {
     // nobody watches: whoever was on the way stands
     if (this.h.halting && !a.spot) return 'stand';
     if (p?.kind === 'photo') return p.pose;
-    if (p?.kind === 'deliver') return p.part === 2 ? 'cheer' : p.part ? 'putDown' : 'carry';
+    if (p?.kind === 'deliver') return p.part === 3 ? 'cheer' : p.part === 2 ? 'stand' : p.part ? 'putDown' : 'carry';
     if (p?.kind === 'picnic') return 'eat';
     if (p?.kind === 'pastime') return a.spot && p.part ? p.doing!.pose : 'stand';
     if (p) return 'stand';
@@ -541,6 +544,12 @@ export class Plays {
             p.at = this.h.t;
             break;
           }
+        } else if (p.part === 2) {
+          // with the back to whoever looks nobody would see it: first they turn round
+          if (Math.abs(turn(a.yaw, this.viewer)) > CHEER_FACES && s < CHEER_TURN_S) break;
+          p.part = 3;
+          p.at = this.h.t;
+          break;
         } else if (s < ONCE.cheer) break;
         this.end(a);
         this.h.head(a);
@@ -866,7 +875,7 @@ export class Plays {
   }
   /** the way the body faces, when what they do says so; null: as ever */
   body(a: Actor): number | null {
-    if (a.play?.kind === 'huff') return this.viewer;
+    if (a.play?.kind === 'huff' || (a.play?.kind === 'deliver' && a.play.part >= 2)) return this.viewer;
     if (!a.spot || a.waveTill > this.h.t || (a.kind === 'me' && this.look)) return null;
     const g = this.gestures.of(a, this.h.t);
     if (g) return g.body ?? a.spot.yaw;
@@ -877,7 +886,7 @@ export class Plays {
     const t = this.h.t;
     const g = this.gestures.of(a, t);
     if (g?.pose) return t - g.at;
-    if (a.play?.kind === 'scoot' || (a.play?.kind === 'deliver' && a.play.part === 2)) return t - a.play.at;
+    if (a.play?.kind === 'scoot' || (a.play?.kind === 'deliver' && a.play.part === 3)) return t - a.play.at;
     const d = Pastimes.there(a);
     return d ? t - d.since : null;
   }
