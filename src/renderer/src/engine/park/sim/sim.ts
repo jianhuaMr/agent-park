@@ -17,6 +17,7 @@ import { Feet } from './feet';
 import { bend, face, halted, lengthen, pace, TIPTOE, until } from './gait';
 import { habitOf, placesFor, type Habit } from './life';
 import type { Flight } from './lift';
+import { aside, EASY, ROOM, type Body } from './aside';
 import { meet } from './meet';
 import { moodAfter, type Mood } from './moods';
 import { Plays, type Host, type Play } from './plays';
@@ -65,6 +66,11 @@ const POSE_SLOW = 7;
 const TURNS = 0.3;
 /** nobody goes back this far to be on their way again (m) */
 const CLOSE = 0.6;
+/** so long somebody lets others pass (s), and on the way to a photo everybody waits for */
+const PATIENCE_S = 2.5;
+const PATIENCE_PHOTO_S = 0.25;
+/** whoever walks looks ahead this often (s) */
+const LOOKS_S = 0.1;
 /** who comes in is there after this long (s) */
 const WASH_IN_S = 0.7;
 /** a project's board comes and goes in this time (s) */
@@ -76,6 +82,16 @@ export const REST_S = 2.8;
 const REST_MS = 3000;
 /** the pointer moved over the picture within this time: somebody watches closely */
 export const ATTENDED_MS = 30_000;
+
+/** how far somebody still has to go (m) */
+function length(a: Actor): number {
+  let [far, x, z] = [0, a.x, a.z];
+  for (const p of a.way) {
+    far += Math.hypot(p[0] - x, p[1] - z);
+    [x, z] = p;
+  }
+  return far;
+}
 
 /** a project's board: the foot of its post */
 interface Board {
@@ -126,6 +142,13 @@ export interface Actor {
   way: Pt[];
   /** the points of it where it goes sharply elsewhere, because they were sent there meanwhile, and how fast they are there at most */
   bends: { at: Pt; v: number }[];
+  /** they do not set out before this (sim time) */
+  hold: number;
+  /** they let somebody pass: until then (sim time), and for how long already on this way (s) */
+  easy: number;
+  /** they look ahead again then (sim time) */
+  minds: number;
+  waited: number;
   /** the way has to be found yet (a few people at a time): until then they go on along the one they are on */
   seek: boolean;
   /** how fast they walk (m/s) and turn (rad/s) right now */
@@ -415,7 +438,7 @@ export class ParkSim implements Stage, Host {
       const k = hash01(hashString(id), this.seed);
       a = {
         id, kind, snap, level: 'calm', who: snap, since: 0, began: NaN, helper: false, outside: g !== null, from: this.t, x: g ? g.outside[0] : 0, y: 0, z: g ? g.outside[1] : 0, yaw: g ? Math.PI : Math.PI / 4,
-        way: [], bends: [], seek: false, v: 0, w: 0, gait: false, feet: new Feet(), drift: newPose(), look: new Float32Array(3), spot: null, home: null, goal: null, to: null, air: null, leaving: false, phase: 0, k, pose: newPose(), settled: false, scale: 1, wash: 0,
+        way: [], bends: [], hold: 0, easy: 0, minds: 0, waited: 0, seek: false, v: 0, w: 0, gait: false, feet: new Feet(), drift: newPose(), look: new Float32Array(3), spot: null, home: null, goal: null, to: null, air: null, leaving: false, phase: 0, k, pose: newPose(), settled: false, scale: 1, wash: 0,
         free: false, habit: habitOf(snap.staffId ?? id), play: null, waved: -Infinity, waveTill: 0, strollAt: 0, rounds: 0
       };
       this.actors.set(id, a);
@@ -912,7 +935,7 @@ export class ParkSim implements Stage, Host {
   private ways(): void {
     for (const first of [true, false]) {
       for (const a of this.actors.values()) {
-        if (!a.seek || a.outside || (a.kind === 'me' || a.v > 0) !== first) continue;
+        if (!a.seek || a.outside || a.hold > this.t || (a.kind === 'me' || a.v > 0) !== first) continue;
         if (this.paths.left <= 0) return;
         const on = this.onward(a);
         const at: Pt = on[on.length - 1] ?? [a.x, a.z];
@@ -935,13 +958,51 @@ export class ParkSim implements Stage, Host {
     const way = this.paths.find(at, out.inside, people);
     return rite ? way : [...way, out.outside];
   }
+  /** whoever walks looks ahead, and steps aside or lets others pass; one after the other, so that not both of two do */
+  private mind(): void {
+    const { bodies } = this;
+    for (const a of this.actors.values()) {
+      if (!a.way.length) a.waited = 0;
+      if (!a.way.length || a.outside || a.air || a.minds > this.t || this.plays.frozen(a)) continue;
+      a.minds = this.t + LOOKS_S;
+      const end = a.way[a.way.length - 1]!;
+      bodies.length = 0;
+      const photo = a.play?.kind === 'photo';
+      const left = photo ? length(a) : 0;
+      for (const o of this.actors.values()) {
+        if (o === a || o.outside || o.air || o.wash > 0.5) continue;
+        const walks = o.way.length > 0;
+        // everybody waits for the last one: who has further to go keeps to the way, the others go around them
+        if (photo && walks && o.play?.kind === 'photo' && left > length(o)) continue;
+        const at = walks ? o.way[o.way.length - 1]! : [o.x, o.z];
+        // who has their place next to mine is as close as the places are
+        const room = Math.min(ROOM, Math.hypot(at[0]! - end[0], at[1]! - end[1]) - 0.03);
+        if (room > 0.15) bodies.push({ x: o.x, z: o.z, way: o.way, v: walks ? Math.max(o.v, this.plays.speed(o) * (o.easy > this.t ? EASY : 0.8)) : 0, room });
+      }
+      const top = this.plays.speed(a);
+      const does = aside(a.x, a.z, a.way, Math.max(a.v, top * 0.8), bodies, this.clear);
+      if (does === EASY) {
+        // … but not for ever
+        if ((a.waited += LOOKS_S) < (photo ? PATIENCE_PHOTO_S : PATIENCE_S)) a.easy = this.t + 0.2;
+      } else {
+        if (!does) continue;
+        a.way = does;
+        a.bends = a.bends.filter((b) => does.includes(b.at));
+      }
+    }
+  }
+  private readonly bodies: Body[] = [];
+  private readonly clear = (a: Pt, b: Pt): boolean => this.paths.clear(a, b);
+
   /** where somebody sits or stands, or will by the time others come by */
   private sitting(but: Actor): Spot[] {
     const out: Spot[] = [];
     for (const o of this.actors.values()) {
       if (o === but || o.leaving) continue;
-      const s = o.spot ?? (o.play?.kind === 'photo' || o.play?.kind === 'stroll' || o.play?.kind === 'lap' ? null : o.to);
+      const s = o.spot ?? (o.play?.kind === 'stroll' || o.play?.kind === 'lap' ? null : o.to);
       if (s) out.push(s);
+      // who has not set out yet is still there
+      if (o.hold > this.t && !o.outside && !o.air) out.push({ id: '', x: o.x, z: o.z, yaw: o.yaw, seat: 'stand' });
     }
     return out;
   }
@@ -1050,6 +1111,7 @@ export class ParkSim implements Stage, Host {
     this.plays.tick(dt, now, calm);
     this.tell(now);
     this.ways();
+    this.mind();
     const out = this.map.exit?.outside;
     for (const a of this.actors.values()) {
       if (a.outside) continue;
@@ -1073,6 +1135,7 @@ export class ParkSim implements Stage, Host {
           [px, pz] = p;
           for (const b of a.bends) if (b.at === p) most = Math.min(most, until(b.v, top, far, dt));
         }
+        if (a.easy > this.t) most = Math.min(most, top * EASY);
         let want = a.yaw;
         a.v = pace(a.v, top, far, dt, most, frozen);
         let left = a.v * dt;

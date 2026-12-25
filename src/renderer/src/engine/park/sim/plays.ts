@@ -162,6 +162,10 @@ export interface Host {
   own(a: Actor): Spot | null;
 }
 
+/** after a photo one more sets out every so often (s) */
+const PART_S = 0.22;
+const mean = (l: readonly number[]): number => l.reduce((a, b) => a + b, 0) / Math.max(1, l.length);
+
 export class Plays {
   held: { a: Actor } | null = null;
   readonly pile = new FolderPile();
@@ -1342,10 +1346,15 @@ export class Plays {
       const who = this.photo?.who ?? [];
       if (this.photo) this.pastimes.pause(this.now);
       this.photo = null;
-      for (const a of who) {
+      // one after the other, from the outside in: all at once they would walk through each other
+      const [x, z] = [mean(who.map((a) => a.x)), mean(who.map((a) => a.z))];
+      const order = [...who].sort((a, b) => Math.hypot(b.x - x, b.z - z) - Math.hypot(a.x - x, a.z - z));
+      order.forEach((a, i) => {
         a.play = null;
-        if (this.held?.a !== a && !a.leaving) this.h.head(a);
-      }
+        if (this.held?.a === a || a.leaving) return;
+        a.hold = this.h.t + i * PART_S;
+        this.h.head(a);
+      });
       return;
     }
     if (this.photo?.yaw === yaw) {
