@@ -149,6 +149,10 @@
   - 为什么：以前只绕开坐着和站着的人，两个都在走的人会互相穿过。现在走路的人往前看两秒，提前绕开，绕不开就稍微让一让；合影散场改成一个接一个走。
 - `25e8995` [Park] On a slow graphics card the picture becomes clear with the next one
   - 为什么：没有显卡或显卡很慢时一秒只画一张，转完岛以后的“变清晰”每张只推进二十分之一秒，停下后要再画五张、糊五秒。现在按真正过去的时间推进，一两张就清楚。
+- `7c188c8` [Park] On a slow graphics card the park comes to rest in time when nobody watches
+  - 为什么：没人看时 3 秒后一张也不该画；显卡很慢时一秒才出一张，最后一两张落到 3 秒以后。这时让人早一点停下。
+- `266ada7` [Park] Who has finished does not wait at the table until somebody looks
+  - 为什么：交付了、还没被看过的人一直坐在桌边，可能坐几小时。文件夹放好并满一分钟后，和空闲的人一样去做自己的事；状态不变，有新任务或又有交付时马上让位。
 
 ## v0.1.1 — 2026-12-24
 
