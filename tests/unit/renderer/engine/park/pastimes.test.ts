@@ -7,10 +7,12 @@ import { ALONE, BOARD_MS, LASTS_MS, Pastimes, TOGETHER, type Group, type Thing }
 import type { Actor } from '../../../../../src/renderer/src/engine/park/sim/sim';
 import type { Plays } from '../../../../../src/renderer/src/engine/park/sim/plays';
 import { P } from '../../../../../src/renderer/src/engine/park/art/person';
+import { turn } from '../../../../../src/renderer/src/engine/park/render/math';
 import { agent, delivered, dist, failed, idle, Leisure, waiting, World } from './people';
 
 const names = (n: number): string[] => Array.from({ length: n }, (_, i) => `p${i}`);
 const plays = (w: World): Plays => (w.sim as unknown as { plays: Plays }).plays;
+const pose = (w: World, a: Actor): string => (w.sim as unknown as { poseNow(a: Actor): [string] }).poseNow(a)[0];
 const own = (w: World): Pastimes => plays(w).pastimes;
 const all = (w: World): Actor[] => [...w.sim.actors.values()];
 /** a park in which nothing but this is ever begun, somebody looks on closely, and everybody has arrived */
@@ -147,8 +149,58 @@ describe('the second screen', () => {
       if (!w.sim.moving && w.sim.life(w.now) === 'none') none++;
     }, 1 / 15);
     expect(new Set(l.begun.map((b) => b.what))).toEqual(new Set(['stroll']));
-    expect(l.gaps.reduce((s, g) => s + g, 0) / l.gaps.length).toBeGreaterThanOrEqual(60_000);
-    expect(none / all_).toBeGreaterThan(0.6);
+    expect(none / all_).toBeGreaterThanOrEqual(0.7);
+  });
+  it('two minutes of quiet from the end of a stroll to the next, whatever the pointer does; who rests stays where they are', () => {
+    const w = new World([], true, names(10));
+    w.sim.leisure(false);
+    w.set([agent('r', { ...idle, status: 'resting', staffId: 'r' })]);
+    w.sim.settle();
+    let [end, least, n, on] = [-Infinity, Infinity, 0, false];
+    w.run(1800, () => {
+      w.sim.attend(w.now);
+      const walks = all(w).some((a) => a.play?.kind === 'stroll');
+      if (walks && !on && end > 0) n++, (least = Math.min(least, w.now - end));
+      if (!walks && on) end = w.now;
+      on = walks;
+      expect(w.a('r').play).toBeNull();
+    }, 1 / 15);
+    expect(n).toBeGreaterThan(4);
+    expect(least).toBeGreaterThanOrEqual(120_000);
+  });
+});
+
+describe('I walk by', () => {
+  it('who is free waves with the face to me; not who sleeps, plays with others, lies down or has their hands full', () => {
+    let waves = 0;
+    for (const seed of [1, 2, 3, 4]) {
+      const w = new World([], true, names(11).map((id) => `${id}${seed}`), seed);
+      w.run(6);
+      const passed = new Map<Actor, boolean>();
+      const waved = new Set<Actor>();
+      for (const a of all(w).filter((q) => q.kind === 'resident')) {
+        w.sim.walkMe(a.x + 0.4, a.z + 0.4);
+        const was = new Map(all(w).map((b) => [b, b.waved]));
+        let k = 0;
+        w.run(40, () => {
+          for (const b of all(w)) {
+            if (b === w.me) continue;
+            const d = Pastimes.of(b);
+            const busy = pose(w, b) === 'nap' || (d !== null && (d.group !== null || d.pose === 'sky' || d.pose === 'crouch' || d.pose === 'toss'));
+            if (w.me.v > 0 && dist(b, w.me) < 1.25) passed.set(b, (passed.get(b) ?? false) || busy);
+            if (b.waved !== was.get(b)) waved.add(b);
+            const left = b.waveTill - w.sim.t;
+            if (left < 0.7 || left > 0.8) continue;
+            waves++;
+            expect(Math.abs(turn(b.yaw + b.pose[P.torsoY]! + b.pose[P.headY]!, Math.atan2(w.me.x - b.x, w.me.z - b.z))), `${seed} ${b.id}`).toBeLessThan((25 * Math.PI) / 180);
+          }
+          return ++k > 5 && w.me.way.length === 0 && w.me.v === 0;
+        }, 1 / 60);
+        w.run(1.2);
+      }
+      for (const [b, busy] of passed) if (!busy) expect(waved.has(b), `${seed} ${b.id}`).toBe(true);
+    }
+    expect(waves).toBeGreaterThan(20);
   });
 });
 

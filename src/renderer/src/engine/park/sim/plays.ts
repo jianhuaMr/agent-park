@@ -31,6 +31,10 @@ import type { Prop, Touch, TouchKind } from './stage';
 /** I stand somewhere this long, then I go back to my place; where I sat down, this long */
 export const STAND_MS = 60_000;
 export const SEAT_MS = 180_000;
+/** as far as the head goes to one side while the body stays (rad) */
+const HEAD_TURNS = 1.15;
+/** … and as far as they see from there out of the corner of the eye: whoever is right beside them */
+const EYES_REACH = HEAD_TURNS + 0.43;
 /** under the arch: a look to both sides, longer for who is here for the first time (s) */
 export const ARCH_S = 0.6;
 export const ARCH_FIRST_S = 2;
@@ -638,8 +642,10 @@ export class Plays {
   /** nothing keeps them from lifting a hand */
   private waves(a: Actor): boolean {
     if (!a.play || a.play.kind === 'stroll') return true;
+    if (!Pastimes.alone(a)) return false;
     const d = Pastimes.there(a);
-    return d !== null && Pastimes.alone(a) && d.pose !== 'sky' && d.pose !== 'crouch' && d.pose !== 'toss';
+    // on the way there or home they do it as on a stroll
+    return d === null || (d.pose !== 'sky' && d.pose !== 'crouch' && d.pose !== 'toss');
   }
   /** what a free person does at their place; who has had nothing to do for long naps there, unless they stand */
   private own(a: Actor, seat: SeatKind): PoseName {
@@ -785,6 +791,8 @@ export class Plays {
     if (!walks || !this.h.watching) return;
     for (const a of this.h.actors.values()) {
       if (!this.idle(a) || now - a.waved < WAVE_AGAIN_MS || a.air || !this.waves(a) || Math.hypot(a.x - me.x, a.z - me.z) >= WAVE_NEAR || this.naps(a)) continue;
+      // who sits turns only the head: they wave when I am where they can see me, not behind their back
+      if (a.spot && a.spot.seat !== 'stand' && Math.abs(turn(a.yaw, Math.atan2(me.x - a.x, me.z - a.z))) > EYES_REACH) continue;
       a.waved = now;
       a.waveTill = this.h.t + WAVE_S;
       a.settled = false;
@@ -1543,6 +1551,6 @@ export class Plays {
   /** which way the head goes to look at me while waving, from the body's own direction */
   toMe(a: Actor): number {
     const to = this.greets.get(a) ?? this.h.myself();
-    return to ? clamp(turn(a.yaw, Math.atan2(to.x - a.x, to.z - a.z)), -1.15, 1.15) : 0;
+    return to ? clamp(turn(a.yaw, Math.atan2(to.x - a.x, to.z - a.z)), -HEAD_TURNS, HEAD_TURNS) : 0;
   }
 }
