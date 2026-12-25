@@ -268,11 +268,16 @@ export class Stamps {
   private row = 0;
   /** goes up when the sheet was wiped: stamps taken before are gone */
   wiped = 0;
-  constructor(readonly fine = 1) {
+  /** `lost`: what was painted is gone with the graphics card, and it is empty again */
+  constructor(
+    readonly fine = 1,
+    lost?: () => void
+  ) {
     this.sheet = document.createElement('canvas');
     this.sheet.width = SHEET;
     this.sheet.height = SHEET / 2;
     this.ctx = this.sheet.getContext('2d')!;
+    if (lost) this.sheet.addEventListener?.('contextrestored', lost);
   }
   /** `draw` paints the label into the box it is given; `room`: around it, in whole px, or it could never lie on whole ones */
   get(key: string, w: number, h: number, room: number, draw: (ctx: CanvasRenderingContext2D, b: LabelBox) => void): Stamp {

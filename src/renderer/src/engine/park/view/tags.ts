@@ -203,6 +203,8 @@ export interface TagsHost {
   hovered: AgentId | null;
   selected: AgentId | null;
   now(): number;
+  /** another picture, please */
+  repaint?(): void;
   /** where the pointer is, device px; null: not over the picture */
   hand(): readonly [number, number] | null;
   faceOf(a: Actor): CanvasImageSource | null;
@@ -269,7 +271,7 @@ export class Tags {
     private readonly host: TagsHost,
     private readonly ctx: CanvasRenderingContext2D
   ) {
-    this.stamps = new Stamps();
+    this.stamps = new Stamps(1, this.lost);
   }
 
   /** device-px box of a person */
@@ -288,6 +290,14 @@ export class Tags {
     return out;
   }
 
+  /** what the words were painted on is gone: all of them once more */
+  repaint(): void {
+    this.d = 0;
+  }
+  private readonly lost = (): void => {
+    this.repaint();
+    this.host.repaint?.();
+  };
   /**
    * One picture later. `d`: device px per CSS px of the words; `news`: something new to say;
    * `now`: no glides; `still`: a finished picture, wherever the camera came from. True while something still glides.
@@ -298,7 +308,7 @@ export class Tags {
       this.d = d;
       this.stamps.clear();
       const f = fineness(d);
-      if (f !== (this.fine?.fine ?? 1)) this.fine = f > 1 ? new Stamps(f) : null;
+      if (f !== (this.fine?.fine ?? 1)) this.fine = f > 1 ? new Stamps(f, this.lost) : null;
       this.fine?.clear();
       for (const t of this.list) t.fineWiped = -1;
       news = true;

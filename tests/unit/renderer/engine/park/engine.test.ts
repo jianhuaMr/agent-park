@@ -975,6 +975,21 @@ describe('nobody watches (V012, when the island is alive)', () => {
     }
   });
 
+  it('a mark over a head does not count the minutes: no picture for the clock alone; the widget says how long, and has one', async () => {
+    const minutes = async (widget: boolean): Promise<number> => {
+      page();
+      Object.assign(document, { hasFocus: () => false });
+      const p = new Park({ widget, pointerInput: !widget });
+      p.e.setAgents([at('x', { status: 'waiting', waiting: { reason: 'permission', certain: true } })]);
+      await p.run(100);
+      const n = card.pictures.length;
+      await p.run(130);
+      return card.pictures.length - n;
+    };
+    expect(await minutes(false)).toBe(0);
+    expect(await minutes(true)).toBeGreaterThan(0);
+  }, 60_000);
+
   it('pastimes are for the window that is looked at; on the second screen a stroll is all there is, as before', () => {
     const wide = (p: Park): boolean => (p.e.sim as unknown as { plays: { pastimes: { wide: boolean } } }).plays.pastimes.wide;
     page();
@@ -1212,6 +1227,15 @@ describe('what the island remembers (V012 G)', () => {
     await p.run(3);
     expect(card.made).toBe(made);
     expect(new Set(hung(p).map((d) => d.mesh)).size).toBe(6);
+  });
+  it('with less motion all six come as well, and then nothing more is drawn', async () => {
+    const p = park({ memory: memory(), reducedMotion: true });
+    p.e.setAgents([at('x')]);
+    await p.run(4);
+    expect(hung(p)).toHaveLength(6);
+    const n = card.pictures.length;
+    await p.run(3);
+    expect(card.pictures.length).toBe(n);
   });
   it('a new photo: the oldest one is taken down and given back, the others only move on', async () => {
     const m = memory();

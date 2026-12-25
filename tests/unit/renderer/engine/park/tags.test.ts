@@ -120,6 +120,16 @@ function shown(yaw = 0, stirred: readonly string[] = []): { orbit: Orbit; look: 
 }
 
 describe('names and bubbles', () => {
+  it('are painted anew when the graphics card has lost them', () => {
+    const { tags, look } = scene(crowd, 1, STIRRED);
+    const { stamps } = tags as unknown as { stamps: { wiped: number } };
+    const [was, puts] = [stamps.wiped, look(1 / 60).length];
+    expect(look(1 / 60).length).toBe(puts);
+    expect(stamps.wiped).toBe(was);
+    tags.repaint();
+    expect(look(1 / 60).length).toBe(puts);
+    expect(stamps.wiped).toBe(was + 1);
+  });
   it('go with their people through a turn: no trembling, no leaps, no blinking', () => {
     const { orbit, look } = scene(crowd, 1, STIRRED);
     orbit.grab();

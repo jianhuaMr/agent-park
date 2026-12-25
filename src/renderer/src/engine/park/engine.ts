@@ -348,6 +348,8 @@ export class ParkEngine implements OfficeEngine {
       for (const m of this.meshes.values()) m.gpu = this.gpu.mesh(m.data);
       this.dressed++;
       this.warmed = false;
+      // the sheets of the words lie on the card as well
+      this.tags.repaint();
       this.wake();
     };
     this.gpu.onFailed = () => {
@@ -1084,6 +1086,10 @@ export class ParkEngine implements OfficeEngine {
     return this.maxFps ?? (this.widget ? WIDGET_FPS : undefined);
   }
   /** something shown changed: paint soon, but never more often than about 60 times a second, or than `cap` allows */
+  /** the words were lost with the card */
+  repaint(): void {
+    if (!this.destroyed) this.wake();
+  }
   private wake(): void {
     this.asked = this.news = true;
     this.schedule(Math.max(0, (this.cap ? 1000 / this.cap : 15) - (performance.now() - this.paintedAt)));
@@ -1157,9 +1163,9 @@ export class ParkEngine implements OfficeEngine {
       const minute = Math.floor(now / 60_000);
       const fps = this.pace(now);
       const due = fps > 0 && (!this.held || performance.now() - this.paintedAt > 1000 / fps - 4);
-      // some words count the minutes
+      // some words of the widget count the minutes
       // … and some have their time: the timer for it is late, or was lost while the window was away
-      const older = (minute !== this.paintedMinute && this.tags.speaking) || this.tags.next <= now;
+      const older = (this.widget && minute !== this.paintedMinute && this.tags.speaking) || this.tags.next <= now;
       this.drew = this.lively() || ((this.asked || due || older) && !this.early(ts));
       if (this.drew) {
         this.paint();
@@ -1234,7 +1240,7 @@ export class ParkEngine implements OfficeEngine {
     if (cap && this.stirs()) return cap;
     if (this.sim.moving) return WALK_FPS;
     // one more picture when the camera has come to rest, or for a thing that waits for it
-    if (this.passing || this.coming.size) return 30;
+    if (this.passing || this.coming.size || this.unhung) return 30;
     if (this.reduced) return 0;
     const life = this.sim.life(now);
     if (life === 'none') return 0;
@@ -1332,6 +1338,8 @@ export class ParkEngine implements OfficeEngine {
   private readonly photoGpu = new Map<string, GpuMesh>();
   private readonly photoDraw: Drawable[] = PHOTO_LINE.map((p) => ({ mesh: null as unknown as GpuMesh, model: trs(p.x, p.y, p.z, p.yaw) }));
   /** they hang there as they are; a model that is missing is made while the island stands, one in a picture */
+  /** photos on the line that still wait for their model: a picture each */
+  private unhung = false;
   private hang(list: Drawable[]): void {
     let made = false;
     this.sim.photos.forEach((p, i) => {
@@ -1346,8 +1354,7 @@ export class ParkEngine implements OfficeEngine {
         list.push(d);
       }
     });
-    // the next one in the next picture
-    if (made && this.sim.photos.some((p) => !this.photoGpu.has(p.id))) this.fading = true;
+    this.unhung = this.sim.photos.some((p, i) => this.photoDraw[i] !== undefined && !this.photoGpu.has(p.id));
   }
   /** things that had no model in a movement, by kind and colour: how much of them is still missing, 1 … 0 */
   private readonly coming = new Map<string, Spring>();
