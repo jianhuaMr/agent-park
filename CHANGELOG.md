@@ -139,6 +139,10 @@
   - 为什么：髋太低，人人半蹲着站和走；手抬过肩时肘部一下子翻过去；托腮的手和手里的纸挡住脸。
 - `aff6327` [Park] Who has had nothing to do for long naps between two things, not for good
   - 为什么：空闲 5 分钟后就一直睡，做好的那些闲事几乎看不到。现在打一会儿盹，起来做点事，再回去。
+- `876e875` [Test] Pointer: the three longest tests become many short ones, with the same cases
+  - 为什么：机器忙时其中一项超时，它还在后台拨同一个时钟，后面几项跟着失败。时限不变。
+- `f715b7c` [Test] Real windows: the button of the details is looked for in the details, and today may span two hours
+  - 为什么：面板会提前排好一份看不见的页面，里面有同样的按钮；动态按小时分段，跨整点就有两段。
 
 ## v0.1.1 — 2026-12-24
 
