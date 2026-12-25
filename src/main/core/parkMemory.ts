@@ -7,7 +7,8 @@
  * - `note`: what the park tells is added up (src/shared/parkMemory.ts); written at most every 30 s
  *   (tmp file + rename), at once by `flush()` (the window was hidden) and `flushSync()` (quit)
  * - `addPhoto`: a whole PNG of a sensible size and its small picture; this module names it (time and
- *   chance); over the number kept, the oldest go with their files
+ *   chance); over the number kept, the oldest go, and their files once the memory without them is written.
+ *   A file it does not list (the memory was damaged) is left alone: only `clear` removes it
  * - `photo`: by such a name only, and only one the memory holds: a page cannot read another file with it
  * - `clear`: an empty memory, and the files this module wrote are removed
  * - the log gets error codes, never what is remembered
@@ -184,6 +185,12 @@ export async function createParkMemoryStore(opts: ParkMemoryStoreOptions = {}): 
   let dirty = false;
   let writeTimer: ReturnType<typeof setTimeout> | undefined;
   let writing: Promise<void> = Promise.resolve();
+  /** a write is under way with what was not written yet */
+  let under = false;
+  /** how often `flushSync` wrote: a write that began before is an older memory */
+  let syncs = 0;
+  /** photos that went for newer ones: the memory on disk may still list them */
+  let gone: string[] = [];
   let disposed = false;
   /** said once, not every time it is tried again */
   let failing = false;
@@ -194,17 +201,28 @@ export async function createParkMemoryStore(opts: ParkMemoryStoreOptions = {}): 
     if (!file || !dirty) return;
     if (!(await recover())) return changed(); // later once more
     dirty = false;
+    under = true;
+    const began = syncs;
     const tmp = tmpOf(file);
+    const without = gone;
+    gone = [];
     try {
+      const text = JSON.stringify(memory);
       await mkdir(dir, { recursive: true });
-      await writeFile(tmp, JSON.stringify(memory), 'utf8');
-      await rename(tmp, file);
+      await writeFile(tmp, text, 'utf8');
+      // at once with the look at `syncs`: `flushSync` cannot come in between
+      if (syncs === began) renameSync(tmp, file);
+      else await unlink(tmp).catch(() => undefined);
       failing = false;
+      for (const id of without) await remove(join(photos, `${id}.png`));
     } catch (err) {
+      gone = [...without, ...gone];
       changed(); // tried again
       if (!failing) log(`cannot write the memory (${code(err)})`);
       failing = true;
       await unlink(tmp).catch(() => undefined);
+    } finally {
+      under = false;
     }
   }
 
@@ -222,13 +240,14 @@ export async function createParkMemoryStore(opts: ParkMemoryStoreOptions = {}): 
 
   function flushSync(): void {
     stopWriteTimer();
-    if (!file || !dirty || missed) return;
+    if (!file || (!dirty && !under) || missed) return;
     dirty = false;
     const tmp = tmpOf(file);
     try {
       mkdirSync(dir, { recursive: true });
       writeFileSync(tmp, JSON.stringify(memory), 'utf8');
       renameSync(tmp, file);
+      syncs++;
     } catch (err) {
       dirty = true;
       log(`cannot write the memory (${code(err)})`);
@@ -286,10 +305,10 @@ export async function createParkMemoryStore(opts: ParkMemoryStoreOptions = {}): 
     return run;
   }
 
-  /** remove this module's files of the photo folder, but for the photos in `keep`; false: not all of them went */
-  async function sweepPhotos(keep: ReadonlySet<string>): Promise<boolean> {
+  /** remove this module's files of the photo folder; false: not all of them went */
+  async function sweepPhotos(): Promise<boolean> {
     if (!photos) {
-      for (const id of [...held.keys()]) if (!keep.has(id)) held.delete(id);
+      held.clear();
       return true;
     }
     let names: string[];
@@ -300,8 +319,7 @@ export async function createParkMemoryStore(opts: ParkMemoryStoreOptions = {}): 
     }
     let all = true;
     for (const name of names) {
-      const id = ownPhotoFile(name);
-      if (id === null || (keep.has(id) && name === `${id}.png`)) continue;
+      if (ownPhotoFile(name) === null) continue;
       all = (await remove(join(photos, name))) && all;
     }
     return all;
@@ -341,11 +359,12 @@ export async function createParkMemoryStore(opts: ParkMemoryStoreOptions = {}): 
         } else {
           held.set(id, data);
         }
-        memory = addPhoto(decay(memory, at), { id, at, thumb }).memory;
+        const next = addPhoto(decay(memory, at), { id, at, thumb });
+        memory = next.memory;
+        if (file) gone.push(...next.dropped);
+        else for (const old of next.dropped) held.delete(old);
         dirty = true;
         await flush();
-        // those that went for it, and whatever an unreadable memory left behind
-        await sweepPhotos(new Set(memory.photos.map((p) => p.id)));
         tell();
         return memory;
       });
@@ -364,10 +383,11 @@ export async function createParkMemoryStore(opts: ParkMemoryStoreOptions = {}): 
       return inTurn(async () => {
         memory = decay(emptyParkMemory(), now());
         missed = null;
+        gone = [];
         dirty = true;
         await flush();
         const written = !failing;
-        const swept = await sweepPhotos(new Set());
+        const swept = await sweepPhotos();
         const copies = !file || (await sweepCopies());
         if (photos) await rmdir(photos).catch(() => undefined); // only when nothing else is in it
         tell();

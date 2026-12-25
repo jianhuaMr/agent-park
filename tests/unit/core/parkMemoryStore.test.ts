@@ -233,16 +233,51 @@ describe('photos', () => {
     expect(await s.photo(ids[2])).toEqual(png(2));
   });
 
-  it('photos an unreadable memory left behind go with the first new one', async () => {
+  it('a damaged memory takes no photo with it: only emptying removes those it no longer lists', async () => {
     const d = dir();
     const first = await open(d);
     const old = (await first.addPhoto(png(1), THUMB)).photos[0]!.id;
     await first.dispose();
     writeFileSync(join(d, PARK_MEMORY_FILE), 'broken');
-    const s = await open(d);
-    expect(photoFiles(d)).toEqual([`${old}.png`]); // nothing new yet: as it was
+    const s = await open(d, { newId: () => newPhotoId(NOW + 1) });
     const id = (await s.addPhoto(png(2), THUMB)).photos[0]!.id;
-    expect(photoFiles(d)).toEqual([`${id}.png`]);
+    expect(photoFiles(d)).toEqual([`${old}.png`, `${id}.png`].sort());
+    await s.clear();
+    expect(photoFiles(d)).toEqual([]);
+  });
+
+  it('the oldest photo stays on disk until the memory without it is written', async () => {
+    const d = dir();
+    const s = await open(d);
+    const ids: string[] = [];
+    for (let i = 0; i < PHOTOS_KEPT; i++) ids.push((await s.addPhoto(png(i), THUMB)).photos.at(-1)!.id);
+    const file = join(d, PARK_MEMORY_FILE);
+    const before = readFileSync(file);
+    rmSync(file);
+    mkdirSync(join(file, 'in the way'), { recursive: true }); // nothing can be put in its place
+    await s.addPhoto(png(99), THUMB);
+    expect(photoFiles(d)).toContain(`${ids[0]}.png`);
+    rmSync(file, { recursive: true });
+    writeFileSync(file, before);
+    await s.flush();
+    expect(photoFiles(d)).toHaveLength(PHOTOS_KEPT);
+    expect(photoFiles(d)).not.toContain(`${ids[0]}.png`);
+  });
+
+  it('a write still under way when the app quits does not go over the last one', async () => {
+    const d = dir();
+    const s = await open(d);
+    for (let i = 0; i < 25; i++) {
+      s.note([came(`early-${i}`)]);
+      const under = s.flush();
+      for (let k = 0; k < i % 5; k++) await new Promise((r) => setImmediate(r));
+      s.note([came(`late-${i}`)]);
+      s.flushSync();
+      expect(Object.keys(onDisk(d).people)).toContain(`late-${i}`);
+      await under;
+      expect(Object.keys(onDisk(d).people)).toContain(`late-${i}`);
+    }
+    expect(readdirSync(d)).toEqual([PARK_MEMORY_FILE]);
   });
 
   it('a photo that cannot be written is not remembered', async () => {
