@@ -161,6 +161,16 @@
   - 为什么：放文件夹时背对着看的人，握拳被身体挡住，等于没演。
 - `4dd925a` [Test] The app held open for looking at, and window tests in a container
   - 为什么：单张截图看不出动作；试用工具让应用一直开着、能连拍。真窗口测试放进容器跑，不在正在用的电脑上弹窗口。
+- `2e6cb95` [Docs] The list: food, feelings, and pictures when it should be quiet
+  - 为什么：写明在应用里看过什么、改了什么，以及一项测试偶尔失败的原因。
+- `c28d5d3` [Park] Put down on somebody, they stand beside them, not in them
+  - 为什么：把人放到别人身上时，落地只隔 0.4 米，头宽 0.54 米，两个头嵌在一起。
+- `153d9cf` [Park] Who likes to nap is met by an old friend before they fall asleep
+  - 为什么：爱打盹的人一闲下来就睡着，老朋友只找醒着的人，所以他们回来后永远没人来击掌。
+- `1e12cb1` [Park] The face is on the name card when it opens
+  - 为什么：头像只在岛停稳时才画，点人时镜头正在移动，卡片上的头像空 1.25 秒。
+- `52ed979` [Park] No middle dots in sentences, and the note on clearing the memory is true
+  - 为什么：界面定过不用中间点拼句子；清空记忆的说明写了这一版没有的小径，合影也不只存缩略图。
 
 ## v0.1.1 — 2026-12-24
 
