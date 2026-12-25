@@ -245,6 +245,10 @@
   - 为什么：草地上一个人的小旗排在自己背后，正面看不清；合影站位不知道有松树，有人的脸被树枝挡住。
 - `0f3d354` [Docs] How to update and remove the app on macOS, and what is new there
   - 为什么：macOS 上把应用拖进废纸篓，精准模式的条目和开机启动会留下，要写清先收走的步骤。
+- `03e4bd3` [Fix] Helpers and guesses go by the time the computer was awake as well, and a window always gets out of full screen
+  - 为什么：复查发现：睡醒后子代理马上下线；睡前有效的信号睡后被当成失效；时钟往回调会留下一段假的睡眠；全屏结束的通知万一不来，窗口就关不掉。
+- `c457e0e` [Fix] On macOS the ring of the focus has the park's own colour
+  - 为什么：系统的焦点框用系统强调色，是橙色时会和“有人在等你”混在一起。
 
 ## v0.1.1 — 2026-12-24
 
