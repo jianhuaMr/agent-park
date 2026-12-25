@@ -53,7 +53,7 @@ import {
 } from './windowState';
 import { mainPageLook, mainWindowLook, ON_EVERY_SPACE, tellFullScreen, widgetWindowLook } from './macWindow';
 import { HEARTBEAT_E2E, RendererGuard } from './rendererGuard';
-import { keepThrottlingInStep } from './throttling';
+import { keepThrottlingInStep, type ThrottlingHandle } from './throttling';
 import { bringAppForwardOnShow, dragArea, isBlockedDevShortcut, isHttpUrl, willNavigatePlan, mainCloseAction, pendingMainMovePlan, toggleMainPlan, widgetClosedOutsideApp } from './windowPolicy';
 
 function samePlacement(a: WidgetPlacement | undefined, b: WidgetPlacement | undefined): boolean {
@@ -128,6 +128,7 @@ export class WindowManager {
   private boardDisplayId: number | null = null;
   /** (v0.3.0) the widget is hidden because of the board (only then does the board show it again) */
   private hiddenByBoard = false;
+  private widgetThrottling: ThrottlingHandle | null = null;
   private readonly onDisplaysChanged = (): void => this.keepOnScreen();
   /** (v0.3.0) shrink-to-fit of the main window, once the displays have settled */
   private readonly fitMainSettled = debounce(() => this.fitMain(), DISPLAY_SETTLE_MS);
@@ -402,7 +403,7 @@ export class WindowManager {
     if (process.platform === 'darwin') win.setVisibleOnAllWorkspaces(true, ON_EVERY_SPACE);
     if (s.clickThrough) win.setIgnoreMouseEvents(true, { forward: true });
     // (v0.3.0) without background throttling while shown, with it while hidden (./throttling.ts)
-    const throttling = keepThrottlingInStep(win);
+    const throttling = (this.widgetThrottling = keepThrottlingInStep(win));
     win.once('ready-to-show', () => {
       if (win.isDestroyed()) return;
       // under the board: not shown, and the board shows it when it leaves. It was created without
@@ -410,8 +411,8 @@ export class WindowManager {
       // drawing for nobody until the board leaves
       if (this.widgetUnderBoard()) {
         this.hiddenByBoard = this.widget === win;
-        throttling.check();
       } else win.showInactive();
+      throttling.check();
     });
     win.webContents.on('did-finish-load', () => {
       win.webContents.setZoomMode('disabled'); // also after a reload
@@ -604,6 +605,8 @@ export class WindowManager {
       win.showInactive();
       this.log('widget shown again');
     }
+    // macOS tells of neither when the window cannot be seen anyway (the board already lies over it)
+    if (step.action !== 'none') this.widgetThrottling?.check();
   }
 
   /* --------------------------------- misc --------------------------------- */
