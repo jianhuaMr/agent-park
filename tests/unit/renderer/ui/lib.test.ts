@@ -154,6 +154,13 @@ describe('errors', () => {
 });
 
 describe('platform helpers', () => {
+  it('an id that is not a plain token makes no command', () => {
+    const project = { key: 'k', cwd: '/work', name: 'x' };
+    for (const sessionId of ['a; touch x', 'codex:a b', 'a$(x)', '-rf']) {
+      expect(() => resumeCommand({ sessionId, project }, 'darwin')).toThrow(/INVALID_ARGS/);
+      expect(() => resumeCommand({ sessionId, project }, 'win32')).toThrow(/INVALID_ARGS/);
+    }
+  });
   it('builds resume commands with safe quoting', () => {
     const a = { sessionId: 'abc-123', project: { key: 'k', cwd: "/Users/mia/it's here", name: 'x' } };
     expect(resumeCommand(a, 'darwin')).toBe(`cd '/Users/mia/it'\\''s here' && claude --resume abc-123`);
@@ -161,6 +168,9 @@ describe('platform helpers', () => {
     expect(resumeCommand({ ...a, project: { ...a.project, cwd: "C:\\Bob's code" } }, 'win32')).toBe(
       "Set-Location -LiteralPath 'C:\\Bob''s code'; claude --resume abc-123"
     );
+    for (const q of ['\u2018', '\u2019', '\u201a', '\u201b']) {
+      expect(resumeCommand({ ...a, project: { ...a.project, cwd: `C:\\Bob${q}s code` } }, 'win32')).toBe(`Set-Location -LiteralPath 'C:\\Bob${q}${q}s code'; claude --resume abc-123`);
+    }
     const work = { ...a.project, cwd: '/work' };
     expect(resumeCommand({ sessionId: 'codex:abc', project: work }, 'darwin')).toBe("cd '/work' && codex resume abc");
     expect(resumeCommand({ sessionId: 'agy:abc', project: work }, 'win32')).toBe("Set-Location -LiteralPath '/work'; agy --conversation abc");
