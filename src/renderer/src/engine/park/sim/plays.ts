@@ -45,6 +45,8 @@ const SCOOT = 0.14;
 const SCOOT_V = 0.3;
 /** two people do not sit closer than this */
 const ELBOWS = 0.55;
+/** put down beside somebody: so far from them that no head is in the other (m) */
+const HEADS = 0.58;
 /** a request open this long: they sit down next to me */
 export const SIT_MS = 60_000;
 export const WAVE_AGAIN_MS = 40_000;
@@ -1173,7 +1175,7 @@ export class Plays {
     const [x, z] = a.air.letGo();
     // the way in through the gate begins outside: nobody comes down there
     const onIsland = (px: number, pz: number): boolean => edge(this.h.map, px, pz) < RIM;
-    a.air.to = this.h.paths.nearestOpen(x, z, (px, pz) => onIsland(px, pz) && this.clearOf(px, pz, a, 0.4)) ?? this.h.paths.nearestOpen(x, z, onIsland) ?? [a.x, a.z];
+    a.air.to = this.h.paths.nearestOpen(x, z, (px, pz) => onIsland(px, pz) && this.clearOf(px, pz, a, HEADS)) ?? this.h.paths.nearestOpen(x, z, onIsland) ?? [a.x, a.z];
     a.settled = false;
   }
 

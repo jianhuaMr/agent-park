@@ -214,6 +214,21 @@ describe('in the hand', () => {
     expect(w.a('a').y).toBe(0);
     expect(edge(PARK_MAP, w.a('a').x, w.a('a').z)).toBeLessThan(1);
   });
+  it('put down on somebody: beside them, with no head in the other', () => {
+    const w = new World([agent('a', { status: 'idle' }), agent('b', { status: 'idle' })]);
+    w.sim.settle();
+    w.run(1);
+    const b = w.a('b');
+    for (const [dx, dz] of [[0, 0], [0.25, 0.1], [-0.2, 0.3]] as const) {
+      expect(w.sim.lift('a')).toBe(true);
+      w.sim.carry(b.x + dx, b.z + dz);
+      w.run(1, undefined, 1 / 60);
+      w.sim.drop();
+      w.until(() => !w.a('a').air, 5);
+      expect(dist(w.a('a'), b)).toBeGreaterThan(0.54);
+      w.run(1);
+    }
+  });
   it('is the same at 60 and at 144 steps a second', () => {
     const ways = [60, 144].map((hz) => {
       const w = lifted(-1, LAWN.z, hz);
