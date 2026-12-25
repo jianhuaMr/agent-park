@@ -285,12 +285,23 @@ test('the mouse on the board: names, the card, its details in the main window, t
   // a move that comes from the main process, as on macOS before the first click (shell/boardPointer.ts):
   // it names them without the window having the focus
   expect((await boardWindow(electronApp))!.focused).toBe(false);
-  await electronApp.evaluate(({ BrowserWindow }, p) => {
+  // (there the board looks up where the pointer is and goes by that: it is said to be on them, wherever
+  // the real one of this machine rests, and afterwards nowhere on the board)
+  await electronApp.evaluate(({ BrowserWindow, screen }, p) => {
     const w = BrowserWindow.getAllWindows().find((b) => !b.isDestroyed() && b.webContents.getURL().includes('board.html'))!;
-    w.webContents.sendInputEvent({ type: 'mouseMove', x: Math.round(p.x), y: Math.round(p.y) });
+    const [x, y] = [Math.round(p.x), Math.round(p.y)];
+    const area = w.getContentBounds();
+    screen.getCursorScreenPoint = () => ({ x: area.x + x, y: area.y + y });
+    w.webContents.sendInputEvent({ type: 'mouseMove', x, y });
   }, at);
   await expect.poll(async () => (await sceneState(board, 'board'))!.hovered).toBe(who);
+  // still so after some more looks
+  await board.waitForTimeout(300);
+  expect((await sceneState(board, 'board'))!.hovered).toBe(who);
   expect((await boardWindow(electronApp))!.focused).toBe(false);
+  await electronApp.evaluate(({ screen }) => {
+    screen.getCursorScreenPoint = () => ({ x: -100_000, y: -100_000 });
+  });
 
   // the card, on the board alone
   await board.mouse.click(at.x, at.y);
@@ -504,13 +515,21 @@ test('the widget hides under the board and comes back; a widget hidden for anoth
       const w = BrowserWindow.getAllWindows().find((b) => !b.isDestroyed() && b.webContents.getURL().includes('widget'));
       return w ? w.isVisible() : null;
     });
+  const widgetThrottled = (): Promise<boolean | null> =>
+    electronApp.evaluate(({ BrowserWindow }) => {
+      const w = BrowserWindow.getAllWindows().find((b) => !b.isDestroyed() && b.webContents.getURL().includes('widget'));
+      return w ? w.webContents.getBackgroundThrottling() : null;
+    });
   expect(await main.evaluate(() => (globalThis as unknown as OfficeWindow).office.setWidgetEnabled(true))).toBe(true);
   await expect.poll(widgetVisible, { timeout: 15_000 }).toBe(true);
   // the board on the widget's display hides it; leaving shows it again
   await main.evaluate((id) => (globalThis as unknown as OfficeWindow).office.setBoard!(true, id), primary.id);
   await expect.poll(widgetVisible).toBe(false);
+  // (v0.1.2) and it stops drawing, also when the board lay over it before it was hidden
+  await expect.poll(widgetThrottled).toBe(true);
   await main.evaluate(() => (globalThis as unknown as OfficeWindow).office.setBoard!(false));
   await expect.poll(widgetVisible).toBe(true);
+  await expect.poll(widgetThrottled).toBe(false);
 
   // hidden by something else (as when the app is hidden): a later board change on another display
   // does not bring it back by itself
