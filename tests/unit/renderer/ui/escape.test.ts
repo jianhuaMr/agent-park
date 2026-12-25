@@ -35,6 +35,11 @@ describe('escapeStep', () => {
   });
 
   it('the first-run pages keep Esc to themselves', () => {
-    expect(escapeStep({ ...none, onboarding: true, cardShown: true, sideOpen: true })).toBeNull();
+    expect(escapeStep({ ...none, onboarding: 'first', cardShown: true, sideOpen: true })).toBeNull();
+  });
+
+  it('opened again they close like anything else, after what lies over them', () => {
+    expect(escapeStep({ ...none, onboarding: 'again', sideOpen: true })).toBe('onboarding');
+    expect(escapeStep({ ...none, onboarding: 'again', dialogOpen: true })).toBe('dialog');
   });
 });

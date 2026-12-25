@@ -40,7 +40,7 @@ function escape(): boolean {
     hooksPreviewOpen: s.ui.hooksPreviewOpen,
     dialogOpen: !!s.ui.dialog,
     stacked: s.ui.panels.length,
-    onboarding: s.ready && (!s.settings.onboardingDone || s.ui.onboardingOpen),
+    onboarding: !s.ready ? false : !s.settings.onboardingDone ? 'first' : s.ui.onboardingOpen && 'again',
     keptPhoto: s.ui.keptPhoto !== null,
     photoOn: s.ui.photo.mode !== 'off',
     cardShown: cardShown(s),
@@ -56,6 +56,9 @@ function escape(): boolean {
       break;
     case 'stacked':
       s.closePanel();
+      break;
+    case 'onboarding':
+      s.setOnboardingOpen(false);
       break;
     case 'keptPhoto':
       s.showKeptPhoto(null);
