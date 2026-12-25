@@ -696,11 +696,12 @@ export class Pastimes {
     const least = g.what === 'picnic' && g.who.some((a) => Pastimes.there(a)?.eats) ? 1 : 2;
     if (g.who.length < least || (g.what === 'picnic' ? !this.blanketFree(g.k) : g.what !== 'chat' && !this.tableFree(g.k, g.who))) return false;
     if (this.h.halting) return true;
-    const here = g.who.filter((a) => Pastimes.there(a));
     if (Number.isNaN(g.begun)) {
       if (g.waits.length) {
         if (t >= g.next && this.walkers < MAX_STROLLERS) this.send(g);
       }
+      // (who is still at something of their own somewhere else is not)
+      const here = g.who.filter((a) => Pastimes.there(a)?.group === g);
       if (g.what === 'chess' && here.length) this.board(g.k);
       if (here.length < g.who.length) {
         for (const a of here) this.await(g, a);

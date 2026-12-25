@@ -268,6 +268,26 @@ describe('a state comes first', () => {
       expect(b.spot).toBe(b.goal);
     }
   });
+  it('who still reads somewhere else when it begins is not there yet: they set out, and it goes on', () => {
+    let seen = 0;
+    for (const what of ['picnic', 'chess'] as const) for (let n = 4; n < 9; n++) {
+      const w = free(n);
+      own(w).only = 'book';
+      let a: Actor | undefined;
+      w.run(120, () => (a = all(w).find((q) => Pastimes.there(q)?.what === 'book')) !== undefined);
+      if (!a) continue;
+      own(w).only = what;
+      // the way is not clear when they have the idea
+      const { sim } = w;
+      sim.meets = () => true;
+      const g = (own(w) as unknown as { invite(a: Actor, what: Thing): boolean }).invite(a, what) && own(w).groups.at(-1)!;
+      sim.meets = Object.getPrototypeOf(sim).meets as typeof sim.meets;
+      if (!g || !g.waits.includes(a)) continue;
+      seen++;
+      expect(() => w.run(40)).not.toThrow();
+    }
+    expect(seen).toBeGreaterThan(2);
+  });
   /** a group of which nobody is there yet: all of them are under way */
   function onTheWay(what: Thing): { w: World; g: Group } {
     for (let seed = 1; seed < 12; seed++) {
