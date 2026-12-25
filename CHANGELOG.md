@@ -249,6 +249,8 @@
   - 为什么：复查发现：睡醒后子代理马上下线；睡前有效的信号睡后被当成失效；时钟往回调会留下一段假的睡眠；全屏结束的通知万一不来，窗口就关不掉。
 - `c457e0e` [Fix] On macOS the ring of the focus has the park's own colour
   - 为什么：系统的焦点框用系统强调色，是橙色时会和“有人在等你”混在一起。
+- `0f70a28` [Docs] What the comment on the focus ring says is so again
+  - 为什么：注释还写着用系统的颜色。
 
 ## v0.1.1 — 2026-12-24
 
