@@ -254,7 +254,7 @@ export class CodexSource implements SessionSource {
     return walk(join(this.home ?? '', 'sessions'), 0);
   }
 
-  /** New files of these days (in this order: a thread comes before the helpers it started later). */
+  /** New files of these days, the oldest first: a thread comes before the helpers it started later, also on another day. */
   private async scanDays(dirs: string[], out: NormalizedEvent[][], initial: boolean): Promise<void> {
     const names = await Promise.all(dirs.map(list));
     const fresh = dirs.flatMap((dir, i) =>
@@ -268,6 +268,7 @@ export class CodexSource implements SessionSource {
       const st = stats[i];
       return st && this.now() - st.mtimeMs <= this.historyMs ? [{ ...c, st }] : [];
     });
+    recent.sort((a, b) => (a.path < b.path ? -1 : 1));
     for (let i = 0; i < recent.length && this.running; i += AT_ONCE) {
       const part = recent.slice(i, i + AT_ONCE);
       const lines = await Promise.all(part.map((c) => firstLine(c.path)));
