@@ -106,18 +106,19 @@ async function expectCardBeside(page: Page, id: string): Promise<void> {
     .toMatch(/^(right|left)$/);
 }
 
-/** Everybody is inside the picture (as the app opens: all of the park fitted to the window). */
-function allInPicture(page: Page): Promise<boolean> {
+/** Who is not wholly inside the picture (as the app opens all of the park is fitted to the window: nobody). */
+function outOfPicture(page: Page): Promise<string[]> {
   return page.evaluate(() => {
     type Box = { x: number; y: number; width: number; height: number };
     const g = globalThis as unknown as {
-      __aoEngine: { sim: { actors: Map<string, { leaving: boolean }> }; agentScreenRect(id: string): Box | null };
+      __aoEngine: { sim: { actors: Map<string, { leaving: boolean; outside: boolean; x: number; z: number }> }; agentScreenRect(id: string): Box | null };
       document: { querySelector(s: string): { clientWidth: number; clientHeight: number } };
     };
     const c = g.document.querySelector('[data-testid="office-canvas"]');
-    return [...g.__aoEngine.sim.actors.keys()].every((id) => {
+    return [...g.__aoEngine.sim.actors].flatMap(([id, a]) => {
       const r = g.__aoEngine.agentScreenRect(id);
-      return !!r && r.x >= 0 && r.y >= 0 && r.x + r.width <= c.clientWidth && r.y + r.height <= c.clientHeight;
+      if (r && r.x >= 0 && r.y >= 0 && r.x + r.width <= c.clientWidth && r.y + r.height <= c.clientHeight) return [];
+      return [`${id} at ${a.x.toFixed(1)}, ${a.z.toFixed(1)}${a.leaving ? ' leaving' : ''}${a.outside ? ' outside' : ''}: ${JSON.stringify(r)}`];
     });
   });
 }
@@ -141,7 +142,8 @@ test('the park: fitted, selection both ways, hover, follow, zoom, reduced motion
   expect(st).toMatchObject({ auto: true, paused: false });
   expect(st.people.some((p) => p.id === '@me')).toBe(true);
   const canvas = (await page.getByTestId('office-canvas').boundingBox())!;
-  expect(await allInPicture(page)).toBe(true);
+  // (a session whose person is not known yet waits outside the gate for a moment)
+  await expect.poll(() => outOfPicture(page), { timeout: 10_000 }).toEqual([]);
   await shot(page, `engine-${size.width}x${size.height}.png`);
 
   // list → engine, and the card comes up in the park
