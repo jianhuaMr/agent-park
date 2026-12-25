@@ -132,8 +132,8 @@ test('a finished turn does not notify by default (it does when switched on); 动
 
   // the 动态 page names the handover
   await showFeed(page);
-  const rows = page.getByTestId('today-rows');
-  await expect(rows).toContainText('你交代给');
+  // (one list an hour: the turn may have begun in the one before)
+  await expect(page.getByTestId('today')).toContainText('你交代给');
   if (SHOTS) await page.screenshot({ path: join(SHOTS, 'today.png') });
 
   // switched on, the same kind of turn notifies once

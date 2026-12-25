@@ -222,7 +222,8 @@ test('the one button of the details: what is asked, what went wrong, what was ha
   test.setTimeout(120_000);
   const { app, page } = await openPark({ demo: true, settings: { hooks: HTTP_HOOKS } });
   const pageErrors = collectPageErrors(page);
-  const main = page.locator('.ao-now-main');
+  // (the pages that are laid out ahead of their time, seen by nobody, have one too: ui/components/panelAhead.tsx)
+  const main = page.getByTestId('agent-detail').locator('.ao-now-main');
 
   const waits = sessionId(5);
   await waitsForPermission(await hookUrl(app, page), waits, '/work/demo-one');
