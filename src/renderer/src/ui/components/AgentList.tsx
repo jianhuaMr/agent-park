@@ -50,10 +50,12 @@ export function AgentList(): React.JSX.Element {
   // hides is named above the results
   const shownIds = useMemo(() => groups.flatMap((g) => g.rows.flatMap((r) => [r.agent.id, ...r.helpers.map((h) => h.id)])), [groups]);
   const leads = useMemo(() => groups.flatMap((g) => g.rows), [groups]);
-  const onlyMatch = search.trim() && leads.length === 1 ? leads[0] : undefined;
+  const onlyMatch = search.trim() && leads.length === 1 ? leads[0]!.agent : undefined;
+  // (by id: the rows are new ones with every word from a session)
+  const onlyId = onlyMatch && onlyMatch.status !== 'offline' ? onlyMatch.id : undefined;
   useEffect(() => {
-    if (onlyMatch && onlyMatch.agent.status !== 'offline' && onlyMatch.agent.id !== officeStore.getState().selectedId) officeActions().select(onlyMatch.agent.id);
-  }, [onlyMatch]);
+    if (onlyId && onlyId !== officeStore.getState().selectedId) officeActions().select(onlyId);
+  }, [onlyId]);
   const hiddenSelected = search.trim() && selectedId && !shownIds.includes(selectedId) ? agents[selectedId] : undefined;
 
   // keep the chosen row in view (the choice may come from the park, a note or the tray)
