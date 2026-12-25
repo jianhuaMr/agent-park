@@ -14,6 +14,7 @@ import {
   CANVAS,
   drag,
   expectNothingPainted,
+  byIsland,
   fastest,
   FRONT_PITCH,
   fromFront,
@@ -65,9 +66,10 @@ test('a drag on the ground turns the island: with the hand, never too fast, to r
   await note(page);
   await drag(page, left, -600, 0, { ms: 130 });
   const torn = await atRest(page);
-  const speed = fastest(await noted(page, 'torn at'), 'yaw');
-  expect(speed).toBeLessThan(108);
-  expect(speed, 'but it does not feel slow either').toBeGreaterThan(20);
+  const pulled = await noted(page, 'torn at');
+  expect(fastest(pulled, 'yaw')).toBeLessThan(108);
+  expect(fastest(byIsland(pulled), 'yaw')).toBeLessThan(108);
+  expect(fastest(byIsland(pulled), 'yaw'), 'but it does not feel slow either').toBeGreaterThan(20);
 
   // a press that trembles is a click: what little it pulled is taken back
   const still = await groundPoint(page);
@@ -215,7 +217,9 @@ test('close to somebody: turned they stay followed, moved aside they do not; a d
   test.setTimeout(150_000);
   const { page } = await openPark({ demo: true });
   const pageErrors = collectPageErrors(page);
-  const WHO = 'demo-sleepy'; // rests: does not walk around
+  const WHO = 'demo-sleepy';
+  // whoever rests gets up now and then for something to do, and the camera would go with them: not here
+  await page.evaluate(() => (globalThis as unknown as { __aoEngine: { sim: { leisure(on: boolean): void } } }).__aoEngine.sim.leisure(false));
   await expect.poll(async () => (await personOf(page, WHO))?.spot ?? null, { timeout: 40_000 }).not.toBeNull();
   const them = async (): Promise<Point> => {
     let at: Point | null = null;

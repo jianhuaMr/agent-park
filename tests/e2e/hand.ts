@@ -186,6 +186,16 @@ export async function noted(page: Page, what: string): Promise<Sample[]> {
   return list;
 }
 
+/**
+ * The same way by the clock of the island: it goes on by 50 ms a picture at most (`HITCH` in
+ * engine/park/engine.ts). Where pictures come faster than that it is the clock on the wall; a machine
+ * without a graphics card needs 140 to 450 ms for one, and there the wall says nothing about the hand.
+ */
+export function byIsland(list: Sample[]): Sample[] {
+  let t = 0;
+  return list.map((s, i) => ({ ...s, t: (t += i ? Math.min(50, s.t - list[i - 1]!.t) : 0) }));
+}
+
 /** the fastest it went over any tenth of a second, degrees a second */
 export function fastest(list: Sample[], of: 'yaw' | 'pitch'): number {
   let top = 0;
