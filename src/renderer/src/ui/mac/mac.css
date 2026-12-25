@@ -104,6 +104,7 @@ html.is-mac body {
 }
 /* the ring in the colour the system is set to; as weak as the one in theme.css, so what draws its own still does */
 :where(html.is-mac) :where(:focus-visible) {
-  outline: 3px auto -webkit-focus-ring-color;
+  /* not the colour of the system, which can be orange: that means somebody waits, and nothing else */
+  outline: 3px auto var(--focus);
   outline-offset: 0;
 }
