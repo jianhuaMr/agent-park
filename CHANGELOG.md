@@ -191,6 +191,18 @@
   - 为什么：没人看窗口时，“等你”的圆点还一直在动，白费电
 - `879ef41` [Fix] Treat a photo from the line as the window it is
   - 为什么：看挂绳照片时，快捷键会操作到照片后面；副屏点“详情”会开在照片下面
+- `eed34dd` [Fix] Remove a kept photo only when the memory without it is on disk
+  - 为什么：记忆文件损坏后再拍一张，会把旧照片全删掉；写盘失败时也照样删最旧的一张；退出时还没写完的旧内容会盖住最后一次保存。
+- `4f87ef9` [Fix] Make a late-named Antigravity helper join its parent, and lose no steps to a failed read
+  - 为什么：帮手超过 30 秒才认出上级时，会一直当成独立的人；读到一半出错时，前面读到的内容会丢。
+- `c94b655` [Fix] Read Codex threads oldest first, so a helper's helper finds its root
+  - 为什么：先读当天再读前一天，跨天的下级帮手会挂到错误的人名下。
+- `5f5d213` [Fix] Refuse a Claude Code event whose session id reads like another tool's
+  - 为什么：会话编号的前缀决定它属于哪个工具，带别的工具前缀的事件会改到别人的状态。
+- `7846b1f` [Park] Send a helper home when the leaf is gone before they arrive
+  - 为什么：赶来摘叶子的人还没走到叶子就掉了，到了以后会一直站着不走。
+- `c4e823b` [Test] Let the turn check use an installed browser
+  - 为什么：macOS 上原来必须另外下载一个浏览器才能量手感。
 
 ## v0.1.1 — 2026-12-24
 
