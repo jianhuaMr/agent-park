@@ -610,7 +610,12 @@ export async function showDetail(page: Page, id: string): Promise<Locator> {
   await expect(page.getByTestId('name-card')).toHaveAttribute('data-agent-id', id);
   // it cannot take the keyboard before it has its place beside them, and then it goes where they walk
   await expect(page.getByTestId('name-card')).toHaveClass(/is-placed/, { timeout: 20_000 });
-  await page.getByTestId('card-detail').press('Enter');
+  // while they come in it can be without a place for a moment, and hidden it loses the keyboard: a key would go to the page
+  await expect(async () => {
+    await page.getByTestId('card-detail').focus();
+    await expect(page.getByTestId('card-detail')).toBeFocused({ timeout: 250 });
+  }).toPass({ timeout: 10_000 });
+  await page.keyboard.press('Enter');
   const detail = page.getByTestId('agent-detail');
   await expect(detail).toBeVisible();
   return detail;
