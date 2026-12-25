@@ -10,6 +10,8 @@ const store = (o: { ready?: boolean; onboardingDone?: boolean; onboardingOpen?: 
     ui: { onboardingOpen: o.onboardingOpen ?? false },
     closeDialog: () => said.push('closeDialog'),
     closePanels: () => said.push('closePanels'),
+    showKeptPhoto: (p: unknown) => said.push(`kept ${p}`),
+    photo: (p: { type: string }) => said.push(`photo ${p.type}`),
     showDetail: (id: string) => said.push(`detail ${id}`),
     openPanel: (p: unknown) => said.push(`panel ${JSON.stringify(p)}`)
   }) as unknown as OfficeStore;
@@ -23,7 +25,7 @@ describe('openHere (the main window opens what was clicked on the board)', () =>
     openHere({ kind: 'detail', agentId: 'a' }, store());
     openHere({ kind: 'profile', staffId: 's' }, store());
     openHere({ kind: 'department', departmentId: 'd' }, store());
-    const away = ['closeDialog', 'closePanels'];
+    const away = ['closeDialog', 'closePanels', 'kept null', 'photo close'];
     expect(said).toEqual([...away, 'detail a', ...away, 'panel {"kind":"profile","staffId":"s"}', ...away, 'panel {"kind":"department","departmentId":"d"}']);
   });
 

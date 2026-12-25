@@ -1,15 +1,21 @@
-/** The finished card of the group photo: save it, take another one, done. `KeptPhoto`: one from the line, looked at again. */
+/** The finished card of the group photo: save it, take another one, done. Or one from the line, looked at again. */
 import { useEffect, useState, type ReactNode } from 'react';
 import { officeActions, useOffice } from '../../store/store';
 import { useT } from '../hooks';
+import { photoName } from '../lib/photoCard';
 import { Icon } from './Icon';
 import { Modal } from './Modal';
 import '../photo.css';
 
 type Saving = 'idle' | 'saving' | 'saved' | 'failed';
 
+const closeKept = (): void => officeActions().showKeptPhoto(null);
+
 export function PhotoPreview(): React.JSX.Element | null {
   const photo = useOffice((s) => s.ui.photo);
+  const kept = useOffice((s) => s.ui.keptPhoto);
+  const locale = useOffice((s) => s.locale);
+  if (kept) return <Preview blob={kept.blob} name={photoName(locale, kept.at)} onClose={closeKept} />;
   return photo.mode === 'shown' ? <Preview blob={photo.blob} name={photo.name} /> : null;
 }
 
@@ -24,21 +30,7 @@ export function PhotoWindow({ url, footer, onClose }: { url: string | null; foot
   );
 }
 
-/** (v0.1.2) a photo the island kept: the same window, without "another one"; Esc closes it and nothing behind it */
-export function KeptPhoto({ blob, name, onClose }: { blob: Blob; name: string; onClose: () => void }): React.JSX.Element {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape') return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      onClose();
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [onClose]);
-  return <Preview blob={blob} name={name} onClose={onClose} />;
-}
-
+/** `onClose`: a photo the island kept, without "another one" */
 function Preview({ blob, name, onClose }: { blob: Blob; name: string; onClose?: () => void }): React.JSX.Element {
   const t = useT();
   const [url, setUrl] = useState<string | null>(null);

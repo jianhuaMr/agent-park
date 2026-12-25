@@ -120,6 +120,8 @@ export interface UiState {
   parkDrawn: boolean;
   /** (v0.1.1) the group photo (./photo.ts); never written to disk */
   photo: PhotoState;
+  /** (v0.1.2) a photo from the line between the flags, looked at again */
+  keptPhoto: { blob: Blob; at: number } | null;
 }
 
 /** One-shot camera commands for the office canvas (consumed by nonce). */
@@ -203,6 +205,8 @@ export interface OfficeActions {
   setParkDrawn(drawn: boolean): void;
   /** (v0.1.1) one step of the group photo */
   photo(step: PhotoStep): void;
+  /** (v0.1.2) null: put away */
+  showKeptPhoto(photo: UiState['keptPhoto']): void;
   /** (WP12) */
   setStaff(dir: StaffDirectory): void;
   /** (WP12) an edit's answer, merged at once (the `staff:update` push is throttled and comes later) */
@@ -270,7 +274,8 @@ export function initialUi(persist = true): UiState {
     collapsedGroups: p.collapsedGroups && typeof p.collapsedGroups === 'object' ? { ...p.collapsedGroups } : {},
     panels: [],
     parkDrawn: false,
-    photo: PHOTO_OFF
+    photo: PHOTO_OFF,
+    keptPhoto: null
   };
 }
 
@@ -465,6 +470,9 @@ export function createOfficeStore(opts: { persistUi?: boolean; now?: () => numbe
         if (step.type === 'open') set({ selectedId: null, followId: null });
         const side = get().ui.side;
         setUi({ photo, ...(step.type === 'open' ? { card: false, ...(side.pinned ? {} : { side: { ...side, open: false, detailId: null } }) } : {}) });
+      },
+      showKeptPhoto(keptPhoto) {
+        setUi({ keptPhoto });
       },
       setStaff(dir) {
         set({ staff: dir });

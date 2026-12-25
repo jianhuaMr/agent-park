@@ -4,18 +4,16 @@
  * floats over the picture: the zoom/fit/follow controls with the photo button, the notes and the card next
  * to the chosen person.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { officeActions, useOffice } from '../../store/store';
 import { translate } from '../../i18n';
 import { useT } from '../hooks';
 import { openAgentDelivery } from '../lib/deliveries';
-import { linkParkMemory, type KeptPhoto as KeptPhotoShown } from '../lib/parkMemoryLink';
-import { photoName } from '../lib/photoCard';
+import { linkParkMemory } from '../lib/parkMemoryLink';
 import { GroupPhoto } from './GroupPhoto';
 import { Icon } from './Icon';
 import { NameCard } from './NameCard';
 import { PhotoButton } from './PhotoButton';
-import { KeptPhoto } from './PhotoPreview';
 import { Toasts } from './Toasts';
 import { useScene } from './useScene';
 
@@ -31,14 +29,10 @@ function toastNoPark(): void {
 export function OfficeCanvas(): React.JSX.Element {
   const t = useT();
   const homeRef = useRef<HTMLButtonElement>(null);
-  // (v0.1.2) a photo from the line between the flags, looked at again
-  const [kept, setKept] = useState<KeptPhotoShown | null>(null);
-  const closeKept = useCallback(() => setKept(null), []);
 
   const selectedId = useOffice((s) => s.selectedId);
   const followId = useOffice((s) => s.followId);
   const followName = useOffice((s) => (s.followId ? s.agents[s.followId]?.displayName : undefined));
-  const locale = useOffice((s) => s.locale);
   const sound = useOffice((s) => s.settings.sound);
   // (v0.1.2) how long somebody with nothing to do stays in the park
   const leaveMinutes = useOffice((s) => s.settings.parkLeaveMinutes);
@@ -59,7 +53,7 @@ export function OfficeCanvas(): React.JSX.Element {
       engine.on('openDepartment', (departmentId) => officeActions().openPanel({ kind: 'department', departmentId })),
       engine.on('openStaff', (staffId) => officeActions().openPanel({ kind: 'profile', staffId })),
       // (v0.1.2) what the island remembers, both ways; the photos on the line open in the photo window
-      linkParkMemory(engine, window.office, setKept)
+      linkParkMemory(engine, window.office, officeActions().showKeptPhoto)
     ]
   });
   // (v0.1.1) the group photo is taken in the park only
@@ -121,7 +115,6 @@ export function OfficeCanvas(): React.JSX.Element {
       </div>
 
       <GroupPhoto engineRef={engineRef} />
-      {kept ? <KeptPhoto blob={kept.blob} name={photoName(locale, kept.at)} onClose={closeKept} /> : null}
 
       <NameCard engineRef={engineRef} onDetail={(id) => officeActions().showDetail(id)} />
       <Toasts />

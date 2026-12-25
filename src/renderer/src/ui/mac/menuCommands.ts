@@ -4,7 +4,7 @@ import type { OfficeStore } from '../../store/store';
 
 /** something lies over the whole window: what is under it does not move until it is put away */
 function covered(s: OfficeStore): boolean {
-  return !!s.ui.dialog || s.ui.hooksPreviewOpen || s.ui.panels.length > 0 || s.ui.photo.mode === 'shown' || !s.ready || !s.settings.onboardingDone || s.ui.onboardingOpen;
+  return !!s.ui.dialog || s.ui.hooksPreviewOpen || s.ui.panels.length > 0 || s.ui.photo.mode === 'shown' || !!s.ui.keptPhoto || !s.ready || !s.settings.onboardingDone || s.ui.onboardingOpen;
 }
 
 export function runMenuCommand(command: MenuCommand, s: OfficeStore, focusSearch: () => void): void {

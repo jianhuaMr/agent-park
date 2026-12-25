@@ -41,6 +41,7 @@ function escape(): boolean {
     dialogOpen: !!s.ui.dialog,
     stacked: s.ui.panels.length,
     onboarding: s.ready && (!s.settings.onboardingDone || s.ui.onboardingOpen),
+    keptPhoto: s.ui.keptPhoto !== null,
     photoOn: s.ui.photo.mode !== 'off',
     cardShown: cardShown(s),
     sideOpen: s.ui.side.open,
@@ -55,6 +56,9 @@ function escape(): boolean {
       break;
     case 'stacked':
       s.closePanel();
+      break;
+    case 'keptPhoto':
+      s.showKeptPhoto(null);
       break;
     case 'photo':
       s.photo({ type: 'back' });
@@ -87,7 +91,7 @@ function useKeyboard(): void {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target)) return;
       if (s.ui.dialog || s.ui.hooksPreviewOpen || s.ui.panels.length > 0 || onboarding) return;
       // the group photo: the picture is a dialog, and while posing nobody is chosen or followed
-      if (s.ui.photo.mode === 'shown' || (s.ui.photo.mode === 'posing' && /^[f[\]]$/i.test(e.key))) return;
+      if (s.ui.keptPhoto || s.ui.photo.mode === 'shown' || (s.ui.photo.mode === 'posing' && /^[f[\]]$/i.test(e.key))) return;
       switch (e.key) {
         case '/':
           focusSearch();

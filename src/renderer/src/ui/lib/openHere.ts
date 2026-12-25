@@ -11,6 +11,9 @@ export function openHere(what: OpenInMain, s: OfficeStore, openDelivery: (agentI
   if (!s.ready || !s.settings.onboardingDone || s.ui.onboardingOpen) return;
   s.closeDialog();
   s.closePanels();
+  s.showKeptPhoto(null);
+  // (the island has kept the one that was just taken)
+  s.photo({ type: 'close' });
   switch (what.kind) {
     case 'detail':
       s.showDetail(what.agentId);
