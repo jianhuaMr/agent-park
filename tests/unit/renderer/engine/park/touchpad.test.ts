@@ -302,6 +302,22 @@ describe('what stays as it was', () => {
     }
   });
 
+  it('a slow notch does as much as elsewhere, up and down, and a fast one what it did', async () => {
+    const after = async (e: object, widget = false): Promise<{ size: number; turn: number }> => {
+      const p = new Park({ widget });
+      await p.run(500);
+      const [scale, yaw] = [p.scale, p.yaw];
+      p.send('wheel', e);
+      await p.run(3000);
+      const out = { size: Math.log(p.scale / scale), turn: ((p.yaw - yaw) * 180) / Math.PI };
+      p.e.destroy();
+      return out;
+    };
+    expect((await after(notch(-0.1000061))).size).toBeCloseTo(0.12, 3);
+    expect((await after(notch(3.7))).size).toBeCloseTo(-0.0012 * 148, 3);
+    expect(Math.abs((await after(notch(0.1000061), true)).turn)).toBeCloseTo(20, 1);
+  });
+
   it('on another system every wheel event is a wheel’s', async () => {
     const p = new Park({ touchpad: false });
     await p.run(500);

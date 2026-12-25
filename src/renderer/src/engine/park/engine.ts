@@ -1970,7 +1970,9 @@ export class ParkEngine implements OfficeEngine {
         e.preventDefault();
         if (this.fingers(e)) return;
         // lines and pages of an old wheel, as px
-        const by = clamp(e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 240 : 1), -240, 240);
+        let by = clamp(e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 240 : 1), -240, 240);
+        // macOS makes a slow notch 4 px long and a fast one as long as it likes: none does less than elsewhere
+        if (this.reader && !e.ctrlKey) by = Math.sign(by) * Math.max(Math.abs(by), WHEEL.notch);
         if (this.widget) {
           // the small island has one size: its wheel turns it
           this.turnBy(by * WHEEL.turn * DEG);
