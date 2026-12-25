@@ -153,6 +153,14 @@
   - 为什么：没人看时 3 秒后一张也不该画；显卡很慢时一秒才出一张，最后一两张落到 3 秒以后。这时让人早一点停下。
 - `266ada7` [Park] Who has finished does not wait at the table until somebody looks
   - 为什么：交付了、还没被看过的人一直坐在桌边，可能坐几小时。文件夹放好并满一分钟后，和空闲的人一样去做自己的事；状态不变，有新任务或又有交付时马上让位。
+- `32e0db7` [Docs] The list: who has finished, and pictures that came late
+  - 为什么：清单第 4、15 条写明现在的状态、查实的原因和没查实的部分。
+- `6d0891f` [Park] What is eaten is held in the hand, not in front of it
+  - 为什么：吃的东西比手大，把手挡住了，看着像浮在手前面。
+- `8b6964d` [Park] After a long piece of work they turn round before the small cheer
+  - 为什么：放文件夹时背对着看的人，握拳被身体挡住，等于没演。
+- `4dd925a` [Test] The app held open for looking at, and window tests in a container
+  - 为什么：单张截图看不出动作；试用工具让应用一直开着、能连拍。真窗口测试放进容器跑，不在正在用的电脑上弹窗口。
 
 ## v0.1.1 — 2026-12-24
 
