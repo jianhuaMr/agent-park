@@ -81,6 +81,18 @@ html.is-mac :is(.ao-float, .ao-office-controls, .ao-photo-open) {
   backdrop-filter: blur(14px) saturate(1.25);
 }
 
+/* System Settings, Accessibility, Reduce transparency */
+@media (prefers-reduced-transparency: reduce) {
+  html.is-mac :is(.ao-float, .ao-office-controls, .ao-photo-open, .ao-toast, .ao-card, .ao-side) {
+    background: var(--surface);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  html.is-mac .ao-office-controls {
+    opacity: 1;
+  }
+}
+
 /* ------------------------------------------------------------------ hand and keyboard */
 /* buttons keep the arrow, and the page does not swing as a whole when it cannot scroll further */
 html.is-mac button {
