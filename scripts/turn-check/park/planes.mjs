@@ -269,10 +269,24 @@ piece('folder.less', async ({ open, say }) => {
     /** @type {Pt | null} */
     let p = null;
     if (how === 'the pile') p = await pile(s);
-    else if (how === 'the bubble') p = await s.eval("(() => { for (const t of __park.tags() ?? []) { if (!t.says || t.id[0] !== 'd') continue; const q = { x: t.box.x + t.box.w / 2, y: t.box.y + t.box.h / 2 }, k = __park.e().pick(q.x, q.y); if (document.elementFromPoint(q.x, q.y) === __probe.pageCanvas() && k?.kind === 'person' && k.bubble && k.delivered) return q; } return null; })()");
-    else {
+    else if (how === 'the bubble') {
+      const words = "(() => { for (const t of __park.tags() ?? []) { if (!t.says || t.id[0] !== 'd') continue; const q = { x: t.box.x + t.box.w / 2, y: t.box.y + t.box.h / 2 }, k = __park.e().pick(q.x, q.y); if (document.elementFromPoint(q.x, q.y) === __probe.pageCanvas() && k?.kind === 'person' && k.bubble && k.delivered) return q; } return null; })()";
+      // the words come to the pointer that rests on somebody (V012 B4)
+      for (const id of ['d0', 'd1', 'd2']) {
+        const at = await s.eval(`__park.body('${id}')`);
+        if (!at) continue;
+        await s.stage.mouse('mouseMoved', at);
+        await s.stage.rest(600);
+        p = await s.eval(words);
+        if (p) break;
+      }
+    } else {
       // the colleague is chosen, and their delivery opened from what the panel shows
       await s.eval("(() => { __park.e().emit('select', 'd1'); })()");
+      await new Promise((r) => setTimeout(r, 300));
+      await s.stage.rest(300);
+      // first the name card, the panel is behind its button (V012 C1, C2)
+      await s.eval(`document.querySelector('[data-testid="card-detail"]')?.click()`);
       await new Promise((r) => setTimeout(r, 300));
       await s.stage.rest(300);
       p = await s.eval("(() => { const b = document.querySelector('[data-testid=\"detail-delivery-open\"]') ?? document.querySelector('[data-testid=\"detail-delivery\"] button'); if (!b) return null; b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()");

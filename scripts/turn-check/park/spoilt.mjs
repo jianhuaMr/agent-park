@@ -42,6 +42,7 @@ export const SPOILT = {
   ghosts: { what: 'ways do not look at who sits there', on: (sim) => { sim.sitting = () => []; } },
   rush: { what: 'everybody comes through the gate at once', before: (sim) => { sim.gateAt = -1; } },
   sluice: { what: 'a second longer from one to the next at the gate', before: (sim, _dt, _now, _calm, m) => { if (sim.gateAt > sim.t && sim.gateAt !== m.at) m.at = sim.gateAt += 1; } },
+  lingers: { what: 'a second longer under the arch than it takes to look around', after: (sim) => { for (const a of sim.actors.values()) if (a.play?.kind === 'arrive' && a.play.span && !a.play.longer) (a.play.longer = true), (a.play.span += 1); } },
   nameless: { what: 'a helper nobody knows waits four seconds outside', before: (sim, dt) => { for (const a of sim.actors.values()) if (a.outside && a.snap.kind === 'subagent' && !a.snap.staffId && (a.kept4 = (a.kept4 ?? 0) + dt) < 4 && [...sim.actors.values()].some((o) => o.helper && !o.outside)) a.from = sim.t; } },
   doubles: { what: 'nobody notices that two of them are the same person', on: (sim) => { sim.identify = () => undefined; } },
   haunted: { what: 'who is still outside the gate is drawn and can be clicked (`a.outside` is not asked)' },
@@ -194,7 +195,7 @@ export const SPOILT = {
   party: { what: 'leaves on the small island, and its trees answer', on: (sim) => { if (sim.map.kind !== 'widget') return; const get = sim.props.bind(sim); sim.props = (out) => { get(out); out.push({ kind: 'leaf', x: 0, y: 1, z: 0, yaw: 0, pitch: 0, roll: 0, scale: 1, fade: 0, tint: 0 }); }; sim.touch = () => true; } },
   spill: { what: 'the queue and the status bar draw the things of the park as well' },
   partial: { what: 'the second screen shows people only' },
-  touchable: { what: 'the second screen takes the pointer' },
+  untouchable: { what: 'the second screen does not take the pointer' },
 
   // reduced motion, the picture, everything together
   busybody: { what: 'the switch of the system is not asked', on: (sim) => { const go = sim.step.bind(sim); sim.settle = () => undefined; sim.step = (dt, now) => go(dt, now, false); } },
@@ -209,6 +210,7 @@ export const SPOILT = {
   card: { what: 'the thread is free, but now and then the card is busy for 60 ms with something that is no picture of the page' },
   pileup: { what: 'ways, rows, faces and labels of all ten newcomers in the frame in which they come' },
   restless: { what: 'the simulation always says that it moves', on: (sim) => { Object.defineProperty(sim, 'moving', { get: () => true }); } },
+  hurried: { what: 'whoever does something in one place is drawn at the rate of the screen' },
   ticking: { what: 'one picture in every second, although nothing moves', on: (sim) => { const own = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(sim), 'moving').get; Object.defineProperty(sim, 'moving', { get: () => sim.ticks === true || own.call(sim) }); }, after: (sim, _dt, now, _calm, m) => { const s = Math.floor(now / 1000); sim.ticks = s !== m.s; m.s = s; } },
   dotted: { what: 'a middle dot in the title of the photo, and a line that explains what to do' }
 };

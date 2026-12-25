@@ -13,7 +13,9 @@ export const WAITS = { status: 'waiting', activity: 'none', waiting: { reason: '
 export const free = (t) => ({ status: 'idle', activity: 'none', statusSince: t - 600_000 });
 export const SEATED = "__park.actors().filter((a) => a.kind === 'agent' && !a.leaving).every((a) => !a.outside && a.spot && a.spot === a.goal)";
 
-piece('gate.apart gate.prompt gate.hidden', async ({ open, say }) => {
+piece('gate.apart gate.prompt gate.arch gate.hidden', async ({ open, say, map }) => {
+  const { ARCH } = await map();
+  let [stay, looked] = [0, 0];
   let [least, most, n, hidden, outside] = [Infinity, 0, 0, 0, 0];
   /** @type {string[]} */
   const notes = [];
@@ -21,13 +23,15 @@ piece('gate.apart gate.prompt gate.hidden', async ({ open, say }) => {
     const s = await open({ fresh: true });
     await s.people((t) => [Park.agent('boss', t)]);
     await s.wait(12_000);
+    // the park remembers who was here before; to it all of these are new, they stop the longest
+    await s.eval('void (__park.sim().newcomer = () => true)');
     const t = await s.now();
     const news = who === 'people'
       ? Array.from({ length: 8 }, (_, i) => Park.agent(`n${i}`, t, { createdAt: t, ...(i % 2 ? WAITS : {}) }))
       : Array.from({ length: 4 }, (_, i) => Park.agent(`n${i}`, t, { kind: 'subagent', parentId: 'boss', createdAt: t }));
     s.list = [...s.list, ...news];
     await s.send();
-    await s.watch("__park.actors().filter((a) => a.id[0] === 'n').map((a) => [a.id, a.outside])");
+    await s.watch(`__park.actors().filter((a) => a.id[0] === 'n').map((a) => [a.id, a.outside, !a.outside && (a.play?.kind === 'arrive' || a.to?.id === 'arch'), !a.outside && a.v < 0.05 && Math.hypot(a.x - ${ARCH[0]}, a.z - ${ARCH[1]}) < 0.3])`);
     /** @type {Row[]} */
     const r = [];
     // until all are in, and a little longer
@@ -54,13 +58,21 @@ piece('gate.apart gate.prompt gate.hidden', async ({ open, say }) => {
     const gaps = t1.slice(1).map((x, i) => (x - Number(t1[i])) / 1000);
     n += t1.length;
     least = Math.min(least, ...gaps);
-    most = Math.max(most, ...gaps);
+    // one at a time under the arch (V012 D2): the next one is due when the one before has gone on from there
+    const under = r.filter((x) => /** @type {[string, boolean, boolean][]} */ (x.w).some((q) => q[2])).map((x) => x.t);
+    most = Math.max(most, ...t1.slice(1).map((x, i) => (x - Math.max(Number(t1[i]), ...under.filter((u) => u < x))) / 1000));
+    // … and how long each of them stands there
+    for (const id of inside.keys()) {
+      const on = r.filter((x) => /** @type {[string, boolean, boolean, boolean][]} */ (x.w).some((q) => q[0] === id && q[3])).length;
+      if (on > 6) looked++, (stay = Math.max(stay, on / 60));
+    }
     // who came in is in the picture
     const seen = await s.eval("__park.actors().filter((a) => a.id[0] === 'n' && !a.outside && __park.person(a.id).n > 20).length");
     if (seen < t1.length) most = Math.max(most, 7), notes.push(`${t1.length - seen} came in and are not drawn`);
   }
   say('gate.apart', least, n);
   say('gate.prompt', most, n);
+  say('gate.arch', stay, looked);
   say('gate.hidden', hidden, outside, notes.join('; '));
 });
 
@@ -146,7 +158,8 @@ piece('habit.words', async ({ open, say }) => {
     const t = await s.now();
     const nap = await withHabit(s, 'nap', 3, t);
     need(nap.length, 'nobody whose habit is a nap');
-    await s.people(() => [...nap, Park.agent('rest', t, { status: 'resting', activity: 'none', statusSince: t - 3_600_000 }), Park.agent('work', t)]);
+    // at rest, but not for so long that they have gone home (V012 D3: 30 minutes)
+    await s.people(() => [...nap, Park.agent('rest', t, { status: 'resting', activity: 'none', statusSince: t - 600_000 }), Park.agent('work', t)]);
     await s.until(SEATED, 40, 1000);
     await s.wait(1500);
     for (const a of [...nap, { id: 'rest', displayName: 'Nrest' }]) {
@@ -175,7 +188,8 @@ piece('habit.words', async ({ open, say }) => {
 });
 
 piece('habit.still', async ({ open, say }) => {
-  const s = await open({ fresh: true });
+  // the second screen: in the main window there may always be something to do (V012)
+  const s = await open({ page: 'board', fresh: true });
   // nobody works, some are free: ten minutes, ten pictures a second are enough to see which seconds are quiet
   await s.people((t) => Array.from({ length: 6 }, (_, i) => Park.agent(`f0${i}`, t, free(t))));
   await s.wait(30_000);
@@ -193,6 +207,40 @@ piece('habit.still', async ({ open, say }) => {
   }
   await s.watch(null);
   say('habit.still', (100 * quiet) / all, strolls, `${all} s, one park`);
+});
+
+// who leaves their place or turns, and what goes through the air or over the water by itself: read from where they are, not from what the engine calls moving. (The ducks drift on the pond all the time: that is no reason for more pictures)
+const GOES = `(() => {
+  const now = [...__park.actors().filter((a) => !a.outside).map((a) => [a.id, a.x, a.z, a.yaw, a.air ? 1 : 0]), ...__park.props().filter((p) => ['plane', 'leaf', 'bird', 'ripple', 'duckWalk', 'paper', 'stone', 'boat', 'frog', 'squirrel', 'acorn', 'butterfly', 'smoke'].includes(p.kind)).map((p) => [p.kind, p.x, p.y, p.z, p.yaw])].map((q) => q.map((v) => (typeof v === 'number' ? v.toFixed(3) : v)).join(' ')).join();
+  const goes = window.__went !== undefined && window.__went !== now;
+  window.__went = now;
+  // from one pose into another is a movement too (docs/PARK.md)
+  const poses = __park.actors().map((a) => a.id + ' ' + __park.sim().poseNow(a)[0]).join();
+  const other = window.__posed !== undefined && window.__posed !== poses;
+  window.__posed = poses;
+  return [goes, __park.actors().some((a) => a.play?.kind === 'pastime' && a.spot), other];
+})()`;
+piece('free.paints', async ({ open, say }) => {
+  const s = await open({ fresh: true });
+  await s.people((t) => Array.from({ length: 8 }, (_, i) => Park.agent(`f0${i}`, t, free(t))));
+  await s.wait(30_000);
+  await s.watch(GOES);
+  let [most, n, all] = [0, 0, 0];
+  for (let k = 0; k < 8; k++) {
+    const r = await s.stage.play({ hz: 60, ms: 30_000 });
+    for (let i = 1; i + 59 < r.length; i += 60) {
+      const sec = r.slice(i, i + 60);
+      all++;
+      const w = sec.map((x) => /** @type {[boolean, boolean, boolean]} */ (x.w));
+      // a pose begun in the two seconds before is still on its way: to lie down takes the longest, 1.5 s
+      const turns = r.slice(Math.max(0, i - 120), i + 60).some((x) => /** @type {boolean[]} */ (x.w)[2]);
+      if (turns || w.some((q) => q[0]) || !w.every((q) => q[1])) continue;
+      n++;
+      most = Math.max(most, sec.filter((x) => x.painted).length);
+    }
+  }
+  await s.watch(null);
+  say('free.paints', most, n, `${n} of ${all} seconds`);
 });
 
 // ---------------------------------------------------------------- waiting, smoke
@@ -213,8 +261,10 @@ piece('wait.guess', async ({ open, say }) => {
   const t = await s.eval("(__park.tags() ?? []).find((q) => q.id === 'a00') ?? null");
   need(t, 'no words over anybody');
   // the sign of a guess: its own level, and no word of certainty
-  const wrong = t.level !== 'maybeWaiting' || !t.says;
-  say('wait.guess', wrong ? Math.max(far, 1) : far, 1, `"${t.says}", ${t.level}`);
+  // … and after three seconds only the mark is left, which has to be in the picture (V012 B2, B3)
+  const mark = await s.eval("__park.e().tags.drawn.some((q) => q.a.id === 'a00' && q.level === 'maybeWaiting' && q.brief && q.form.at > 0.5 && q.talk.at > 0.5)");
+  const wrong = t.level !== 'maybeWaiting' || !!t.says || !mark;
+  say('wait.guess', wrong ? Math.max(far, 1) : far, 1, `"${t.says}", ${t.level}${mark ? ', the mark' : ', no mark'}`);
 });
 
 piece('smoke.on smoke.place', async ({ open, say }) => {
@@ -252,6 +302,7 @@ piece('smoke.on smoke.place', async ({ open, say }) => {
 
 /** @type {Record<string, string>} */
 export const SPOILS = {
+  hurried: `(e) => { const again = () => { if (e.sim.life(e.now()) === 'work') e.flow(); requestAnimationFrame(again); }; requestAnimationFrame(again); }`,
   haunted: `(e) => { const all = e.sim.actors; let real = new Set(); const mask = (f) => function (...a) { real = new Set([...all.values()].filter((q) => q.outside)); for (const q of real) q.outside = false; try { return f.apply(this, a); } finally { for (const q of real) q.outside = true; } }; for (const k of ['things', 'pick', 'hit']) if (typeof e[k] === 'function') e[k] = mask(e[k]); for (const k of ['step', 'draw', 'at']) e.tags[k] = mask(e.tags[k]); }`,
   lurch: `(e) => { const go = e.sim.step.bind(e.sim); let last = 0; e.sim.step = (dt, now, calm) => { const t = performance.now(); go(t - last > 1500 && last ? 0.1 : Math.min(dt, 0.05), now, calm); if (e.sim.moving || !last) last = t; }; }`,
   snore: `(e) => { const go = window.office.setAgents.bind(window.office); window.office.setAgents = (l) => go(l.map((a) => (a.status === 'idle' ? { ...a, status: 'resting' } : a))); }`

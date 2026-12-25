@@ -36,6 +36,8 @@ piece('thing.first', ({ World, say }) => {
   say('thing.first', worst, n, note);
 });
 
+/** what a basket gives: one of five (V012 list 5) */
+const FOODS = ['sandwich', 'apple', 'riceBall', 'cookie', 'melon'];
 piece('basket.lid basket.guests basket.sit basket.shut', ({ World, say }) => {
   let [lid, wrong, sit, shut, n, guests] = [0, 0, Infinity, 0, 0, 0];
   for (const seed of [1, 2, 3]) for (const k of [0, 2]) {
@@ -50,7 +52,7 @@ piece('basket.lid basket.guests basket.sit basket.shut', ({ World, say }) => {
     }));
     const rest0 = lids[k].pitch;
     w.sim.touch('basket', k, 0, 0);
-    lid = Math.max(lid, w.until(() => w.props('lid')[k].pitch < rest0 - 1 && w.props('sandwich').length > 0, 10));
+    lid = Math.max(lid, w.until(() => w.props('lid')[k].pitch < rest0 - 1 && w.props().some((/** @type {any} */ p) => FOODS.includes(p.kind) && Math.hypot(p.x - lids[k].x, p.z - lids[k].z) < 1.6), 10));
     const come = w.all.filter((/** @type {any} */ a) => a.play?.kind === 'picnic').map((/** @type {any} */ a) => a.id);
     guests += come.length;
     if (come.length !== 2) wrong += 2 - come.length;
@@ -1004,8 +1006,10 @@ piece('play.still', ({ m, World, say }) => {
   let [worst, n] = [0, 0];
   const notes = [];
   for (const [name, act, sec] of plays) {
-    // nobody at work, nobody free: only what was played can still move
+    // nobody at work, and who is free has nothing of their own to do (V012: on the island there would always be something): only what was played can still move
     const w = new World([m.agent('d', m.delivered(m.start - 60_000)), m.agent('s', { status: 'resting', activity: 'none', statusSince: m.start - 600_000 })]);
+    w.sim.leisure?.(false);
+    w.set(w.agents);
     w.run(8);
     act(w);
     w.step(1 / 30);

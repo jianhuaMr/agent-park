@@ -161,8 +161,10 @@ const other = (s, what) => s.eval(`(() => {
   }
   for (const t of __park.tags() ?? []) {
     if (${JSON.stringify(what)} === 'head') { if (t.away && ok(t.head.x, t.head.y)) return { x: t.head.x, y: t.head.y }; continue; }
-    if (!t.says || t.away) continue;
-    const p = { x: t.box.x + t.box.w / 2, y: t.box.y + t.box.h / 2 }, k = e.pick(p.x, p.y);
+    // whoever waits has only the mark over the head, no words (V012 B2)
+    const over = t.brief && t.mark ? t.mark : t.says ? t.box : null;
+    if (!over || t.away) continue;
+    const p = { x: over.x + over.w / 2, y: over.y + over.h / 2 }, k = e.pick(p.x, p.y);
     if (ok(p.x, p.y) && k?.kind === 'person' && k.bubble) return p;
   }
   return null;

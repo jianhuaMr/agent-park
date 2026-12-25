@@ -117,9 +117,9 @@ async function leave(s, how) {
 
 piece('photo.button', async ({ open, say }) => {
   const s = await open({ fresh: true });
-  const count = () => s.eval(`(() => { const all = [...document.querySelectorAll('button, [role="button"]')].filter((b) => /合影|拍照|group photo|take photo/i.test((b.getAttribute('aria-label') ?? '') + ' ' + b.innerText + ' ' + b.title) && b.getBoundingClientRect().width > 0); const c = __probe.pageCanvas().getBoundingClientRect(); return { top: all.filter((b) => b.getBoundingClientRect().bottom <= c.top + 1 || b.closest('header, [class*="topbar"]')).length, n: all.length }; })()`);
+  const count = () => s.eval(`(() => { const all = [...document.querySelectorAll('button, [role="button"]')].filter((b) => /合影|拍照|group photo|take photo/i.test((b.getAttribute('aria-label') ?? '') + ' ' + b.innerText + ' ' + b.title) && b.getBoundingClientRect().width > 0); return { by: all.filter((b) => b.closest('.ao-office-corner')?.querySelector('.ao-office-controls')).length, n: all.length }; })()`);
   const park = await count();
-  let bad = Math.abs(park.top - 1) + (park.n - park.top);
+  let bad = Math.abs(park.by - 1) + (park.n - park.by);
   // the pixel office, chosen in the settings
   const was = await s.eval('__park.e().constructor.name');
   await s.eval("(async () => { const o = window.office; const have = (await o.getSettings?.()) ?? {}; await (o.updateSettings ?? o.setSettings)?.call(o, { ...(o.updateSettings ? {} : have), place: 'office' }); })()");
@@ -128,7 +128,7 @@ piece('photo.button', async ({ open, say }) => {
   const other = await s.eval("(() => { const e = __probe.engine(); return !(e.gpu && e.orbit); })()");
   const office = await count();
   bad += office.n;
-  say('photo.button', bad, (was ? 1 : 0) + (other ? 1 : 0), `park ${park.top} in the top bar, ${park.n} in all; pixel office ${other ? office.n : 'did not open'}`);
+  say('photo.button', bad, (was ? 1 : 0) + (other ? 1 : 0), `park ${park.by} beside the camera controls, ${park.n} in all; pixel office ${other ? office.n : 'did not open'}`);
   await s.eval("(async () => { await window.office.updateSettings?.({ place: 'park' }); })()");
 });
 
@@ -160,6 +160,8 @@ piece('photo.faces', async ({ open, say, map }) => {
     const views = work === 15 ? [21, 34].flatMap((p) => [0, 60, 90, 180, 270].map((y) => [y, p])) : Array.from({ length: 18 }, (_, i) => [i * 20, 20.5]);
     for (const [yaw, pitch] of /** @type {[number, number][]} */ (views)) {
       await rest(s, yaw, pitch);
+      // the row is about people who stand: the engine says when. Not within the 8 s after which the shutter opens anyway is a miss of its own
+      if ((await s.until(STAND, 2.5)) > 2.5) worst = Math.max(worst, 1), notes.push(`${work} at work, yaw ${yaw}: they do not stand after 8 s`);
       const faces = /** @type {{ id: string, seen: number }[]} */ (await s.eval(FACES(hip)));
       n += faces.length;
       least = Math.min(least, ...faces.map((f) => f.seen));
@@ -333,11 +335,15 @@ piece('photo.back', async ({ open, say }) => {
     // some are at work, some have no session: these are in the park of the demonstration
     const s = await open({ fresh: true, query: how === 'Escape' ? '' : '&empty=1' });
     if (how !== 'Escape') await s.many(12);
-    await s.skip(20_000);
+    // since V012 D3 who has had no session for half an hour is not there at all, unless they are to stay
+    else await s.eval('__park.e().setOptions({ leaveMinutes: 0 })');
+    // in the demonstration somebody has just finished: a minute after that they leave their seat of their own accord (V012 list 4), photo or not
+    await s.skip(how === 'Escape' ? 75_000 : 20_000);
     await s.until(SEATED, 20, 1000);
     const was = await s.eval(HOME);
     await gather(s);
     const group = /** @type {string[]} */ (await s.eval("__park.actors().filter((a) => a.play?.kind === 'photo').map((a) => a.id)"));
+    if (how === 'Escape') need(await s.eval("__park.actors().filter((a) => a.play?.kind === 'photo' && a.kind === 'resident').length > 1"), 'nobody without a session is in the photo');
     if (how === 'photo-done') await shoot(s, 3);
     await leave(s, how);
     if (await s.eval(`!!${by('photo-bar')} || !!${by('photo-preview')}`)) bad++, notes.push(`${how}: the photo goes on`);
@@ -371,10 +377,11 @@ piece('photo.marks photo.clean', async ({ open, say }) => {
   const outside = () => s.eval("(() => { const b = __park.box(); return ['a02', 'a05'].filter((id) => { const a = __park.sim().actors.get(id), p = __park.to(a.x, 1, a.z); return p.x < b.x || p.y < b.y || p.x > b.x + b.width || p.y > b.y + b.height; }); })()");
   /** @type {any[]} */
   let tags = [];
-  for (const [id, no] of [['a02', 'a05'], ['a05', 'a02']]) for (const d of [2.6, 4, 5.5, 7]) {
+  for (const [id, no] of [['a02', 'a05'], ['a05', 'a02']]) for (const d of [2.6, 2.9, 3.2, 3.5, 3.8]) {
     if ((await outside()).length === 1) break;
-    const at = await s.eval(`(() => { const [p, q] = ['${id}', '${no}'].map((id) => __park.sim().actors.get(id)); const d = Math.hypot(p.x - q.x, p.z - q.z) || 1; return { x: p.x + ((p.x - q.x) / d) * ${d}, z: p.z + ((p.z - q.z) / d) * ${d} }; })()`);
-    await s.eval(`__park.e().setPose({ x: ${at.x}, y: 0.7, z: ${at.z}, scale: 5 }, 500)`);
+    // along the width of the picture, away from the other one: the window is the park now (V012 A1), and nothing narrower than it
+    const at = await s.eval(`(() => { const [p, q] = ['${id}', '${no}'].map((id) => __park.sim().actors.get(id)); const r = __park.e().view.cam.r; const k = (p.x - q.x) * r[0] + (p.z - q.z) * r[2] < 0 ? -${d} : ${d}; return { x: p.x + r[0] * k, z: p.z + r[2] * k }; })()`);
+    await s.eval(`__park.e().setPose({ x: ${at.x}, y: 0.7, z: ${at.z}, scale: 9 }, 500)`);
     await s.stage.rest(2500);
     tags = /** @type {any[]} */ (await s.eval('__park.tags()')).filter((t) => ['a02', 'a05'].includes(t.id));
   }
@@ -639,7 +646,9 @@ function words(root) {
   return { then: old.filter((t) => t.replace(/\{\w+\}/g, '').trim()).map(wild), now: files.flatMap((f) => strings(readFileSync(join(root, f), 'utf8'))) };
 }
 /** what V011 asks for in words: the photo and the way home. A name for an image that is read out counts as its name, not as teaching */
-const LIST = [/^合影$/, /^Group photo$/, /^拍照$/, /^Take photo$/, /^取消$/, /^Cancel$/, /^再拍一张$/, /^Retake$/, /^保存图片$/, /^Save picture$/, /^正在保存$/, /^Saving$/, /^已保存$/, /^Saved$/, /^完成$/, /^Done$/, /^今天完成 ?\d+ ?件$/, /^\d+ finished today$/, /^图片没有保存成功$/, /^The picture could not be saved$/, /^这次没有拍成，请再试一次$/, /^No picture this time, please try again$/, /^回到主视角( \(Home\))?$/, /^Front view( \(Home\))?$/, /^公园里的合影$/, /^Group photo in the park$/, /^大家正在走过来$/, /^Everybody is on the way$/, /^大家到大树下合影$/, /^Everybody comes to the big tree$/];
+const LIST = [/^合影$/, /^Group photo$/, /^拍照$/, /^Take photo$/, /^取消$/, /^Cancel$/, /^再拍一张$/, /^Retake$/, /^保存图片$/, /^Save picture$/, /^正在保存$/, /^Saving$/, /^已保存$/, /^Saved$/, /^完成$/, /^Done$/, /^今天完成 ?\d+ ?件$/, /^\d+ finished today$/, /^图片没有保存成功$/, /^The picture could not be saved$/, /^这次没有拍成，请再试一次$/, /^No picture this time, please try again$/, /^回到主视角( \(Home\))?$/, /^Front view( \(Home\))?$/, /^公园里的合影$/, /^Group photo in the park$/, /^大家正在走过来$/, /^Everybody is on the way$/, /^大家到大树下合影$/, /^Everybody comes to the big tree$/,
+  // V012 A2, A3: the names of the two corners, only read out, and the tip of the number of those who are busy
+  /^现在的情况$/, /^How things stand$/, /^同事、挂件和设置$/, /^Colleagues, widget and settings$/, /^跳到正在忙的同事$/, /^Jump to a colleague who is busy$/];
 /** every text of the page: what stands there, and what is read out or comes up under the mouse */
 const TEXTS = "(() => { const out = new Set(); const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); for (let n = w.nextNode(); n; n = w.nextNode()) { const t = n.nodeValue.trim(); if (t && !n.parentElement.closest('script, style')) out.add(t); } for (const e of document.querySelectorAll('[title], [aria-label], [placeholder], [alt]')) for (const k of ['title', 'aria-label', 'placeholder', 'alt']) { const t = e.getAttribute(k)?.trim(); if (t) out.add(t); } return [...out]; })()";
 /** … and of what is new in this version: the photo and the button for the way home */

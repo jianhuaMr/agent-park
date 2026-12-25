@@ -384,26 +384,36 @@ piece('walk.through', ({ m, World, say }) => {
   say('walk.through', met, walks, 'a quarter of an hour, 15 at work and 3 free');
 });
 
-piece('gate.apart gate.prompt gate.helpers', ({ m, World, say }) => {
+piece('gate.apart gate.prompt gate.arch gate.helpers', ({ park, m, World, say }) => {
+  let [stay, looked] = [0, 0];
   let [least, most, n, known4, outside, unknown] = [Infinity, 0, 0, 0, 0, 0];
   /** @type {string[]} */
   const notes = [];
   for (const kind of ['people', 'helpers', 'helpers who are known']) {
     const w = new World([m.agent('boss', { staffId: 'boss' })]);
     w.run(8);
+    // the park remembers who was here before; to it all of these are new, they stop the longest
+    w.sim.newcomer = () => true;
     const known = (/** @type {any} */ a) => ({ ...a, staffId: `s-${a.id}` });
     const helpers = m.many(4, { kind: 'subagent', parentId: 'boss' }, 'h');
     const news = kind === 'people' ? m.many(8, {}, 'n').map(known) : kind === 'helpers' ? helpers : helpers.map(known);
     w.set([...w.agents, ...news]);
     const came = w.now;
     const inside = new Map();
-    w.run(20, () => {
+    /** when somebody is under the arch or on the way to it @type {number[]} */
+    const under = [];
+    /** how long each of them stands there, s @type {Map<string, number>} */
+    const stood = new Map();
+    w.run(40, () => {
+      const here = news.map((a) => w.a(a.id)).filter((a) => a && !a.outside);
+      if (here.some((a) => a.play?.kind === 'arrive' || a.to?.id === 'arch')) under.push(w.now);
+      for (const a of here) if (a.v < 0.05 && Math.hypot(a.x - park.ARCH[0], a.z - park.ARCH[1]) < 0.3) stood.set(a.id, (stood.get(a.id) ?? 0) + 1 / 60);
       for (const a of news) if (!inside.has(a.id) && w.a(a.id) && !w.a(a.id).outside) inside.set(a.id, w.now);
     }, 60);
     const t = [...inside.values()].sort((a, b) => a - b);
     const gaps = t.slice(1).map((x, i) => (x - t[i]) / 1000);
     if (kind !== 'helpers who are known') n += t.length, (least = Math.min(least, ...gaps));
-    if (kind !== 'helpers') known4 += t.length, (most = Math.max(most, ...gaps));
+    if (kind !== 'helpers') known4 += t.length, (most = Math.max(most, ...t.slice(1).map((x, i) => (x - Math.max(t[i], ...under.filter((u) => u < x))) / 1000)));
     else {
       unknown = t.length;
       // who comes in right after somebody else had to wait for them as well, that is the turn at the gate
@@ -413,10 +423,13 @@ piece('gate.apart gate.prompt gate.helpers', ({ m, World, say }) => {
         outside = Math.max(outside, Math.round(x - came) / 1000 - 0.66 * queue);
       });
     }
+    // one at a time under the arch (V012 D2): the next one is due when the one before has gone on from there
+    for (const s of stood.values()) if (s > 0.1) looked++, (stay = Math.max(stay, s));
     notes.push(`${t.length} ${kind}: ${gaps.map((g) => g.toFixed(2)).join(' ')}`);
   }
   say('gate.apart', least, n, '8 people at once, then 4 helpers at once');
   say('gate.prompt', most, known4, `${notes[0]}; ${notes[2]}`);
+  say('gate.arch', stay, looked, 'here for the first time');
   say('gate.helpers', outside, unknown, notes[1]);
 });
 
@@ -469,7 +482,9 @@ piece('greet.near greet.nap greet.far greet.look greet.hand', ({ park, m, World,
         for (const b of w.all) {
           if (b.kind === 'me') continue;
           const d = dist(b, w.me);
-          if (w.me.v > 0 && d < 1.25) {
+          // who is in a group, lies looking at the sky, squats or throws has no hand for it (docs/PARK.md)
+          const busy = b.play?.kind === 'pastime' && (b.play.doing?.group || (b.spot && ['sky', 'crouch', 'toss'].includes(w.sim.poseNow(b)[0])));
+          if (w.me.v > 0 && d < 1.25 && !busy) {
             const asleep = b.spot && w.sim.poseNow(b)[0] === 'nap';
             if (!near.has(b.id) && b.spot && b.habit === 'nap' && b.spot.seat !== 'stand') nap.add(b.id);
             near.add(b.id);
@@ -814,7 +829,8 @@ piece('habit.busy free.who', ({ m, World, say }) => {
   const w = new World([m.agent('work'), m.agent('think', { activity: 'thinking' }), m.agent('err', m.failed), m.agent('ask', m.waiting), m.agent('lead', m.idle), m.agent('help', { kind: 'subagent', parentId: 'lead' }), m.agent('sleeps', { status: 'resting', activity: 'none', statusSince: m.start - 600_000 }), m.agent('free', m.idle)], { rest: ['p1', 'p2', 'p3'] });
   let [wrong, habits] = [0, 0];
   const notes = new Set();
-  const free = new Set(['free']);
+  // … or at rest: they nap for a while, get up and do something (V012 list 4)
+  const free = new Set(['free', 'sleeps']);
   w.run(600, () => {
     for (const a of w.all) {
       if (a.kind === 'me') continue;
@@ -822,8 +838,7 @@ piece('habit.busy free.who', ({ m, World, say }) => {
       const shows = a.play?.kind === 'stroll' || a.play?.kind === 'picnic' || ['bookRead', 'mug', 'nap'].includes(pose);
       if (!shows || !a.spot && !a.play) continue;
       if (a.kind === 'resident' || free.has(a.id)) habits++;
-      // at rest means asleep: that is a state, not a habit
-      else if (!(a.id === 'sleeps' && pose === 'nap') && !(a.id === 'lead' && pose === 'mug')) wrong++, notes.add(`${a.id} ${a.play?.kind ?? pose}`);
+      else if (!(a.id === 'lead' && pose === 'mug')) wrong++, notes.add(`${a.id} ${a.play?.kind ?? pose}`);
     }
   }, 10);
   say('habit.busy', wrong, habits, [...notes].join(', '));
@@ -833,10 +848,18 @@ piece('habit.busy free.who', ({ m, World, say }) => {
   const w2 = new World([m.agent('since19', { ...m.idle, statusSince: m.start - 19_000 }), m.agent('since21', { ...m.idle, statusSince: m.start - 21_000 }), ...w.agents.filter((/** @type {any} */ a) => a.id !== 'free')], { rest: ['p1'] });
   w2.step(0.03);
   /** @type {[string, boolean][]} */
-  const want = [['since19', false], ['since21', true], ['work', false], ['err', false], ['ask', false], ['lead', false], ['help', false], ['sleeps', false], [m.resident('p1').id, true]];
+  const want = [['since19', false], ['since21', true], ['work', false], ['err', false], ['ask', false], ['lead', false], ['help', false], ['sleeps', true], [m.resident('p1').id, true]];
   for (const [id, yes] of want) {
     n++;
     if (w2.a(id)?.free !== yes) bad++, names.push(id);
+  }
+  // the second screen has nothing but strolls for them: there they rest
+  w2.sim.leisure?.(false);
+  w2.set(w2.agents);
+  w2.step(0.03);
+  for (const [id, yes] of want) {
+    n++;
+    if (w2.a(id)?.free !== (yes && id !== 'sleeps')) bad++, names.push(`${id} on the second screen`);
   }
   w2.run(1.5);
   if (!w2.a('since19').free) bad++, names.push('since19 after 20.5 s');
@@ -847,7 +870,9 @@ piece('habit.kinds habit.crowd habit.quiet habit.still', ({ m, World, say }) => 
   const kinds = new Set();
   const w0 = new World([], { rest: Array.from({ length: 30 }, (_, i) => `k${i}`) });
   w0.run(4);
-  w0.run(400, () => {
+  // somebody looks on (V012: every 20 to 40 s somebody finds something else to do)
+  w0.run(3600, () => {
+    w0.sim.attend?.(w0.now);
     for (const a of w0.all) {
       if (a.kind !== 'resident') continue;
       const [pose] = w0.sim.poseNow(a);
@@ -860,15 +885,26 @@ piece('habit.kinds habit.crowd habit.quiet habit.still', ({ m, World, say }) => 
   }, 10);
   say('habit.kinds', kinds.size, w0.all.filter((/** @type {any} */ a) => a.kind === 'resident').length, [...kinds].join(' '));
   let [crowd, quiet, still, strolls, on2] = [0, Infinity, Infinity, 0, 0];
+  let under = 0;
   const shares = [];
   for (let seed = 1; seed <= 6; seed++) {
-    const w = new World([], { rest: Array.from({ length: 10 }, (_, i) => `q${seed}${i}`), seed });
+    const rest = Array.from({ length: 10 }, (_, i) => `q${seed}${i}`);
+    // the main window: a stroll, or the way to or from any other pastime (V012)
+    const main = new World([], { rest, seed });
+    main.run(6);
+    main.run(600, () => {
+      const n = main.all.filter((/** @type {any} */ a) => a.play?.kind === 'stroll' || (a.play?.kind === 'pastime' && a.v > 0)).length;
+      crowd = Math.max(crowd, n);
+      if (n) under++;
+    }, 15);
+    // the second screen: there V011 E9 holds as it was
+    const w = new World([], { rest, seed });
+    w.sim.leisure?.(false);
     w.run(6);
     // by the second, as on the page: one picture in it, and it is not still
     let [none, all, on, since, step, asked] = [0, 0, 0, -Infinity, 0, false];
     w.run(600, () => {
       const n = w.all.filter((/** @type {any} */ a) => a.play?.kind === 'stroll').length;
-      crowd = Math.max(crowd, n);
       if (n && !on) strolls++, since > 0 && (quiet = Math.min(quiet, (w.now - since) / 1000));
       if (!n && on) since = w.now;
       on = n;
@@ -882,7 +918,7 @@ piece('habit.kinds habit.crowd habit.quiet habit.still', ({ m, World, say }) => 
     shares.push((none / all) * 100);
     still = Math.min(still, (none / all) * 100);
   }
-  say('habit.crowd', crowd, on2, `${strolls} strolls in an hour`);
-  say('habit.quiet', quiet === Infinity ? 0 : quiet, on2);
+  say('habit.crowd', crowd, under, 'strolls, and the ways to and from every other pastime');
+  say('habit.quiet', quiet === Infinity ? 0 : quiet, on2, `${strolls} strolls in an hour`);
   say('habit.still', still, on2, `six parks: ${shares.map((s) => s.toFixed(0)).join(' ')}`);
 });
