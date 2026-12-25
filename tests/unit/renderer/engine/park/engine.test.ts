@@ -1360,4 +1360,27 @@ describe('a graphics card that needs half a second for a picture', () => {
     expect(rest).toBeGreaterThan(0);
     expect(card.pictures.length - rest).toBeLessThanOrEqual(3);
   });
+  it('nobody watches any more: the last picture comes long before the three seconds are over', async () => {
+    const p = new Park();
+    p.e.setMe({ name: 'me', present: true });
+    p.e.setAgents([]);
+    // (while the park opens everybody is at their place at once)
+    await p.run(8);
+    expect(p.e.sim.walkMe(-6, 5.5)).toBe(true);
+    const inside = p.e as unknown as { breath: { behind: boolean }; watch(front: boolean): void; watched: boolean; wake(): void };
+    inside.wake();
+    await p.run(1);
+    card.slow = 450;
+    inside.breath.behind = true;
+    inside.watched = true;
+    inside.watch(false);
+    let [n, last] = [card.pictures.length, 0];
+    for (let t = 1; t <= 60; t++) {
+      await p.run(0.1);
+      if (card.pictures.length > n) [n, last] = [card.pictures.length, t / 10];
+    }
+    expect(p.a('@me').way.length, 'there is still a way to go').toBeGreaterThan(0);
+    expect(last).toBeGreaterThan(0);
+    expect(last).toBeLessThan(1.5);
+  });
 });

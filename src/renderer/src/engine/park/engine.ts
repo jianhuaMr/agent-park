@@ -392,7 +392,7 @@ export class ParkEngine implements OfficeEngine {
     if (!this.watched) return;
     const on = front && !document.hidden;
     if (on === this.sim.watching) return;
-    this.sim.live(on);
+    this.sim.live(on, this.breath.behind);
     const now = this.now();
     if (!on) this.away = now;
     // back after a long time: somebody waves

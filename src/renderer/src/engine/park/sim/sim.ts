@@ -80,6 +80,8 @@ const HALT_S = 1.6;
 export const REST_S = 2.8;
 /** … nor after this long by the clock: at rest hardly any sim time passes */
 const REST_MS = 3000;
+/** … where a picture comes only once a second: sooner by so much, or the last ones would be late (s) */
+const RARE_S = 1.2;
 /** the pointer moved over the picture within this time: somebody watches closely */
 export const ATTENDED_MS = 30_000;
 
@@ -1348,6 +1350,8 @@ export class ParkSim implements Stage, Host {
   memory: ParkMemory | null = null;
   /** somebody watches */
   watching = true;
+  /** so much sooner than usual they come to rest (s) */
+  private sooner = 0;
   /** since when that is so (sim time) */
   private watchAt = 0;
   /** … and since when by the clock (epoch ms); null: not known yet */
@@ -1376,8 +1380,10 @@ export class ParkSim implements Stage, Host {
       out.push(q);
     }
   }
-  live(on: boolean): void {
+  /** `rare`: the graphics card manages a picture or two a second at most */
+  live(on: boolean, rare = false): void {
     if (on === this.watching) return;
+    this.sooner = rare ? RARE_S : 0;
     this.watching = on;
     this.watchAt = this.t;
     this.watchedAt = this.now || null;
@@ -1392,11 +1398,11 @@ export class ParkSim implements Stage, Host {
   }
   /** nobody watches: whoever walks comes to a halt where they are … */
   get halting(): boolean {
-    return !this.watching && this.t - this.watchAt >= HALT_S;
+    return !this.watching && this.t - this.watchAt >= HALT_S - this.sooner;
   }
   /** … and then nothing moves, and no time passes, until somebody watches again. Nobody is left in the air for it */
   private get asleep(): boolean {
-    if (this.watching || (this.t - this.watchAt < REST_S && this.now - (this.watchedAt ?? this.now) < REST_MS)) return false;
+    if (this.watching || (this.t - this.watchAt < REST_S - this.sooner && this.now - (this.watchedAt ?? this.now) < REST_MS - this.sooner * 1000)) return false;
     for (const a of this.actors.values()) if (a.air) return false;
     return true;
   }
