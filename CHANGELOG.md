@@ -283,6 +283,8 @@
   - 为什么：注释还写着用系统的颜色。
 - `af809af` [Docs] The whole was used in one go, and the package for macOS was tried
   - 为什么：清单要写明看过什么、没看过什么。
+- `5286067` [Fix] Whatever is asked for while the window leaves full screen is done, and it never gets stuck there
+  - 为什么：退出全屏的动画途中再按快捷键会当场收起；刚要进全屏就关窗口，之后可能关不掉；启动时读很长的历史会被当成睡过。
 
 ## v0.1.1 — 2026-12-24
 
