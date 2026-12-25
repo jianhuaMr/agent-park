@@ -102,7 +102,7 @@ html.is-mac,
 html.is-mac body {
   overscroll-behavior: none;
 }
-/* the ring in the colour the system is set to; as weak as the one in theme.css, so what draws its own still does */
+/* the ring in the shape of the system's; as weak as the one in theme.css, so what draws its own still does */
 :where(html.is-mac) :where(:focus-visible) {
   /* not the colour of the system, which can be orange: that means somebody waits, and nothing else */
   outline: 3px auto var(--focus);
