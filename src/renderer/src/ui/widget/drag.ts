@@ -35,12 +35,28 @@ export function attachDrag(el: HTMLElement, opts: DragOptions): DragHandle {
       s.dy = 0;
     }
   };
+  /** the hand is off it, however that came about */
+  const finish = (): void => {
+    if (!s) return;
+    const { id, dragging } = s;
+    if (s.raf) cancelAnimationFrame(s.raf);
+    flush();
+    s = null;
+    if (!dragging) return;
+    suppressUntil = Date.now() + 250;
+    el.classList.remove('is-dragging');
+    if (el.hasPointerCapture(id)) el.releasePointerCapture(id);
+    opts.end();
+    opts.onEnd?.();
+  };
   const onDown = (e: PointerEvent): void => {
     if (e.button !== 0 || !opts.canStart(e)) return;
     s = { id: e.pointerId, lastX: e.screenX, lastY: e.screenY, moved: 0, dx: 0, dy: 0, raf: 0, dragging: false };
   };
   const onMove = (e: PointerEvent): void => {
     if (!s || e.pointerId !== s.id) return;
+    // the button went up where nobody told us
+    if (e.buttons === 0) return finish();
     const dx = e.screenX - s.lastX;
     const dy = e.screenY - s.lastY;
     s.lastX = e.screenX;
@@ -62,17 +78,7 @@ export function attachDrag(el: HTMLElement, opts: DragOptions): DragHandle {
     if (!s.raf) s.raf = requestAnimationFrame(flush);
   };
   const onUp = (e: PointerEvent): void => {
-    if (!s || e.pointerId !== s.id) return;
-    const wasDragging = s.dragging;
-    if (s.raf) cancelAnimationFrame(s.raf);
-    flush();
-    s = null;
-    if (!wasDragging) return;
-    suppressUntil = Date.now() + 250;
-    el.classList.remove('is-dragging');
-    if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
-    opts.end();
-    opts.onEnd?.();
+    if (s && e.pointerId === s.id) finish();
   };
   // the browser calls it one however far the second press went
   const onDouble = (e: Event): void => {
@@ -83,13 +89,16 @@ export function attachDrag(el: HTMLElement, opts: DragOptions): DragHandle {
   el.addEventListener('pointermove', onMove);
   el.addEventListener('pointerup', onUp);
   el.addEventListener('pointercancel', onUp);
+  el.addEventListener('lostpointercapture', onUp);
   return {
     detach() {
+      finish();
       el.removeEventListener('dblclick', onDouble, { capture: true });
       el.removeEventListener('pointerdown', onDown);
       el.removeEventListener('pointermove', onMove);
       el.removeEventListener('pointerup', onUp);
       el.removeEventListener('pointercancel', onUp);
+      el.removeEventListener('lostpointercapture', onUp);
     },
     justDragged: () => Date.now() < suppressUntil,
     get active() {

@@ -523,6 +523,8 @@ export class QueueEngine implements OfficeEngine {
   private bindInput(): void {
     const el = this.canvas;
     this.listen<PointerEvent>(el, 'pointermove', (e) => {
+      // the button went up where nobody told us
+      if (!(e.buttons & 1)) this.down = null;
       const g = this.down;
       if (g && Math.hypot(e.clientX - g.x, e.clientY - g.y) > 4) g.drag = true;
       if (g?.drag) return;

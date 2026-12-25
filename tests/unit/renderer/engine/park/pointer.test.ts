@@ -3,6 +3,7 @@
  * people, things that can be touched, the ground; also when it is not the pointer that moved, but the
  * island under it. And what a drag does that begins on somebody.
  */
+import { QueueEngine } from '../../../../../src/renderer/src/engine/park/queue/engine';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentSnapshot } from '../../../../../src/shared/types';
 import { ParkEngine, type Picked } from '../../../../../src/renderer/src/engine/park/engine';
@@ -3749,4 +3750,25 @@ describe('a window nobody sees', () => {
     await p.run(60);
     expect(card.rests).toBe(1);
   });
+});
+
+it('the queue: a button that came up unseen does not leave the widget deaf', () => {
+  card.lost = true; // nothing is painted; reset in beforeEach
+  const on: On = {};
+  const canvas = Object.assign(fakeCanvas(new Map(), 306, 160), hears(on));
+  Object.assign(window, hears({}));
+  const e = new QueueEngine({ canvas, scene: 'widget', locale: 'en', scale: 2, side: 'right', onCast: () => undefined } as never);
+  const over: boolean[] = [];
+  e.on('pointerOverContent', (v) => over.push(v));
+  const fire = (type: string, clientX: number, clientY: number, buttons: number): void => {
+    for (const f of on[type] ?? []) f({ clientX, clientY, buttons, button: 0, pointerId: 1 });
+  };
+  fire('pointermove', 100, 158, 0); // on the ground
+  fire('pointerdown', 100, 158, 1);
+  fire('pointermove', 120, 158, 1);
+  fire('pointerleave', 400, 158, 1);
+  // released where nobody told the page, and back again
+  fire('pointermove', 100, 158, 0);
+  expect(over).toEqual([true, false, true]);
+  e.destroy();
 });
