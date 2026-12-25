@@ -1162,6 +1162,23 @@ describe('rows of flags', () => {
   });
 });
 
+describe('flags on a patch of the lawn', () => {
+  it('are closer to whose they are than to the others who sit there', () => {
+    const w = new World(['a', 'b', 'c', 'd', 'e', 'f'].flatMap((key) => [0, 1, 2, 3].map((i) => agent(`${key}${i}`, { ...steps(3, 8), project: { key, cwd: `/${key}`, name: key } }))));
+    w.sim.settle();
+    w.run(20);
+    const rows = (w.sim as unknown as { plays: { flags: { sets: Map<string, { row: unknown; total: number }>; place(row: unknown, n: number, i: number): [number, number] } } }).plays.flags;
+    const lawn = all(w).filter((a) => a.spot?.id.startsWith('glade'));
+    expect(lawn.length).toBeGreaterThan(7);
+    for (const a of lawn) {
+      const s = rows.sets.get(a.id)!;
+      const [[x0, z0], [x1, z1]] = [rows.place(s.row, s.total, 0), rows.place(s.row, s.total, s.total - 1)];
+      const to = (b: Actor): number => Math.hypot(b.x - (x0 + x1) / 2, b.z - (z0 + z1) / 2);
+      for (const b of lawn) if (b !== a) expect(to(b), `${a.id} ${b.id}`).toBeGreaterThan(to(a));
+    }
+  });
+});
+
 describe('nobody stands in a row of flags', () => {
   const lists = (n: number): Agents => many(n).map((a) => agent(a.id, { ...steps(4, 8), staffId: a.id }));
   const ask = (n: number): Agents => many(n, 'w').map((a) => agent(a.id, { ...waiting, staffId: a.id }));

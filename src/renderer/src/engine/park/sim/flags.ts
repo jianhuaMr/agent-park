@@ -57,7 +57,7 @@ export class FlagRows {
   private readonly soon = new Set<Spot>();
   constructor(private readonly map: ParkMap) {
     const park = map.kind === 'park';
-    this.seats = [...map.desks, ...(map.me ? [map.me] : []), ...map.teams.flat(), ...map.leisure, ...map.naps, ...(park ? Array.from({ length: LAWN }, (_, i) => map.lawn(i)) : [])];
+    this.seats = [...map.desks, ...(map.me ? [map.me] : []), ...map.teams.flat(), ...map.zones.flatMap((z) => z.seats), ...map.leisure, ...map.naps, ...(park ? Array.from({ length: LAWN }, (_, i) => map.lawn(i)) : [])];
     this.ahead = park ? [...map.desks, ...map.teams.map((t) => t[0]!)] : [];
   }
 
