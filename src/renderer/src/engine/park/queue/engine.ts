@@ -475,8 +475,8 @@ export class QueueEngine implements OfficeEngine {
     const who = front.entry.urgentChild ?? front.entry.agent;
     const what = levelLine(front.level, who, this.now(), this.locale).split(/[：:]/)[0]!;
     let name = clipUnits(front.entry.agent.displayName, 16);
-    let m = measureBubble(c, name, what, front.level, d);
-    for (let n = 14; n >= 6 && m.w > this.w - 12 * d; n -= 2) m = measureBubble(c, (name = clipUnits(front.entry.agent.displayName, n)), what, front.level, d);
+    let m = measureBubble(c, name, what, front.level, d, false, true);
+    for (let n = 14; n >= 6 && m.w > this.w - 12 * d; n -= 2) m = measureBubble(c, (name = clipUnits(front.entry.agent.displayName, n)), what, front.level, d, false, true);
     const cx = p.x + p.w / 2;
     // while they are still running up, the bubble comes along with them
     const box: LabelBox = { x: clamp(cx - m.w / 2, 3 * d, Math.max(3 * d, this.w - m.w - 5 * d)), y: Math.max(2 * d, p.y - m.h - 12 * d), ...m };

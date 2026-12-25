@@ -72,10 +72,10 @@ const stacked = (name: string, text: string, small: boolean): boolean => !small 
 /** from one line to the next, of the letters' height */
 const LEADING = 1.32;
 
-export function measureBubble(ctx: CanvasRenderingContext2D, name: string, text: string, level: AttentionLevel, d: number, small = false): { w: number; h: number } {
+export function measureBubble(ctx: CanvasRenderingContext2D, name: string, text: string, level: AttentionLevel, d: number, small = false, single = false): { w: number; h: number } {
   const s = (small ? 11 : 12.5) * d;
   ctx.font = `700 ${s}px ${FONT}`;
-  const two = stacked(name, text, small);
+  const two = !single && stacked(name, text, small);
   let w = name ? ctx.measureText(name).width + (text && !two ? 6 * d : 0) : 0;
   ctx.font = `500 ${s}px ${FONT}`;
   const line = text ? ctx.measureText(text).width : 0;
@@ -103,9 +103,9 @@ export function drawMark(ctx: CanvasRenderingContext2D, b: LabelBox, level: Atte
   ctx.fillText(GLYPH[level] ?? '', b.x + r, b.y + r + 0.4 * d);
 }
 
-/** a hand-drawn paper bubble with its tail at (tx, ty) */
+/** a hand-drawn paper bubble with its tail at (tx, ty), all of it in one line (the widget, which stays as it was) */
 export function drawBubble(ctx: CanvasRenderingContext2D, b: LabelBox, tx: number, ty: number, name: string, text: string, level: AttentionLevel, d: number, small = false): void {
-  drawSpeech(ctx, b, name, text, level, d, small);
+  drawSpeech(ctx, b, name, text, level, d, small, true);
   drawTail(ctx, b, tx, ty, level, d, small);
 }
 
@@ -140,7 +140,7 @@ export function drawTail(ctx: CanvasRenderingContext2D, b: LabelBox, tx: number,
 }
 
 /** the bubble itself: paper and words */
-export function drawSpeech(ctx: CanvasRenderingContext2D, b: LabelBox, name: string, text: string, level: AttentionLevel, d: number, small = false): void {
+export function drawSpeech(ctx: CanvasRenderingContext2D, b: LabelBox, name: string, text: string, level: AttentionLevel, d: number, small = false, single = false): void {
   const s = (small ? 11 : 12.5) * d;
   const key = (level === 'offline' ? 'calm' : level) as LegendKey;
   const fill = fillOf(level);
@@ -158,7 +158,7 @@ export function drawSpeech(ctx: CanvasRenderingContext2D, b: LabelBox, name: str
   ctx.fill();
   ctx.stroke();
   let x = b.x + 9 * d;
-  const two = stacked(name, text, small);
+  const two = !single && stacked(name, text, small);
   // the middle of the first line, or of the only one
   const mid = b.y + b.h / 2 - (two ? (s * LEADING) / 2 : 0);
   const my = mid + 0.5 * d;
