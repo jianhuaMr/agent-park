@@ -18,6 +18,7 @@ import { resumeCommand } from '../lib/platform';
 import { canResumeInTerminal, handleWhereKey } from '../lib/handleWhere';
 import { AgentAvatar, Avatar, Badge, OriginBadge, ProviderMark, SectionTitle, StatusPill } from './common';
 import { SideHead } from './SidePanel';
+import { choosePerson } from './AgentList';
 import { Icon, type IconName } from './Icon';
 import { useStaffReadOnly } from './TeamPanel';
 import { Markdown } from './Markdown';
@@ -688,7 +689,7 @@ function InternsCard({ agent, locale }: { agent: AgentSnapshot; locale: Locale }
       <ul>
         {kids.map((k) => (
           <li key={k.id}>
-            <button type="button" className="ao-intern" onClick={() => officeActions().select(k.id, { focus: true })}>
+            <button type="button" className="ao-intern" onClick={() => choosePerson(k)}>
               <AgentAvatar agent={k} size={24} status={toneOf(k)} />
               <span className="ao-intern-name">{k.displayName}</span>
               <span className="ao-intern-phrase">{agentPhrase(k, locale)}</span>

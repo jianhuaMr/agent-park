@@ -446,7 +446,7 @@ export function createOfficeStore(opts: { persistUi?: boolean; now?: () => numbe
       showDetail(id) {
         if (!(id in get().agents)) return;
         if (get().selectedId !== id) get().select(id);
-        setUi({ side: { ...get().ui.side, open: true, detailId: id }, card: false });
+        setUi({ side: { ...get().ui.side, open: true, detailId: id } });
       },
       closeDetail() {
         setUi({ side: { ...get().ui.side, detailId: null } });

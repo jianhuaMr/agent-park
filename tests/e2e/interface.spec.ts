@@ -102,6 +102,27 @@ test('the panel: closed until asked for, two pages, put away by a click beside i
   await clickBeside();
   await expect(panel).toHaveCount(0);
 
+  // Esc while the divider is held: nothing of the pull stays behind
+  await showRoster(page);
+  const edge = await box(page.locator('.ao-side-resize'));
+  const [ex, ey] = [edge.x + edge.width / 2, edge.y + edge.height / 2];
+  await page.mouse.move(ex, ey);
+  await page.mouse.down();
+  await expect(page.locator('body')).toHaveClass(/is-resizing/);
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await page.mouse.up();
+  await expect(page.locator('body')).not.toHaveClass(/is-resizing/);
+  // and the bare pointer does not pull the panel that is opened again
+  await showRoster(page);
+  const wide = (await box(panel)).width;
+  await page.mouse.move(ex, ey);
+  await page.mouse.move(ex - 3, ey);
+  await page.mouse.move(ex - 40, ey);
+  expect((await box(panel)).width).toBe(wide);
+  await page.getByTestId('side-close').click();
+  await expect(panel).toHaveCount(0);
+
   await showRoster(page);
   const pin = page.getByTestId('side-pin');
   await expect(pin).toHaveAttribute('aria-pressed', 'false');
@@ -390,8 +411,26 @@ test('Esc puts away one thing at a time: what lies on top, the card, the panel; 
   expect(await selected(page)).toBeNull();
 
   // nothing in the window goes on moving when it is not the one in use
+  await showDetail(page, 'demo-coder');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('name-card')).toHaveClass(/is-placed/);
   await page.evaluate(() => (globalThis as unknown as EventTarget).dispatchEvent(new Event('blur')));
   await expect(page.locator('html')).toHaveClass(/is-away/, { timeout: 6000 });
+  await page.waitForTimeout(1500);
+  const asked = await page.evaluate(async () => {
+    const w = globalThis as unknown as { requestAnimationFrame: (f: (t: number) => void) => number };
+    const real = w.requestAnimationFrame;
+    let card = 0;
+    w.requestAnimationFrame = (f) => {
+      if (String(f).includes('.ao-side')) card++;
+      return real.call(globalThis, f);
+    };
+    await new Promise((r) => setTimeout(r, 2000));
+    w.requestAnimationFrame = real;
+    return card;
+  });
+  // each look asks for one frame and gives it back: about ten a second, not one per picture of the display
+  expect(asked).toBeLessThanOrEqual(24);
   await page.evaluate(() => (globalThis as unknown as EventTarget).dispatchEvent(new Event('focus')));
   await expect(page.locator('html')).not.toHaveClass(/is-away/);
   expect(pageErrors).toEqual([]);
@@ -443,4 +482,27 @@ test('settings: how long somebody without anything to do stays, and what the par
   await expect.poll(people).not.toContain('s-one');
   await expect(page.getByTestId('toasts')).toContainText('公园的记忆已清空');
   expect(pageErrors).toEqual([]);
+});
+
+test('what was opened in one person’s details is closed in the next one’s', async () => {
+  test.setTimeout(150_000);
+  const { tmpDir, claude } = before();
+  const two = [5, 6].map((n) => {
+    const s = session(claude, sessionId(n), `/work/demo-${n}`);
+    s.ask('Placeholder task');
+    for (let i = 1; i <= 8; i++) s.call('Read', { file_path: `/work/demo-${n}/part-${i}.md` }, 'placeholder');
+    return s.id;
+  });
+  const { page } = await openPark({ tmpDir });
+  await expect.poll(async () => (await agentsOf(page)).length, { timeout: 20_000 }).toBe(2);
+  await showDetail(page, two[0]!);
+  const course = page.getByTestId('detail-course').locator('.ao-timeline > li');
+  await expect(course).toHaveCount(5);
+  await page.getByTestId('detail-course-all').click();
+  await expect.poll(() => course.count()).toBeGreaterThan(5);
+  await page.keyboard.press(']'); // the other one, their card; the panel stays
+  await expect(page.getByTestId('name-card')).toHaveAttribute('data-agent-id', two[1]!);
+  await expect(page.getByTestId('name-card')).toHaveClass(/is-placed/, { timeout: 20_000 });
+  await page.getByTestId('card-detail').press('Enter');
+  await expect(course).toHaveCount(5);
 });

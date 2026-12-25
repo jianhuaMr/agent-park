@@ -227,6 +227,17 @@ describe('office store', () => {
 
   // (v0.1.2, V012 C1, C3) the floating panel and the card next to a person
   describe('the panel and the card', () => {
+  it('the card is back when the details of the chosen person are put away, by either way', () => {
+    const store = three();
+    for (const away of ['closeDetail', 'closeSide'] as const) {
+      store.getState().select('a');
+      store.getState().showDetail('a');
+      expect(cardShown(store.getState())).toBe(false);
+      store.getState()[away]();
+      expect(store.getState().selectedId).toBe('a');
+      expect(cardShown(store.getState())).toBe(true);
+    }
+  });
     const three = (): ReturnType<typeof readyStore> => {
       const store = readyStore();
       store.getState().applyUpdate(update(5, { full: [agent('a'), agent('b'), agent('gone', { status: 'offline' })] }));

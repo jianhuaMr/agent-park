@@ -4,7 +4,7 @@
  * right. In a wide window it stands beside the park (the canvas makes room, App.tsx); in a narrow
  * one it lies over it. Unpinned, a click on the canvas puts it away.
  */
-import { useRef, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { clampPanelWidth, officeActions, useOffice, type SideTab } from '../../store/store';
 import { useT } from '../hooks';
 import { ActivityPage } from './ActivityPage';
@@ -59,6 +59,14 @@ export function SidePanel({ narrow }: { narrow: boolean }): React.JSX.Element | 
   const side = useOffice((s) => s.ui.side);
   const detail = useOffice((s) => (s.ui.side.detailId ? s.agents[s.ui.side.detailId] : undefined));
   const drag = useRef<{ startX: number; startW: number } | null>(null);
+  // the divider can go away in the hand (Esc, a narrow window): nobody is told of the release then
+  useEffect(
+    () => () => {
+      drag.current = null;
+      document.body.classList.remove('is-resizing');
+    },
+    [side.open, narrow]
+  );
 
   if (!side.open) return null;
 
@@ -70,6 +78,8 @@ export function SidePanel({ narrow }: { narrow: boolean }): React.JSX.Element | 
   };
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>): void => {
     if (!drag.current) return;
+    // the button went up where nobody told us
+    if (e.buttons === 0) return onPointerUp();
     officeActions().setPanelWidth(clampPanelWidth(drag.current.startW + (drag.current.startX - e.clientX)));
   };
   const onPointerUp = (): void => {
@@ -94,6 +104,7 @@ export function SidePanel({ narrow }: { narrow: boolean }): React.JSX.Element | 
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerUp}
+          onLostPointerCapture={onPointerUp}
           onDoubleClick={() => officeActions().setPanelWidth(360)}
           onKeyDown={(e) => {
             if (e.key === 'ArrowLeft') officeActions().setPanelWidth(width + 16);
@@ -102,7 +113,7 @@ export function SidePanel({ narrow }: { narrow: boolean }): React.JSX.Element | 
         />
       )}
       {detail ? (
-        <AgentDetail agent={detail} />
+        <AgentDetail key={detail.id} agent={detail} />
       ) : (
         <>
           <SideHead>
