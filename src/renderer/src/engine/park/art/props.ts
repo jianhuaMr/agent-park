@@ -11,7 +11,7 @@ import type { PropKind } from '../sim/stage';
 import { AFAR, INK, Mesher, PAINT, type MeshData } from '../render/mesher';
 import type { V3 } from '../render/math';
 import { BASKET } from '../world/map';
-import { DOOR_KNOB, DOOR_STEP, doorOutline, doorSkin, duckMesh, joined } from './scenery';
+import { DOOR_KNOB, DOOR_STEP, doorOutline, doorSkin, duckMesh, hamperMesh, joined, PENNANT_W, RUG_COLS, rollMesh, rugMesh, tuftMesh } from './scenery';
 
 /** the colours of each kind; `Prop.tint` counts through them (never amber: that is "someone waits for you") */
 export const PROP_TINTS: Record<PropKind, readonly string[]> = {
@@ -58,7 +58,14 @@ export const PROP_TINTS: Record<PropKind, readonly string[]> = {
   keepToy: ['#fbf7ee', '#dcc6ae', '#cdd2dc'],
   sapling: ['#8db173', '#8db173', '#8db173', '#8db173', '#8db173', '#ecbcc0'],
   duckling: ['#f1e9d6'],
-  door: ['#9dbdbb', '#9dbdbb', '#9dbdbb', '#9dbdbb', '#9dbdbb']
+  door: ['#9dbdbb', '#9dbdbb', '#9dbdbb', '#9dbdbb', '#9dbdbb'],
+  // ---- v0.1.3
+  rug: ['#e7b9b6', '#a9c8d4', '#c9bfdf', '#b7d1b0'],
+  // rolling, then the same with straps around them
+  rugRoll: ['#e7b9b6', '#a9c8d4', '#c9bfdf', '#b7d1b0', '#e7b9b6', '#a9c8d4', '#c9bfdf', '#b7d1b0'],
+  hamper: ['#c39a70'],
+  pennant: ['#e8b4b4', '#fbf6ea', '#a9c8d4', '#c9bfdf', '#b7d1b0'],
+  tuft: ['#8caa6c', '#8caa6c']
 };
 
 /**
@@ -218,6 +225,16 @@ function ripple(m: Mesher, col: string): void {
   m.line(ring(RIPPLE_R, 3.2, 6.1), 1.7, col, 0.6);
   m.line(ring(RIPPLE_R * 0.62, 1.2, 3.9), 1.2, col, 0.6);
   m.line(ring(RIPPLE_R * 0.62, 4.5, 6.9), 1.2, col, 0.6);
+}
+
+/** a flag of the bunting: it hangs from the line, which goes along +x from its origin */
+function pennant(m: Mesher, col: string): void {
+  const [p, q, t]: [V3, V3, V3] = [[0, 0, 0], [PENNANT_W, 0, 0], [PENNANT_W / 2, -0.25, 0]];
+  // (it swings: with the light on it, it would change its colour from one picture to the next)
+  m.paint = PAINT.unlit;
+  m.tri(p, q, t, col);
+  m.tri(q, p, t, col);
+  m.line([p, t, q], 0.8);
 }
 
 /** its origin is the middle of the hinge (`LIDS`): a negative pitch opens it */
@@ -893,6 +910,11 @@ function made(kind: PropKind, tint: number, bend: number): MeshData {
     case 'sapling': sapling(m, col, n); break;
     case 'duckling': duckling(m, col); break;
     case 'door': door(m, col, DOOR_OPEN[n]!); break;
+    case 'rug': return rugMesh(n);
+    case 'rugRoll': return rollMesh(n % RUG_COLS.length, n >= RUG_COLS.length);
+    case 'hamper': return hamperMesh(bend);
+    case 'pennant': pennant(m, col); break;
+    case 'tuft': return tuftMesh(n, col);
   }
   return m.build();
 }

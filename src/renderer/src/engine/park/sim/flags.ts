@@ -1,18 +1,20 @@
 /** The little row of flags beside a seat: one per step of the task list (pure). */
 import type { AgentId, AgentSnapshot } from '../../../../../shared/types';
 import { clamp } from '../render/math';
-import { BLANKETS, DROP, edge, GATE, TREE, type ParkMap, type Pt, type Spot } from '../world/map';
+import { BLANKETS, DROP, edge, GATE, TO_VIEWER, TREE, type ParkMap, type Pt, type Spot } from '../world/map';
 
 export const MAX_FLAGS = 8;
-/** a full row is narrower than the own place at the table, so that the neighbour's row begins with a gap */
-const WIDEST = 0.9;
-const NARROWEST = 0.735;
+/** a full row on the lawn: as wide as whoever it belongs to and their laptop, so that it is plain whose it is */
+const WIDEST = 0.66;
+const NARROWEST = 0.6;
+/** at a table they stand on it, small, beyond the laptop: so far ahead of the seat, and from one to the next (m); how large, and how high the table is */
+const DESK = { ahead: 0.7, aside: 0.33, gap: 0.045, scale: 0.42, y: 0.765 } as const;
 /** closer than wished only where there is no room */
 const TIGHTER = [1, 0.88, 0.76];
 export const FLAG_SCALE = 0.72;
 export const POP_S = 0.55;
 /** the middle of a person stays this far from a row */
-const ASIDE = 0.21;
+const ASIDE = 0.35;
 /** a row so far behind somebody who sits on the ground is seen over their head from the front (x and z added up, m) */
 const LOW = 1.6;
 /** places on the lawn that are likely enough to be taken */
@@ -29,6 +31,8 @@ export function countFlags(done: number, n: number): { done: number; total: numb
 interface Row {
   x: number;
   z: number;
+  /** on a table: how high it is; else 0 */
+  y: number;
   dx: number;
   dz: number;
   gap: number;
@@ -84,7 +88,9 @@ export class FlagRows {
     }
     if (Math.hypot(x - GATE.x, z - GATE.z) < 1.1 || Math.hypot(x - DROP.x, z - DROP.z) < 0.4) return false;
     for (const s of m.ask) if (Math.hypot(x - s.x, z - s.z) < 0.3) return false;
-    return this.seats.every((s) => s === own || Math.hypot(x - s.x, z - s.z) > 0.36);
+    const off = (s: Spot | null): boolean => !s || s === own || Math.hypot(x - s.x, z - s.z) > 0.36;
+    // … and off whoever has found a place of their own further out on the lawn
+    return this.seats.every(off) && [...this.sets.values()].every((q) => off(q.seat));
   }
 
   /** works out the place of one row if somebody's is missing, or will be; `rest`: nothing else goes on, one for later will do. False: nothing to do */
@@ -121,6 +127,16 @@ export class FlagRows {
   private rowOf(spot: Spot): Row {
     const had = this.rows.get(spot.id);
     if (had) return had;
+    if (spot.seat === 'table') {
+      // across, beyond the laptop: off the hands and the face, and nearer to its own seat than to any other
+      const [s, c] = [Math.sin(spot.yaw), Math.cos(spot.yaw)];
+      // (who sits with their back to the front view would hide it: there it stands to their side)
+      const back = Math.cos(spot.yaw - TO_VIEWER) < -0.9;
+      const [ahead, side] = back ? [DESK.ahead - 0.04, DESK.aside] : [DESK.ahead, 0];
+      const row: Row = { x: spot.x + s * ahead - c * side, z: spot.z + c * ahead + s * side, y: DESK.y, dx: c, dz: -s, gap: DESK.gap };
+      this.rows.set(spot.id, row);
+      return row;
+    }
     const widest = this.gapOf(spot);
     const f: Pt = [Math.sin(spot.yaw), Math.cos(spot.yaw)];
     const r: Pt = [f[1], -f[0]];
@@ -129,7 +145,7 @@ export class FlagRows {
     let best: Row | null = null;
     let cost = Infinity;
     // the rows that can come close at all
-    const others = [...this.rows.values()].filter((q) => Math.hypot(q.x - spot.x, q.z - spot.z) < 3);
+    const others = [...this.rows.values()].filter((q) => !q.y && Math.hypot(q.x - spot.x, q.z - spot.z) < 3);
     const seats = this.seats.filter((s) => s !== spot && Math.hypot(s.x - spot.x, s.z - spot.z) < 6);
     const look = (gap: number, ahead: number, side: number, d: Pt, base: number): void => {
       const x = spot.x + f[0] * ahead + r[0] * side;
@@ -155,7 +171,7 @@ export class FlagRows {
         if (c >= cost) return;
       }
       cost = c;
-      best = { x, z, dx: d[0], dz: d[1], gap };
+      best = { x, z, y: 0, dx: d[0], dz: d[1], gap };
     };
     for (const k of TIGHTER) {
       if (best) break;
@@ -167,7 +183,7 @@ export class FlagRows {
         if (lawn) for (const side of [0, 0.28, -0.28]) for (const back of [1.3, 1.45]) look(gap, -back, side, r, back * 0.4);
       }
     }
-    best ??= { x: spot.x - f[0] * 0.6, z: spot.z - f[1] * 0.6, dx: r[0], dz: r[1], gap: widest * TIGHTER[2]! };
+    best ??= { x: spot.x - f[0] * 0.6, z: spot.z - f[1] * 0.6, y: 0, dx: r[0], dz: r[1], gap: widest * TIGHTER[2]! };
     this.rows.set(spot.id, best);
     return best;
   }
@@ -203,10 +219,14 @@ export class FlagRows {
   /** whether somebody at (x, z) would stand in the row of this seat, however many sticks there are now */
   crosses(seat: Spot, x: number, z: number): boolean {
     const q = this.rows.get(seat.id);
-    if (!q) return false;
+    if (!q || q.y) return false;
     const half = ((MAX_FLAGS - 1) / 2) * q.gap;
     const o = clamp((x - q.x) * q.dx + (z - q.z) * q.dz, -half, half);
     return Math.hypot(q.x + q.dx * o - x, q.z + q.dz * o - z) < ASIDE;
+  }
+  /** how large the flags of a row are */
+  static size(row: Row): number {
+    return row.y ? DESK.scale : FLAG_SCALE;
   }
   /** stick `i` of `total` */
   place(row: Row, total: number, i: number): Pt {

@@ -92,6 +92,8 @@ export const BLANKETS: readonly (Circle & { turn: number })[] = [
   { x: -1.6, z: 5.5, r: 1.3, turn: 0.18 },
   { x: 2.3, z: 6.1, r: 1.3, turn: -0.05 }
 ];
+/** how wide and long each is (m) */
+export const BLANKET_W = 2.3;
 /** the picnic basket on each blanket: its place and turn there, its size (closed), and how high it stands */
 export const BASKET = { x: 0.08, y: 0.03, z: -0.05, turn: 0.5, w: 0.42, d: 0.28, h: 0.2 };
 /** where the lid of each basket belongs: the middle of its hinge. A closed lid has pitch 0, an open one about -1.9 */
@@ -132,9 +134,8 @@ export const BUSHES: readonly (readonly [number, number, number, string?])[] = [
   [-4.6, -7.4, 0.9, '#fbf6ee'], [0.4, -7.7, 0.95], [6.2, -7.5, 1, '#f0c0c6'], [-9.0, -2.4, 0.8], [-8.6, -5.4, 0.7], [8.9, -1.5, 0.75, '#fbf6ee'], [7.9, 5.4, 0.7], [-2.4, 7.9, 0.7, '#cbbfe4']
 ];
 export const STONES: readonly (readonly [number, number, number])[] = [[-4.2, -6.9, 0.3], [8.3, 3.6, 0.34], [8.55, 4.15, 0.2], [-8.4, 6.0, 0.28], [4.9, 7.6, 0.26]];
-/** the pole that holds the far end of the bunting (its top), and how thick it is */
-export const LINE_POLE: readonly [number, number, number] = [6.15, 2.9, -4.05];
-export const LINE_POLE_R = 0.06;
+/** where the far end of the bunting is tied: high on the nearer birch, behind everybody who works */
+export const LINE_END: readonly [number, number, number] = [1.87, 2.45, -7.14];
 
 export const TO_VIEWER = Math.PI / 4;
 /** (v0.1.2) the young tree beside the entrance path (it grows with the days the island was open), and where somebody crouches to look after it: behind it, as the front view has it */
@@ -154,8 +155,8 @@ export const GLADES: readonly Pt[] = [[2.5, -5.5], [5.75, 6.25]];
  */
 const GLADE_SEATS: readonly Pt[] = [[-0.4, -0.55], [0.4, -0.55], [-0.98, 0], [0.98, 0]];
 const GLADE_SIGN: Pt = [0, 0.3];
-/** a project's board is in the middle of its round table; on the second one a little to the right, clear of the pole of the bunting */
-const SIGN_ASIDE = [0, 0.07] as const;
+/** a project's board at a round table stands on the grass before it, between two stools: on the table it would hide who works there */
+const ROUND_SIGNS: readonly Pt[] = ROUND.map((c) => [c.x + 0.07, c.z + 1.16]);
 /** how far from the shore (as the water's own size counts, 1 = the shore) the lawn still is the bank */
 export const BANK = 1.5;
 
@@ -224,8 +225,8 @@ function build(): ParkMap {
     }
   });
   desks.push(round[0]!, round[4]!, near[1]!, round[1]!, round[5]!, near[3]!, round[2]!, round[6]!, near[0]!, near[2]!, round[3]!, round[7]!, near[4]!);
-  // a project has one of these to itself: the long table (its board at the far end from me), a round table (beside its middle,
-  // where nobody sits behind it), then a patch of the lawn, the board in front of them
+  // a project has one of these to itself: the long table (its board at the far end from me), a round table (before it,
+  // between two stools), then a patch of the lawn, the board in front of them
   const onGlade = ([x, z]: Pt, [right, near]: Pt): Pt => [x + (right + near) * Math.SQRT1_2, z + (near - right) * Math.SQRT1_2];
   const glade = (mid: Pt, k: number): Zone => ({
     id: `glade${k}`,
@@ -238,7 +239,7 @@ function build(): ParkMap {
   });
   const zones: Zone[] = [
     { id: 'long', seats: [far[1]!, far[3]!, far[0]!, far[2]!, near[1]!, near[3]!, near[0]!, near[2]!, near[4]!], sign: { x: TABLE.x - TABLE.len / 2 + 0.12, y: 0.76, z: TABLE.z, scale: 1 } },
-    ...ROUND.map((c, k): Zone => ({ id: `round${k}`, seats: round.slice(k * 4, k * 4 + 4), sign: { x: c.x + SIGN_ASIDE[k]!, y: 0.76, z: c.z - SIGN_ASIDE[k]!, scale: 1 } })),
+    ...ROUND.map((c, k): Zone => ({ id: `round${k}`, seats: round.slice(k * 4, k * 4 + 4), sign: { x: ROUND_SIGNS[k]![0], y: 0, z: ROUND_SIGNS[k]![1], scale: 1 } })),
     ...GLADES.map(glade)
   ];
 
@@ -278,7 +279,7 @@ function build(): ParkMap {
   const circles: Circle[] = [
     { x: TREE.x, z: TREE.z, r: TREE.bench - 0.1 }, ...ROUND.map((c) => ({ ...c, r: c.r + 0.12 })), ...trees.map((t) => ({ x: t.x, z: t.z, r: 0.45 })),
     { x: POND.x, z: POND.z, r: 1.95 }, ...BENCHES.flatMap((b) => [0, 0.62, -0.62].map((d) => ({ x: b.x + Math.cos(b.yaw) * d, z: b.z - Math.sin(b.yaw) * d, r: d ? 0.26 : 0.5 }))),
-    ...BUSHES.map(([x, z, s]) => ({ x, z, r: 0.55 * s })), ...STONES.map(([x, z, s]) => ({ x, z, r: 1.1 * s })), { x: LINE_POLE[0], z: LINE_POLE[2], r: LINE_POLE_R }, ...EXIT.posts.map((p) => ({ x: p.x, z: p.z, r: 0.08 })), ...BLANKETS.map((b) => ({ x: b.x, z: b.z, r: 0.95 })),
+    ...BUSHES.map(([x, z, s]) => ({ x, z, r: 0.55 * s })), ...STONES.map(([x, z, s]) => ({ x, z, r: 1.1 * s })), ...ROUND.map((_, k) => ({ x: ROUND_SIGNS[k]![0], z: ROUND_SIGNS[k]![1], r: 0.14 })), ...EXIT.posts.map((p) => ({ x: p.x, z: p.z, r: 0.08 })), ...BLANKETS.map((b) => ({ x: b.x, z: b.z, r: 0.95 })),
     { x: GATE.x - 0.85, z: GATE.z, r: 0.2 }, { x: GATE.x + 0.85, z: GATE.z, r: 0.2 }, { x: SAPLING.x, z: SAPLING.z, r: 0.16 }
   ];
   const rects: Rect[] = [{ x0: TABLE.x - TABLE.len / 2 - 0.1, z0: TABLE.z - TABLE.w / 2 - 0.35, x1: TABLE.x + TABLE.len / 2 + 0.1, z1: TABLE.z + TABLE.w / 2 + 0.35 }];

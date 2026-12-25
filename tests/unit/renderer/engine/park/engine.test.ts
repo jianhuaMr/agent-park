@@ -348,14 +348,15 @@ describe('the small things', () => {
     const w = p.wanted;
     const count = (k: string): number => w.filter((q) => q.kind === k).length;
     expect([count('flag'), count('stick')]).toEqual([11, 5]);
-    expect(count('lid')).toBeGreaterThan(1);
+    // (one blanket lies there, the others are rolled up)
+    expect([count('lid'), count('rugRoll'), count('rug')]).toEqual([1, 3, 0]);
     expect(count('duck')).toBeGreaterThan(1);
     expect(p.things.length).toBe(w.length);
     p.things.forEach((d, i) => expect(Math.hypot(d.x - w[i]!.x, d.z - w[i]!.z), w[i]!.kind).toBeLessThan(1e-4));
     // … each with a model of its own kind and colour
     const models = new Map<unknown, string>();
     p.things.forEach((d, i) => {
-      const name = `${w[i]!.kind} ${w[i]!.kind === 'flag' ? w[i]!.tint : ''}`;
+      const name = `${w[i]!.kind} ${['flag', 'rugRoll', 'pennant', 'tuft'].includes(w[i]!.kind) ? w[i]!.tint : ''}`;
       expect(models.get(d.mesh) ?? name).toBe(name);
       models.set(d.mesh, name);
     });

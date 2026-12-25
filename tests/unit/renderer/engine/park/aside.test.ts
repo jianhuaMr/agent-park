@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { aside, EASY, ROOM, runsInto, type Body } from '../../../../../src/renderer/src/engine/park/sim/aside';
 import { PathFinder } from '../../../../../src/renderer/src/engine/park/world/path';
-import { BUSHES, EXIT, LINE_POLE, PARK_MAP, STONES, type Pt } from '../../../../../src/renderer/src/engine/park/world/map';
+import { BUSHES, EXIT, PARK_MAP, STONES, type Pt } from '../../../../../src/renderer/src/engine/park/world/map';
 import { agent, delivered, dist, failed, idle, waiting, World } from './people';
 
 const open = (): boolean => true;
@@ -37,10 +37,10 @@ describe('who walks looks ahead', () => {
 });
 
 describe('nobody walks through anything', () => {
-  it('bushes, stones, the pole and the posts are in the way, and the ground around the pond stays open', () => {
+  it('bushes, stones, the boards and the posts are in the way, and the ground around the pond stays open', () => {
     const paths = new PathFinder(PARK_MAP);
     for (const [x, z] of [...BUSHES, ...STONES]) expect(paths.isOpen(x, z), `${x} ${z}`).toBe(false);
-    for (const [x, z] of [[LINE_POLE[0], LINE_POLE[2]], ...EXIT.posts.map((p) => [p.x, p.z])]) expect(paths.isOpen(x!, z!), `${x} ${z}`).toBe(false);
+    for (const [x, z] of [...PARK_MAP.zones.filter((z) => z.id.startsWith('round')).map((z) => [z.sign.x, z.sign.z]), ...EXIT.posts.map((p) => [p.x, p.z])]) expect(paths.isOpen(x!, z!), `${x} ${z}`).toBe(false);
   });
   it('twelve busy minutes with fourteen people and two photos: as good as nobody walks through anybody', () => {
     const N = 14;

@@ -22,7 +22,6 @@ import { ME_ID } from '../../sim/presence';
 import { clipUnits, engineStrings, levelLine } from '../../text';
 import { HEAD_TOP, P } from '../art/person';
 import { signFace, SIGN } from '../art/props';
-import { LINE_POLE, LINE_POLE_R } from '../world/map';
 import { drawBoardName, drawName, drawSignMark, drawSpeech, drawTail, fineness, FONT, measureBubble, Stamps, tipOf, type LabelBox, type Stamp } from '../render/labels';
 import { clamp } from '../render/math';
 import type { Chore } from '../later';
@@ -1252,7 +1251,7 @@ export class Tags {
   /**
    * The names of the projects on their boards: ink on the face of the board, as large and as slanted as that
    * is on the picture, so it is part of the island and not of the page. Too small to read, there is only the
-   * board. Whoever stands before it, and the thin pole of the bunting, cuts the name as they do the board;
+   * board. Whoever stands before it cuts the name as they do the board;
    * behind a tree it goes softly.
    */
   private write(): void {
@@ -1280,8 +1279,6 @@ export class Tags {
       alpha *= 1 - soft(this.shaded(i, s, room), BEHIND);
       if (alpha <= 0) continue;
       ctx.save();
-      const pole = this.pole(depth, x, y, w, h);
-      if (pole) this.without(x, y, w, h, () => ctx.rect(pole[0], y - h, pole[1] - pole[0], 2 * h));
       for (let k = this.list.length - 1; k >= 0; k--) {
         const { p, depth: near } = this.list[k]!;
         // the furthest first: all others are behind it
@@ -1324,17 +1321,6 @@ export class Tags {
     ctx.rect(x - w, y - h, 2 * w, 2 * h);
     there();
     ctx.clip('evenodd');
-  }
-  /** the pole of the bunting is before a name there: from where to where, device px */
-  private pole(depth: number, x: number, y: number, w: number, h: number): readonly [number, number] | null {
-    const { orbit } = this.host;
-    const [px, top, pz] = LINE_POLE;
-    if (orbit.near(px, pz) <= depth) return null;
-    const [sx, sy] = orbit.toScreen(px, top, pz);
-    // (with its ink)
-    const r = LINE_POLE_R * orbit.view.scale + this.d;
-    if (sx + r < x - w / 2 || sx - r > x + w / 2 || sy > y + h || orbit.toScreen(px, 0, pz)[1] < y - h) return null;
-    return [sx - r, sx + r];
   }
   /** the tail of `drawn[n]`, at `x` from `y` down to `tip`, goes behind the words of the others: that part of them once more */
   private front(n: number, x: number, y: number, tip: number): void {

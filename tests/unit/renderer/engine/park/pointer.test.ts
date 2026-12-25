@@ -334,11 +334,13 @@ describe('under the pointer', () => {
     expect(dry).toBeGreaterThan(75);
   });
 
-  it('every basket, and the pile on my table as long as something lies there', async () => {
+  it('the basket that is there, and the pile on my table as long as something lies there', async () => {
     const p = await quiet();
     for (const yaw of [0, 90, 180, 270]) {
       p.look(yaw);
-      LIDS.forEach((l, i) => expect(name(p.pick(l.x, l.y, l.z)), `from ${yaw}`).toBe(`basket ${i}`));
+      expect(name(p.pick(LIDS[0]!.x, LIDS[0]!.y, LIDS[0]!.z)), `from ${yaw}`).toBe('basket 0');
+      // a blanket that is rolled up has none
+      LIDS.slice(1).forEach((l) => expect(name(p.pick(l.x, l.y, l.z)), `from ${yaw}`).not.toMatch(/^basket/));
       expect(name(p.pick(PILE.x, PILE.y, PILE.z))).not.toMatch(/^folders/);
     }
     p.e.setMe({ name: 'me', present: true });

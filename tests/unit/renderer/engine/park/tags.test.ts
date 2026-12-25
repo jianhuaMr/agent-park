@@ -5,7 +5,7 @@ import { Orbit, outlineOf } from '../../../../../src/renderer/src/engine/park/vi
 import { Tags, type TagsHost } from '../../../../../src/renderer/src/engine/park/view/tags';
 import { fineness, tipOf } from '../../../../../src/renderer/src/engine/park/render/labels';
 import { crownMeshes, sceneryMesh } from '../../../../../src/renderer/src/engine/park/art/scenery';
-import { LINE_POLE, PARK_MAP, WIDGET_MAP } from '../../../../../src/renderer/src/engine/park/world/map';
+import { PARK_MAP, WIDGET_MAP } from '../../../../../src/renderer/src/engine/park/world/map';
 import { HOVER_MS, LINGER_MS, NEWS_MS, WORD_MS } from '../../../../../src/renderer/src/engine/park/view/words';
 import type { Sign } from '../../../../../src/renderer/src/engine/park/sim/stage';
 import { buildCast } from '../../../../../src/renderer/src/mock/scenario';
@@ -977,17 +977,5 @@ describe('the name of a project on its board (v0.1.2, D1)', () => {
     expect(way.at(-1)).toBe(0);
     for (let i = 1; i < way.length; i++) expect(way[i]! <= way[i - 1]!).toBe(true);
     expect(way.some((k) => k > 0.1 && k < 0.9)).toBe(true);
-  });
-
-  it('is cut by the pole of the bunting, where that is before it', () => {
-    const { look, world, orbit, texts } = scene([agent('x')]);
-    const { f } = orbit.view.cam;
-    const at = (k: number): Sign => open('agent-park', LINE_POLE[0] + f[0]! * k, LINE_POLE[2] + f[2]! * k);
-    board(world, at(1));
-    look(0, true, true);
-    expect(texts.map((t) => [t.alpha, t.holes])).toEqual([[1, 1]]);
-    board(world, at(-1));
-    look(0, true, true);
-    expect(texts.map((t) => [t.alpha, t.holes])).toEqual([[1, 0]]);
   });
 });

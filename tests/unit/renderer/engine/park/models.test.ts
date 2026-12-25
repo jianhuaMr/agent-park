@@ -89,7 +89,7 @@ describe('the still park', () => {
     });
   }
 
-  it('a tuft of grass is three blades from every side, and in the opening view the ones it always was', () => {
+  it('a tuft of grass is three blades from every side, and in the opening view always the same ones', () => {
     const { lines } = sceneryMesh(PARK_MAP);
     const greens = ['#7f9c62', '#8caa6c'].map((c) => rgb(c));
     const blades: number[][] = [];
@@ -114,7 +114,7 @@ describe('the still park', () => {
         const tip = [tuft[k]![3]! - x, tuft[k]![4]!, tuft[k]![5]! - z] as const;
         expect(tip[1]).toBeGreaterThan(0.02);
         // seen from the front: how far to the right, and how far up
-        expect(tip[0] * q - tip[2] * q).toBeCloseTo((d * 1.4) / q, 5);
+        expect(tip[0] * q - tip[2] * q).toBeCloseTo(((d * 1.4) / q) * (h / 0.125), 5);
         expect(up(tip)).toBeCloseTo(h * (d ? 0.8 : 1) * c, 5);
       }
       for (let yaw = 0; yaw < 360; yaw += 5) {
@@ -213,7 +213,8 @@ describe('props', () => {
       PROP_TINTS[kind].forEach((_, tint) => {
         const d = propMesh(kind, tint);
         for (const a of [d.verts, d.lines]) expect(a.every(Number.isFinite)).toBe(true);
-        if (kind !== 'ripple') expect(hole(d)).toBeLessThan(0.02);
+        // (a basket is open at the top, its lid is another thing; grass is nothing but lines)
+        if (!['ripple', 'hamper', 'tuft'].includes(kind)) expect(hole(d)).toBeLessThan(0.02);
         const { lo, hi } = box(d);
         const size = Math.max(...hi.map((v, k) => v - lo[k]!));
         // what fits into a hand or sits on a lily pad is as small as it is; nothing is a speck
@@ -223,6 +224,8 @@ describe('props', () => {
         if (kind === 'sapling') expect(size).toBeLessThan(1.2);
         // the board of a project is as wide as its name
         else if (kind === 'sign') expect(size).toBeLessThan(1.6);
+        // a blanket is one for six
+        else if (kind === 'rug' || kind === 'rugRoll') expect(size).toBeLessThan(2.5);
         else expect(size).toBeLessThan(1.05);
         if (['flag', 'stick', 'folder', 'paper', 'duckWalk', 'sandwich', 'leaf'].includes(kind)) expect(lo[1]).toBeGreaterThan(-0.002);
       });

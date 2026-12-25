@@ -3,7 +3,7 @@ import { mixHex } from '../../core/palette';
 import { mulberry32 } from '../../core/rng';
 import { AFAR, around, LINE, Mesher, PAINT, VERT, type MeshData } from '../render/mesher';
 import { cross, dot, norm, type V3 } from '../render/math';
-import { BASKET, BENCHES, BLANKETS, BUSHES, edge, EXIT, GATE, LINE_POLE, LINE_POLE_R, PATH, PATH2, POND, ROUND, STONES, TABLE, toLine, TREE, type ParkMap, type Pt, type TreeDef } from '../world/map';
+import { BASKET, BLANKET_W, BENCHES, BLANKETS, BUSHES, edge, EXIT, GATE, LINE_END, PATH, PATH2, POND, ROUND, STONES, TABLE, toLine, TREE, type ParkMap, type Pt, type TreeDef } from '../world/map';
 
 const C = {
   lawn: '#b2c991', lip: '#8fab6e', soil: '#c39c7a', soil2: '#a67f63', sand: '#ece0c8', wood: '#c79f78', wood2: '#a97f5c', dark: '#8a664c',
@@ -640,11 +640,56 @@ function basket(m: Mesher): void {
   }, BASKET.turn);
 }
 
+/** the stripes of each blanket */
+export const RUG_COLS: readonly (readonly [string, string])[] = [['#e7b9b6', '#fbf3ea'], ['#a9c8d4', '#f7f5ee'], ['#c9bfdf', '#f8f4f0'], ['#b7d1b0', '#faf6ea']];
+const STRIPES = 7;
+/**
+ * A blanket that rolls out (sim/rugs.ts): it stands on its edge here, y is the way it unrolls, along the
+ * stripes, so that it can be shortened without anybody seeing it. Its upper side looks to -z.
+ */
+export function rugMesh(k: number): MeshData {
+  const m = new Mesher(mulberry32(61));
+  const s = BLANKET_W;
+  const h = s / 2;
+  for (let i = 0; i < STRIPES; i++) m.box((i - (STRIPES - 1) / 2) * (s / STRIPES), h, -0.018, s / STRIPES, s, 0.022, RUG_COLS[k]![i % 2]!, { ink: 0 });
+  m.line([[-h, 0, -0.031], [h, 0, -0.031], [h, s, -0.031], [-h, s, -0.031], [-h, 0, -0.031]], 1);
+  for (let i = 0; i < 12; i++) for (const y of [0, s]) {
+    const x = (i / 11 - 0.5) * s;
+    m.line([[x, y, -0.025], [x, y + (y ? 0.07 : -0.07), -0.015]], 0.8, '#8d7f74');
+  }
+  return m.build();
+}
+/** … and what is still rolled up of it: 1 m thick (radius), along y. `tied`: with two straps around it */
+export function rollMesh(k: number, tied: boolean): MeshData {
+  const m = new Mesher(mulberry32(62));
+  const s = BLANKET_W;
+  const rings = Array.from({ length: STRIPES }, (_, i) => [{ y: (i * s) / STRIPES + 0.0005, rx: 1 }, { y: ((i + 1) * s) / STRIPES - 0.0005, rx: 1 }]).flat();
+  m.tube(rings, (y) => RUG_COLS[k]![Math.min(STRIPES - 1, Math.floor((y / s) * STRIPES)) % 2]!, { n: 18 });
+  // how it is wound, on both ends
+  for (const y of [-0.003, s + 0.003]) m.line(Array.from({ length: 34 }, (_, i): V3 => {
+    const a = (i / 33) * Math.PI * 4.5;
+    const r = 0.86 - (i / 33) * 0.7;
+    return [Math.cos(a) * r, y, Math.sin(a) * r];
+  }), 0.8, '#8d7f74');
+  if (tied) for (const y of [0.5, s - 0.5]) m.tube([{ y: y - 0.035, rx: 1.07 }, { y: y + 0.035, rx: 1.07 }], '#b98a5e', { n: 18, edge: 0.6 });
+  return m.build();
+}
+/** the basket alone, for those blankets: its lid is `lid` (props.ts) as ever */
+export function hamperMesh(bent = 0): MeshData {
+  const was = extra;
+  extra = new Mesher(mulberry32(63), bent);
+  const m = new Mesher(mulberry32(63), bent);
+  basket(m);
+  const all = joined(m.build(), extra.build());
+  extra = was;
+  return all;
+}
+
 function blanket(m: Mesher, b: { x: number; z: number; turn: number }, k: number): void {
-  const [a, c] = [['#e7b9b6', '#fbf3ea'], ['#a9c8d4', '#f7f5ee'], ['#c9bfdf', '#f8f4f0'], ['#b7d1b0', '#faf6ea']][k % 4]! as [string, string];
+  const [a, c] = RUG_COLS[k]!;
   at2(m, b.x, 0, b.z, () => {
     const n = 7;
-    const s = 2.3;
+    const s = BLANKET_W;
     for (let i = 0; i < n; i++) m.box(0, 0.018, (i - (n - 1) / 2) * (s / n), s, 0.022, s / n, i % 2 ? c : a, { ink: 0 });
     m.line([[-s / 2, 0.031, -s / 2], [s / 2, 0.031, -s / 2], [s / 2, 0.031, s / 2], [-s / 2, 0.031, s / 2], [-s / 2, 0.031, -s / 2]], 1);
     for (let i = 0; i < 12; i++) for (const e of [1, -1]) m.line([[(e * s) / 2, 0.025, (i / 11 - 0.5) * s], [e * (s / 2 + 0.07), 0.015, (i / 11 - 0.5) * s]], 0.8, '#8d7f74');
@@ -750,21 +795,21 @@ export function shutMesh(map: ParkMap): MeshData | undefined {
   return m.build();
 }
 
-/** the line from the big tree over the long table to its pole: the end at the tree, how far it hangs, and how many flags are on it */
+/** the line from the big tree over the bench to the birch: the end at the tree, how far it hangs, and how many flags there is room for */
 const LINE_TREE: V3 = [TREE.x + 1.2, 3.0, TREE.z + 0.5];
-const LINE_SAG = 0.65;
-const FLAGS = 12;
+const LINE_SAG = 0.22;
+const FLAGS = 9;
 /** so much of the room each flag has is the flag: a photo fits into what is left */
-const FLAG_PART = 0.38;
-const onLine = (t: number): V3 => [LINE_TREE[0] + (LINE_POLE[0] - LINE_TREE[0]) * t, LINE_TREE[1] + (LINE_POLE[1] - LINE_TREE[1]) * t - LINE_SAG * 4 * t * (1 - t), LINE_TREE[2] + (LINE_POLE[2] - LINE_TREE[2]) * t];
+const FLAG_PART = 0.29;
+const onLine = (t: number): V3 => [LINE_TREE[0] + (LINE_END[0] - LINE_TREE[0]) * t, LINE_TREE[1] + (LINE_END[1] - LINE_TREE[1]) * t - LINE_SAG * 4 * t * (1 - t), LINE_TREE[2] + (LINE_END[2] - LINE_TREE[2]) * t];
 /**
  * Where the photos of the line of memories hang (art/photoCard.ts): 0 is nearest the tree, for the
  * newest. Each is in the middle between two flags, clear of the leaves; the peg holds the line at
  * (x, y, z), and the card looks along `yaw`.
  */
 export const PHOTO_LINE: readonly { x: number; y: number; z: number; yaw: number }[] = Array.from({ length: 6 }, (_, i) => {
-  const [x, y, z] = onLine((i + 1 + (1 + FLAG_PART) / 2 + 0.05) / FLAGS);
-  return { x, y, z, yaw: Math.atan2(LINE_TREE[2] - LINE_POLE[2], LINE_POLE[0] - LINE_TREE[0]) };
+  const [x, y, z] = onLine((i + 2 + (1 + FLAG_PART) / 2 + 0.05) / FLAGS);
+  return { x, y, z, yaw: Math.atan2(LINE_TREE[2] - LINE_END[2], LINE_END[0] - LINE_TREE[0]) };
 });
 
 /** `leaves`: what of it is among them, at `foot`, belongs to the crown */
@@ -775,26 +820,62 @@ function bunting(m: Mesher, leaves: Balls, foot: V3): void {
     whose(at((i + 0.5) / 20));
     m.line([at(i / 20), at((i + 1) / 20)], 1);
   }
-  const cols = ['#e8b4b4', '#fbf6ea', '#a9c8d4', '#c9bfdf', '#b7d1b0'];
-  for (let i = 0; i < FLAGS; i++) {
-    const p = at((i + 0.05) / FLAGS);
-    const q = at((i + 0.05 + FLAG_PART) / FLAGS);
-    const t: V3 = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2 - 0.26, (p[2] + q[2]) / 2];
-    whose(t);
-    m.tri(p, q, t, cols[i % 5]!);
-    m.tri(q, p, t, cols[i % 5]!);
-    m.line([p, t, q], 0.8);
-  }
   mark(m, 0);
 }
+/** the flags on it: they hang by themselves, so that the wind can have them (sim/wind.ts). The first would be among the leaves */
+export const PENNANT_W = 0.2;
+export const PENNANTS: readonly { x: number; y: number; z: number; yaw: number; roll: number; tint: number }[] = Array.from({ length: FLAGS - 1 }, (_, i) => {
+  const [p, q] = [onLine((i + 1.05) / FLAGS), onLine((i + 1.05 + FLAG_PART) / FLAGS)];
+  const flat = Math.hypot(q[0] - p[0], q[2] - p[2]);
+  return { x: p[0], y: p[1], z: p[2], yaw: Math.atan2(p[2] - q[2], q[0] - p[0]), roll: Math.atan2(q[1] - p[1], flat), tint: i % 5 };
+});
 
-function meadow(m: Mesher, map: ParkMap, rnd: () => number): void {
+interface Tuft {
+  x: number;
+  z: number;
+  yaw: number;
+  scale: number;
+  tint: number;
+}
+/** every tuft of grass on the lawn: where, and how large. The wind has every other one: those are things of their own */
+export const windy = (map: ParkMap): Tuft[] => tufts(map).filter((_, i) => i % 2 === 0);
+function tufts(map: ParkMap): Tuft[] {
+  const rnd = mulberry32(4243);
+  const free = openLawn(map);
+  const out: Tuft[] = [];
+  for (let i = 0; i < 420; i++) {
+    const [x, z, u, v] = [(rnd() * 2 - 1) * map.A, (rnd() * 2 - 1) * map.B, rnd(), rnd()];
+    if (free(x, z, 0.1)) out.push({ x, z, yaw: 0, scale: 0.75 + u * 0.5, tint: v < 0.5 ? 0 : 1 });
+  }
+  return out;
+}
+/** one of them, three strokes: each leans towards the opening view or away from it, so that from there they are never one line */
+export function tuftMesh(kind: number, col: string): MeshData {
+  const m = new Mesher(mulberry32(60 + kind));
+  tuft(m, kind, col);
+  return m.build();
+}
+function tuft(m: Mesher, kind: number, col: string): void {
+  const h = 0.125;
+  for (const [i, [d, lean]] of ([[-0.05, 1], [0, -0.85], [0.055, 0.3]] as const).entries()) {
+    const t = lean * h * 0.45;
+    m.line([[d * 0.4, 0, -d * 0.4], [d * 1.4 + t * FRONT[0], h * (d ? 0.8 : 1) + t * FRONT[1], -d * 1.4 + t * FRONT[2]]], 1.1, i === kind ? '#7f9c62' : col);
+  }
+}
+
+const openLawn = (map: ParkMap) => (x: number, z: number, pad: number): boolean => {
   const park = map.kind === 'park';
-  const free = (x: number, z: number, pad: number): boolean =>
+  return (
     edge(map, x, z) < 0.955 &&
     (!park || (toLine(PATH, x, z) > 0.75 && toLine(PATH2, x, z) > 0.62 && Math.hypot(x - TREE.x, z - TREE.z) > TREE.plaza + 0.15 && Math.hypot((x - POND.x) / (POND.rx + 0.3), (z - POND.z) / (POND.rz + 0.3)) > 1)) &&
     !map.rects.some((r) => x > r.x0 - pad && x < r.x1 + pad && z > r.z0 - pad && z < r.z1 + pad) &&
-    ![...map.circles, ...(park ? BLANKETS.map((b) => ({ x: b.x, z: b.z, r: 1.55 })) : map.desks.map((d) => ({ x: d.x + 0.2, z: d.z + 0.2, r: 0.5 })))].some((c) => Math.hypot(c.x - x, c.z - z) < c.r + pad);
+    ![...map.circles, ...(park ? BLANKETS.map((b) => ({ x: b.x, z: b.z, r: 1.55 })) : map.desks.map((d) => ({ x: d.x + 0.2, z: d.z + 0.2, r: 0.5 })))].some((c) => Math.hypot(c.x - x, c.z - z) < c.r + pad)
+  );
+};
+
+function meadow(m: Mesher, map: ParkMap, rnd: () => number): void {
+  const park = map.kind === 'park';
+  const free = openLawn(map);
   const n = park ? 260 : 60;
   for (let i = 0; i < n; i++) {
     const x = (rnd() * 2 - 1) * map.A;
@@ -805,9 +886,12 @@ function meadow(m: Mesher, map: ParkMap, rnd: () => number): void {
       // each leans towards the opening view or away from it by as much as is its own, along the line of sight: from
       // there the same three strokes, and from no other side do they lie behind each other
       const t = lean * Math.min(0.065, h * 0.45);
-      m.line([[x + d * 0.4, 0, z - d * 0.4], [x + d * 1.4 + t * FRONT[0], h * (d ? 0.8 : 1) + t * FRONT[1], z - d * 1.4 + t * FRONT[2]]], 1.1, rnd() < 0.5 ? '#7f9c62' : '#8caa6c');
+      const col = rnd() < 0.5 ? '#7f9c62' : '#8caa6c';
+      // (in the park they are models of their own, `tufts`; the flowers keep their places)
+      if (!park) m.line([[x + d * 0.4, 0, z - d * 0.4], [x + d * 1.4 + t * FRONT[0], h * (d ? 0.8 : 1) + t * FRONT[1], z - d * 1.4 + t * FRONT[2]]], 1.1, col);
     }
   }
+  if (park) tufts(map).forEach((q, i) => i % 2 && m.at(q.x, 0, q.z, () => tuft(m, q.tint, '#8caa6c'), q.yaw, 0, 0, q.scale));
   // flowers grow in little groups, mostly near the edge
   const groups = park ? 34 : 6;
   const cols = ['#fbf8f0', '#f0bcc4', '#cbbfe4', '#a9c4e4'];
@@ -938,14 +1022,12 @@ function build(map: ParkMap): MeshData {
     bigTree(m);
     longTable(m);
     for (const c of ROUND) roundTable(m, c.x, c.z);
-    BLANKETS.forEach((b, k) => blanket(m, b, k));
+    // (the others come and go: sim/rugs.ts)
+    blanket(m, BLANKETS[0]!, 0);
     pond(m, rnd);
     for (const b of BENCHES) benchAt(m, b);
     gate(m, rnd);
-    // bunting from the big tree over the long table to a pole
-    const pole = LINE_POLE;
-    m.tube([{ y: 0, rx: LINE_POLE_R }, { y: 2.95, rx: 0.045 }].map((r) => ({ ...r, cx: pole[0], cz: pole[2] })), C.white, { n: 9 });
-    m.ball(pole[0], 3.0, pole[2], 0.08, 0.08, 0.08, '#e8b4b4', { nLon: 9, nLat: 7 });
+    // bunting from the big tree over the bench to the birch
     bunting(m, BIG, [TREE.x, 0, TREE.z]);
     exit(m);
     for (const [x, z, s, f] of BUSHES) bush(m, x, z, s, f);

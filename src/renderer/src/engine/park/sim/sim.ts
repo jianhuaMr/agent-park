@@ -236,7 +236,7 @@ export class ParkSim implements Stage, Host {
   /** widget: main people not shown */
   folded: RosterEntry[] = [];
   readonly paths: PathFinder;
-  private readonly plays: Plays;
+  readonly plays: Plays;
   private readonly recall: Recall;
   /** who is here was written down then (epoch ms) */
   private toldAt = -Infinity;
@@ -1037,6 +1037,8 @@ export class ParkSim implements Stage, Host {
   private still(a: Actor, t: number): void {
     const [name, seat] = this.poseNow(a);
     poseAt(a.pose, name, seat, t, 0, a.k);
+    // (what they eat, and how much of it is left)
+    if (name === 'eat') this.plays.adjust(a, a.pose, name);
     a.look.fill(0);
     a.drift.fill(0);
     a.feet.free();
@@ -1071,6 +1073,7 @@ export class ParkSim implements Stage, Host {
       if (this.replanAt === 0) this.plan(this.now);
       else if (!again) break;
     }
+    this.plays.tidy();
   }
 
   /** what a standing or sitting person does now */
@@ -1402,6 +1405,11 @@ export class ParkSim implements Stage, Host {
     if (yaw !== undefined) this.plays.viewer = yaw;
   }
   /** the pointer was over the picture a moment ago: people find something else to do more often */
+  /** whether somebody wears one is a question of looks: the engine knows */
+  hats: (a: Actor) => boolean = () => false;
+  hat(a: Actor): boolean {
+    return this.hats(a);
+  }
   attended(now: number): boolean {
     return now - this.attendedAt < ATTENDED_MS;
   }
