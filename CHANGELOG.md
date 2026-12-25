@@ -223,6 +223,10 @@
   - 为什么：主窗口的闲事加快了节奏，副屏也跟着变勤了；规则是副屏不变，没人工作时两次散步之间至少安静两分钟。
 - `6cf9cce` [Fix] Who sits waves when they can see me
   - 为什么：坐在长椅上的人会在我从背后走过时挥手，脸却朝着别处；去做闲事路上的人反而不挥手。
+- `1db3109` [Fix] On macOS dialogs keep clear of the traffic lights, and scrollbars have the ground of the paper
+  - 为什么：窗口小的时候，设置和欢迎页的边角伸到红绿灯下面；接着鼠标时系统滚动条一直显示，白底在纸面上很显眼。
+- `abb006d` [Fix] Esc closes the welcome pages when they were opened again
+  - 为什么：从帮助菜单再打开欢迎页时，按 Esc 没有反应；第一次打开仍然要选一个按钮。
 
 ## v0.1.1 — 2026-12-24
 
