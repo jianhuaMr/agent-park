@@ -175,9 +175,9 @@ export class SessionMachine extends LifecycleLayer {
         }
         if (
           (a.status === 'done' || a.status === 'idle' || a.status === 'resting' || a.status === 'error') &&
-          idleFor >= REGISTRY_TIMING.subagentOfflineMs
+          now >= this.awake(a.lastActivityAt, REGISTRY_TIMING.subagentOfflineMs)
         ) {
-          const crossing = Math.min(now, a.lastActivityAt + REGISTRY_TIMING.subagentOfflineMs);
+          const crossing = this.awake(a.lastActivityAt, REGISTRY_TIMING.subagentOfflineMs);
           this.goOffline(a, crossing, liveAt(crossing));
           continue;
         }

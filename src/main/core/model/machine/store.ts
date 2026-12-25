@@ -71,6 +71,11 @@ export class RegistryStore {
     while (this.pauses.length > PAUSES_KEPT) this.pauses.shift();
   }
 
+  /** The clock was set back to `at`: no sleep is known of the time after it. */
+  clockBack(at: number): void {
+    while (this.pauses.length && this.pauses[this.pauses.length - 1]!.to > at) this.pauses.pop();
+  }
+
   /** the moment at which `ms` have passed since `since`, without the time the computer slept */
   protected awake(since: number, ms: number): number {
     let end = since + ms;

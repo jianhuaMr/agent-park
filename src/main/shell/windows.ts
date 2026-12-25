@@ -232,8 +232,9 @@ export class WindowManager {
       });
       if (action === 'close') return;
       event.preventDefault();
-      // on its way out of full screen already
-      if (this.putAway) return;
+      // on its way out of full screen already; asked again when it is out, the end of it was never said
+      if (this.putAway && win.isFullScreen()) return;
+      this.putAway = null;
       if (action === 'leaveAndHide') return this.leaveFullScreen(win, () => win.hide());
       win.hide();
       if (action === 'hideToTray' && !this.state.closeHintShown) {

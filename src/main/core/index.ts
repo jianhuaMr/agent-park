@@ -231,6 +231,7 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
     const at = now();
     // nothing ran for so long: the computer slept (a history that is still being read holds things up as well)
     if (registry.isInitialLoadDone && at - ticked > SLEPT_MS) registry.slept(ticked, at);
+    if (at < ticked) registry.clockBack(at);
     ticked = at;
     registry.tick(at);
   }, TICK_MS);

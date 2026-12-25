@@ -191,6 +191,17 @@ describe('AgentRegistry: lifecycle', () => {
     expect(awake.get().status).toBe('offline');
   });
 
+  it('a sleep the clock was set back from counts no more', () => {
+    const s = setup();
+    s.reg.finishInitialLoad();
+    s.reg.slept(T0, T0 + 60 * MIN);
+    s.reg.clockBack(T0 + 1000);
+    s.send({ type: 'user.prompt', text: 'x' });
+    s.send({ type: 'assistant.thinking' });
+    s.tick(4 * MIN);
+    expect(s.get().unconfirmedSince).toBe(T0 + 3 * MIN);
+  });
+
   it('session.end -> offline with a left feed item', () => {
     const { send, get, kinds, reg } = setup();
     reg.finishInitialLoad();

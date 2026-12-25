@@ -54,7 +54,7 @@ export function toMenuTemplate(
 }
 
 /** ms */
-const OPEN_AT_MOST = 120_000;
+const OPEN_AT_MOST = 600_000;
 
 export class TrayController {
   private tray: Tray | null = null;

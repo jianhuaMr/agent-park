@@ -227,7 +227,7 @@ export class WaitLayer extends WorkLayer {
     // (WP9) hooks were live when this tool started: a permission prompt for it would arrive as a
     // hook event, so a long silence is a long tool (see "unconfirmed"), not a hidden prompt
     const hookAt = this.hookSeen.get(a.ref.sessionId);
-    if (hookAt !== undefined && hookAt >= candidate.startedAt - REGISTRY_TIMING.hookSuppressMs) return;
+    if (hookAt !== undefined && candidate.startedAt <= this.awake(hookAt, REGISTRY_TIMING.hookSuppressMs)) return;
     const threshold = policy === 'slow' ? REGISTRY_TIMING.autoModePermissionWaitMs : REGISTRY_TIMING.permissionWaitMs;
     const crossing = this.awake(a.lastActivityAt, threshold);
     if (now < crossing) return;
