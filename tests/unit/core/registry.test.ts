@@ -154,6 +154,43 @@ describe('AgentRegistry: lifecycle', () => {
     expect(kinds().filter((k) => k === 'finished')).toHaveLength(0);
   });
 
+  it('the time the computer slept is nobody’s silence', () => {
+    const HOUR = 60 * MIN;
+    const asleep = (s: ReturnType<typeof setup>, ms: number): void => {
+      s.reg.slept(s.clock.t, s.clock.t + ms);
+      s.tick(ms);
+    };
+    // somebody in the middle of their work, and a permission asked for in the evening
+    const s = setup();
+    s.reg.finishInitialLoad();
+    s.send({ type: 'user.prompt', text: 'x' });
+    s.send({ type: 'assistant.thinking' });
+    s.send({ type: 'tool.start', toolUseId: 't1', name: 'Edit', input: { file_path: '/a.ts' } }, { session: 's2' });
+    s.send({ type: 'waiting', reason: 'permission', certain: true, message: 'Edit' }, { session: 's2', source: 'hook' });
+    s.tick(MIN);
+    asleep(s, 8 * HOUR);
+    expect(s.get().status).toBe('working');
+    expect(s.get().unconfirmedSince).toBeUndefined();
+    expect(s.get('s2')).toMatchObject({ status: 'waiting', waiting: { certain: true } });
+    // awake the limits go on where they were: 3 minutes until nobody knows, 30 until they leave
+    s.tick(2 * MIN);
+    expect(s.get().unconfirmedSince).toBe(T0 + 8 * HOUR + 3 * MIN);
+    s.tick(26 * MIN);
+    expect(s.get().status).toBe('working');
+    // … over a second, shorter sleep as well
+    asleep(s, HOUR);
+    expect(s.get().status).toBe('working');
+    s.tick(MIN);
+    expect(s.get()).toMatchObject({ status: 'offline', statusSince: T0 + 9 * HOUR + 30 * MIN });
+    expect(s.get('s2').status).toBe('waiting');
+    // without a sleep it is silence, as before
+    const awake = setup();
+    awake.reg.finishInitialLoad();
+    awake.send({ type: 'user.prompt', text: 'x' });
+    awake.tick(8 * HOUR);
+    expect(awake.get().status).toBe('offline');
+  });
+
   it('session.end -> offline with a left feed item', () => {
     const { send, get, kinds, reg } = setup();
     reg.finishInitialLoad();

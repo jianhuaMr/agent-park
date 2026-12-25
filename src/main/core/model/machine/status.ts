@@ -37,8 +37,8 @@ export class StatusLayer extends RegistryStore {
     let next: number | undefined;
     if (a.status === 'working') {
       const evidence = this.evidenceAt(a);
-      const limit = this.staleAfterMs(a);
-      if (now - evidence >= limit) next = evidence + limit;
+      const stale = this.awake(evidence, this.staleAfterMs(a));
+      if (now >= stale) next = stale;
       // (v0.3.0) an unanswered request that may be running now: unconfirmed whatever else arrives
       if (a.longRun && (next === undefined || a.longRun.since < next)) next = a.longRun.since;
     }
@@ -51,7 +51,7 @@ export class StatusLayer extends RegistryStore {
   protected clearUnconfirmedIfFresh(a: AgentState): void {
     if (a.unconfirmedSince === undefined) return;
     if (a.status === 'working' && a.longRun) return;
-    if (a.status !== 'working' || this.evidenceAt(a) + this.staleAfterMs(a) > a.unconfirmedSince) {
+    if (a.status !== 'working' || this.awake(this.evidenceAt(a), this.staleAfterMs(a)) > a.unconfirmedSince) {
       a.unconfirmedSince = undefined;
       this.markDirty(a);
     }
