@@ -274,7 +274,7 @@ export class Picnic {
         const fade = clamp((t - s.gone) / 0.25, 0, 1);
         if (h <= 0 || fade >= 1) return;
         const [bx, bz] = [l.x + Math.sin(l.yaw) * 0.14, l.z + Math.cos(l.yaw) * 0.14];
-        out.put(s.food ?? 'sandwich', bx + (s.x - bx) * h, 0.2 * (1 - h) + 0.035 + 0.75 * 4 * h * (1 - h), bz + (s.z - bz) * h, l.yaw + i * 1.3 + h * 6.28, 0, 0, 0.5 + 0.5 * h, fade, s.food && s.food !== 'sandwich' ? 0 : i);
+        out.put(s.food ?? 'sandwich', bx + (s.x - bx) * h, 0.2 * (1 - h) + 0.035 + 0.75 * 4 * h * (1 - h), bz + (s.z - bz) * h, l.yaw + i * 1.3 + h * 6.28, 0, 0, 0.4 + 0.4 * h, fade, s.food && s.food !== 'sandwich' ? 0 : i);
       });
     }
   }

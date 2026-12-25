@@ -351,7 +351,7 @@ export function poseAt(out: Pose, name: PoseName, seat: SeatKind, t: number, ph:
       const bite = Math.max(0, S(t * 1.3 + k * 9));
       p[P.food] = 1;
       p[P.headX] = 0.05 + (1 - bite) * 0.03; p[P.headY] = S(t * 0.4 + k * 5) * 0.2 * (1 - bite);
-      hand([p[P.hlx]!, p[P.hly]!, p[P.hlz]!], [-0.13 + bite * 0.05, hy + 0.3 + bite * 0.13, 0.32]);
+      hand([p[P.hlx]!, p[P.hly]!, p[P.hlz]!], [-0.13 + bite * 0.05, hy + 0.3 + bite * 0.13, 0.32 - bite * 0.03]);
       break;
     }
     case 'music': {
@@ -666,7 +666,7 @@ export function setBones(bones: Float32Array, p: Pose): void {
   if (most <= 0.03) put(B.thing, GONE);
   else if (folder === most) put(B.thing, trs(mid(0), mid(1) + 0.035, mid(2) + 0.025, 0, Math.max(0, 1.05 - p[P.torsoX]! * 1.9), 0, s(most)));
   else if (book === most) put(B.thing, mul(trs(0, hl[1] + 0.05, hl[2] + 0.02, 0, -1.1, 0, s(most)), trs(-FAR, 0, 0)));
-  else if (food === most) put(B.thing, mul(trs(hr[0] + 0.03, hr[1] + 0.08, hr[2] + 0.04, 0.2, 0, 0, s(most)), trs(-(which ? 3 + which : 2) * FAR, 0, 0)));
+  else if (food === most) put(B.thing, mul(trs(hr[0] + 0.012, hr[1] + 0.1, hr[2] + 0.012, 0.2, 0, 0, s(most)), trs(-(which ? 3 + which : 2) * FAR, 0, 0)));
   else put(B.thing, mul(head, mul(trs(0, 0, 0, 0, 0, 0, s(most), undefined, one), trs(-3 * FAR, 0, 0), both), both));
   for (let i = B.thing + 1; i < MAX_BONES; i++) put(i, GONE);
 }
@@ -952,12 +952,12 @@ function* shape(a: Appearance, bend: number): Generator<void, MeshData> {
   m.bone = B.thing;
   folderOn(m, PROP_TINTS.folder[0]!);
   m.at(FAR, 0, 0, () => openBook(m, mixHex(mixHex(acc, '#8a7f8c', 0.35), '#ffffff', 0.3)));
-  m.at(2 * FAR, -0.06, 0, () => sandwichOn(m, PROP_TINTS.sandwich[0]!), 0, 0.35, 0, 0.85);
+  m.at(2 * FAR, -0.06, 0, () => sandwichOn(m, PROP_TINTS.sandwich[0]!), 0, 0.35, 0, 0.6);
   if (a.accessory !== 'headphones') m.at(3 * FAR, 0, 0, () => phones(m, a));
-  // each in the fingers the way it is eaten: the apple and the rice ball upright, the cookie on its edge, the melon by its rind
-  m.at(4 * FAR, -0.065, 0, () => appleOn(m, PROP_TINTS.apple[0]!), 0, 0, 0, 0.85);
-  m.at(5 * FAR, -0.07, 0, () => riceBallOn(m, PROP_TINTS.riceBall[0]!), 0, 0, 0, 0.85);
-  m.at(6 * FAR, -0.02, 0.01, () => cookieOn(m, PROP_TINTS.cookie[0]!), 0, 1.25, 0, 0.85);
-  m.at(7 * FAR, -0.03, 0, () => melonOn(m, PROP_TINTS.melon[0]!), Math.PI / 2, 0, 0.5, 0.85);
+  // above the hand, small enough that one sees the hand that has it; each the way it is eaten: the apple and the rice ball upright, the cookie on its edge, the melon by its rind
+  m.at(4 * FAR, -0.065, 0, () => appleOn(m, PROP_TINTS.apple[0]!), 0, 0, 0, 0.75);
+  m.at(5 * FAR, -0.07, 0, () => riceBallOn(m, PROP_TINTS.riceBall[0]!), 0, 0, 0, 0.75);
+  m.at(6 * FAR, -0.02, 0.01, () => cookieOn(m, PROP_TINTS.cookie[0]!), 0, 1.25, 0, 0.75);
+  m.at(7 * FAR, -0.03, 0, () => melonOn(m, PROP_TINTS.melon[0]!), Math.PI / 2, 0, 0.5, 0.62);
   return m.build();
 }
