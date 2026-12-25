@@ -333,6 +333,10 @@ test('clicking an employee with a delivery acknowledges it; the away digest show
   await electronApp.evaluate(() => (globalThis as unknown as MainGlobals).__aoSimulateReturn?.(32 * 60_000));
   // one look: the card leaves by itself after 10 s
   await expect(widget.getByTestId('widget-away')).toContainText('32');
+  // the pointer still rests where it clicked: whoever comes to stand under it does not cover the card
+  await widget.waitForTimeout(5_000);
+  await expect(widget.getByTestId('widget-away')).toBeVisible();
+  await expect(widget.getByTestId('widget-hover')).toHaveCount(0);
 
   expect(widgetErrors).toEqual([]);
 });
