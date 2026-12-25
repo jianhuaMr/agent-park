@@ -203,6 +203,14 @@
   - 为什么：赶来摘叶子的人还没走到叶子就掉了，到了以后会一直站着不走。
 - `c4e823b` [Test] Let the turn check use an installed browser
   - 为什么：macOS 上原来必须另外下载一个浏览器才能量手感。
+- `f566085` [Fix] Let go of the widget when the button came up unseen
+  - 为什么：按住挂件时系统把鼠标抢走（切换窗口、锁屏），松手没人知道：排队的挂件从此不理鼠标，或者不按键也跟着鼠标跑。
+- `f1985a0` [Park] Paint nothing for news nobody can see while the window is not in use
+  - 为什么：窗口切走以后，会话每写一行都白画一张一样的图；状态提示滑进滑出又画几十张；打开着的名片一直按屏幕刷新率算位置。
+- `436d872` [Fix] Bring the card back after the details, and leave nothing of the panel behind
+  - 为什么：关掉详情后名片不回来；点已离开的帮手没反应；一个人展开的内容串到下一个人；按住分隔条时按 Esc，光标和选字一直不对。
+- `036029a` [Fix] Quote curly quotes in the copied command, and check the session id there too
+  - 为什么：Windows 上文件夹名里有弯引号时，复制的恢复命令粘贴后报错；会话编号原来只有主进程检查。
 
 ## v0.1.1 — 2026-12-24
 
