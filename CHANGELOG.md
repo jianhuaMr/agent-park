@@ -165,125 +165,125 @@
 - `67a0d04` [Park] Merge w2-board into v0.1.2
 - `99d5cd7` [Docs] v0.1.2: the handover, one list of what is open, and the merged streams in the record
   - 为什么（以上）：没事的人有自己的事做，东西之间有来往，岛记得发生过的事；界面按试用反馈打磨；真窗口测试跟上新界面；留下的旧问题；副屏原来按只读设计，在平板当显示器时点不了，改成和主窗口一样能用鼠标。
-- `8bf07f7` [Park] People stand up straight, and an elbow never flips over
+- `b295631` [Park] People stand up straight, and an elbow never flips over
   - 为什么：髋太低，人人半蹲着站和走；手抬过肩时肘部一下子翻过去；托腮的手和手里的纸挡住脸。
-- `aff6327` [Park] Who has had nothing to do for long naps between two things, not for good
+- `6026037` [Park] Who has had nothing to do for long naps between two things, not for good
   - 为什么：空闲 5 分钟后就一直睡，做好的那些闲事几乎看不到。现在打一会儿盹，起来做点事，再回去。
-- `876e875` [Test] Pointer: the three longest tests become many short ones, with the same cases
+- `abaebe1` [Test] Pointer: the three longest tests become many short ones, with the same cases
   - 为什么：机器忙时其中一项超时，它还在后台拨同一个时钟，后面几项跟着失败。时限不变。
-- `f715b7c` [Test] Real windows: the button of the details is looked for in the details, and today may span two hours
+- `a532dbb` [Test] Real windows: the button of the details is looked for in the details, and today may span two hours
   - 为什么：面板会提前排好一份看不见的页面，里面有同样的按钮；动态按小时分段，跨整点就有两段。
-- `5d65d43` [Park] Bushes, stones, poles and bench ends are in the way
+- `88a14a1` [Park] Bushes, stones, poles and bench ends are in the way
   - 为什么：寻路只认得树、桌子和池塘，人会从灌木、石头、彩旗杆里穿过去。池塘边唯一的窄道被一丛灌木占着，绕池塘走必然穿过它，所以把它挪到长椅后面；一个聊天的位置也从灌木边挪开。
-- `0d4e32f` [Park] Who walks steps aside for others
+- `a3afe74` [Park] Who walks steps aside for others
   - 为什么：以前只绕开坐着和站着的人，两个都在走的人会互相穿过。现在走路的人往前看两秒，提前绕开，绕不开就稍微让一让；合影散场改成一个接一个走。
-- `25e8995` [Park] On a slow graphics card the picture becomes clear with the next one
+- `ab10aaf` [Park] On a slow graphics card the picture becomes clear with the next one
   - 为什么：没有显卡或显卡很慢时一秒只画一张，转完岛以后的“变清晰”每张只推进二十分之一秒，停下后要再画五张、糊五秒。现在按真正过去的时间推进，一两张就清楚。
-- `7c188c8` [Park] On a slow graphics card the park comes to rest in time when nobody watches
+- `6cefd99` [Park] On a slow graphics card the park comes to rest in time when nobody watches
   - 为什么：没人看时 3 秒后一张也不该画；显卡很慢时一秒才出一张，最后一两张落到 3 秒以后。这时让人早一点停下。
-- `266ada7` [Park] Who has finished does not wait at the table until somebody looks
+- `0f2480a` [Park] Who has finished does not wait at the table until somebody looks
   - 为什么：交付了、还没被看过的人一直坐在桌边，可能坐几小时。文件夹放好并满一分钟后，和空闲的人一样去做自己的事；状态不变，有新任务或又有交付时马上让位。
-- `32e0db7` [Docs] The list: who has finished, and pictures that came late
+- `b29af78` [Docs] The list: who has finished, and pictures that came late
   - 为什么：清单第 4、15 条写明现在的状态、查实的原因和没查实的部分。
-- `6d0891f` [Park] What is eaten is held in the hand, not in front of it
+- `0e773ae` [Park] What is eaten is held in the hand, not in front of it
   - 为什么：吃的东西比手大，把手挡住了，看着像浮在手前面。
-- `8b6964d` [Park] After a long piece of work they turn round before the small cheer
+- `f327917` [Park] After a long piece of work they turn round before the small cheer
   - 为什么：放文件夹时背对着看的人，握拳被身体挡住，等于没演。
-- `4dd925a` [Test] The app held open for looking at, and window tests in a container
+- `26c8a74` [Test] The app held open for looking at, and window tests in a container
   - 为什么：单张截图看不出动作；试用工具让应用一直开着、能连拍。真窗口测试放进容器跑，不在正在用的电脑上弹窗口。
-- `2e6cb95` [Docs] The list: food, feelings, and pictures when it should be quiet
+- `f07ca0d` [Docs] The list: food, feelings, and pictures when it should be quiet
   - 为什么：写明在应用里看过什么、改了什么，以及一项测试偶尔失败的原因。
-- `c28d5d3` [Park] Put down on somebody, they stand beside them, not in them
+- `5337b05` [Park] Put down on somebody, they stand beside them, not in them
   - 为什么：把人放到别人身上时，落地只隔 0.4 米，头宽 0.54 米，两个头嵌在一起。
-- `153d9cf` [Park] Who likes to nap is met by an old friend before they fall asleep
+- `e02a2aa` [Park] Who likes to nap is met by an old friend before they fall asleep
   - 为什么：爱打盹的人一闲下来就睡着，老朋友只找醒着的人，所以他们回来后永远没人来击掌。
-- `1e12cb1` [Park] The face is on the name card when it opens
+- `12891bc` [Park] The face is on the name card when it opens
   - 为什么：头像只在岛停稳时才画，点人时镜头正在移动，卡片上的头像空 1.25 秒。
-- `52ed979` [Park] No middle dots in sentences, and the note on clearing the memory is true
+- `23a076a` [Park] No middle dots in sentences, and the note on clearing the memory is true
   - 为什么：界面定过不用中间点拼句子；清空记忆的说明写了这一版没有的小径，合影也不只存缩略图。
-- `b9322bc` [Test] The fitted park waits for whoever still stands outside the gate
+- `54fb4a3` [Test] The fitted park waits for whoever still stands outside the gate
   - 为什么：刚接上的会话会在门外站一瞬间，慢机器上测试正好拍在那一刻。
-- `90266c4` [Fix] A widget hidden under the board stops drawing, also on macOS
+- `7dd4b40` [Fix] A widget hidden under the board stops drawing, also on macOS
   - 为什么：macOS 只在看得见的东西变了时才通知“显示/隐藏”。挂件先被副屏盖住再隐藏时收不到通知，会一直白画；反过来重新出现时可能停在省电状态。
-- `0810382` [Test] Board: the place of the pointer is given, and the hidden widget is seen to rest
+- `515a855` [Test] Board: the place of the pointer is given, and the hidden widget is seen to rest
   - 为什么：鼠标测试假造一次移动时，副屏同时在查真鼠标的位置，33 毫秒后按真的更正，在 macOS 上必红。
-- `fca4cd2` [Fix] Draw no faces ahead where the graphics card is far behind
+- `dde1314` [Fix] Draw no faces ahead where the graphics card is far behind
   - 为什么：很慢的电脑上，提前画头像会占掉小岛的时间；先看显卡跟不跟得上，跟不上就不提前画
-- `7391084` [Fix] End a goodbye when the session comes back, and a pastime at one's own seat
+- `6d72b28` [Fix] End a goodbye when the session comes back, and a pastime at one's own seat
   - 为什么：走到一半会话又回来的人会一直呆站、不显示工作；在自己座位上下棋的人永远不结束，画面一直在画
-- `9370b63` [Fix] Hang all photos in a quiet park, paint lost words anew, and draw no picture for the clock
+- `919fd64` [Fix] Hang all photos in a quiet park, paint lost words anew, and draw no picture for the clock
   - 为什么：安静时绳子上只挂出一张照片；显卡重置后名字可能是空白；没人看时每分钟多画一张
-- `ce8a2e4` [Fix] Never write over a memory that cannot be read, and say when emptying it failed
+- `094c2cc` [Fix] Never write over a memory that cannot be read, and say when emptying it failed
   - 为什么：文件被别的程序占用时会被当成空的、把小岛记忆覆盖掉；清空失败却说清空了
-- `2179aa7` [Fix] Choose the only match of a search once, not with every piece of news
+- `289c017` [Fix] Choose the only match of a search once, not with every piece of news
   - 为什么：搜索只剩一个人时，关掉的卡片会自己又弹出来，合影也会被打断
-- `4902aea` [Fix] Let the pulse of who waits rest while the window is not in use
+- `8b206df` [Fix] Let the pulse of who waits rest while the window is not in use
   - 为什么：没人看窗口时，“等你”的圆点还一直在动，白费电
-- `879ef41` [Fix] Treat a photo from the line as the window it is
+- `fd8a12b` [Fix] Treat a photo from the line as the window it is
   - 为什么：看挂绳照片时，快捷键会操作到照片后面；副屏点“详情”会开在照片下面
-- `eed34dd` [Fix] Remove a kept photo only when the memory without it is on disk
+- `2ebd7b9` [Fix] Remove a kept photo only when the memory without it is on disk
   - 为什么：记忆文件损坏后再拍一张，会把旧照片全删掉；写盘失败时也照样删最旧的一张；退出时还没写完的旧内容会盖住最后一次保存。
-- `4f87ef9` [Fix] Make a late-named Antigravity helper join its parent, and lose no steps to a failed read
+- `0d6291f` [Fix] Make a late-named Antigravity helper join its parent, and lose no steps to a failed read
   - 为什么：帮手超过 30 秒才认出上级时，会一直当成独立的人；读到一半出错时，前面读到的内容会丢。
-- `c94b655` [Fix] Read Codex threads oldest first, so a helper's helper finds its root
+- `d60fe91` [Fix] Read Codex threads oldest first, so a helper's helper finds its root
   - 为什么：先读当天再读前一天，跨天的下级帮手会挂到错误的人名下。
-- `5f5d213` [Fix] Refuse a Claude Code event whose session id reads like another tool's
+- `085efe3` [Fix] Refuse a Claude Code event whose session id reads like another tool's
   - 为什么：会话编号的前缀决定它属于哪个工具，带别的工具前缀的事件会改到别人的状态。
-- `7846b1f` [Park] Send a helper home when the leaf is gone before they arrive
+- `472a4a0` [Park] Send a helper home when the leaf is gone before they arrive
   - 为什么：赶来摘叶子的人还没走到叶子就掉了，到了以后会一直站着不走。
-- `c4e823b` [Test] Let the turn check use an installed browser
+- `8da5321` [Test] Let the turn check use an installed browser
   - 为什么：macOS 上原来必须另外下载一个浏览器才能量手感。
-- `f566085` [Fix] Let go of the widget when the button came up unseen
+- `8756150` [Fix] Let go of the widget when the button came up unseen
   - 为什么：按住挂件时系统把鼠标抢走（切换窗口、锁屏），松手没人知道：排队的挂件从此不理鼠标，或者不按键也跟着鼠标跑。
-- `f1985a0` [Park] Paint nothing for news nobody can see while the window is not in use
+- `4bd888a` [Park] Paint nothing for news nobody can see while the window is not in use
   - 为什么：窗口切走以后，会话每写一行都白画一张一样的图；状态提示滑进滑出又画几十张；打开着的名片一直按屏幕刷新率算位置。
-- `436d872` [Fix] Bring the card back after the details, and leave nothing of the panel behind
+- `8fe5258` [Fix] Bring the card back after the details, and leave nothing of the panel behind
   - 为什么：关掉详情后名片不回来；点已离开的帮手没反应；一个人展开的内容串到下一个人；按住分隔条时按 Esc，光标和选字一直不对。
-- `036029a` [Fix] Quote curly quotes in the copied command, and check the session id there too
+- `422cf15` [Fix] Quote curly quotes in the copied command, and check the session id there too
   - 为什么：Windows 上文件夹名里有弯引号时，复制的恢复命令粘贴后报错；会话编号原来只有主进程检查。
-- `01bb4f2` [Park] Focus mode quiets the park in the main window too
+- `1a2b4a6` [Park] Focus mode quiets the park in the main window too
   - 为什么：右键挂件开“专注”以后，主窗口和副屏的公园还在散步、野餐；现在一起安静下来，到时间自己恢复。
-- `acd1019` [Fix] The widget's bubble is one line again
+- `a5c6464` [Fix] The widget's bubble is one line again
   - 为什么：公园里的气泡改成名字单独一行时，挂件的气泡跟着变成了两行；挂件本来不该变。
-- `16b0576` [Fix] Heads at the edge stay clear of the buttons in the corners
+- `f637701` [Fix] Heads at the edge stay clear of the buttons in the corners
   - 为什么：画面铺满整个窗口以后，角上的按钮浮在画面上，等你的人的头像可能正好被盖住，看不见也点不到。
-- `ef926ce` [Fix] Flags on a patch of the lawn stand by the one they belong to
+- `9a9ba58` [Fix] Flags on a patch of the lawn stand by the one they belong to
   - 为什么：草地上那几块项目座位是这一版新加的，摆小旗时没算进去，一排旗子可能离旁边的人更近，看着像是别人的。
-- `2bc5e11` [Fix] The second screen is as quiet between two strolls as it was
+- `ee1127e` [Fix] The second screen is as quiet between two strolls as it was
   - 为什么：主窗口的闲事加快了节奏，副屏也跟着变勤了；规则是副屏不变，没人工作时两次散步之间至少安静两分钟。
-- `6cf9cce` [Fix] Who sits waves when they can see me
+- `70f765b` [Fix] Who sits waves when they can see me
   - 为什么：坐在长椅上的人会在我从背后走过时挥手，脸却朝着别处；去做闲事路上的人反而不挥手。
 - `1db3109` [Fix] On macOS dialogs keep clear of the traffic lights, and scrollbars have the ground of the paper
   - 为什么：窗口小的时候，设置和欢迎页的边角伸到红绿灯下面；接着鼠标时系统滚动条一直显示，白底在纸面上很显眼。
 - `abb006d` [Fix] Esc closes the welcome pages when they were opened again
   - 为什么：从帮助菜单再打开欢迎页时，按 Esc 没有反应；第一次打开仍然要选一个按钮。
-- `6e99c4e` [Test] The measurements follow the rules of this version
+- `b3d94ef` [Test] The measurements follow the rules of this version
   - 为什么：有些量法还停在上一版的规则；限值和见证数都没有放宽，新增两项。
-- `4898d98` [Fix] The time the computer slept is nobody's silence
+- `08f1b57` [Fix] The time the computer slept is nobody's silence
   - 为什么：合盖睡一夜后，等授权的人和正在干活的人都从公园里消失了：时限是按墙上的钟算的，现在扣掉电脑睡着的时间。
-- `7c86d2a` [Fix] On macOS a slow notch of a mouse wheel does as much as elsewhere
+- `fe91684` [Fix] On macOS a slow notch of a mouse wheel does as much as elsewhere
   - 为什么：macOS 上慢慢滚一格只有 4 像素，几乎不缩放；现在和其他系统一样。
-- `fe79047` [Fix] On macOS a window closed in full screen is put away like any other, and text has its menu
+- `0875346` [Fix] On macOS a window closed in full screen is put away like any other, and text has its menu
   - 为什么：全屏时关窗口会把整页丢掉，下次重新加载；输入框和选中的文字上点右键没有菜单。
-- `7ebd598` [Fix] The menu of the menu bar icon is not replaced while it is open
+- `605ea68` [Fix] The menu of the menu bar icon is not replaced while it is open
   - 为什么：同事在干活时菜单每秒重建，打开着的那份会被换掉。
-- `f429b1c` [Fix] Nothing is see-through where macOS is told to reduce transparency
+- `aab4c6a` [Fix] Nothing is see-through where macOS is told to reduce transparency
   - 为什么：系统设置里开了“降低透明度”，悬浮的条和按钮仍然半透明。
-- `2f233f1` [Test] Two window tests no longer depend on how fast the machine draws
+- `2fa9211` [Test] Two window tests no longer depend on how fast the machine draws
   - 为什么：没有显卡的机器画一张要 140 到 250 毫秒，转速按岛自己的钟量，限值不变；镜头跟着的那个人中途不再站起来。
-- `ef4bf3c` [Park] The flags of somebody alone on the lawn, and faces behind a pine in the photo, can be seen
+- `2e93b56` [Park] The flags of somebody alone on the lawn, and faces behind a pine in the photo, can be seen
   - 为什么：草地上一个人的小旗排在自己背后，正面看不清；合影站位不知道有松树，有人的脸被树枝挡住。
-- `0f3d354` [Docs] How to update and remove the app on macOS, and what is new there
+- `9760efe` [Docs] How to update and remove the app on macOS, and what is new there
   - 为什么：macOS 上把应用拖进废纸篓，精准模式的条目和开机启动会留下，要写清先收走的步骤。
-- `03e4bd3` [Fix] Helpers and guesses go by the time the computer was awake as well, and a window always gets out of full screen
+- `ca2dcde` [Fix] Helpers and guesses go by the time the computer was awake as well, and a window always gets out of full screen
   - 为什么：复查发现：睡醒后子代理马上下线；睡前有效的信号睡后被当成失效；时钟往回调会留下一段假的睡眠；全屏结束的通知万一不来，窗口就关不掉。
-- `c457e0e` [Fix] On macOS the ring of the focus has the park's own colour
+- `1cba503` [Fix] On macOS the ring of the focus has the park's own colour
   - 为什么：系统的焦点框用系统强调色，是橙色时会和“有人在等你”混在一起。
-- `0f70a28` [Docs] What the comment on the focus ring says is so again
+- `2698da8` [Docs] What the comment on the focus ring says is so again
   - 为什么：注释还写着用系统的颜色。
-- `af809af` [Docs] The whole was used in one go, and the package for macOS was tried
+- `4ccf164` [Docs] The whole was used in one go, and the package for macOS was tried
   - 为什么：清单要写明看过什么、没看过什么。
-- `5286067` [Fix] Whatever is asked for while the window leaves full screen is done, and it never gets stuck there
+- `b02eb3c` [Fix] Whatever is asked for while the window leaves full screen is done, and it never gets stuck there
   - 为什么：退出全屏的动画途中再按快捷键会当场收起；刚要进全屏就关窗口，之后可能关不掉；启动时读很长的历史会被当成睡过。
 
 ## v0.1.1 — 2026-12-24
