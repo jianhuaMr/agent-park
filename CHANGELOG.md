@@ -213,6 +213,16 @@
   - 为什么：Windows 上文件夹名里有弯引号时，复制的恢复命令粘贴后报错；会话编号原来只有主进程检查。
 - `01bb4f2` [Park] Focus mode quiets the park in the main window too
   - 为什么：右键挂件开“专注”以后，主窗口和副屏的公园还在散步、野餐；现在一起安静下来，到时间自己恢复。
+- `acd1019` [Fix] The widget's bubble is one line again
+  - 为什么：公园里的气泡改成名字单独一行时，挂件的气泡跟着变成了两行；挂件本来不该变。
+- `16b0576` [Fix] Heads at the edge stay clear of the buttons in the corners
+  - 为什么：画面铺满整个窗口以后，角上的按钮浮在画面上，等你的人的头像可能正好被盖住，看不见也点不到。
+- `ef926ce` [Fix] Flags on a patch of the lawn stand by the one they belong to
+  - 为什么：草地上那几块项目座位是这一版新加的，摆小旗时没算进去，一排旗子可能离旁边的人更近，看着像是别人的。
+- `2bc5e11` [Fix] The second screen is as quiet between two strolls as it was
+  - 为什么：主窗口的闲事加快了节奏，副屏也跟着变勤了；规则是副屏不变，没人工作时两次散步之间至少安静两分钟。
+- `6cf9cce` [Fix] Who sits waves when they can see me
+  - 为什么：坐在长椅上的人会在我从背后走过时挥手，脸却朝着别处；去做闲事路上的人反而不挥手。
 
 ## v0.1.1 — 2026-12-24
 
