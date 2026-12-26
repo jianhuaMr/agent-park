@@ -23,6 +23,8 @@
   - 为什么：举手举错几次，就没人再信举手了。猜的只留灰色“?”，单独计数，排在交付之后，也不出声；确定了才叫人。小岛上保留“?”，否则看起来像在休息。
 - `51c4e91` [Park] Every delivery is looked at by itself, and outlives its session
   - 为什么：以前对话一关，没看的交付就跟着没了；连交几份时后一份盖住前一份。现在逐份记“没看过”，重启也在；离开的人留着等你看，位子不够时让位，不多招人。
+- `d508915` [Park] Go and handle it: the card brings the session's program to the front
+  - 为什么：知道有人等你，还得自己去翻是哪个对话。现在卡片直接请那个软件打开它；做不到就只打开软件并写明找哪个，绝不多开会话。
 
 ## v0.1.5 — 未发布
 
