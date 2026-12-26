@@ -15,17 +15,24 @@
 - 长桌的木牌移到桌后的草地上，不再被人头挡住。
 - 偶尔那阵风吹过时，树冠轻轻晃，水面、睡莲跟着慢慢荡。
 - 打字一阵一阵的，走路时重心跟着脚步，站着时会慢慢换重心。
+- 有人等我时招呼得更清楚；每次交活都有放下、转身、点头；干完一段活的人会松口气，干久了伸懒腰。
+- 没人干活时，更常有人散步、喂鸭子、聊天。
+- 声音（默认关）：文件夹落桌有一声轻响，窗口在前面时有很轻的风声和水声。
+- 转到背面时，牌子会站到看得见的一侧；树冠后面的人不再发绿。
 
 ### 修复
 
 - 细树干从某些角度点不中。
 - 卷发的头像被圆框切掉一点。
+- 没有好显卡的电脑上，转动和打开比上一版慢很多。
+- 刚打开就把窗口拉大时，近一些的镜头不跟着变大。
 - 人不再贴着长桌的木牌穿过去；名字很长时，最外侧仍可能擦到。
 
 ### 注意事项
 
 - 没有东西动时照旧不画；刮风的次数和条件没有变。
 - 树的影子不跟着树冠动。
+- 没人干活时，有人走动的时间多了，会稍多用一点电。
 
 ### 开发记录
 - `7ae6b12` [Park] Cleaner surfaces, people in one piece, a closer first look, and a wind that moves crowns and water
@@ -34,6 +41,10 @@
   - 为什么：原来的窗口测试以为一打开就是整座岛，现在开场更近，要单独检查；风、水面和木牌也要有检查守着。
 - `4f6f920` [Docs] v0.1.5: what it is to be, what it costs, and its number
   - 为什么：先把范围和画风的边界写下来，再谈下一步；还没有安装包。
+- `9e6839e` [Fix] A computer without a graphics card turns and opens the park quickly again, and the first look grows with its window
+  - 为什么：新的身体三角形多了几倍，开场又离得更近，没有显卡的机器转一张要三倍时间；开场的远近是按最初的窗口大小定死的。
+- `87e3fb2` [Park] Waiting, handing over and resting are seen from afar; more goes on in a quiet park; sounds of wind, water and paper; signs are readable from behind
+  - 为什么：这三个动作最要紧，却做得太小；没人干活时太久没有动静；转到背面看不到牌子；声音默认关。
 
 ## v0.1.4 — 2026-12-25
 
