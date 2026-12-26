@@ -45,6 +45,8 @@
   - 为什么：新的身体三角形多了几倍，开场又离得更近，没有显卡的机器转一张要三倍时间；开场的远近是按最初的窗口大小定死的。
 - `87e3fb2` [Park] Waiting, handing over and resting are seen from afar; more goes on in a quiet park; sounds of wind, water and paper; signs are readable from behind
   - 为什么：这三个动作最要紧，却做得太小；没人干活时太久没有动静；转到背面看不到牌子；声音默认关。
+- `887368b` [Fix] A slow card draws the lighter models in every movement, also close by
+  - 为什么：合影时镜头比原来的上限更近，那里仍用最细的模型，慢机器上飞回去超过二十秒；开场的测试要等引擎收到新的窗口大小，不对时说出看到的数。
 
 ## v0.1.4 — 2026-12-25
 
