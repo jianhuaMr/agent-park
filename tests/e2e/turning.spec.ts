@@ -109,7 +109,7 @@ test('up and down has its ends: they give a little under the hand and take it ba
   expect(fastest(way, 'pitch')).toBeLessThan(108);
 });
 
-test('four ways back to the main view: Home, 0, the button, a double click on the ground; not while typing', async () => {
+test('four ways back to the main view: Home, 0, the button, a double click on the ground', async () => {
   test.setTimeout(150_000);
   const { page } = await openPark();
   const pageErrors = collectPageErrors(page);
@@ -137,8 +137,13 @@ test('four ways back to the main view: Home, 0, the button, a double click on th
     expect((await sceneState(page))!.zoom, name).toBeCloseTo(z0, 4);
     await expect(button, name).toHaveClass(/is-home/);
   }
+  expect(pageErrors).toEqual([]);
+});
 
-  // more than half a turn away it goes back by the nearer side
+test('from more than half a turn away it goes back by the nearer side; while typing the same keys are only letters', async () => {
+  test.setTimeout(150_000);
+  const { page } = await openPark();
+  const pageErrors = collectPageErrors(page);
   await page.locator(CANVAS.main).focus();
   for (let i = 0; i < 7; i++) {
     await page.keyboard.press('ArrowRight');
