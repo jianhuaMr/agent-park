@@ -1289,6 +1289,15 @@ export class ParkSim implements Stage, Host {
 
   // ------------------------------------------------------------------ Stage (stage.ts)
 
+  /** a breath of wind goes over the island */
+  get blows(): boolean {
+    return this.plays.wind.blows;
+  }
+  /** how far it pushes there what is large and slow, 0 … about 1.3 */
+  breeze(x: number, z: number): number {
+    return this.plays.wind.push(x, z, this.t);
+  }
+
   props(out: Prop[]): void {
     this.plays.props(out);
     const l = this.boardList;

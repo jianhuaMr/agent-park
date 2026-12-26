@@ -24,10 +24,10 @@
  */
 import type { PhotoStripe } from '../../api';
 import { NEARBY, RIM, type MeshData } from './mesher';
-import { ballOf, CORNER, packing, STROKE, type Ball, type Packed, type Surface } from './pack';
+import { CORNER, packing, STROKE, type Ball, type Packed, type Surface } from './pack';
 import { cross, FRONT, ident, norm, rgb, type Camera, type M4, type V3 } from './math';
 import { HOLE, HOLES, type Thin } from '../view/veil';
-import { handsFree, MAX_BONES, REACH } from './bones';
+import { APART, handsFree, JOINT, MAX_BONES, REACH } from './bones';
 import { atOnce } from '../later';
 
 const CE = Math.cos(FRONT.pitch).toFixed(8);
@@ -59,8 +59,13 @@ const TOGETHER = 64;
  * Where a point of the model is; bones as three rows each, the model's own place already in them.
  * Equal things drawn in one go have one bone each: the first thing the first one, and so on
  */
+const table = (l: readonly (readonly [number, number, number, number])[]): string => `vec4[${JOINT.length}](${l.map((v) => `vec4(${v.map((n) => n.toFixed(6)).join(', ')})`).join(', ')})`;
 const PLACE = `
 #ifdef BONES
+// bones.ts: where a bone begins in the space of the one before it, and the sine it is turned by
+const vec4 JOINT[${JOINT.length}] = ${table(JOINT.map((j) => [...j.at, Math.sin(j.turn * APART)]))};
+const int BEFORE[${JOINT.length}] = int[${JOINT.length}](${JOINT.map((j) => j.before).join(', ')});
+vec3 turned(vec3 p, float s){ float c = sqrt(1.0 - s * s); return vec3(c * p.x - s * p.y, s * p.x + c * p.y, p.z); }
 layout(std140) uniform Bones { vec4 b[${TOGETHER * 3}]; };
 #ifdef LINE
 uniform int uMany; // the card counts lines here, and each line comes once for every one of so many things
@@ -71,14 +76,47 @@ uniform int uMany; // the card counts lines here, and each line comes once for e
 int rows(float bone){ return (int(bone + 0.5) + THING) * 3; }
 vec3 place(vec3 p, int i){ vec4 q = vec4(p, 1.0); return vec3(dot(b[i], q), dot(b[i + 1], q), dot(b[i + 2], q)); }
 vec3 swing(vec3 n, int i){ return vec3(dot(b[i].xyz, n), dot(b[i + 1].xyz, n), dot(b[i + 2].xyz, n)); }
+// par: bone, and how much (of 255) of the way it goes along with the bone before it
+vec3 bent(vec3 p, vec2 par){
+  vec3 w = place(p, rows(par.x));
+  if (par.y < 0.5) return w;
+  int k = int(par.x + 0.5);
+  return mix(w, place(turned(p, JOINT[k].w) + JOINT[k].xyz, (BEFORE[k] + THING) * 3), par.y / 255.0);
+}
+vec3 leant(vec3 n, vec2 par){
+  vec3 w = swing(n, rows(par.x));
+  if (par.y < 0.5) return w;
+  int k = int(par.x + 0.5);
+  return mix(w, swing(turned(n, JOINT[k].w), (BEFORE[k] + THING) * 3), par.y / 255.0);
+}
 #else
+#define bent(p, par) (p)
+#define leant(n, par) (n)
 #define rows(bone) 0
 #define place(p, i) (p)
 #define swing(n, i) (n)
 #endif
 `;
 
-const BODY_VS = `${HEAD}${EYE}${PLACE}
+/**
+ * What stands still, but for a breath of wind: how far it goes (x, z) at one height, that height, and one over
+ * the way up to there. The foot stays; the shade is that of the thing at rest. The water itself does not go
+ * anywhere (a height below -10): its lighter places do
+ */
+const SWAY = `
+#ifndef BONES
+uniform vec4 uSway;
+vec3 swayed(vec3 p){
+  float k = uSway.z < -10.0 ? 0.0 : max(p.y - uSway.z, 0.0) * uSway.w;
+  p.xz += uSway.xy * (k * k);
+  return p;
+}
+#else
+#define swayed(p) (p)
+#endif
+`;
+
+const BODY_VS = `${HEAD}${EYE}${PLACE}${SWAY}
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec3 aNor;
 layout(location=3) in vec4 aCol;
@@ -90,18 +128,17 @@ out vec3 vT; out vec3 vTN; // place and normal in the model itself: what the str
 invariant gl_Position;
 #endif
 void main(){
-  int i = rows(aPar.z);
-  vec3 w = place(aPos, i);
-  vN = swing(aNor, i);
+  vec3 w = bent(aPos, aPar.zw);
+  vN = leant(aNor, aPar.zw);
 #ifdef BONES
   vT = aPos + vec3(0.37, 0.61, 0.23) * aPar.z; vTN = aNor;
 #endif
   vW = w; vC = aCol.rgb; vFlat = aPar.x; vPaint = aPar.y;
-  gl_Position = project(w);
+  gl_Position = project(swayed(w));
 }`;
 
 /** the same shape once more, grown a little: its outline */
-const HULL_VS = `${HEAD}${EYE}${PLACE}
+const HULL_VS = `${HEAD}${EYE}${PLACE}${SWAY}
 layout(location=0) in vec3 aPos;
 layout(location=2) in vec4 aHull;
 layout(location=3) in vec4 aCol;
@@ -113,18 +150,17 @@ out vec3 vW;
 void main(){
   float grow = aCol.a;
   if (grow < 0.01) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
-  int i = rows(aPar.z);
-  vec3 w = place(aPos, i);
-  vec3 h = swing(aHull.xyz, i);
+  vec3 w = swayed(bent(aPos, aPar.zw));
+  vec3 h = leant(aHull.xyz, aPar.zw);
   vec2 s = vec2(dot(h, uR.xyz), dot(h, uU.xyz));
   float l = length(s);
   if (l > 1e-4) s /= l;
-  w += (uR.xyz * s.x + uU.xyz * s.y) * uPen.x * grow + uF.xyz * 0.025;
+  w += (uR.xyz * s.x + uU.xyz * s.y) * uPen.x * 0.72 * grow + uF.xyz * 0.025;
 #ifdef WASHED
   vW = w;
 #endif
   // warm black, with a little of the colour it runs along
-  vC = mix(vec3(0.20, 0.17, 0.155), aCol.rgb * 0.36, 0.45);
+  vC = mix(vec3(0.27, 0.23, 0.205), aCol.rgb * 0.46, 0.5);
   gl_Position = project(w);
 }`;
 
@@ -234,24 +270,26 @@ float shade(vec3 w, vec3 n){
   return 1.0 - (uIsle.w > 0.0 ? wide(p) : four(p, 0.75));
 }
 #ifdef LEVEL
+uniform vec4 uSway;
 // what lies level in the park, most of the picture: the lawn, water, ways, blankets. Without a single
 // branch: a small card works on far more pixels at once then
 void main(){
   bool lawn = vPaint > 0.5 && vPaint < 1.5, water = vPaint > 1.5 && vPaint < 2.5, sand = vPaint > 4.5;
   vec3 c = vC;
   // the lawn: patches of a lighter and a deeper green with soft watercolour edges
-  float a = vn(water ? vW.xz * 0.8 + 5.0 : vW.xz * 0.23 + 3.1);
+  float a = vn(water ? (vW.xz - uSway.xy) * 0.8 + 5.0 : vW.xz * 0.23 + 3.1);
   float b = a * 0.65 + vn(vW.xz * 0.61 + 9.0) * 0.35;
   c = mix(c, c * vec3(0.90, 0.945, 0.86), lawn ? smoothstep(0.47, 0.56, b) : 0.0);
   c = mix(c, c * vec3(1.055, 1.03, 0.98), lawn ? 1.0 - smoothstep(0.30, 0.40, b) : 0.0);
   c = mix(c, c * vec3(0.86, 0.94, 0.98), water ? smoothstep(0.45, 0.6, a) : 0.0);
-  c *= 1.0 + dabs_(from(uHold), lawn ? 0.42 : -0.42, lawn ? 0.26 : sand ? 0.34 : 0.1, lawn ? 2.0 : 0.0) * (lawn ? 0.055 : water ? 0.0 : sand ? 0.05 : 0.085);
+  c *= 1.0 + dabs_(from(uHold), lawn ? 0.42 : -0.42, lawn ? 0.26 : sand ? 0.34 : 0.1, lawn ? 2.0 : 0.0) * (lawn ? 0.008 : water ? 0.0 : sand ? 0.012 : 0.015);
   // sand: fine specks, a darker one here and there
   float speck = vn(vW.xz * 38.0);
-  c *= 1.0 - (sand ? (smoothstep(0.88, 0.94, speck) * 0.06 - smoothstep(0.86, 0.94, 1.0 - speck) * 0.025) * uPen.y : 0.0);
+  c *= 1.0 - (sand ? (smoothstep(0.88, 0.94, speck) * 0.018 - smoothstep(0.86, 0.94, 1.0 - speck) * 0.008) * uPen.y : 0.0);
   float away = 1.0 - smoothstep(0.08, 0.2, uSun.y);
   float g = max(away * 0.82, shade(vW, vec3(0.0, 1.0, 0.0)) * (1.0 - away) * 0.86);
-  c *= mix(vec3(1.0), vec3(0.70, 0.715, 0.85), g);
+  // clean shade: grass stays green in it, sand turns to lavender
+  c *= mix(vec3(1.0), lawn ? vec3(0.725, 0.825, 0.755) : water ? vec3(0.75, 0.84, 0.94) : vec3(0.80, 0.785, 0.915), g);
   o = vec4(clamp(c, 0.0, 1.0), 1.0);
 }
 #else
@@ -273,11 +311,19 @@ void main(){
     float ang = vFlat > 0.5 ? (tn.y > 0.5 ? -0.42 : 1.5708) : 0.9;
     float seed = vFlat > 0.5 ? floor(tn.x * 2.0 + tn.z * 5.0) : 4.0;
     brush = strokes(tn, wood && (vFlat < 0.5 || tn.y < 0.5) ? 1.5708 : wood ? 0.0 : ang, wood ? 0.035 : vFlat > 0.5 ? 0.1 : 0.085, seed);
-    c *= 1.0 + brush * (wood ? 0.15 : 0.085);
+#ifdef BONES
+    c *= 1.0 + brush * 0.03; // people and what they hold: clean colour
+#else
+    c *= 1.0 + brush * (wood ? 0.04 : 0.012); // clean colour; the strokes only just show on wood
+#endif
     c = mix(c, vec3(1.0, 0.975, 0.90), 0.13 * lit * soft);
     float g = away * 0.82;
     if (away < 0.99) g = max(g, shade(vW, n) * (1.0 - away) * 0.86);
-    c *= mix(vec3(1.0), vec3(0.70, 0.715, 0.85), g);
+#ifdef BONES
+    c *= mix(vec3(1.0), vec3(0.85, 0.835, 0.905), g);
+#else
+    c *= mix(vec3(1.0), vec3(0.78, 0.80, 0.885), g);
+#endif
   }
   c = mix(c, vec3(0.98, 0.97, 0.94), uGhost.x * 0.45);
   o = vec4(clamp(c, 0.0, 1.0), 1.0) * uGhost.y;
@@ -313,7 +359,7 @@ void main(){
 #endif
 }`;
 
-const LINE_VS = `${HEAD}${EYE}${PLACE}
+const LINE_VS = `${HEAD}${EYE}${PLACE}${SWAY}
 layout(location=0) in vec2 aQ;   // 0..1 along, -1..1 across
 layout(location=1) in vec3 aA;
 layout(location=2) in vec3 aB;
@@ -328,19 +374,20 @@ out vec3 vW;
 float h11(float p){ p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
 void main(){
   int i = rows(aPar.z);
-  vec3 a = place(aA, i), b = place(aB, i);
+  vec3 a = swayed(place(aA, i)), b = swayed(place(aB, i));
   vec2 pa = vec2(dot(a, uR.xyz), dot(a, uU.xyz)), pb = vec2(dot(b, uR.xyz), dot(b, uU.xyz));
   vec2 d = pb - pa; float l = length(d);
   d = l > 1e-5 ? d / l : vec2(1.0, 0.0);
   vec2 nn = vec2(-d.y, d.x);
   // the pen presses unevenly
-  float press = 0.78 + 0.44 * h11(mod(aSeed, ${RIM}.0) + aQ.x * 3.0);
-  float w = mix(aPar.x, aPar.y, aQ.x) * ${1 / 64} * uPen.x * press * 0.5;
+  float press = 0.94 + 0.12 * h11(mod(aSeed, ${RIM}.0) + aQ.x * 3.0);
+  float w = mix(aPar.x, aPar.y, aQ.x) * ${1 / 64} * uPen.x * 0.78 * press * 0.5;
+  if (aSeed < 0.0) w *= smoothstep(0.0068, 0.004, uPen.z);
   // half a pixel more on both sides, for the soft edge; and the strip is wider still, so that its own
   // edge never cuts a pixel that gets ink: the card keeps the four points of a cut pixel apart from then
   // on, and to lay ink over those took four times as long as to draw the lines
   float soft = uPen.z * aPar.w, half_ = w, end = (w + 0.5 * soft) * 0.6;
-  w += 1.25 * soft;
+  w += w > 0.0 ? 1.25 * soft : 0.0;
   // without one it is all there, also where the middle of a pixel lies beside it
   vE = soft > 0.0 ? vec2(aQ.y * w, half_) / soft : vec2(0.0, 1.0);
   vec3 p = mix(a, b, aQ.x);
@@ -358,7 +405,7 @@ const CAST_VS = `${HEAD}${EYE}${PLACE}
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec4 aBone;
 void main(){
-  vec3 w = place(aPos, rows(aBone.x));
+  vec3 w = bent(aPos, aBone.xy);
   w -= uSun.xyz * (max(w.y, 0.0) / uSun.y);
   w.y = 0.03;
   gl_Position = project(w);
@@ -374,16 +421,17 @@ const SHADE_FS = `${HEAD}${EYE}
 in vec2 vG; out vec4 o;
 void main(){
   if (pow(abs(vG.x) / uIsle.x, uIsle.z) + pow(abs(vG.y) / uIsle.y, uIsle.z) > 0.985) discard;
-  o = vec4(vec3(0.30, 0.31, 0.44) * 0.36, 0.36);
+  // laid over what is there like a glaze, so that people cast the same clean shade as trees
+  o = vec4(0.775, 0.795, 0.865, 1.0);
 }`;
 
 const SUN_VS = `${HEAD}${EYE}
 layout(location=0) in vec3 aPos;
 void main(){ gl_Position = uSunM * vec4(aPos, 1.0); }`;
-const DEPTH_VS = `${HEAD}${EYE}
+const DEPTH_VS = `${HEAD}${EYE}${SWAY}
 layout(location=0) in vec3 aPos;
 invariant gl_Position;
-void main(){ gl_Position = project(aPos); }`;
+void main(){ gl_Position = project(swayed(aPos)); }`;
 const NONE_FS = `${HEAD}void main(){}`;
 
 const QUAD_VS = `${HEAD}
@@ -404,6 +452,7 @@ interface Prog {
   holeN: WebGLUniformLocation | null;
   thin: WebGLUniformLocation | null;
   many: WebGLUniformLocation | null;
+  sway: WebGLUniformLocation | null;
 }
 /** one job for things that stand still, and for things with bones */
 interface Pair {
@@ -473,6 +522,8 @@ export interface Shown {
   fine?: number;
   /** the thin places of each crown of `setStill` */
   thin?: readonly Thin[];
+  /** a breath of wind goes over the island: four numbers for each of the `loose` things of `setStill` (`SWAY`); null: nothing moves */
+  sway?: Float32Array | null;
   /** the colour behind everything; none: nothing there */
   paper?: string;
   /** drawn, but not into the canvas */
@@ -493,6 +544,10 @@ export interface Tile {
 const HOLD_WORLD: readonly [number, number] = [Math.SQRT1_2, Math.SQRT1_2];
 const HOLD_MODEL: readonly [number, number] = [0, 1];
 const HOLD_NONE: readonly [number, number] = [0, 0];
+/** in place of the crowns that are thin (`keptOf`): all of them are left out */
+const LIVE = -1;
+/** a height below this in `Shown.sway`: the thing itself does not go anywhere (`SWAY`) */
+const STAYS = -10;
 /** a crown where it is thinnest: what is left of its paint and of its ink */
 const VEIL_PAINT = 0.42;
 const VEIL_INK = 0.6;
@@ -534,6 +589,8 @@ interface Lot {
 }
 
 const IDENT = ident();
+/** a wind takes nothing further than this from where it stands (m) */
+const SWAY_OUT = 0.5;
 /** ink may stick out of the ball around a crown (m) */
 const INK_OUT = 0.1;
 
@@ -597,7 +654,13 @@ export class Gpu {
   private sun!: Sun;
   private radius = 1;
   private still: Drawable | null = null;
+  /** the crowns, then what else a wind moves */
   private crowns: Drawable[] = [];
+  /** those of them that are drawn anew in every picture, while there is wind */
+  private readonly live: Drawable[] = [];
+  /** what the kept picture shows then: with the water at rest, or the stones around it would end against the lawn below */
+  private readonly under: Drawable[] = [];
+  private wind: Float32Array | null = null;
   /** what only the sun sees */
   private shut: GpuMesh | null = null;
   /** the still park as one list, without the crowns that are washed thin or outside the window */
@@ -689,7 +752,7 @@ export class Gpu {
         const b = gl.getUniformBlockIndex(p, n);
         if (b !== gl.INVALID_INDEX) gl.uniformBlockBinding(p, b, i);
       }
-      return { p, hold: at('uHold'), ghost: at('uGhost'), holes: at('uHoles'), holeN: at('uHoleN'), thin: at('uThin'), many: at('uMany') };
+      return { p, hold: at('uHold'), ghost: at('uGhost'), holes: at('uHoles'), holeN: at('uHoleN'), thin: at('uThin'), many: at('uMany'), sway: at('uSway') };
     });
   }
 
@@ -851,7 +914,7 @@ export class Gpu {
     const ink = lines(0);
     const mark = lines(dark);
     gl.bindVertexArray(null);
-    return { near, afar, inkCount: dark, markCount: total - dark, heldLines: p.heldLines, ink, mark, buffers, ball: ballOf(p.bare.verts, 4) };
+    return { near, afar, inkCount: dark, markCount: total - dark, heldLines: p.heldLines, ink, mark, buffers, ball: p.ball };
   }
 
   free(m: GpuMesh): void {
@@ -861,7 +924,7 @@ export class Gpu {
   }
 
   /**
-   * Everything that stands still, the tree crowns apart; `radius` = how far from the origin it reaches;
+   * Everything that stands still, apart from the tree crowns and, after them in `crowns`, what else a wind moves; `radius` = how far from the origin it reaches;
    * `shut` = chinks that let no sun through, never drawn
    */
   setStill(d: MeshData, radius: number, isle: V3, crowns: readonly MeshData[] = [], shut?: MeshData): void {
@@ -1100,36 +1163,60 @@ export class Gpu {
    * The still park without its ink lines: how far everything is first, so that each pixel is painted
    * once; `before` that paint comes whoever stands in front of it. Not `paint`: only that depth
    */
-  private park(paint: boolean, before?: () => void): void {
+  private park(paint: boolean, before?: () => void, list: readonly Drawable[] = this.solid): void {
     const gl = this.gl;
-    const list = this.solid;
     gl.enable(gl.CULL_FACE);
     gl.cullFace(gl.BACK);
     gl.useProgram(this.depthP.p);
     if (paint) gl.colorMask(false, false, false, false);
-    for (let i = 0; i < list.length; i++) this.bare(list[i]!.mesh);
+    for (let i = 0; i < list.length; i++) {
+      this.lean(this.depthP, list[i]!);
+      this.bare(list[i]!.mesh);
+    }
     if (paint) {
       gl.colorMask(true, true, true, true);
       before?.();
       gl.useProgram(this.level.p);
       gl.uniform2f(this.level.hold, HOLD_WORLD[0], HOLD_WORLD[1]);
-      for (let i = 0; i < list.length; i++) this.levelOf(list[i]!.mesh);
+      for (let i = 0; i < list.length; i++) {
+        this.lean(this.level, list[i]!);
+        this.levelOf(list[i]!.mesh);
+      }
       gl.useProgram(this.body.still.p);
       gl.uniform2f(this.body.still.hold, HOLD_WORLD[0], HOLD_WORLD[1]);
-      for (let i = 0; i < list.length; i++) this.restOf(list[i]!.mesh);
+      for (let i = 0; i < list.length; i++) {
+        this.lean(this.body.still, list[i]!);
+        this.restOf(list[i]!.mesh);
+      }
     }
     gl.cullFace(gl.FRONT);
     gl.useProgram(this.hull.still.p);
-    for (let i = 0; i < list.length; i++) this.outlineOf(list[i]!.mesh);
+    for (let i = 0; i < list.length; i++) {
+      this.lean(this.hull.still, list[i]!);
+      this.outlineOf(list[i]!.mesh);
+    }
     gl.disable(gl.CULL_FACE);
     gl.useProgram(this.line.still.p);
-    for (let i = 0; i < list.length; i++) this.marksOf(list[i]!.mesh);
+    for (let i = 0; i < list.length; i++) {
+      this.lean(this.line.still, list[i]!);
+      this.marksOf(list[i]!.mesh);
+    }
+  }
+  /** the program that was chosen last draws this thing next, as the wind has it */
+  private lean(p: Prog, d: Drawable): void {
+    const { wind } = this;
+    const i = wind ? this.crowns.indexOf(d) * 4 : -1;
+    if (i < 0) this.gl.uniform4f(p.sway, 0, 0, 0, 0);
+    else this.gl.uniform4f(p.sway, wind![i]!, wind![i + 1]!, wind![i + 2]!, wind![i + 3]!);
   }
   /** … and its ink lines */
-  private parkInk(): void {
+  private parkInk(list: readonly Drawable[] = this.solid): void {
     this.startInk();
     this.gl.useProgram(this.line.still.p);
-    for (let i = 0; i < this.solid.length; i++) this.inkOf(this.solid[i]!.mesh);
+    for (let i = 0; i < list.length; i++) {
+      this.lean(this.line.still, list[i]!);
+      this.inkOf(list[i]!.mesh);
+    }
     this.endInk();
   }
   /** ink has soft edges: it is laid over what is there, and hides nothing */
@@ -1258,7 +1345,7 @@ export class Gpu {
       gl.disable(gl.DEPTH_TEST);
       gl.disable(gl.CULL_FACE);
       gl.enable(gl.BLEND);
-      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.blendFunc(gl.DST_COLOR, gl.ZERO);
       gl.useProgram(this.shade.p);
       gl.bindVertexArray(this.empty);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -1361,15 +1448,19 @@ export class Gpu {
     gl.enable(gl.CULL_FACE);
     gl.cullFace(gl.BACK);
     gl.useProgram(this.depthP.p);
+    this.lean(this.depthP, d);
     gl.colorMask(false, false, false, false);
     this.bare(d.mesh);
     gl.colorMask(true, true, true, true);
     gl.useProgram(this.washedBody.p);
     gl.uniform2f(this.washedBody.hold, HOLD_WORLD[0], HOLD_WORLD[1]);
+    this.lean(this.washedBody, d);
     this.holes(this.washedBody, t, VEIL_PAINT);
     gl.useProgram(this.washedHull.p);
+    this.lean(this.washedHull, d);
     this.holes(this.washedHull, t, VEIL_INK);
     gl.useProgram(this.washedLine.p);
+    this.lean(this.washedLine, d);
     this.holes(this.washedLine, t, VEIL_INK);
     this.thinly(d.mesh, this.washedBody, this.washedHull, this.washedLine, 0, 1, 1);
   }
@@ -1438,17 +1529,19 @@ export class Gpu {
   }
 
   /** what of all this is in the window; which crowns are thin, as the bits of a number */
-  private choose(v: ViewState, w: number, h: number, all: readonly Drawable[], thin: readonly Thin[] | undefined): number {
+  private choose(v: ViewState, w: number, h: number, all: readonly Drawable[], thin: readonly Thin[] | undefined, live = false): number {
     const { solid, crowns, seen: people } = this;
-    solid.length = people.length = 0;
+    solid.length = people.length = this.live.length = this.under.length = 0;
     solid.push(this.still!);
     let washed = 0;
     for (let i = 0; i < crowns.length; i++) {
       const b = crowns[i]!.mesh.ball;
-      if (!this.inSight(b[0], b[1], b[2], b[3] + INK_OUT, v, w, h)) continue;
+      if (!this.inSight(b[0], b[1], b[2], b[3] + INK_OUT + (this.wind ? SWAY_OUT : 0), v, w, h)) continue;
       if (thin?.[i]?.n) washed += 2 ** i;
-      else solid.push(crowns[i]!);
+      else (live ? this.live : solid).push(crowns[i]!);
     }
+    this.under.push(...solid);
+    for (let i = 0; i < crowns.length; i++) if (live && this.wind![i * 4 + 2]! < STAYS && this.live.includes(crowns[i]!)) this.under.push(crowns[i]!);
     for (let i = 0; i < all.length; i++) {
       const at = all[i]!.model;
       if (this.inSight(at[12]!, at[13]!, at[14]!, REACH, v, w, h)) people.push(all[i]!);
@@ -1510,16 +1603,23 @@ export class Gpu {
     this.sunMap(c, v.scale);
     this.eye(v, w, h, how.fine);
     const { solid, seen: people } = this;
-    const washed = this.choose(v, w, h, all, how.thin);
+    this.wind = how.sway ?? null;
+    const live = !!this.wind && !how.moving;
+    const washed = this.choose(v, w, h, all, how.thin, live);
+    // what the wind moves is no part of the kept picture as long as it blows
+    const without = live ? LIVE : washed;
     if (how.moving) {
       const k = how.share ?? 1;
       this.begin(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)));
       this.passing();
     } else {
       const o = this.keptOf;
-      if (o.x !== v.x || o.y !== v.y || o.scale !== v.scale || o.dpr !== v.dpr || o.yaw !== c.yaw || o.pitch !== c.pitch || o.crowns !== washed || o.paper !== this.paperOf) {
+      if (o.x !== v.x || o.y !== v.y || o.scale !== v.scale || o.dpr !== v.dpr || o.yaw !== c.yaw || o.pitch !== c.pitch || o.crowns !== without || o.paper !== this.paperOf) {
+        const { wind } = this;
+        this.wind = null;
         this.begin(w, h);
-        this.park(true);
+        this.park(true, undefined, this.under);
+        // (the ink of the water comes with the water that moves: two strokes of it would be darker)
         this.parkInk();
         this.resolve(this.keptFb);
         // … and its depth with the ink, so that people behind something never paint over its outline
@@ -1531,7 +1631,10 @@ export class Gpu {
         this.sendEye();
         gl.disable(gl.CULL_FACE);
         gl.useProgram(this.line.still.p);
-        for (let i = 0; i < solid.length; i++) this.inkOf(solid[i]!.mesh);
+        for (let i = 0; i < solid.length; i++) {
+          this.lean(this.line.still, solid[i]!);
+          this.inkOf(solid[i]!.mesh);
+        }
         this.eye(v, w, h, how.fine);
         o.x = v.x;
         o.y = v.y;
@@ -1539,8 +1642,9 @@ export class Gpu {
         o.dpr = v.dpr;
         o.yaw = c.yaw;
         o.pitch = c.pitch;
-        o.crowns = washed;
+        o.crowns = without;
         o.paper = this.paperOf;
+        this.wind = wind;
       }
       this.begin(w, h);
       gl.depthFunc(gl.ALWAYS);
@@ -1553,7 +1657,12 @@ export class Gpu {
       gl.bindVertexArray(this.empty);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.depthFunc(gl.LEQUAL);
+      if (live) {
+        this.park(true, undefined, this.live);
+      }
       this.people(people, HOLD_MODEL);
+      // as with everything in motion: the pen runs over whoever is behind
+      if (live) this.parkInk(this.live);
     }
     this.over(washed, how.thin);
     if (!how.unseen) this.present();
@@ -1587,7 +1696,7 @@ export class Gpu {
    * finished one, never waits for it, and only then paints the next; `v`, `all` and `how` must stay the
    * same until the end. Otherwise all of it is there after the first step. In the end: whether it was painted.
    */
-  *stripes(w: number, h: number, v: ViewState, all: readonly Drawable[], how: Pick<Shown, 'thin' | 'paper'>, got: (s: PhotoStripe) => void, soon: boolean): Generator<void, boolean> {
+  *stripes(w: number, h: number, v: ViewState, all: readonly Drawable[], how: Pick<Shown, 'thin' | 'paper' | 'sway'>, got: (s: PhotoStripe) => void, soon: boolean): Generator<void, boolean> {
     if (this.lost || !this.still || w < 1 || h < 1) return false;
     const { gl, life } = this;
     const gone = (): boolean => this.lost || life !== this.life;
@@ -1669,12 +1778,13 @@ export class Gpu {
     }
   }
   /** `n` rows of it from `y` on, smooth, in `one` */
-  private stripe(w: number, h: number, v: ViewState, all: readonly Drawable[], how: Pick<Shown, 'thin' | 'paper'>, y: number, n: number, ms: WebGLFramebuffer, one: WebGLFramebuffer): void {
+  private stripe(w: number, h: number, v: ViewState, all: readonly Drawable[], how: Pick<Shown, 'thin' | 'paper' | 'sway'>, y: number, n: number, ms: WebGLFramebuffer, one: WebGLFramebuffer): void {
     const gl = this.gl;
     this.ground(how.paper);
     this.afar = v.scale <= NEARBY * v.dpr;
     this.sunMap(v.cam ?? FRONT, v.scale);
     this.eye(v, w, h);
+    this.wind = how.sway ?? null;
     // whoever is not in it is left out
     const washed = this.choose({ ...v, y: v.y + (h / 2 - y - n / 2) / v.scale }, w, n, all, how.thin);
     this.begin(w, h, ms, h - y - n);

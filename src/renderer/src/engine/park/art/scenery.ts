@@ -7,9 +7,9 @@ import { cupOn } from './cup';
 import { BASKET, BLANKET_W, BENCHES, BLANKETS, BUSHES, edge, EXIT, GATE, LINE_END, PATH, PATH2, POND, ROUND, STONES, TABLE, toLine, TREE, type ParkMap, type Pt, type TreeDef } from '../world/map';
 
 const C = {
-  lawn: '#b2c991', lip: '#8fab6e', soil: '#c39c7a', soil2: '#a67f63', sand: '#ece0c8', wood: '#c79f78', wood2: '#a97f5c', dark: '#8a664c',
-  leaf: '#8db173', leaf2: '#a3c284', leaf3: '#789d66', mark: '#5f7f50', pine: '#6f9a7c', pine2: '#7faa88', pink: '#ecbcc0', pink2: '#f4d0d0', trunk: '#9c7a60', birch: '#f1ece0', birchLeaf: '#b3cb8c',
-  water: '#a5d0d3', stone: '#cfc9c0', stone2: '#b9b4ae', white: '#fbf7ee'
+  lawn: '#c0d49a', lip: '#8fab6e', soil: '#c39c7a', soil2: '#a67f63', sand: '#f0e4c8', wood: '#d3ad82', wood2: '#b88e67', dark: '#8a664c',
+  leaf: '#9dbd7e', leaf2: '#b2cd90', leaf3: '#89ab72', mark: '#5f7f50', pine: '#83a886', pine2: '#93b793', pink: '#ecbcc0', pink2: '#f4d0d0', trunk: '#9c7a60', birch: '#f1ece0', birchLeaf: '#b3cb8c',
+  water: '#afd6e2', stone: '#cfc9c0', stone2: '#b9b4ae', white: '#fbf7ee'
 };
 
 const smooth = (pts: readonly Pt[], per = 8): Pt[] => {
@@ -368,59 +368,17 @@ function within(balls: Balls, p: V3, k: number): number {
   return bits;
 }
 
-/**
- * Leaves all over a crown ball, three by three, a lighter one for each two darker: small painted shapes that lie on it.
- * They have no ink of their own, and none lies where the crown ends: there the ink keeps running
- */
-function leaves(m: Mesher, c: V3, r: number, count: number, cols: readonly [string, string], bump: Bump, hidden: (p: V3) => boolean): void {
-  const dice = mulberry32(count * 31 + Math.round(c[0] * 97));
-  const golden = Math.PI * (3 - Math.sqrt(5));
-  for (let i = 0; i < count; i++) {
-    const u = 1 - (2 * (i + 0.5)) / count;
-    const s = Math.sqrt(1 - u * u);
-    const a = i * golden + (dice() - 0.5) * 0.5;
-    const d: V3 = [Math.cos(a) * s, u, Math.sin(a) * s];
-    // from below nobody looks at it
-    if (u < -0.8) continue;
-    const t1 = norm(cross(d, [0.2, 1, 0.1]));
-    const t2 = cross(d, t1);
-    const turn = dice() * Math.PI * 2;
-    const size = 0.05 + dice() * 0.022;
-    const on = (x: number, y: number): V3 => {
-      const n = norm([d[0] + (t1[0] * x + t2[0] * y) / r, d[1] + (t1[1] * x + t2[1] * y) / r, d[2] + (t1[2] * x + t2[2] * y) / r]);
-      const e = r * 1.012 * bump(Math.acos(n[1]), Math.atan2(n[0], n[2]));
-      return [c[0] + n[0] * e, c[1] + n[1] * e * 0.9, c[2] + n[2] * e];
-    };
-    if (hidden(on(0, 0))) continue;
-    for (let k = 0; k < 3; k++) {
-      const b = turn + (k - 1) * 0.95;
-      const [cs, sn] = [Math.cos(b), Math.sin(b)];
-      const w = size * (k === 1 ? 1.15 : 0.9);
-      const at = (along: number, across: number): V3 => on((cs * along - sn * across) * w, (sn * along + cs * across) * w);
-      const rim = [at(0.35, 0), at(0.6, 0.24), at(0.95, 0.38), at(1.3, 0.4), at(1.65, 0.29), at(2.1, 0), at(1.65, -0.29), at(1.3, -0.4), at(0.95, -0.38), at(0.6, -0.24)];
-      // whichever way it was laid, it looks outward
-      const col = cols[k === 1 ? 0 : 1];
-      for (let j = 1; j + 1 < rim.length; j++) {
-        const [p, q, z] = [rim[0]!, rim[j]!, rim[j + 1]!];
-        const out = dot(cross([q[0] - p[0], q[1] - p[1], q[2] - p[2]], [z[0] - p[0], z[1] - p[1], z[2] - p[2]]), d) > 0;
-        m.leaf(p, out ? q : z, out ? z : q, d, col);
-      }
-    }
-  }
-}
-
 const ROUNDED: Balls = [[0, 1.95, 0, 0.82], [0.62, 1.68, 0.12, 0.55], [-0.6, 1.72, 0.18, 0.56], [0.12, 1.62, 0.56, 0.52], [-0.1, 2.5, -0.05, 0.55], [0.42, 2.25, 0.1, 0.5]];
-/** a crown in full leaf: every ball has soft humps, and leaves on them */
+/** a crown in full leaf: every ball has a few soft humps */
 function leafy(m: Mesher, balls: Balls, cols: readonly string[]): void {
   let cy = 0;
   for (const b of balls) cy += b[1] / balls.length;
   balls.forEach((b, i) => {
-    const bump: Bump = (t, p) => 1 + Math.sin(t) * (Math.sin(p * 6 + i * 1.7 + Math.sin(t * 3 + i)) * 0.032 + Math.sin(p * 10 - t * 7 + i * 2.3) * 0.018) + Math.sin(t * 7 + i * 1.3) * Math.sin(t) * 0.02;
+    const bump: Bump = (t, p) => 1 + Math.sin(t) * (Math.sin(p * 4 + i * 1.7 + Math.sin(t * 2 + i)) * 0.026 + Math.sin(t * 4 + i * 1.3) * 0.016);
     const col = cols[i % cols.length]!;
     const n = around(b[3]);
     m.ball(b[0], b[1], b[2], b[3], b[3] * 0.9, b[3], col, { nLon: Math.round(n * 1.3), nLat: Math.round(n * 0.65), lean: { c: [0, cy - 0.3, 0], k: 0.55 }, bump, inside: (p) => within(balls, p, 0.93) & ~(1 << i) });
     leafMarks(m, [b[0], b[1], b[2]], b[3], Math.round(26 * b[3] * b[3]), null, 0.085, bump);
-    leaves(m, [b[0], b[1], b[2]], b[3], Math.round(125 * b[3] * b[3]), [mixHex(col, '#fff6c9', 0.17), mixHex(col, '#2f5a3c', 0.13)], bump, (p) => (within(balls, p, 0.99) & ~(1 << i)) !== 0);
   });
 }
 
@@ -467,7 +425,7 @@ function tree(m: Mesher, t: TreeDef, top: number): void {
         extra.line([[cx + Math.sin(a) * r, y, Math.cos(a) * r], [cx + Math.sin(a + 0.5) * r, y + 0.01, Math.cos(a + 0.5) * r]], 1.6, '#6a5c52');
       }
       mark(m, top);
-      crown(m, [[0, 2.35, 0, 0.62], [0.32, 2.0, 0.2, 0.42], [-0.3, 2.05, 0.12, 0.42], [0.04, 2.9, 0, 0.42]], [C.birchLeaf, mixHex(C.birchLeaf, '#ffffff', 0.12)], '#7e9a5c', 30);
+      leafy(m, [[0, 2.35, 0, 0.62], [0.32, 2.0, 0.2, 0.42], [-0.3, 2.05, 0.12, 0.42], [0.04, 2.9, 0, 0.42]], [C.birchLeaf, mixHex(C.birchLeaf, '#ffffff', 0.12)]);
       mark(m, 0);
       return;
     }
@@ -494,13 +452,7 @@ function tree(m: Mesher, t: TreeDef, top: number): void {
       mark(m, 0);
       return;
     }
-    crown(
-      m,
-      ROUNDED,
-      [C.pink, C.pink2, '#e9b3ba'],
-      '#c98c95',
-      26
-    );
+    leafy(m, ROUNDED, [C.pink, C.pink2, '#e9b3ba']);
     mark(m, 0);
     m.outline = 0;
     for (let k = 0; k < 14; k++) m.ball((m.rnd() - 0.35) * 1.5, 0.02, (m.rnd() - 0.35) * 1.5, 0.035, 0.008, 0.028, C.pink2, { nLon: 6, nLat: 4 });
@@ -642,7 +594,7 @@ function bigTree(m: Mesher): void {
     for (const [a, l] of [[DOOR - 0.72, 0.6], [DOOR + 0.78, 0.56], [DOOR + 1.5, 0.5]] as const) extra.limb([Math.sin(a) * 0.22, 0.52, Math.cos(a) * 0.22], [Math.sin(a) * l, 0.24, Math.cos(a) * l], 0.13, 0.05, C.trunk, around(0.13));
     littleDoor();
     mark(m, 1);
-    crown(m, BIG, [C.leaf, C.leaf2, C.leaf, C.leaf3, C.leaf2], C.mark, 24);
+    leafy(m, BIG, [C.leaf, C.leaf2, C.leaf, C.leaf3, C.leaf2]);
     // paper lanterns in the tree
     mark(m, 1 + HANG);
     [[1.45, 2.55, 0.75, '#fbf4e8'], [0.75, 2.2, 1.45, '#eec4c4'], [-0.75, 2.3, 1.3, '#bcd6dc'], [1.9, 2.75, -0.1, '#d6cbe4']].forEach(([x, y, z, col]) => {
@@ -662,10 +614,17 @@ function mug(m: Mesher, x: number, y: number, z: number, col: string): void {
   m.at(x, y, z, () => cupOn(m, col, x * 7));
 }
 
+/** a board without sharp corners; the ink along its sides stays, so that two of them never run into each other */
+function board(m: Mesher, x: number, y: number, z: number, w: number, h: number, d: number, col: string): void {
+  const r = 0.035;
+  m.slab(x, y, z, w, h, d, r, col, { soft: 0.008 });
+  for (const s of [1, -1]) m.line([[x - w / 2 + r, y + h / 2, z + (s * d) / 2], [x + w / 2 - r, y + h / 2, z + (s * d) / 2]], 0.8);
+}
+
 function longTable(m: Mesher): void {
   const { x, z, len, w } = TABLE;
   for (const s of [1, -1]) {
-    for (let k = 0; k < 2; k++) m.box(x, 0.4, z + s * (w / 2 + 0.24 + k * 0.17), len - 0.1, 0.045, 0.155, C.wood, { ink: 0.9 });
+    for (let k = 0; k < 2; k++) board(m, x, 0.4, z + s * (w / 2 + 0.24 + k * 0.17), len - 0.1, 0.045, 0.155, C.wood);
     for (const q of [-0.42, 0, 0.42]) m.box(x + q * len, 0.19, z + s * (w / 2 + 0.32), 0.09, 0.38, 0.26, C.wood2, { ink: 0.8 });
   }
   for (const q of [-0.4, 0, 0.4]) {
@@ -673,7 +632,7 @@ function longTable(m: Mesher): void {
     m.box(x + q * len, 0.66, z, 0.1, 0.09, w - 0.16, C.wood2, { ink: 0.8 });
     m.box(x + q * len, 0.05, z, 0.12, 0.08, w - 0.1, C.wood2, { ink: 0.8 });
   }
-  for (let k = 0; k < 5; k++) m.box(x, 0.735, z + (k - 2) * (w / 5), len, 0.05, w / 5 - 0.012, k % 2 ? C.wood : mixHex(C.wood, '#fff4e0', 0.18), { ink: 0.8 });
+  for (let k = 0; k < 5; k++) board(m, x, 0.735, z + (k - 2) * (w / 5), len, 0.05, w / 5 - 0.012, k % 2 ? C.wood : mixHex(C.wood, '#fff4e0', 0.18));
   // a runner and a few things on it
   m.box(x - 0.2, 0.763, z, 1.0, 0.008, 0.3, '#e9d3cc', { ink: 0.7 });
   m.at(x - 0.2, 0.765, z, () => {
@@ -682,7 +641,7 @@ function longTable(m: Mesher): void {
       const a = k * 1.05;
       const p: V3 = [Math.cos(a) * 0.1, 0.36 + (k % 2) * 0.06, Math.sin(a) * 0.1];
       m.line([[0, 0.15, 0], p], 0.9, '#6f8f5b');
-      m.ball(p[0], p[1], p[2], 0.05, 0.045, 0.05, k % 3 ? '#f2c9cc' : '#fbf6ec', { nLon: 9, nLat: 6 });
+      m.ball(p[0], p[1], p[2], 0.05, 0.045, 0.05, k % 3 ? '#f2c9cc' : '#fbf6ec', { nLon: 14, nLat: 8 });
     }
   });
   mug(m, x - 2.15, 0.76, z + 0.12, '#f3ede0');
@@ -806,13 +765,23 @@ function blanket(m: Mesher, b: { x: number; z: number; turn: number }, k: number
   }, b.turn);
 }
 
+/** the parts of the pond a wind moves, from this number on: the water, four leaves, three glints */
+const AFLOAT = 100;
+const AFLOATS = 8;
 function pond(m: Mesher, rnd: () => number): void {
   const shore = (a: number): Pt => {
     const k = 1 + Math.sin(a * 2 + 0.6) * 0.07 + Math.sin(a * 3) * 0.05;
     return [POND.x + Math.cos(a) * POND.rx * k, POND.z + Math.sin(a) * POND.rz * k];
   };
+  // the water, and each thing on it: models of their own, a wind moves them
+  let part = AFLOAT;
+  const loose = (fn: () => void): void => {
+    m.bone = part++;
+    fn();
+    m.bone = 0;
+  };
   m.paint = PAINT.water;
-  m.prism(loop(80, shore), 0.012, 0.012, C.water, C.water, 1);
+  loose(() => m.prism(loop(80, shore), 0.012, 0.012, C.water, C.water, 1));
   m.paint = PAINT.thing;
   loop(40, shore).forEach((p, i) => {
     if (i % 2 && rnd() < 0.45) return;
@@ -825,10 +794,12 @@ function pond(m: Mesher, rnd: () => number): void {
       const a = -((1 + (i / 25) * 12) / 14) * Math.PI * 2;
       return [POND.x + x + Math.cos(a) * r, POND.z + z + Math.sin(a) * r];
     });
-    m.prism([[POND.x + x, POND.z + z], ...pad], 0.014, 0.03, '#8fb884', '#759d6c', 0.8);
+    loose(() => {
+      m.prism([[POND.x + x, POND.z + z], ...pad], 0.014, 0.03, '#8fb884', '#759d6c', 0.8);
+      if (x === -0.7) m.ball(POND.x + x, 0.07, POND.z + z, 0.075, 0.055, 0.075, '#f6d5d8', { nLon: 16, nLat: 9 });
+    });
   }
-  m.ball(POND.x - 0.7, 0.07, POND.z - 0.6, 0.075, 0.055, 0.075, '#f6d5d8', { nLon: 9, nLat: 6 });
-  for (const [x, z, w] of [[0.3, -0.5, 0.35], [-0.2, 0.7, 0.3], [0.9, 0.2, 0.25]] as const) m.line([[POND.x + x - w / 2, 0.018, POND.z + z + w / 2], [POND.x + x, 0.018, POND.z + z + 0.03], [POND.x + x + w / 2, 0.018, POND.z + z - w / 2]], 1.1, '#f4fbfa', 0.6);
+  for (const [x, z, w] of [[0.3, -0.5, 0.35], [-0.2, 0.7, 0.3], [0.9, 0.2, 0.25]] as const) loose(() => m.line([[POND.x + x - w / 2, 0.018, POND.z + z + w / 2], [POND.x + x, 0.018, POND.z + z + 0.03], [POND.x + x + w / 2, 0.018, POND.z + z - w / 2]], 1.1, '#f4fbfa', 0.6));
   for (let i = 0; i < 9; i++) {
     const a = 0.75 + i * 0.1;
     const x = POND.x - Math.sin(a) * POND.rx * 1.05;
@@ -845,7 +816,7 @@ function benchAt(m: Mesher, b: { x: number; z: number; yaw: number }): void {
       m.box(x, 0.2, 0, 0.07, 0.4, 0.4, '#7d8b84', { ink: 0.8 });
       m.box(x, 0.62, -0.22, 0.06, 0.5, 0.05, '#7d8b84', { ink: 0.8 });
     }
-    for (const z of [-0.13, 0.03, 0.19]) m.box(0, 0.42, z, 1.6, 0.04, 0.14, C.wood, { ink: 0.9 });
+    for (const z of [-0.13, 0.03, 0.19]) board(m, 0, 0.42, z, 1.6, 0.04, 0.14, C.wood);
     for (const y of [0.62, 0.79]) m.box(0, y, -0.18, 1.6, 0.13, 0.035, C.wood, { ink: 0.9 });
   }, b.yaw);
 }
@@ -982,6 +953,10 @@ const openLawn = (map: ParkMap) => (x: number, z: number, pad: number): boolean 
   );
 };
 
+/** whether a flower here would be in front of somebody, or of a project's board */
+const taken = (map: ParkMap, x: number, z: number): boolean =>
+  map.zones.some((q) => Math.hypot(q.sign.x - x, q.sign.z - z) < 0.75) || [...map.zones.flatMap((q) => q.seats), ...map.ask, ...map.naps].some((s) => Math.hypot(s.x - x, s.z - z) < 0.6);
+
 function meadow(m: Mesher, map: ParkMap, rnd: () => number): void {
   const park = map.kind === 'park';
   const free = openLawn(map);
@@ -1015,10 +990,12 @@ function meadow(m: Mesher, map: ParkMap, rnd: () => number): void {
       const z = cz + (rnd() - 0.5) * 0.7;
       if (!free(x, z, 0.12)) continue;
       const h = 0.14 + rnd() * 0.1;
+      // none where somebody works or waits: it would grow through them
+      if (taken(map, x, z)) continue;
       m.line([[x, 0, z], [x, h, z]], 1, '#6f8f5b');
-      m.ball(x, h + 0.02, z, 0.052, 0.036, 0.052, col, { nLon: 8, nLat: 5 });
+      m.ball(x, h + 0.02, z, 0.052, 0.036, 0.052, col, { nLon: 14, nLat: 8 });
       m.outline = 0;
-      m.ball(x + 0.008, h + 0.045, z + 0.008, 0.018, 0.014, 0.018, '#b8909a', { nLon: 6, nLat: 4 });
+      m.ball(x + 0.008, h + 0.045, z + 0.008, 0.018, 0.014, 0.018, '#b8909a', { nLon: 8, nLat: 5 });
       m.outline = 1;
     }
   }
@@ -1027,8 +1004,8 @@ function meadow(m: Mesher, map: ParkMap, rnd: () => number): void {
 function bush(m: Mesher, x: number, z: number, s: number, flower?: string): void {
   at2(m, x, 0, z, () => {
     crown(m, [[0, 0.3, 0, 0.42], [0.36, 0.22, 0.08, 0.3], [-0.34, 0.23, 0.1, 0.32], [0.06, 0.2, 0.32, 0.28]], [C.leaf3, C.leaf, C.leaf2], C.mark, 34);
-    if (flower) for (const [a, b, c] of [[0.1, 0.62, 0.22], [0.42, 0.4, 0.25], [-0.3, 0.48, 0.28], [0.12, 0.36, 0.56], [-0.05, 0.5, 0.42]] as const) m.ball(a, b, c, 0.055, 0.05, 0.055, flower, { nLon: 8, nLat: 5 });
-    if (flower) for (const [a, b, c] of [[-0.1, 0.42, -0.38], [0.2, 0.28, -0.36], [-0.42, 0.22, -0.16], [-0.3, 0.2, -0.26], [0.0, 0.16, -0.42]] as const) extra.ball(a, b, c, 0.055, 0.05, 0.055, flower, { nLon: 8, nLat: 5 });
+    if (flower) for (const [a, b, c] of [[0.1, 0.62, 0.22], [0.42, 0.4, 0.25], [-0.3, 0.48, 0.28], [0.12, 0.36, 0.56], [-0.05, 0.5, 0.42]] as const) m.ball(a, b, c, 0.055, 0.05, 0.055, flower, { nLon: 12, nLat: 7 });
+    if (flower) for (const [a, b, c] of [[-0.1, 0.42, -0.38], [0.2, 0.28, -0.36], [-0.42, 0.22, -0.16], [-0.3, 0.2, -0.26], [0.0, 0.16, -0.42]] as const) extra.ball(a, b, c, 0.055, 0.05, 0.055, flower, { nLon: 12, nLat: 7 });
   }, 0, s);
 }
 
@@ -1085,6 +1062,7 @@ function ballAround(mesh: MeshData, hang: MeshData): Crown {
 
 interface World {
   still: MeshData;
+  afloat: MeshData[];
   crowns: Crown[];
 }
 /** only as long as somebody has it: 25 MB that are of no use once they are on the graphics card; to make them again takes half a second */
@@ -1094,7 +1072,7 @@ function world(map: ParkMap): World {
   if (!w) {
     const all = { ...both(map, 0), afar: both(map, AFAR).verts };
     const n = map.trees.length + (map.kind === 'park' ? 1 : 0);
-    w = { still: split(all, 0), crowns: Array.from({ length: n }, (_, i) => ballAround(split(all, i + 1), split(all, i + 1 + HANG))) };
+    w = { still: split(all, 0), afloat: map.kind === 'park' ? Array.from({ length: AFLOATS }, (_, i) => split(all, AFLOAT + i)) : [], crowns: Array.from({ length: n }, (_, i) => ballAround(split(all, i + 1), split(all, i + 1 + HANG))) };
     made.set(map, new WeakRef(w));
   }
   return w;
@@ -1112,8 +1090,11 @@ function both(map: ParkMap, flat: number): MeshData {
   return all;
 }
 
-/** everything that stands still, without the tree crowns */
+/** everything that stands still, without the tree crowns and the pond */
 export const sceneryMesh = (map: ParkMap): MeshData => world(map).still;
+
+/** the water of the pond first, then what lies on it */
+export const afloatMeshes = (map: ParkMap): MeshData[] => world(map).afloat;
 
 /** the tree crowns with their marks. In the park number 0 is the big tree, then `map.trees` in order; in the widget just `map.trees` */
 export const crownMeshes = (map: ParkMap): Crown[] => world(map).crowns;
@@ -1157,9 +1138,9 @@ export function duckMesh(lift = 0, bent = 0): MeshData {
   return m.build();
 }
 function duck(m: Mesher): void {
-  m.ball(0, 0.1, 0, 0.13, 0.1, 0.19, '#fbf7ee', { nLon: 14, nLat: 9 });
+  m.ball(0, 0.1, 0, 0.13, 0.1, 0.19, '#fbf7ee', { nLon: 22, nLat: 12 });
   m.limb([0, 0.16, -0.15], [0, 0.21, -0.22], 0.05, 0.02, '#fbf7ee', 8);
-  m.ball(0, 0.27, 0.12, 0.085, 0.085, 0.085, '#fbf7ee', { nLon: 12, nLat: 8 });
+  m.ball(0, 0.27, 0.12, 0.085, 0.085, 0.085, '#fbf7ee', { nLon: 18, nLat: 11 });
   m.ball(0, 0.25, 0.22, 0.04, 0.018, 0.05, '#cf8f76', { nLon: 8, nLat: 5 });
   m.outline = 0;
   for (const x of [0.06, -0.06]) m.ball(x, 0.29, 0.175, 0.012, 0.014, 0.012, '#33292a', { nLon: 6, nLat: 5 });

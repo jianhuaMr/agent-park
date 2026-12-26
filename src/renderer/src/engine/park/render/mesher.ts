@@ -4,7 +4,9 @@
  * - Round shapes (balls, tubes, limbs) get their outline from the renderer, which draws the same
  *   shape once more, grown a little, in ink (`HULL`): each vertex carries the direction to grow in.
  * - Flat shapes (boxes, planks) get explicit ink lines along their edges.
- * - Every vertex belongs to one bone (0 = the model itself); people move by turning bones.
+ * - Every vertex belongs to one bone (0 = the model itself); people move by turning bones. What bends
+ *   without a seam goes along with the bone before it as well (bones.ts, `JOINT`): the number of the
+ *   bone has a part behind the point then, how much of the way.
  */
 import { apply, applyDir, cross, ident, mul, norm, rgb, sub, trs, type M4, type V3 } from './math';
 
@@ -36,8 +38,8 @@ export type Col = string | V3;
 const ZERO: V3 = [0, 0, 0];
 const C = (c: Col): V3 => (typeof c === 'string' ? rgb(c) : c);
 
-export const INK = '#3b342f';
-/** a line whose number is larger than this ends the ground */
+export const INK = '#54473e';
+/** a line whose number is larger than this ends the ground; below 0: it is only for a close look */
 export const RIM = 5000;
 
 /** how far a round thing may be flattened between two corners, metres: at 0.003 one still saw the corners up close */
@@ -112,7 +114,7 @@ export class Mesher {
   /** so many corners instead of `n` around something of radius `r`; bumps bend more tightly than what they are on */
   private some(n: number, r: number, bumpy = false): number {
     if (!this.bend) return n;
-    return Math.min(n, Math.max(5, corners(r * Math.hypot(this.m[0]!, this.m[1]!, this.m[2]!), bumpy ? this.bend / 2 : this.bend)));
+    return Math.min(n, Math.max(8, corners(r * Math.hypot(this.m[0]!, this.m[1]!, this.m[2]!), bumpy ? this.bend / 5 : this.bend / 2)));
   }
   /** the rows a ball gets from top to bottom, when `n` are asked for: that is half of the way around */
   rows(n: number, r: number, bumpy = false): number {
@@ -163,6 +165,14 @@ export class Mesher {
     o[i + 11] = c[2];
   }
 
+  /** a corner of a shape made elsewhere (clay.ts), in the space of its bone; `bone`: see above */
+  corner(p: V3, n: V3, c: V3, bone: number): void {
+    const own = this.bone;
+    this.bone = bone;
+    this.vert(p, n, n, c, 0, this.outline);
+    this.bone = own;
+  }
+
   tri(a: V3, b: V3, c: V3, col: Col): void {
     const n = norm(cross(sub(b, a), sub(c, a)));
     const k = C(col);
@@ -194,9 +204,10 @@ export class Mesher {
 
   /**
    * An ink line; `w` in CSS px, thinner toward the ends when `taper`. `rim`: where the ground ends:
-   * seen from low down the ground in front of it would hide the lower half of the stroke.
+   * seen from low down the ground in front of it would hide the lower half of the stroke. `close`: it is
+   * there only for who looks from close by (gpu.ts); from further away many such lines are a blur
    */
-  line(pts: readonly V3[], w = this.ink, col: Col = this.inkColor, taper = 0, rim = false): void {
+  line(pts: readonly V3[], w = this.ink, col: Col = this.inkColor, taper = 0, rim = false, close = false): void {
     const k = C(col);
     const n = pts.length - 1;
     // the pen presses as hard at the end of one piece as where the next begins (gpu.ts: a piece is 3 long)
@@ -206,7 +217,7 @@ export class Mesher {
       const a = apply(this.m, ...pts[i]!);
       const b = apply(this.m, ...pts[i + 1]!);
       const o = this.l.next(LINE);
-      this.l.data.set([a[0], a[1], a[2], b[0], b[1], b[2], k[0], k[1], k[2], width(i), width(i + 1), this.bone, this.seed + i * 3 + (rim ? RIM : 0)], o);
+      this.l.data.set([a[0], a[1], a[2], b[0], b[1], b[2], k[0], k[1], k[2], width(i), width(i + 1), this.bone, this.seed + i * 3 + (rim ? RIM : close ? -RIM : 0)], o);
     }
   }
 

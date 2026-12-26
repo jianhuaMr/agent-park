@@ -5,7 +5,7 @@
 import { LINE, VERT, type MeshData } from './mesher';
 import { weld } from './weld';
 
-/** bytes per corner: place 3 floats, normal 4 shorts, outline direction, colour + outline, (flat, paint, bone) */
+/** bytes per corner: place 3 floats, normal 4 shorts, outline direction, colour + outline, (flat, paint, bone, how much the bone before it counts) */
 export const CORNER = 32;
 export const STROKE = 36;
 /** a line darker than this is ink: thin and strong, it would tremble without a soft edge */
@@ -25,6 +25,8 @@ export interface Surface {
   held: readonly [number, number];
 }
 export interface Packed extends Surface {
+  /** around all of it: of a thing of lines alone, around those */
+  ball: Ball;
   /** … for a look from further away (mesher.ts) */
   afar: Surface | null;
   strokes: Uint8Array;
@@ -40,7 +42,9 @@ export function* packing(d: MeshData): Generator<void, Packed> {
   const near = yield* surface(d.verts, held);
   yield;
   const afar = d.afar ? yield* surface(d.afar, held) : null;
-  return { ...near, afar, ...packLines(d.lines, held) };
+  const ends = (): Float32Array => Float32Array.from({ length: (d.lines.length / LINE) * 6 }, (_, i) => d.lines[Math.floor(i / 6) * LINE + (i % 6)]!);
+  const ball = d.verts.length ? ballOf(near.bare.verts, 4) : ballOf(ends(), 3);
+  return { ...near, afar, ball, ...packLines(d.lines, held) };
 }
 function* surface(v: Float32Array, held: number): Generator<void, Surface> {
   const n = v.length / VERT;
@@ -68,7 +72,9 @@ function* surface(v: Float32Array, held: number): Generator<void, Surface> {
       byte[o + 27] = Math.round(Math.min(1, v[s + 13]!) * 255);
       byte[o + 28] = v[s + 12]!; // flat
       byte[o + 29] = v[s + 15]!; // paint
-      byte[o + 30] = bones[k * 16 + 12] = v[s + 14]!;
+      const bone = Math.floor(v[s + 14]!);
+      byte[o + 30] = bones[k * 16 + 12] = bone;
+      byte[o + 31] = bones[k * 16 + 13] = Math.round((v[s + 14]! - bone) * 255);
       k++;
     }
     end[pass] = k;

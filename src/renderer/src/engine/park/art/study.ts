@@ -6,7 +6,8 @@
  *     pose:<name>[:<seat>[:<ph>[:<t>]]]     a person in that pose (`ph`: s since a movement began, or the walking phase)
  *     prop:<kind>[:<tint>[:<pitch>[:<roll>]]]
  *     photo                                 a card of the line of memories, front and back
- *   yaw, elev (rad), span (m of height in a tile), y (m, the middle), px (tile size), cols, seed,
+ *   yaw, elev (rad), span (m of height in a tile), y (m, the middle), px (tile size), cols, seed, step (to the next seed),
+ *   hair, accessory (what the person wears instead of their own),
  *   who=1 (somebody beside a thing, for its size), food=<kind> (in the hand of who eats)
  *
  * And the same things in the park itself (`parkStudy`), where the simulation would not put them by itself:
@@ -16,6 +17,7 @@
  *   photos=<n>                              so many cards on the line
  */
 import { appearanceFor } from '../../core/appearance';
+import type { AppearanceOverride } from '../../../../../shared/staff';
 import { THUMB_H, THUMB_W } from '../../../../../shared/parkMemory';
 import { Gpu, type Drawable, type Tile } from '../render/gpu';
 import { MAX_BONES } from '../render/bones';
@@ -70,6 +72,7 @@ export function bootStudy(params: URLSearchParams, into: HTMLElement): void {
     return params.has(k) && Number.isFinite(v) ? v : d;
   };
   const items = (params.get('study') ?? '').split(';').filter(Boolean);
+  const wear = { accessory: params.get('accessory') ?? undefined, hairStyle: params.get('hair') ?? undefined } as AppearanceOverride;
   const px = num('px', 360);
   const cols = Math.min(items.length, num('cols', 4)) || 1;
   const rows = Math.ceil(items.length / cols);
@@ -87,7 +90,7 @@ export function bootStudy(params: URLSearchParams, into: HTMLElement): void {
       const p = poseAt(newPose(), pose, seat, t, ph, 0.37);
       if (pose === 'eat' && params.has('food')) eatOf(p, params.get('food') as Food);
       setBones(bones, p);
-      list.push({ mesh: g.mesh(personMesh(appearanceFor(num('seed', 7) + i * 13))), model: mul(face, trs(x, 0, 0)), bones });
+      list.push({ mesh: g.mesh(personMesh(appearanceFor(num('seed', 7) + i * num('step', 13), 'main', wear))), model: mul(face, trs(x, 0, 0)), bones });
     };
     if (prop) {
       const mesh = what === 'photo' ? photoCardMesh(sampleThumb()) : propMesh(name as PropKind, Number(a) || 0);
