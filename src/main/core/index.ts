@@ -341,6 +341,13 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
       registry.acknowledge(target, at);
     }),
     handle('staff:get', () => staff.directory()),
+    handle('staff:seen', (_e, staffId, at) => {
+      if (typeof staffId !== 'string' || !staffId || staffId.length > 512) throw new Error('staffId must be an id');
+      if (typeof at !== 'number' || !Number.isFinite(at) || at < 0) throw new Error('at must be a delivery time (epoch ms)');
+      const by = staff.seenRecord(staffId, at);
+      // the one somebody holds just now: they put it down
+      if (by && registry.get(by)?.delivery?.at === at) registry.acknowledge(by, at);
+    }),
     handle('staff:edit', (_e, staffId, patch) => staff.edit(staffId, patch)),
     handle('departments:edit', (_e, departmentId, patch) => staff.editDepartment(departmentId, patch)),
     handle('delivery:open', (_e, ref, path, action) =>

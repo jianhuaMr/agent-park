@@ -39,11 +39,13 @@ export function openAgentDelivery(agentId: AgentId): boolean {
 }
 
 /** Main window: open a past delivery (already seen): from the profile, or elsewhere (the detail panel). */
-export function openRecordDelivery(staffId: string, record: DeliveryRecord, from: 'profile' | 'seen' = 'profile'): void {
+export function openRecordDelivery(staffId: string, record: DeliveryRecord, from: 'profile' | 'seen' = 'profile', folder?: number[]): void {
   const s = officeActions();
   const staff = staffById(s.staff, staffId);
   if (!staff) return;
-  s.openPanel({ kind: 'delivery', view: deliveryViewOfRecord(staff, record, from) });
+  s.openPanel({ kind: 'delivery', view: deliveryViewOfRecord(staff, record, from, folder) });
+  // (v0.1.6) this one only: the others in the folder stay as they are
+  if (record.unseen) void window.office.seenDelivery(staffId, record.at).catch(() => undefined);
 }
 
 export interface OpenProblem {

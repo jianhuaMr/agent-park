@@ -44,10 +44,12 @@ export class TurnLayer extends ToolLayer {
     a.lastPrompt = clip(text, 500);
     a.lastPromptText = text;
     a.lastPromptAt = e.at;
-    // a new prompt starts a new unit of work: the user has seen the previous result (in the terminal)
+    // a new prompt starts a new unit of work: the person has gone on from the previous result
     a.work = newWork(e.at, askedPiece(e.at, e.source));
     a.liveText = undefined;
+    // (v0.1.6) nobody is called for it any more; until it is looked at it stays in the person's record
     a.delivery = undefined;
+    a.left = undefined;
     a.pendingDeliveryAt = undefined;
     if (!a.firstPrompt) a.firstPrompt = clip(text, 500);
     this.setStatus(a, 'working', e.at, live);

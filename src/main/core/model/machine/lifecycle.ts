@@ -168,9 +168,9 @@ export class LifecycleLayer extends TurnLayer {
   }
 
   protected onSessionEnd(a: AgentState, e: Extract<NormalizedEvent, { type: 'session.end' }>, live: Live): void {
-    // every turn that ended by now is finished: the agent takes its unseen delivery (or one still
-    // being verified, or a reply not read yet) with it. Recorded in acks.json, so the replay after
-    // a restart (transcripts have no session end) does not bring them back (TRUST.md §2.2)
+    // every turn that ended by now is finished. Recorded in acks.json, so the replay after a restart
+    // (transcripts have no session end) does not bring the session back (TRUST.md §2.2). (v0.1.6) A
+    // delivery nobody looked at stays with the person (`left`), unless they cleared or archived it all
     const dropped = Math.max(e.at, a.delivery?.at ?? Number.NEGATIVE_INFINITY, a.pendingDeliveryAt ?? Number.NEGATIVE_INFINITY);
     if (a.status === 'offline') {
       // already gone for inactivity: the session has now ended for good
@@ -188,6 +188,11 @@ export class LifecycleLayer extends TurnLayer {
     }
     this.collab.waitGone(a, 'session.ended', e.at, e.source, live);
     this.goOffline(a, e.at, live);
+    if (e.reason === 'clear' || e.reason === 'archived') {
+      a.left = undefined;
+      a.putAway = true;
+      this.staffCall(() => this.staff?.shelve?.(a.id));
+    }
     this.markEnded(a, e.at);
     this.recordAck(a, dropped);
     this.recordEnd(a, e.at);

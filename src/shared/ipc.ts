@@ -107,6 +107,8 @@ export interface IpcInvoke {
   'agents:acknowledge': { args: [agentId: AgentId | 'all', at?: number]; ret: void };
   /** (WP12) the staff directory (docs/OFFICE.md §6.2) */
   'staff:get': { args: []; ret: StaffDirectory };
+  /** (v0.1.6) one delivery of a person was looked at; the others stay as they are */
+  'staff:seen': { args: [staffId: string, at: number]; ret: void };
   'staff:edit': { args: [staffId: string, patch: StaffPatch]; ret: StaffInfo };
   'departments:edit': { args: [departmentId: string, patch: DepartmentPatch]; ret: StaffDirectory };
   /** (WP10) open / reveal a verified deliverable (validated in main, docs/OFFICE.md §2.5) */
@@ -269,6 +271,7 @@ export const INVOKE_CHANNELS: InvokeChannel[] = [
   'agents:rename',
   'agents:acknowledge',
   'staff:get',
+  'staff:seen',
   'staff:edit',
   'departments:edit',
   'delivery:open',
@@ -346,6 +349,8 @@ export interface OfficeAPI {
   /** (WP12) */
   getStaff(): Promise<StaffDirectory>;
   /** (WP12) */
+  /** (v0.1.6) one delivery of a person was looked at */
+  seenDelivery(staffId: string, at: number): Promise<void>;
   editStaff(staffId: string, patch: StaffPatch): Promise<StaffInfo>;
   /** (WP12) */
   editDepartment(departmentId: string, patch: DepartmentPatch): Promise<StaffDirectory>;

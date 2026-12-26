@@ -9,7 +9,7 @@ import { deliveryKindOf, KIND_PRIORITY, primaryKind, type DeliveryItem } from '@
 import { demoPath } from '@shared/demoStaff';
 import { collectCandidates, replyPaths, shellCommandPaths, writeToolPath, type DeliveryCandidate } from '../../delivery/candidates';
 import { newWork, type AgentState, type Piece, type TurnWork } from '../agentState';
-import { DELIVERY_FILES_MAX, DELIVERY_KEEP_MS, DELIVERY_TEXT_MAX, LIVE_TEXT_MAX, WORK_CANDIDATES_MAX } from '../config';
+import { DELIVERY_FILES_MAX, DELIVERY_KEEP_MS, DELIVERY_TEXT_MAX, LEFT_KEEP_MS, LIVE_TEXT_MAX, WORK_CANDIDATES_MAX } from '../config';
 import { baseName, clip, deliverySummary, editedFile, plainLines, str } from '../helpers';
 import { ofPreviousTurn } from '../intake';
 import { REGISTRY_TIMING } from '../config';
@@ -96,7 +96,10 @@ export class WorkLayer extends StatusLayer {
         console.warn('[registry] staff directory call failed', err);
       }
     }
-    if (!show && !report) return;
+    // (v0.1.6) reported for the first time: nobody can have looked at it here, whatever the end of the session marked
+    const first = !revision && a.origin !== 'demo' && (staff ? report : a.endedAt !== undefined);
+    const unseen = first && this.clock() - at < LEFT_KEEP_MS && (a.endedAt !== undefined ? !this.beforeFirstRun(at) : !this.isAcked(a, at));
+    if (!show && !report && !unseen && a.left?.at !== at) return;
 
     const base: Delivery = {
       at,
@@ -126,12 +129,23 @@ export class WorkLayer extends StatusLayer {
             deliveryKind: d.kind ?? 'note',
             ...(d.summary ? { summary: d.summary } : {}),
             ...(d.items ? { items: d.items } : {}),
+            durationSec: d.durationSec,
+            edits: d.edits,
+            commands: d.commands,
+            ...(d.text ? { text: d.text } : {}),
+            ...(unseen ? { unseen: true } : {}),
+            ...(unseen && a.putAway ? { shelved: true } : {}),
             ...(revision ? { revision: true } : {})
           })
         );
         // today's count may have moved, also for a turn that is not shown any more
         this.statsDirty = true;
         this.scheduleFlush();
+      }
+      // the session was over before its last delivery was ready, or before its reply was read
+      if ((unseen || (revision && a.left?.at === at)) && a.status === 'offline' && a.work === w && !a.putAway && this.agents.get(a.id) === a) {
+        a.left = d;
+        this.markDirty(a);
       }
       if (!show || this.agents.get(a.id) !== a || a.work !== w || w.verifyGen !== gen || a.status === 'offline') return;
       if (w.publishedAt === at && a.delivery?.at !== at) return; // seen in the meantime
@@ -150,7 +164,7 @@ export class WorkLayer extends StatusLayer {
     const req = { candidates: this.candidatesOf(w, at), cwd: a.project.cwd, turnStartedAt: w.startAt, turnEndedAt: at };
     if (show) a.pendingDeliveryAt = at;
     // still worth verifying when its turn comes: recorded, or shown and not superseded meanwhile
-    const wanted = (): boolean => report || (show && this.agents.get(a.id) === a && a.work === w && w.verifyGen === gen && a.status !== 'offline');
+    const wanted = (): boolean => report || unseen || a.left?.at === at || (show && this.agents.get(a.id) === a && a.work === w && w.verifyGen === gen && a.status !== 'offline');
     const prev = a.verifyChain ?? Promise.resolve();
     const job = prev
       .then(() => {

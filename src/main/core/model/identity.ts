@@ -4,7 +4,7 @@
  * core/staff/service.ts and core/delivery/verify.ts.
  */
 import type { DeliveryItem, DeliveryKind } from '@shared/delivery';
-import type { AgentId, AgentKind, AgentOrigin, AgentStatus } from '@shared/types';
+import type { AgentId, AgentKind, AgentOrigin, AgentStatus, Delivery } from '@shared/types';
 import type { DeliveryCandidate } from '../delivery/candidates';
 
 /** The persistent person an agent is (docs/OFFICE.md §1.2). */
@@ -36,6 +36,8 @@ export interface AgentPresence {
   /** the name without any staff identity (nickname or generated, in the current locale) */
   baseName: string;
   identity?: AgentIdentity;
+  /** (v0.1.6) its session is over, a delivery not looked at keeps it here: it gives its place up to who needs it */
+  staying?: boolean;
 }
 
 /** A turn that ended normally, after its deliverables were verified. */
@@ -61,6 +63,14 @@ export interface TurnOutcome {
   deliveryKind: DeliveryKind;
   summary?: string;
   items?: DeliveryItem[];
+  /** (v0.1.6) nobody can have looked at it yet; with it the reply in full */
+  unseen?: boolean;
+  /** (v0.1.6) its session was cleared or archived: nobody is called for it */
+  shelved?: boolean;
+  text?: string;
+  durationSec?: number;
+  edits?: number;
+  commands?: number;
   /** the same turn again (its reply arrived after it ended and was verified again) */
   revision?: boolean;
 }
@@ -80,6 +90,12 @@ export interface StaffHooks {
   /** would a turn of `id` ending at `endedAt` still be counted, for its person or for today? (else nothing is verified for it) */
   wantsTurn(id: AgentId, endedAt: number): boolean;
   turnDone(o: TurnOutcome): void;
+  /** (v0.1.6) the delivery of `id` that ended at `at` was looked at ('all': every one there is) */
+  seen?(id: AgentId | 'all', at?: number): void;
+  /** (v0.1.6) the session of `id` was cleared or archived: what was not looked at calls nobody */
+  shelve?(id: AgentId): void;
+  /** (v0.1.6) the newest delivery of `id` that was not looked at, as recorded */
+  unseen?(id: AgentId): Delivery | undefined;
   /** (v0.1.1) turns of today that handed in at least one verified file; absent: not known */
   handedInToday?(): number;
 }

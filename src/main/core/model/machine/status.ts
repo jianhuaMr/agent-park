@@ -66,6 +66,8 @@ export class StatusLayer extends RegistryStore {
   protected reviveIfOffline(a: AgentState, at: number, live: Live): boolean {
     if (a.status !== 'offline') return false;
     a.endedAt = undefined;
+    a.putAway = undefined;
+    a.left = undefined; // it stays in the person's record, not looked at
     a.status = 'idle';
     a.statusSince = at;
     a.turnOpen = false;
@@ -132,7 +134,9 @@ export class StatusLayer extends RegistryStore {
     a.waiting = undefined;
     a.waitToolId = undefined;
     a.guessFeed = undefined;
-    a.delivery = undefined; // an agent that leaves takes its unseen delivery with it
+    // (v0.1.6) what was not looked at does not go with the session: the person stays with it
+    if (a.kind === 'main' && a.origin !== 'demo' && a.delivery) a.left = a.delivery;
+    a.delivery = undefined;
     a.pendingDeliveryAt = undefined;
     this.setStatus(a, 'offline', at, live);
     a.activity = 'none';

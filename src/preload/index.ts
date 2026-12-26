@@ -49,6 +49,7 @@ const api: OfficeAPI = {
   renameAgent: (agentId, name) => invoke('agents:rename', agentId, name),
   acknowledge: (agentId, at) => invoke('agents:acknowledge', agentId, at),
   getStaff: () => invoke('staff:get'),
+  seenDelivery: (staffId, at) => invoke('staff:seen', staffId, at),
   editStaff: (staffId, patch) => invoke('staff:edit', staffId, patch),
   editDepartment: (departmentId, patch) => invoke('departments:edit', departmentId, patch),
   openDelivery: (ref, path, action) => invoke('delivery:open', ref, path, action),

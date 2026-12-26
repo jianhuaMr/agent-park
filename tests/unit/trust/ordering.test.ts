@@ -444,7 +444,7 @@ describe('signals in any order within the reorder window end in the in-order sta
     expect(idle[1]!.waiting).toBeUndefined();
 
     const ended = by('the session ends');
-    expect(ended[0]).toMatchObject({ status: 'offline', level: 'offline', tools: { b1: 'ok' } });
+    expect(ended[0]).toMatchObject({ status: 'idle', level: 'delivered', tools: { b1: 'ok' } });
     expect(ended[0]!.today).toMatchObject({ deliveries: 1 });
 
     const queued = by('a queued prompt');

@@ -226,6 +226,10 @@ export class RegistryStore {
     }
   }
 
+  protected beforeFirstRun(at: number): boolean {
+    return this.acks !== undefined && at < (this.acks.firstRunAt ?? 0);
+  }
+
   protected feedArrived(a: AgentState, at: number, first = false): void {
     this.feed(a, 'arrived', 'info', at, a.project.name ? { project: a.project.name } : {}, first);
   }

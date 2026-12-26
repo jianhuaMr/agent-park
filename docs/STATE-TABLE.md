@@ -70,7 +70,7 @@
 | `stop.error` | error · error | error · error | error · error | done · delivered | idle · calm | error · error | error · error | ended · offline |
 | `notify.idle` | waiting · waiting | waiting · waiting | waiting · waiting | done · delivered | idle · calm | waiting · waiting | error · error | ended · offline |
 | `notify.other` | waiting · maybeWaiting | waiting · waiting | waiting · maybeWaiting | done · delivered | idle · calm | waiting · maybeWaiting | error · error | ended · offline |
-| `session.end` | ended · offline | ended · offline | ended · offline | ended · offline | ended · offline | ended · offline | ended · offline | ended · offline |
+| `session.end` | ended · offline | ended · offline | ended · offline | idle · delivered | ended · offline | ended · offline | ended · offline | ended · offline |
 | `alive` | working · working | waiting · waiting | waiting · maybeWaiting | done · delivered | idle · calm | working · working | error · error | ended · offline |
 | `progress` | working · working | waiting · waiting | working · working | done · delivered | idle · calm | working · working | error · error | ended · offline |
 | `unknown` | working · working | waiting · waiting | waiting · maybeWaiting | done · delivered | idle · calm | working · unconfirmed | error · error | ended · offline |

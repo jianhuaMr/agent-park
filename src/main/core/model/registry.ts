@@ -16,7 +16,7 @@ import type { NormalizedEvent } from '@shared/events';
 import type { DeliveryItem } from '@shared/delivery';
 import { awayDigestIds, type CollabState } from '@shared/collab';
 import type { AgentState } from './agentState';
-import { DEFAULT_THRESHOLDS, SEEN_DELIVERY_OPEN_MS, type RegistryThresholds } from './config';
+import { DEFAULT_THRESHOLDS, LEFT_KEEP_MS, SEEN_DELIVERY_OPEN_MS, type RegistryThresholds } from './config';
 import type { AgentIdentity, AgentPresence } from './identity';
 import { uniqueDisplayName } from './names';
 import { SessionMachine } from './machine';
@@ -91,7 +91,17 @@ export class AgentRegistry extends SessionMachine {
         else if (!x.revision) this.countPiece(a, x.w, x.piece);
       });
     }
-    for (const a of this.agents.values()) this.markDirty(a);
+    // (v0.1.6) whose session was over before, with a delivery not looked at: still here with it
+    for (const a of this.agents.values()) {
+      if (a.status === 'offline' && a.kind === 'main' && a.origin !== 'demo') {
+        this.staffCall(() => {
+          const d = this.staff?.unseen?.(a.id);
+          // asked for something else since: it is in the person's record, and calls nobody
+          if (d && now - d.at < LEFT_KEEP_MS && (a.lastPromptAt ?? 0) <= d.at) a.left = d;
+        });
+      }
+      this.markDirty(a);
+    }
   }
 
   get isInitialLoadDone(): boolean {
@@ -193,11 +203,14 @@ export class AgentRegistry extends SessionMachine {
     for (const [k, v] of this.seenDeliveries) if (now - v.seenAt >= SEEN_DELIVERY_OPEN_MS) this.seenDeliveries.delete(k);
     const targets = id === 'all' ? [...this.agents.values()] : [this.agents.get(id)].filter((a): a is AgentState => !!a);
     const out: AgentId[] = [];
+    if (id === 'all' && seenAt === undefined) this.staffCall(() => this.staff?.seen?.('all'));
     for (const a of targets) {
-      const d = a.delivery;
+      const d = a.delivery ?? (a.status === 'offline' ? a.left : undefined);
       if (!d) continue;
       if (seenAt !== undefined && d.at > seenAt) continue;
       a.delivery = undefined;
+      a.left = undefined;
+      this.staffCall(() => this.staff?.seen?.(a.id, d.at));
       this.seenDeliveries.set(a.id, { at: d.at, seenAt: now, items: d.items ? [...d.items] : [], demo: a.origin === 'demo' });
       // exactly the cleared turn: isAcked compares a replayed turn's end with `<=`, so it stays seen,
       // while a later turn (even one still being verified) is not marked seen by accident
@@ -216,12 +229,12 @@ export class AgentRegistry extends SessionMachine {
   deliveryFiles(id: AgentId): { items: DeliveryItem[]; demo: boolean } | undefined {
     const a = this.agents.get(id);
     const seen = this.seenDeliveries.get(id);
-    if (seen && (this.clock() - seen.seenAt >= SEEN_DELIVERY_OPEN_MS || (a?.delivery !== undefined && a.delivery.at > seen.at))) {
+    if (seen && (this.clock() - seen.seenAt >= SEEN_DELIVERY_OPEN_MS || ((a?.delivery ?? a?.left) !== undefined && (a?.delivery ?? a?.left)!.at > seen.at))) {
       this.seenDeliveries.delete(id);
       return this.deliveryFiles(id);
     }
     if (!a && !seen) return undefined;
-    return { items: [...(a?.delivery?.items ?? []), ...(seen?.items ?? [])], demo: a?.origin === 'demo' || seen?.demo === true };
+    return { items: [...((a?.delivery ?? a?.left)?.items ?? []), ...(seen?.items ?? [])], demo: a?.origin === 'demo' || seen?.demo === true };
   }
 
   /**
@@ -245,6 +258,14 @@ export class AgentRegistry extends SessionMachine {
     }
     if (identity) a.identity = { ...identity };
     else a.identity = undefined;
+    this.markDirty(a);
+  }
+
+  /** (v0.1.6) somebody else is this person now: its delivery stays in the person's record, not looked at */
+  giveUpPlace(id: AgentId): void {
+    const a = this.agents.get(id);
+    if (!a?.left || a.status !== 'offline') return;
+    a.left = undefined;
     this.markDirty(a);
   }
 

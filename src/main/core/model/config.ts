@@ -117,6 +117,8 @@ export interface AgentRegistryOptions {
 
 /** (WP8) What the registry needs from the acknowledgement store (see core/acks.ts). */
 export interface DeliveryAcks {
+  /** (v0.1.6) turns that ended before the app was first started count as seen */
+  readonly firstRunAt?: number;
   /** a turn of `sessionId` that ended at `endedAt` was already seen by the user */
   isAcked(sessionId: string, endedAt: number): boolean;
   /** the user saw `sessionId`'s turns up to `at` */
@@ -136,5 +138,8 @@ export const DELIVERY_TEXT_MAX = 4000;
 /** (WP10) candidate paths remembered per unit of work and source */
 export const WORK_CANDIDATES_MAX = 200;
 export const DELIVERY_KEEP_MS = DELIVERY_KEEP_HOURS * 3_600_000;
+/** (v0.1.6) how long somebody whose session is over stays with a delivery nobody has looked at */
+export const LEFT_KEEP_MS = 48 * 3_600_000;
+
 /** (WP10) how long the files of an acknowledged delivery stay openable from its card (§2.5) */
 export const SEEN_DELIVERY_OPEN_MS = 12 * 3_600_000;

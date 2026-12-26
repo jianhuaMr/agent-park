@@ -296,6 +296,7 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
     },
     // (WP12) the synthetic demo directory, live: edits apply in memory and push `staff:update`
     getStaff: async () => staffMock.directory(),
+    seenDelivery: async () => {},
     editStaff: async (staffId, patch) => {
       await delay(80);
       return staffMock.editStaff(staffId, patch);

@@ -90,6 +90,15 @@ export interface StaffFile {
 }
 
 export const RECENT_MAX = 10;
+/** (v0.1.6) deliveries nobody has looked at are kept beyond that, so many and so long */
+export const UNSEEN_MAX = 50;
+export const UNSEEN_KEEP_MS = 7 * 86_400_000;
+const TEXT_MAX = 4000;
+
+/** newest first: the last `RECENT_MAX`, and with them everything not looked at */
+export function keepRecent(list: readonly DeliveryRecord[]): DeliveryRecord[] {
+  return list.filter((r, i) => i < RECENT_MAX || (r.unseen && i < UNSEEN_MAX));
+}
 export const SUMMARY_MAX = 200;
 export const NAME_MAX = 40;
 export const TITLE_MAX = 40;
@@ -153,6 +162,17 @@ function sanitizeRecord(v: unknown): DeliveryRecord | undefined {
   if (summary) r.summary = summary;
   const items = sanitizeItems(v.items);
   if (items) r.items = items;
+  const by = text(v.by, ID_MAX);
+  if (by) r.by = by;
+  for (const k of ['durationSec', 'edits', 'commands'] as const) {
+    const n = v[k];
+    if (typeof n === 'number' && Number.isFinite(n) && n >= 0) r[k] = n;
+  }
+  if (v.unseen === true) {
+    r.unseen = true;
+    if (v.shelved === true) r.shelved = true;
+    if (typeof v.text === 'string' && v.text) r.text = v.text.slice(0, TEXT_MAX);
+  }
   return r;
 }
 
@@ -204,7 +224,7 @@ function sanitizeStaff(v: unknown, deptIds: ReadonlySet<string>): StoredStaff | 
       : [],
     tasksDone: count(v.tasksDone),
     kindCounts: {},
-    recent: Array.isArray(v.recent) ? v.recent.map(sanitizeRecord).filter((r): r is DeliveryRecord => !!r).slice(0, RECENT_MAX) : []
+    recent: Array.isArray(v.recent) ? keepRecent(v.recent.map(sanitizeRecord).filter((r): r is DeliveryRecord => !!r)) : []
   };
   if (kind === 'intern') s.internType = text(v.internType, TYPE_MAX) ?? 'general-purpose';
   const customName = label(v.customName, NAME_MAX);
