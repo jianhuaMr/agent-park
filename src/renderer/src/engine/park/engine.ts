@@ -659,18 +659,17 @@ export class ParkEngine implements OfficeEngine {
     this.how.share = 1;
     this.softLeft = 0;
     this.h = h;
+    // (asked before the new size counts: an island that is whole in it is brought to its middle, and nobody did that)
+    const was = this.opened;
+    if (was && (Object.keys(was) as (keyof ViewPose)[]).some((k) => this.orbit.pose[k] !== was[k])) this.firstLook = false;
     this.orbit.resize(w, h, dpr);
     // a page that is not laid out yet has no size to be so many times as large as
     if (this.firstLook && w > 1 && h > 1) {
       const { orbit } = this;
-      const was = this.opened;
       // it goes with the size of the window until somebody looks elsewhere
-      if (was && (Object.keys(was) as (keyof ViewPose)[]).some((k) => orbit.pose[k] !== was[k])) this.firstLook = false;
-      else {
-        orbit.pose = { ...orbit.pose, scale: 'auto' };
-        orbit.pose = { ...orbit.pose, x: OPENING.x, z: OPENING.z, scale: orbit.scale * OPENING.nearer };
-        this.opened = orbit.pose;
-      }
+      orbit.pose = { ...orbit.pose, scale: 'auto' };
+      orbit.pose = { ...orbit.pose, x: OPENING.x, z: OPENING.z, scale: orbit.scale * OPENING.nearer };
+      this.opened = orbit.pose;
     }
     this.refit();
     this.paint(true);

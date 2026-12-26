@@ -673,10 +673,11 @@ describe('pictures a second', () => {
     late.e.resize();
     expect(late.e.getScale()).toBeCloseTo(p.e.getScale(), 5);
     // it grows with its window as long as nobody has looked elsewhere …
-    const small = new Park({ opening: true }, fakeCanvas(new Map(), 960, 600));
+    const small = new Park({ opening: true }, fakeCanvas(new Map(), 944, 520));
     Object.assign(small.canvas, { clientWidth: 1424, clientHeight: 861 });
     small.e.resize();
     expect(small.e.getScale()).toBeCloseTo(p.e.getScale(), 5);
+    expect(small.e.getPose()).toEqual(p.e.getPose());
     // … and stays what somebody made of it
     small.e.setPose({ scale: small.e.getScale() * 1.2 }, 0);
     const own = small.e.getScale();
