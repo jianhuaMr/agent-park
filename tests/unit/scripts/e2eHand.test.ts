@@ -50,7 +50,7 @@ beforeEach(() => {
   Object.assign(park, { looks: 0, asked: false, again: false, orbit: { home: true, busy: false, w: 1500, h: 1050 } });
   vi.stubGlobal('devicePixelRatio', 1.5);
   vi.stubGlobal('document', { querySelector: () => park.canvas });
-  vi.stubGlobal('__aoEngine', { orbit: park.orbit, getPose: () => ({ yaw: 0, pitch: 0.6, scale: 'auto', x: 0, z: 0 }) });
+  vi.stubGlobal('__aoEngine', { orbit: park.orbit, resetView: () => {}, getPose: () => ({ yaw: 0, pitch: 0.6, scale: 'auto', x: 0, z: 0 }) });
   return () => vi.unstubAllGlobals();
 });
 

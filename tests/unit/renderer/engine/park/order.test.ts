@@ -674,6 +674,8 @@ describe('a place to sit', () => {
     w.until(() => sits(w), 40);
     w.set([of('a', 'a0'), of('a', 'a1', { ...waiting, statusSince: w.now })]);
     w.until(() => w.a('a1').spot?.id.startsWith('ask') === true, 30);
+    // they have turned round by then
+    w.run(0.5);
     const a = w.a('a1');
     expect(dist(a, w.me)).toBeLessThan(2.2);
     expect(dist(a, w.me)).toBeGreaterThan(0.6);

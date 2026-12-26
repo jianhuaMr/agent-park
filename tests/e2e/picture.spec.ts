@@ -8,7 +8,7 @@
  * (helpers.ts). No milliseconds are judged here.
  */
 import type { Page } from '@playwright/test';
-import { atRest, backHome, CANVAS, expectNothingPainted, expectPicture, FRONT_PITCH, openPark, PAINTED, paints, turnAway, viewOf, type EngineLike } from './hand';
+import { atRest, backHome, CANVAS, expectNothingPainted, expectPicture, FRONT_PITCH, fromFront, openPark, PAINTED, paints, turnAway, viewOf, type EngineLike } from './hand';
 import { collectPageErrors, expect, launchApp, requestedArgs, sceneState, setWindowSize, test, waitForUi, type LaunchedApp } from './helpers';
 
 /** different colours in the middle of the window as the system would show it, not only in the canvas */
@@ -55,8 +55,14 @@ test('the picture is there right after the start, untouched; also at the second 
   await expectPicture(page, 'painted without a hand on it');
   await expect.poll(() => coloursOnScreen(first), { timeout: 10_000, message: 'and shown by the window' }).toBeGreaterThan(PAINTED);
   const v = await atRest(page);
-  expect(v).toMatchObject({ home: true, scale: 'auto' });
+  // the first look: from the front, closer than the whole island
+  expect(v.home).toBe(false);
   expect(v.pitch).toBeCloseTo(FRONT_PITCH, 1);
+  expect(Math.abs(fromFront(v.yaw))).toBeLessThan(0.1);
+  const opening = (await sceneState(page))!.zoom;
+  await page.getByRole('button', { name: '回到主视角' }).click();
+  expect(await backHome(page)).toMatchObject({ home: true, scale: 'auto' });
+  expect(opening / (await sceneState(page))!.zoom).toBeCloseTo(1.45, 1);
   expect(await everybodyInPicture(page)).toBe(true);
   expect(pageErrors).toEqual([]);
   await first.close();

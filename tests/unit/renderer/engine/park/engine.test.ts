@@ -30,7 +30,7 @@ interface Seen {
   yaw: number;
   fade: number;
 }
-const card = vi.hoisted(() => ({ slow: 0, made: 0, freed: [] as unknown[], pictures: [] as unknown[] }));
+const card = vi.hoisted(() => ({ slow: 0, made: 0, freed: [] as unknown[], pictures: [] as unknown[] , sway: null as Float32Array | null}));
 vi.mock('../../../../../src/renderer/src/engine/park/render/gpu', () => ({
   Gpu: class {
     canvas = { width: 1, height: 1 };
@@ -48,7 +48,8 @@ vi.mock('../../../../../src/renderer/src/engine/park/render/gpu', () => ({
       return () => performance.now() - at >= card.slow;
     }
     destroy(): void {}
-    render(w: number, h: number, _: unknown, list: readonly Drawable[], how: { unseen?: boolean }): { w: number; h: number } {
+    render(w: number, h: number, _: unknown, list: readonly Drawable[], how: { unseen?: boolean; sway?: Float32Array | null }): { w: number; h: number } {
+      if (!how.unseen) card.sway = how.sway ? how.sway.slice() : null;
       if (!how.unseen) card.pictures.push(list.map((d): Seen => ({ of: d, mesh: d.mesh, person: d.bones !== undefined, x: d.model[12]!, z: d.model[14]!, yaw: Math.atan2(d.model[8]!, d.model[10]!), fade: d.fade ?? 0 })));
       return { w, h };
     }
@@ -76,9 +77,9 @@ afterEach(() => {
 /** a park with a clock of its own, 60 pictures a second */
 class Park {
   readonly e: ParkEngine;
-  constructor(o: { widget?: boolean; reducedMotion?: boolean; focusMode?: boolean; maxFps?: number; leaveMinutes?: number; pointerInput?: boolean; playsUnfocused?: boolean } = {}) {
+  constructor(o: { opening?: boolean; widget?: boolean; reducedMotion?: boolean; focusMode?: boolean; maxFps?: number; leaveMinutes?: number; pointerInput?: boolean; playsUnfocused?: boolean } = {}, readonly canvas = fakeCanvas(new Map(), 1424, 861)) {
     const { widget, ...rest } = o;
-    this.e = new ParkEngine({ canvas: fakeCanvas(new Map(), 1424, 861), scene: widget ? 'widget' : 'office', locale: 'en', pointerInput: false, ...rest } as never);
+    this.e = new ParkEngine({ canvas, scene: widget ? 'widget' : 'office', locale: 'en', pointerInput: false, ...rest } as never);
     open.push(this.e);
   }
   async run(sec: number, each?: () => void): Promise<void> {
@@ -661,6 +662,39 @@ describe('pictures a second', () => {
     await p.run(1);
     expect(p.e.sim.moving).toBe(true);
     expect(card.pictures.length - n).toBe(60);
+  });
+
+  it('opens closer to the middle than the whole island is seen from, also when the page is laid out later; back is the whole island', async () => {
+    const whole = new Park();
+    const p = new Park({ opening: true });
+    expect(p.e.getScale() / whole.e.getScale()).toBeCloseTo(1.45, 5);
+    const late = new Park({ opening: true }, fakeCanvas(new Map(), 0, 0));
+    Object.assign(late.canvas, { clientWidth: 1424, clientHeight: 861 });
+    late.e.resize();
+    expect(late.e.getScale()).toBeCloseTo(p.e.getScale(), 5);
+    p.e.resetView();
+    await p.run(4);
+    expect(p.e.getScale()).toBeCloseTo(whole.e.getScale(), 5);
+  });
+  it('a breath of wind moves the crowns and the pond, in no more pictures than somebody at work gets; before and after it they are as they were built', async () => {
+    const p = new Park();
+    p.e.setAgents([at('x')]);
+    await p.run(1);
+    expect(card.sway).toBeNull();
+    const { wind } = p.e.sim.plays;
+    (wind as unknown as { from: number }).from = p.e.sim.t;
+    expect(wind.blows).toBe(true);
+    let far = 0;
+    const n = card.pictures.length;
+    await p.run(2, () => (far = Math.max(far, ...(card.sway ?? [0]).filter((_, i) => i % 4 === 0))));
+    expect(card.pictures.length - n).toBeGreaterThan(20);
+    expect(card.pictures.length - n).toBeLessThan(28);
+    expect(far).toBeGreaterThan(0.03);
+    expect(far).toBeLessThan(0.6);
+    for (let i = 0; i < 10 && wind.blows; i++) await p.run(1);
+    await p.run(1);
+    expect(wind.blows).toBe(false);
+    expect(card.sway).toBeNull();
   });
 
   it('the small island under a hand: every one of the display, from the first pull until it has run out', async () => {

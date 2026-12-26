@@ -359,7 +359,9 @@ export async function openPark(o: LaunchOptions & { demo?: boolean } = {}): Prom
   await expect.poll(async () => (await personOf(page, '@me'))?.spot ?? null, { timeout: 20_000 }).not.toBeNull();
   if (demo) await expect.poll(async () => (await sceneState(page))?.people.length ?? 0, { timeout: 20_000 }).toBeGreaterThanOrEqual(6);
   expect((await sceneState(page))!.reducedMotion).toBe(false);
-  await atRest(page);
+  // the first look is closer (picture.spec.ts); here all begins with the main view
+  await page.evaluate(() => (globalThis as unknown as { __aoEngine: { resetView(): void } }).__aoEngine.resetView());
+  await backHome(page);
   return { app, page };
 }
 

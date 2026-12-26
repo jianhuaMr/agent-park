@@ -138,8 +138,14 @@ test('the park: fitted, selection both ways, hover, follow, zoom, reduced motion
   // not blank, and all of the park is in the window
   const stats = await canvasStats(page, '[data-testid="office-canvas"]');
   expect(stats.variance).toBeGreaterThan(200);
+  // the first look is closer to the middle; the main view is the whole island
+  const first = (await sceneState(page))!;
+  expect(first).toMatchObject({ auto: false, paused: false });
+  await page.getByRole('button', { name: '回到主视角' }).click();
+  await backHome(page);
   const st = (await sceneState(page))!;
   expect(st).toMatchObject({ auto: true, paused: false });
+  expect(first.zoom / st.zoom).toBeCloseTo(1.45, 1);
   expect(st.people.some((p) => p.id === '@me')).toBe(true);
   const canvas = (await page.getByTestId('office-canvas').boundingBox())!;
   // (a session whose person is not known yet waits outside the gate for a moment)
