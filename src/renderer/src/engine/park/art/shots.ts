@@ -49,8 +49,9 @@ export function portraitShot(a: Appearance): Shot {
   pose[P.headY] = 0;
   pose[P.blink] = 1;
   const tail = a.hairStyle === 'ponytail';
-  const wide = tail || a.hairStyle === 'curly' || a.accessory === 'headphones' || a.accessory === 'cap';
-  const span = tall(a) ? 0.86 : wide ? 0.8 : 0.76;
+  const curls = a.hairStyle === 'curly';
+  const wide = tail || a.accessory === 'headphones' || a.accessory === 'cap';
+  const span = tall(a) ? 0.86 : curls ? 0.84 : wide ? 0.8 : 0.76;
   return { pose, cam: { yaw: -0.4, elev: 0.16, x: tail ? 0.045 : 0, y: STAND + (tall(a) ? 0.7 : 0.655), span }, table: false, ghost: 0 };
 }
 

@@ -492,7 +492,7 @@ export class Plays {
     // nobody watches: whoever was on the way stands
     if (this.h.halting && !a.spot) return 'stand';
     if (p?.kind === 'photo') return p.pose;
-    if (p?.kind === 'deliver') return p.part === 3 ? 'cheer' : p.part === 2 ? 'stand' : p.part ? 'putDown' : 'carry';
+    if (p?.kind === 'deliver') return p.part === 3 ? (earned(a.snap) ? 'cheer' : 'nod') : p.part === 2 ? 'stand' : p.part ? 'putDown' : 'carry';
     // (they look over to the basket first, and are still where they were)
     if (p?.kind === 'picnic') return p.part === 1 ? 'eat' : a.spot && a.spot.seat !== 'stand' ? 'rest' : 'stand';
     if (p?.kind === 'pastime') return a.spot && p.part ? p.doing!.pose : 'stand';
@@ -579,19 +579,17 @@ export class Plays {
         if (p.part === 1) {
           if (s >= PUT_AT && !this.pile.has(a.id)) this.handOver(a);
           if (s < PUT_S) break;
-          // it was a long piece of work
-          if (earned(a.snap)) {
-            p.part = 2;
-            p.at = this.h.t;
-            break;
-          }
+          // here you are; and a small fist, if it was a long piece of work
+          p.part = 2;
+          p.at = this.h.t;
+          break;
         } else if (p.part === 2) {
           // with the back to whoever looks nobody would see it: first they turn round
           if (Math.abs(turn(a.yaw, this.viewer)) > CHEER_FACES && s < CHEER_TURN_S) break;
           p.part = 3;
           p.at = this.h.t;
           break;
-        } else if (s < ONCE.cheer) break;
+        } else if (s < (earned(a.snap) ? ONCE.cheer : ONCE.nod)) break;
         this.end(a);
         this.h.head(a);
         break;

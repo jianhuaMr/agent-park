@@ -100,15 +100,15 @@ describe('ten minutes and more in the park', () => {
     }, 1 / 20);
     for (const b of l.begun) kinds.set(b.what, (kinds.get(b.what) ?? 0) + 1);
     const mean = l.gaps.reduce((s, g) => s + g, 0) / l.gaps.length;
-    expect(mean).toBeGreaterThanOrEqual(20_000);
-    expect(mean).toBeLessThanOrEqual(40_000);
+    expect(mean).toBeGreaterThanOrEqual(18_000);
+    expect(mean).toBeLessThanOrEqual(34_000);
     went.steps += steps;
     went.moving += moving;
   }, 120_000);
-  it('most of the time nobody and nothing goes anywhere', () => {
+  it('with the pointer over the picture there is a good deal of coming and going, and still time in which there is none', () => {
     // over all of them: from one afternoon to the next it differs by a tenth and more
     expect(went.steps).toBeGreaterThan(70_000);
-    expect(went.moving / went.steps).toBeLessThan(0.5);
+    expect(went.moving / went.steps).toBeLessThan(0.62);
   });
   it('there is a bit of everything, and no one thing outdoes the rest', () => {
     const n = [...kinds.values()].reduce((s, k) => s + k, 0);

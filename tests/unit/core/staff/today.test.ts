@@ -148,7 +148,8 @@ describe('the rules', () => {
 
 const REPO = '/work/demo-docs';
 const dirs: string[] = [];
-const services: StaffService[] = [];
+/** whatever still writes into the folder of a test: it is done before the folder goes */
+const services: { dispose(): Promise<void> }[] = [];
 afterEach(async () => {
   for (const s of services.splice(0)) await s.dispose();
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
@@ -178,7 +179,7 @@ async function boot(ud: string, clock: FakeClock, replay: Ev[] = [], readFile?: 
     recoverDelaysMs: [5],
     log: () => {}
   });
-  services.push(staff);
+  services.push(staff, acks);
   let checked = 0;
   const reg = new AgentRegistry({
     now: clock.now,

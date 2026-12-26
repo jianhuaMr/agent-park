@@ -104,8 +104,9 @@ describe('the look from afar', () => {
       // how far the middle of a side is from the round thing it stands for
       const flat = (n: number): number => r * (1 - Math.cos(Math.PI / n)) * NEARBY;
       const n = sides(AFAR);
-      expect(flat(n), `${r} m`).toBeLessThan(0.8);
-      if (n > 5) expect(flat(n - 1), `${r} m`).toBeGreaterThan(0.7);
+      expect(flat(n), `${r} m`).toBeLessThan(0.4);
+      // … but eight, or one sees them in the smallest things
+      if (n > 8) expect(flat(n - 1), `${r} m`).toBeGreaterThan(0.33);
       expect(n, `${r} m`).toBeLessThan(sides(0));
     }
   });
@@ -117,14 +118,19 @@ describe('the look from afar', () => {
     }
     return o;
   };
-  const paints = (v: Float32Array): string => [...new Set(Array.from({ length: v.length / VERT }, (_, i) => [...v.subarray(i * VERT + 9, i * VERT + 12), v[i * VERT + 14], v[i * VERT + 15]].join()))].sort().join(' ');
+  const paints = (v: Float32Array): string => [...new Set(Array.from({ length: v.length / VERT }, (_, i) => [...v.subarray(i * VERT + 9, i * VERT + 12), Math.floor(v[i * VERT + 14]!), v[i * VERT + 15]].join()))].sort().join(' ');
   it('shows the same things in the same colours at the same places, with far fewer triangles', () => {
     const all: [string, MeshData, number][] = [['still', sceneryMesh(PARK_MAP), 0.75], ['widget', sceneryMesh(WIDGET_MAP), 0.8]];
     crownMeshes(PARK_MAP).forEach((c, i) => all.push([`crown ${i}`, joined(c.mesh, c.hang), 0.75]));
     for (const seed of [1, 7, 23, 40]) all.push([`person ${seed}`, personMesh(appearanceFor(seed)), 0.7]);
     for (const [name, d, share] of all) {
       expect(d.afar!.length / d.verts.length, name).toBeLessThan(share);
-      expect(paints(d.afar!), name).toBe(paints(d.verts));
+      if (!name.startsWith('person')) expect(paints(d.afar!), name).toBe(paints(d.verts));
+      else {
+        // their clothes go softly from one shade into the next: between other corners there are other shades of them
+        const [far, near] = [d.afar!, d.verts].map((v) => paints(v).split(' ').map((p) => p.split(',').map(Number)));
+        for (const p of far!) expect(near!.some((q) => q[3] === p[3] && q[4] === p[4] && [0, 1, 2].every((k) => Math.abs(q[k]! - p[k]!) < 0.03)), `${name} ${p.join()}`).toBe(true);
+      }
       box(d.afar!).forEach((x, i) => expect(Math.abs(x - box(d.verts)[i]!), `${name} ${i}`).toBeLessThan(0.03));
     }
   });

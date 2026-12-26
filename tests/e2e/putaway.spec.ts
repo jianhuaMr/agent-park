@@ -149,7 +149,8 @@ for (const way of ['hidden', 'minimised'] as const) {
     const before = await workIn(page, began, away);
     const meanwhile = await workIn(page, away, back);
     console.log(`[park] ${way} for 60 s with ${(await agentsOf(page)).length} people: ${meanwhile.pictures} pictures, ${meanwhile.park} calls to the graphics card for the park, ${meanwhile.other} for faces`);
-    expect(Math.min(before.pictures, before.park), 'the notes themselves work').toBeGreaterThan(20);
+    // (where a picture takes tenths of a second the way of the camera has about ten)
+    expect(Math.min(before.pictures, before.park), 'the notes themselves work').toBeGreaterThan(5);
     expect(meanwhile).toMatchObject({ pictures: 0, park: 0 });
     await expect.poll(async () => (await workIn(page, back, Infinity)).pictures, { timeout: 3_000, message: 'painted at once' }).toBeGreaterThan(0);
     // whoever was on the way has arrived, and nobody is anywhere but on the lawn

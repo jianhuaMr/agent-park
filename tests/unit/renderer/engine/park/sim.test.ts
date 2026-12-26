@@ -147,10 +147,11 @@ describe('park poses', () => {
     const snap = agent('a');
     expect(poseFor({ kind: 'agent', snap, level: 'unconfirmed' }, 'table')).toBe('still');
     expect(poseFor({ kind: 'agent', snap, level: 'waiting' }, 'stand')).toBe('raise');
+    expect(poseFor({ kind: 'agent', snap, level: 'maybeWaiting' }, 'stand')).toBe('mayAsk');
   });
   it('gives finite bones for every pose and seat', () => {
     const b = new Float32Array(16 * MAX_BONES);
-    for (const n of ['stand', 'walk', 'type', 'think', 'read', 'raise', 'error', 'hold', 'still', 'rest', 'nap', 'mug'] as PoseName[])
+    for (const n of ['stand', 'walk', 'type', 'think', 'read', 'raise', 'raiseOn', 'mayAsk', 'nod', 'exhale', 'error', 'hold', 'still', 'rest', 'nap', 'mug'] as PoseName[])
       for (const seat of ['stand', 'bench', 'table', 'ground'] as const) {
         setBones(b, poseAt(newPose(), n, seat, 3.3, 1.2, 0.4));
         expect(b.every(Number.isFinite)).toBe(true);

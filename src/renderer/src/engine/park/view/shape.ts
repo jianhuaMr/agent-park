@@ -103,5 +103,8 @@ function slice(y0: number, l: readonly number[]): Slice {
   const own = far.slice();
   for (let k = 0; k < SIDES; k++)
     for (let n = 1; !far[k] && n < SIDES; n++) far[k] = Math.max(own[(k + n) % SIDES]!, own[(k + SIDES - n) % SIDES]!);
+  // … and one that lies inside of its neighbours is no notch in it
+  const all = far.slice();
+  for (let k = 0; k < SIDES; k++) far[k] = Math.max(all[k]!, Math.min(all[(k + 1) % SIDES]!, all[(k + SIDES - 1) % SIDES]!));
   return { y0, y1: y0 + STEP, x, z, far };
 }

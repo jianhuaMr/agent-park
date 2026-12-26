@@ -29,14 +29,16 @@ import { SoundFx } from '../sound';
 import { P, setBones } from './art/person';
 import { photoCardMesh } from './art/photoCard';
 import { PROP_TINTS, propMesh } from './art/props';
-import { crownMeshes, joined, PHOTO_LINE, sceneryMesh, shutMesh } from './art/scenery';
+import { bodies } from './art/figure';
+import { afloatMeshes, crownMeshes, joined, PHOTO_LINE, sceneryMesh, shutMesh } from './art/scenery';
 import { atOnce, later, nextPicture, whenIdle, type Chore } from './later';
 import { lookKey, personModel, personNow } from './people';
 import { parkAvatar, onPeople } from './portrait';
 import { MAX_BONES } from './render/bones';
 import { Gpu, type Drawable, type GpuMesh, type Shown, type ViewState } from './render/gpu';
 import { clamp, trs, turn, type M4 } from './render/math';
-import type { MeshData } from './render/mesher';
+import { VERT, type MeshData } from './render/mesher';
+import { BLOWS } from './sim/wind';
 import type { Packed } from './render/pack';
 import { leavesAt } from './sim/leave';
 import { PHOTO_PITCH_MIN } from './sim/photo';
@@ -96,6 +98,8 @@ const SPARSE_MS = 60;
 const SHARPEN = 0.25;
 /** after a pause the first step is no longer than one picture; and a hitch is not made up for (s) */
 const HITCH = 0.05;
+/** … but where every picture takes tenths of a second, that much: a way of two seconds would take forty of them, and ten seconds */
+const CRAWL = 0.25;
 /** the size chosen by a button of the page, per second */
 const STEP_RATE = 15;
 /** … of the way after the group of the photo while the island comes to rest: it is over soon after that, and the shutter opens */
@@ -186,6 +190,22 @@ const NOTICE_MS = 1500;
 /** neither somebody nor something: the lawn, or beside the island */
 const bare = (on: Met): boolean => on === 'ground' || on === 'beside';
 
+/** the top of a crown gives way to the wind by so much of its height; what lies on the water by so many metres */
+const SWAYS = 0.022;
+const DRIFTS = 0.055;
+const heights = (d: MeshData): [number, number] => {
+  let [lo, hi] = [Infinity, -Infinity];
+  for (let i = 1; i < d.verts.length; i += VERT) {
+    lo = Math.min(lo, d.verts[i]!);
+    hi = Math.max(hi, d.verts[i]!);
+  }
+  return [lo, hi];
+};
+const middle = (d: MeshData): [number, number] => (d.verts.length ? [d.verts[0]!, d.verts[2]!] : [d.lines[0]!, d.lines[2]!]);
+
+/** the first look: between the pond and the tables, that many times as large as with the whole island in sight */
+const OPENING = { x: 0.5, z: 0.1, nearer: 1.45 } as const;
+
 export class ParkEngine implements OfficeEngine {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
@@ -194,6 +214,8 @@ export class ParkEngine implements OfficeEngine {
   readonly sim: ParkSim;
   readonly orbit: Orbit;
   private readonly veils: Veils;
+  /** the projects' boards in this picture */
+  private readonly posts: Sign[] = [];
   private readonly tags: Tags;
   /** models of the small things, by kind and colour */
   private readonly propGpu = new Map<Prop['kind'], GpuMesh[]>();
@@ -379,6 +401,7 @@ export class ParkEngine implements OfficeEngine {
       this.listen(window, 'blur', () => this.watch(false));
       this.watch();
     }
+    this.firstLook = !!opts.opening && !this.widget && typeof this.scaleOpt !== 'number';
     this.resize();
     if (typeof this.scaleOpt === 'number') this.orbit.pose = { ...this.orbit.pose, scale: this.scaleOpt };
   }
@@ -397,9 +420,16 @@ export class ParkEngine implements OfficeEngine {
     if (on === this.sim.watching) return;
     this.sim.live(on, this.breath.behind);
     const now = this.now();
-    if (!on) this.away = now;
+    if (!on) {
+      this.away = now;
+      // the park stands still from here on: what is on its way is heard now
+      const coming = this.sim.plays.pile.list.filter((f) => !f.placed && !this.told.has(f.id));
+      for (const f of coming) this.told.add(f.id);
+      if (coming.length) this.sound.setDown(performance.now());
+    }
     // back after a long time: somebody waves
     else if (this.away !== null && now - this.away >= AWAY_LONG_MS) this.sim.welcome(this.viewer);
+    this.listenTo();
     this.wake();
   }
   /** since when nobody watches (epoch ms); null: that never was */
@@ -412,7 +442,17 @@ export class ParkEngine implements OfficeEngine {
   /** the graphics card has the models of the island from here on, and nobody else: tens of MB. A card that lost them gets them made again */
   private upload(crowns = crownMeshes(this.sim.map).map((c) => joined(c.mesh, c.hang))): void {
     const { A, B, e } = this.sim.map;
-    this.gpu.setStill(sceneryMesh(this.sim.map), this.widget ? 5 : 14.5, [A, B, 2 / e], crowns, shutMesh(this.sim.map));
+    const afloat = afloatMeshes(this.sim.map);
+    this.gpu.setStill(sceneryMesh(this.sim.map), this.widget ? 5 : 14.5, [A, B, 2 / e], [...crowns, ...afloat], shutMesh(this.sim.map));
+    // while the models are at hand: to make them again for the first wind would take a quarter of a second
+    this.loose = [
+      ...crowns.map((d, i) => {
+        const [foot, top] = heights(d);
+        const c = crownMeshes(this.sim.map)[i]!;
+        return [c.x, c.z, SWAYS * top, foot, 1 / (top - foot)] as const;
+      }),
+      ...afloat.map((d, i) => (i ? [...middle(d), DRIFTS, -1, 1] as const : [...middle(d), DRIFTS * 7, -20, 0] as const))
+    ];
     this.propGpu.clear();
     this.photoGpu.clear();
   }
@@ -422,20 +462,39 @@ export class ParkEngine implements OfficeEngine {
   setAgents(agents: AgentSnapshot[]): void {
     this.agents = agents;
     this.ready = true;
-    this.hear();
+    const done = this.hear();
     this.sync();
+    // whoever brings something is heard when it lies on the table (`landing`)
+    if (done.some((id) => !this.brings(id))) this.sound.setDown(performance.now());
+    this.landing();
   }
   /** the office's sounds, for the same moments; what was already so when the park opened is silent */
-  private hear(): void {
+  private hear(): AgentId[] {
+    const done: AgentId[] = [];
     const was = this.heard;
     this.heard = new Map(this.agents.map((a) => [a.id, a.status]));
-    if (!was) return;
+    if (!was) return done;
     for (const a of this.agents) {
       const s = was.get(a.id);
       if (s === undefined || s === a.status) continue;
       if (a.status === 'waiting') this.sound.ping(performance.now());
-      else if (a.status === 'done') this.sound.chime(performance.now());
+      else if (a.status === 'done') done.push(a.id);
     }
+    return done;
+  }
+  /** somebody still has a folder to bring */
+  private brings(id: AgentId): boolean {
+    return this.sim.plays.pile.list.some((f) => f.id === id && !f.placed);
+  }
+  /** nobody was there any more when these came to lie on the table: they were heard before */
+  private readonly told = new Set<AgentId>();
+  /** a folder came to lie on the table */
+  private landing(): void {
+    const { landed } = this.sim.plays.pile;
+    let news = false;
+    for (const id of landed) if (!this.told.delete(id)) news = true;
+    landed.length = 0;
+    if (news) this.sound.setDown(performance.now());
   }
   setStats(_: OfficeStats): void {}
   setStaff(dir: StaffDirectory): void {
@@ -587,6 +646,9 @@ export class ParkEngine implements OfficeEngine {
 
   // ------------------------------------------------------------------ view
 
+  /** the first look is still to come, or nobody has looked elsewhere since */
+  private firstLook = false;
+  private opened: ViewPose | null = null;
   resize(): void {
     if (this.destroyed) return;
     const dpr = Math.max(1, window.devicePixelRatio || 1);
@@ -599,7 +661,18 @@ export class ParkEngine implements OfficeEngine {
     this.how.share = 1;
     this.softLeft = 0;
     this.h = h;
+    // (asked before the new size counts: an island that is whole in it is brought to its middle, and nobody did that)
+    const was = this.opened;
+    if (was && (Object.keys(was) as (keyof ViewPose)[]).some((k) => this.orbit.pose[k] !== was[k])) this.firstLook = false;
     this.orbit.resize(w, h, dpr);
+    // a page that is not laid out yet has no size to be so many times as large as
+    if (this.firstLook && w > 1 && h > 1) {
+      const { orbit } = this;
+      // it goes with the size of the window until somebody looks elsewhere
+      orbit.pose = { ...orbit.pose, scale: 'auto' };
+      orbit.pose = { ...orbit.pose, x: OPENING.x, z: OPENING.z, scale: orbit.scale * OPENING.nearer };
+      this.opened = orbit.pose;
+    }
     this.refit();
     this.paint(true);
     this.wake();
@@ -631,7 +704,10 @@ export class ParkEngine implements OfficeEngine {
       this.less.chosen = o.reducedMotion;
       this.settle();
     }
-    if (o.sound !== undefined) this.sound.enabled = o.sound;
+    if (o.sound !== undefined) {
+      this.sound.enabled = o.sound;
+      this.listenTo();
+    }
     if (o.focusMode !== undefined) this.focusMode = o.focusMode;
     if (o.leaveMinutes !== undefined && o.leaveMinutes !== this.leaveMinutes) {
       this.leaveMinutes = o.leaveMinutes;
@@ -928,7 +1004,7 @@ export class ParkEngine implements OfficeEngine {
     const there = this.group.filter((a) => !a.outside);
     // while the whole island is in the window it is whole on the card as well; a little closer that is over
     const most = this.orbit.fitOn(w, h) * Math.max(1, this.view.scale / this.orbit.fit()) ** 3;
-    return { view: photoFrame(there, this.view, this.w, this.h, w, h, most), list: this.things(), how: { thin: this.veils.thin, paper: PAPER } };
+    return { view: photoFrame(there, this.view, this.w, this.h, w, h, most), list: this.things(), how: { thin: this.veils.thin, paper: PAPER, sway: this.sim.blows ? this.swaying().slice() : null } };
   }
   photo(w: number, h: number): HTMLCanvasElement | null {
     if (this.gpu.lost) return null;
@@ -1100,6 +1176,7 @@ export class ParkEngine implements OfficeEngine {
       this.sent.cancel();
       this.putDown();
     }
+    this.listenTo();
     this.wake();
   }
   /** pictures a second that whatever moves by itself never goes beyond on the widget and the second screen; the island itself may. The main window has no such number */
@@ -1164,7 +1241,7 @@ export class ParkEngine implements OfficeEngine {
     const begun = this.wishedAt ? Math.max((ts - this.wishedAt) / 1000, refresh / 2) : refresh;
     // what is on its way at a slower rate goes on by the time that passed, or it would come late
     // … or, where pictures are rare, take five more of them after all has come to rest
-    const flow = Math.min(gap || refresh, rare ? LOST_MOST : this.flowing ? HITCH : this.slowly && !this.wishedAt ? LONGEST : Math.min(begun, HITCH));
+    const flow = Math.min(gap || refresh, rare ? LOST_MOST : this.flowing ? (this.rate.crawls ? CRAWL : HITCH) : this.slowly && !this.wishedAt ? LONGEST : Math.min(begun, HITCH));
     // whoever sets out now did not begin with the last picture either: their first step is one picture long
     const first = !this.flowing && !this.slowly && (this.rested || this.sim.moving);
     if (this.flowing) this.rate.next(gap, !this.drew ? 'nothing' : this.passing ? 'park' : 'people');
@@ -1280,6 +1357,20 @@ export class ParkEngine implements OfficeEngine {
     this.home = home;
     this.emit('view', home);
   }
+  /** what is heard of the park itself: only while it is the window in front, and the pond only from near it */
+  private listenTo(): void {
+    if (this.widget) return;
+    const here = this.sound.enabled && !this.paused && !this.destroyed && this.sim.watching && !this.quiet();
+    if (!here) return this.sound.around(0, 0);
+    const { cam, scale, x, y } = this.view;
+    const { r, u } = cam;
+    // how far the middle of the picture is from the pond (m), and how near the picture is
+    const dx = POND.x * r[0] + POND.z * r[2] - x;
+    const dy = POND.x * u[0] + POND.z * u[2] - y;
+    const near = clamp((scale / this.orbit.fit() - 1) / 1.6, 0, 1);
+    const far = clamp(1 - (Math.hypot(dx, dy) - 1.5) / 6, 0, 1);
+    this.sound.around(0.16 + 0.84 * clamp(this.sim.breeze(0, 0), 0, 1), 0.12 + 0.88 * near * far);
+  }
   private quiet(): boolean {
     return this.reduced || this.focusMode;
   }
@@ -1302,8 +1393,11 @@ export class ParkEngine implements OfficeEngine {
       this.orbit.step(flow);
       this.carry(...hand);
     }
+    if (!this.widget) this.sim.face(this.orbit.yaw, this.reduced);
     this.sim.step(dt, now, this.quiet());
+    this.listenTo();
     if (this.reduced) this.sim.settle();
+    this.landing();
     this.note();
     // … and they are at another height now
     if (hand) this.carry(...hand);
@@ -1317,6 +1411,9 @@ export class ParkEngine implements OfficeEngine {
     this.veils.start();
     for (const a of this.sim.actors.values())
       if (!a.outside && this.veils.add(a, flow, this.view.cam, a.x, a.y + (a.pose[P.hipY]! + FACE) * a.scale, a.z, this.atOnce)) this.fading = true;
+    this.posts.length = 0;
+    this.sim.signs(this.posts);
+    for (const b of this.posts) if (this.veils.add(`${b.text}|${b.x}|${b.z}`, flow, this.view.cam, b.x, b.y, b.z, this.atOnce)) this.fading = true;
     this.veils.end();
     this.unsigned.go(this.posing ? 1 : 0);
     if (this.reduced) this.unsigned.set(this.unsigned.goal);
@@ -1474,6 +1571,7 @@ export class ParkEngine implements OfficeEngine {
     o.cam = v.cam;
     o.scale = v.scale * k;
     o.dpr = v.dpr * k;
+    this.how.sway = this.sim.blows ? this.swaying() : null;
     const part = this.gpu.render(gw, gh, o, list, this.how);
     // before the page canvas takes it over: the card does not change its work once more for the mark
     if (this.portrayed.length && moving) this.weigh();
@@ -1556,6 +1654,16 @@ export class ParkEngine implements OfficeEngine {
     c.drawImage(this.canvas, 0, 0);
     this.softLeft = SHARPEN;
   }
+  /** what a wind moves, in the order the card has it: where it is asked, how far it goes with all its might (m), from which height, and one over the way up from there */
+  private loose!: readonly (readonly [x: number, z: number, far: number, foot: number, up: number])[];
+  private readonly sway = new Float32Array(4 * 32);
+  private swaying(): Float32Array {
+    this.loose.forEach(([x, z, far, foot, up], i) => {
+      const w = this.sim.breeze(x, z) * far;
+      this.sway.set([w * BLOWS[0], w * BLOWS[1], foot, up], i * 4);
+    });
+    return this.sway;
+  }
   /** what a movement needs has been made, or is about to be */
   private warmed = false;
   /** the first gesture finds everything made: a picture in motion, drawn once unseen, and all small things */
@@ -1565,6 +1673,8 @@ export class ParkEngine implements OfficeEngine {
     if (list[0]) list.push({ ...list[0], fade: 0.5 });
     const thin = this.veils.thin.map((t) => ({ n: 1, holes: t.holes }));
     this.gpu.render(this.gpu.canvas.width, this.gpu.canvas.height, this.scaled, list, { moving: true, thin, paper: this.how.paper, unseen: true });
+    // whoever comes in new clothes only needs their colours then
+    later.add(bodies());
     const kinds = Object.keys(PROP_TINTS) as Prop['kind'][];
     const next = (): void => {
       if (this.destroyed || this.gpu.lost) return;

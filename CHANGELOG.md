@@ -3,6 +3,63 @@
 每个版本的改动。格式：给使用者看的说明在前，“开发记录”列出每个提交和原因。
 分家之前的历史见 Agent Office 的 CHANGELOG（本仓库 git 历史中也保留着）。
 
+## v0.1.5 — 未发布
+
+画风不变，画面更干净，岛上多一点轻的动静。范围和验收标准见 `docs/tasks/V015.md`。还没有安装包。
+
+### 改进
+
+- 人的身体、袖子和裤子连成一体，弯手肘和膝盖时没有接缝。
+- 草地、沙地和石头更干净，影子不发灰；圆的小东西和木板的边更顺。
+- 打开软件时镜头近一些，落在池塘和长桌之间；“看全岛”还是整座岛。
+- 长桌的木牌移到桌后的草地上，不再被人头挡住。
+- 偶尔那阵风吹过时，树冠轻轻晃，水面、睡莲跟着慢慢荡。
+- 打字一阵一阵的，走路时重心跟着脚步，站着时会慢慢换重心。
+- 有人等我时招呼得更清楚；每次交活都有放下、转身、点头；干完一段活的人会松口气，干久了伸懒腰。
+- 没人干活时，更常有人散步、喂鸭子、聊天。
+- 声音（默认关）：文件夹落桌有一声轻响，窗口在前面时有很轻的风声和水声。
+- 转到背面时，牌子会站到看得见的一侧；树冠后面的人不再发绿。
+
+### 修复
+
+- 细树干从某些角度点不中。
+- 卷发的头像被圆框切掉一点。
+- 没有好显卡的电脑上，转动和打开比上一版慢很多。
+- 刚打开就把窗口拉大时，近一些的镜头不跟着变大。
+- 人不再贴着长桌的木牌穿过去；名字很长时，最外侧仍可能擦到。
+
+### 注意事项
+
+- 没有东西动时照旧不画；刮风的次数和条件没有变。
+- 树的影子不跟着树冠动。
+- 没人干活时，有人走动的时间多了，会稍多用一点电。
+
+### 开发记录
+- `7ae6b12` [Park] Cleaner surfaces, people in one piece, a closer first look, and a wind that moves crowns and water
+  - 为什么：同样的画风，接缝、脏点和小折角让画面显得粗糙；两个人干活之间又没有东西动。风沿用原来那阵，出帧规矩不变，要用的数在打开时就算好。
+- `e03cdde` [Test] The first look, the wind, the pond and the smoother models are checked
+  - 为什么：原来的窗口测试以为一打开就是整座岛，现在开场更近，要单独检查；风、水面和木牌也要有检查守着。
+- `4f6f920` [Docs] v0.1.5: what it is to be, what it costs, and its number
+  - 为什么：先把范围和画风的边界写下来，再谈下一步；还没有安装包。
+- `9e6839e` [Fix] A computer without a graphics card turns and opens the park quickly again, and the first look grows with its window
+  - 为什么：新的身体三角形多了几倍，开场又离得更近，没有显卡的机器转一张要三倍时间；开场的远近是按最初的窗口大小定死的。
+- `87e3fb2` [Park] Waiting, handing over and resting are seen from afar; more goes on in a quiet park; sounds of wind, water and paper; signs are readable from behind
+  - 为什么：这三个动作最要紧，却做得太小；没人干活时太久没有动静；转到背面看不到牌子；声音默认关。
+- `887368b` [Fix] A slow card draws the lighter models in every movement, also close by
+  - 为什么：合影时镜头比原来的上限更近，那里仍用最细的模型，慢机器上飞回去超过二十秒；开场的测试要等引擎收到新的窗口大小，不对时说出看到的数。
+- `b02a8d6` [Fix] The first look also grows out of a small window
+  - 为什么：窗口从很小变大时，整座岛都装得下，镜头会自动居中，这被误当成有人动过镜头，近景就不再跟着变大。
+- `687eba5` [Test] The ways back to the main view are two tests
+  - 为什么：两件事写在一条测试里，没有显卡的机器上早就快到时限了；拆开后检查的内容不变。
+- `2c6db01` [Test] The tests know that people stroll, the wind takes its time and a pointer rests
+  - 为什么：没有显卡的机器上，测试点的是人刚才的位置、没等一阵风过去、或在展示屏的鼠标收起来以后才去读；合影站位的用时改为和高刷新率屏幕的一帧（6.9 毫秒）比；滚轮拉到最远单独成一条。
+- `a17e427` [Fix] Where every picture takes long the camera goes on by the time that passed
+  - 为什么：没有显卡的机器上，镜头每张画面只走二十分之一秒，两秒的路要画四十张、用十几秒，像素也要这么多张才降下来；现在看出跟不上，就按真实时间走，像素一次降到位。跟得上的机器不受影响。
+- `4ddd00f` [Test] The folder of a test goes when everything in it is written
+  - 为什么：员工相关的测试收尾时只等员工文件写完，没等“已看过”的记录；机器忙的时候，它正好写进正在删除的文件夹，本来通过的测试就报错。
+- `94bdfe6` [Test] Three moments of a small move are three tests
+  - 为什么：一条测试依次跑三种时机，时限却只有一条的；云端机器慢的时候刚好超过 30 秒。拆成三条，检查的内容不变。
+
 ## v0.1.4 — 2026-12-25
 
 内测小样。画风不变，把画面做得更清楚、更精细：先做清晰度、人、圆桌和圆冠树。范围和验收标准见 `docs/tasks/V014.md`。

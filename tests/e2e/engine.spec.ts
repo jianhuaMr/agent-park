@@ -29,7 +29,7 @@ import {
   type LaunchedApp,
   type OfficeWindow
 } from './helpers';
-import { atRest, backHome, notch, paints, waitForStillness } from './hand';
+import { atRest, backHome, notch, paints, sizeArrived, viewOf, waitForStillness } from './hand';
 
 let app: LaunchedApp | undefined;
 
@@ -83,6 +83,20 @@ async function sleepyPoint(page: Page): Promise<{ x: number; y: number }> {
   return at!;
 }
 
+/**
+ * The hand goes to them and clicks. Who has nothing to do may walk off between the look and the click:
+ * then once more, where they are now.
+ */
+async function onSleepy(page: Page, what: 'click' | 'dblclick', worked: () => Promise<unknown>): Promise<void> {
+  await expect(async () => {
+    const at = await sleepyPoint(page);
+    await page.mouse.move(at.x, at.y);
+    await expect.poll(async () => (await sceneState(page))?.hovered, { timeout: 2000 }).toBe('demo-sleepy');
+    await page.mouse[what](at.x, at.y);
+    await expect.poll(worked, { timeout: 2000 }).toBe('demo-sleepy');
+  }).toPass({ timeout: 40_000 });
+}
+
 interface Box {
   x: number;
   y: number;
@@ -131,6 +145,8 @@ test('the park: fitted, selection both ways, hover, follow, zoom, reduced motion
   await waitForUi(page);
   // a small display can give less (macOS keeps a window inside the screen): the size it got counts
   const size = await setWindowSize(app, page, 1440, 900);
+  // (the engine hears of it later than the page)
+  await sizeArrived(page);
 
   await expect.poll(async () => (await sceneState(page))?.people.length ?? 0, { timeout: 20_000 }).toBeGreaterThanOrEqual(6);
   await waitForRestingFigure(page);
@@ -138,8 +154,15 @@ test('the park: fitted, selection both ways, hover, follow, zoom, reduced motion
   // not blank, and all of the park is in the window
   const stats = await canvasStats(page, '[data-testid="office-canvas"]');
   expect(stats.variance).toBeGreaterThan(200);
+  // the first look is closer to the middle; the main view is the whole island
+  const first = (await sceneState(page))!;
+  const looks = JSON.stringify(await viewOf(page));
+  expect(first).toMatchObject({ auto: false, paused: false });
+  await page.getByRole('button', { name: '回到主视角' }).click();
+  await backHome(page);
   const st = (await sceneState(page))!;
   expect(st).toMatchObject({ auto: true, paused: false });
+  expect(first.zoom / st.zoom, `${first.zoom} and ${st.zoom} in ${JSON.stringify(size)}, at first ${looks}`).toBeCloseTo(1.45, 1);
   expect(st.people.some((p) => p.id === '@me')).toBe(true);
   const canvas = (await page.getByTestId('office-canvas').boundingBox())!;
   // (a session whose person is not known yet waits outside the gate for a moment)
@@ -154,16 +177,12 @@ test('the park: fitted, selection both ways, hover, follow, zoom, reduced motion
   await expectCardBeside(page, 'demo-coder');
   await closePanel(page);
 
-  // picture → card, and the list (who rests does not walk around)
-  const sleepy = await sleepyPoint(page);
-  await page.mouse.move(sleepy.x, sleepy.y);
-  await expect.poll(async () => (await sceneState(page))?.hovered).toBe('demo-sleepy');
+  // picture → card, and the list
   // demo-sleepy holds a finished sheet: a click on the person only selects, the bubble opens the sheet
   const deliveryOf = async () => (await agentsOf(page)).find((a) => a.id === 'demo-sleepy')?.delivery;
   const delivered = await deliveryOf();
   expect(delivered).toBeDefined();
-  await page.mouse.click(sleepy.x, sleepy.y);
-  await expect.poll(async () => (await sceneState(page))?.selected).toBe('demo-sleepy');
+  await onSleepy(page, 'click', async () => (await sceneState(page))?.selected);
   await expectCardBeside(page, 'demo-sleepy');
   await expect(page.getByTestId('delivery-card')).toHaveCount(0);
   await expect(page.getByTestId('side-panel'), 'the panel comes only when it is asked for').toHaveCount(0);
@@ -172,9 +191,7 @@ test('the park: fitted, selection both ways, hover, follow, zoom, reduced motion
   await closePanel(page);
 
   // double-click → activate → the camera follows the agent; the delivery is still unseen
-  const target = await sleepyPoint(page);
-  await page.mouse.dblclick(target.x, target.y);
-  await expect.poll(async () => (await sceneState(page))?.followId).toBe('demo-sleepy');
+  await onSleepy(page, 'dblclick', async () => (await sceneState(page))?.followId);
   await expect(page.getByTestId('delivery-card')).toHaveCount(0);
   expect((await deliveryOf())?.at).toBe(delivered!.at);
   await expect(page.locator('.ao-follow-chip')).toBeVisible();
@@ -345,9 +362,7 @@ test('a small window: the panel stands beside the park, below 900 px over it; a 
   await waitForRestingFigure(page);
 
   // a click on a person selects them: their card, and their details from there, over the park
-  const sleepy = await sleepyPoint(page);
-  await page.mouse.click(sleepy.x, sleepy.y);
-  await expect.poll(async () => (await sceneState(page))?.selected).toBe('demo-sleepy');
+  await onSleepy(page, 'click', async () => (await sceneState(page))?.selected);
   await expectCardBeside(page, 'demo-sleepy');
   await expect(panel).toHaveCount(0);
   await page.getByTestId('card-detail').click();
@@ -357,9 +372,7 @@ test('a small window: the panel stands beside the park, below 900 px over it; a 
 
   // a double-click on a person follows them: no panel opens over the canvas in between
   await closePanel(page);
-  const target = await sleepyPoint(page);
-  await page.mouse.dblclick(target.x, target.y);
-  await expect.poll(async () => (await sceneState(page))?.followId).toBe('demo-sleepy');
+  await onSleepy(page, 'dblclick', async () => (await sceneState(page))?.followId);
   await expect(page.locator('.ao-follow-chip')).toBeVisible();
   await page.waitForTimeout(1000);
   await expect(panel).toHaveCount(0);

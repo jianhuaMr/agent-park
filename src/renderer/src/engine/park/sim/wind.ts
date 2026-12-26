@@ -52,6 +52,13 @@ export class Wind {
     const sway = 1 + 0.3 * Math.sin(s * 7.5 + x * 1.9 + z * 1.3);
     return this.force * ease(s / 0.5) * (1 - ease((s - 0.8) / (LASTS - 0.8))) * sway;
   }
+  /** the same for what is large and slow, a crown or the water: it gives way, swings a little and comes back */
+  push(x: number, z: number, t: number): number {
+    if (this.from === null) return 0;
+    const s = t - this.from - (x * BLOWS[0] + z * BLOWS[1] + REACH) / FRONT;
+    if (s <= 0 || s >= LASTS) return 0;
+    return this.force * ease(s / 0.95) * (1 - ease((s - 0.95) / (LASTS - 0.95))) * (1 + 0.22 * Math.sin(s * 4.2 + x * 0.7));
+  }
   get blows(): boolean {
     return this.from !== null;
   }

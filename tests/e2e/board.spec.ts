@@ -178,6 +178,9 @@ test('explicit display: frameless, unfocused, over the work area; the park; stri
   }
   // (v0.1.2) nothing to click or tab to but the park itself, and the pointer over it can be seen
   expect(await board.locator('button, a, input, select, textarea, [tabindex]:not(canvas)').count()).toBe(0);
+  // (one that has rested for four seconds is put away: it moves first, over the words)
+  const words = (await strip.boundingBox())!;
+  await board.mouse.move(words.x + 3, words.y + 3);
   const canvasStyle = await board
     .locator('canvas')
     .first()

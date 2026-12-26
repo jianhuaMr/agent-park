@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { HELLO_EVERY_MS, HUFF_S, LIFTS, NOTICE_EVERY_MS, POINT_EVERY_MS, TREAT_AFTER_MS, TREAT_EVERY_MS } from '../../../../../src/renderer/src/engine/park/sim/care';
 import type { Cup } from '../../../../../src/renderer/src/engine/park/sim/cups';
-import { LONG_WORK_MS } from '../../../../../src/renderer/src/engine/park/sim/moods';
+import { LONG_WORK_MS, SOME_WORK_MS } from '../../../../../src/renderer/src/engine/park/sim/moods';
 import { Pastimes } from '../../../../../src/renderer/src/engine/park/sim/pastimes';
 import type { Plays } from '../../../../../src/renderer/src/engine/park/sim/plays';
 import type { Actor } from '../../../../../src/renderer/src/engine/park/sim/sim';
@@ -312,8 +312,8 @@ describe('the pointer', () => {
 
 describe('what their work does to them', () => {
   const pose = (w: World, id: string): string | null => plays(w).gestures.of(w.a(id), w.sim.t)?.pose ?? null;
-  it('twenty minutes at it and done: they stretch first, then set out; a short piece of work: they set out', () => {
-    for (const [ms, want] of [[LONG_WORK_MS, 'stretch'], [LONG_WORK_MS / 2, null]] as const) {
+  it('twenty minutes at it and done: they stretch first, then set out; ten: they lean back; a short piece of work: they set out', () => {
+    for (const [ms, want] of [[LONG_WORK_MS, 'stretch'], [LONG_WORK_MS / 2, 'exhale'], [SOME_WORK_MS / 2, null]] as const) {
       const w = new World([agent('a', { staffId: 'a' })]);
       w.sim.settle();
       w.run(1);
@@ -349,20 +349,20 @@ describe('what their work does to them', () => {
     expect(w.props('plane')).toHaveLength(1);
     expect(w.a('a').pose[P.laptop]).toBeLessThan(0.15);
   });
-  it('a long piece of work on my table: a small cheer before they go, turned to whoever looks; a short one: none', () => {
-    for (const [durationSec, want] of [[900, true], [100, false]] as const) {
+  it('a long piece of work on my table: a small cheer before they go, turned to whoever looks; a short one: a nod', () => {
+    for (const [durationSec, want] of [[900, 'cheer'], [100, 'nod']] as const) {
       const w = new World([agent('a', { staffId: 'a' })]);
       w.sim.settle();
       w.run(1);
       w.now_('a', { status: 'done', activity: 'none', delivery: { at: w.now, durationSec, edits: 1, commands: 0 } });
-      let cheered = false;
+      const shown = new Set<string | null>();
       w.run(60, () => {
         const p = w.a('a').play;
         if (p?.kind !== 'deliver' || p.part !== 3) return;
-        cheered = true;
+        shown.add(plays(w).pose(w.a('a'), w.now));
         expect(Math.cos(w.a('a').yaw - plays(w).viewer)).toBeGreaterThan(0.8);
       });
-      expect(cheered).toBe(want);
+      expect([...shown]).toEqual([want]);
       expect(w.a('a').play?.kind).not.toBe('deliver');
       expect(w.sim.topFolder).not.toBeNull();
     }

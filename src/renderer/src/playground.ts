@@ -628,6 +628,7 @@ function createEngine(): void {
     reducedMotion: reduced,
     sound,
     scale: scaleParam ?? (scene === 'widget' ? 2 : 'auto'),
+    opening: params.get('opening') === '1',
     now: clock,
     focusMode: focus,
     memory

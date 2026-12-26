@@ -25,6 +25,8 @@ export interface EngineOptions {
    * fit (docs/tasks/FOLLOWUPS.md item 23).
    */
   scale?: number | 'auto';
+  /** (v0.1.5) the first look is from closer by, at the tables where people work; the whole island is one step away (`resetView`) */
+  opening?: boolean;
   reducedMotion?: boolean;
   sound?: boolean;
   /** frame cap; default 30 (office) / 15 (widget) */

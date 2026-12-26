@@ -39,7 +39,7 @@ export function OfficeCanvas(): React.JSX.Element {
 
   const { place, shown, canvasRef, engineRef, error, zoomBy } = useScene({
     e2eName: '__aoEngine',
-    options: () => ({ sound, leaveMinutes }),
+    options: () => ({ sound, leaveMinutes, opening: true }),
     onNoPark: toastNoPark,
     wire: (engine) => [
       // (v0.1.1) strong or faint, without a render in the middle of a turn

@@ -115,6 +115,8 @@ describe('a leaf for who naps under the tree (F1)', () => {
     const w = new World([], true, []);
     w.set(names(6).map((id) => agent(id, { status: 'resting', activity: 'none', statusSince: 0 })));
     w.sim.settle();
+    // (nobody thinks of anything else to do)
+    plays(w).pastimes.only = 'sapling';
     luck(w, 0.3);
     touch(w);
     const { a } = leaf(w)!;
@@ -522,7 +524,9 @@ describe('stones and ducks (F5)', () => {
     expect(w.props('crumbs').some((p) => dist(p, d) < 0.5)).toBe(true);
     const at = w.now;
     w.until(() => c.beg === null, 10);
-    w.until(() => ducks(w).list[duck]!.mode === 'round', 90);
+    // (nobody throws them anything else)
+    plays(w).pastimes.only = 'sapling';
+    w.until(() => ducks(w).list[duck]!.mode === 'round', 200);
     expect(water(ducks(w).list[duck]!)).toBeLessThan(1);
     // not again soon
     w.run(100, () => void expect(c.beg).toBeNull());

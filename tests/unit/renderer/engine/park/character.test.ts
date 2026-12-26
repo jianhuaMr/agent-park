@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { characterOf, TRAITS } from '../../../../../src/renderer/src/engine/park/sim/character';
 import { habitOf } from '../../../../../src/renderer/src/engine/park/sim/life';
-import { earned, HARD_WORK_S, LONG_WORK_MS, moodAfter } from '../../../../../src/renderer/src/engine/park/sim/moods';
+import { earned, HARD_WORK_S, LONG_WORK_MS, moodAfter, SOME_WORK_MS } from '../../../../../src/renderer/src/engine/park/sim/moods';
 import type { AgentStatus } from '../../../../../src/shared/types';
 
 const some = Array.from({ length: 400 }, (_, i) => `staff-${i}`);
@@ -38,10 +38,12 @@ describe('what somebody is like', () => {
 
 describe('a feeling comes from something real', () => {
   const at = (status: AgentStatus, statusSince = 0): { status: AgentStatus; statusSince: number } => ({ status, statusSince });
-  it('a stretch: only after twenty minutes at work without a break, and only when it is over', () => {
+  it('a stretch: only after twenty minutes at work without a break, and only when it is over; after three they lean back', () => {
     expect(moodAfter(at('working'), at('done', LONG_WORK_MS))).toBe('stretch');
     expect(moodAfter(at('working'), at('idle', LONG_WORK_MS))).toBe('stretch');
-    expect(moodAfter(at('working'), at('done', LONG_WORK_MS - 1))).toBeNull();
+    expect(moodAfter(at('working'), at('done', LONG_WORK_MS - 1))).toBe('exhale');
+    expect(moodAfter(at('working'), at('done', SOME_WORK_MS))).toBe('exhale');
+    expect(moodAfter(at('working'), at('done', SOME_WORK_MS - 1))).toBeNull();
     for (const s of ['waiting', 'error', 'working'] as const) expect(moodAfter(at('working'), at(s, 10 * LONG_WORK_MS))).toBeNull();
   });
   it('relief: only out of an error', () => {

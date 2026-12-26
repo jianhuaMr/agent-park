@@ -275,7 +275,7 @@ export const zhCN = {
   'settings.language.zh': '简体中文',
   'settings.language.en': 'English',
   'settings.sound': '音效',
-  'settings.sound.desc': '有人等你时响一声，有人完成时响一声',
+  'settings.sound.desc': '有人等你、有人交活时响一声；公园在最前面时，有很轻的风声和水声',
   'settings.reducedMotion': '减少动画',
   'settings.reducedMotion.desc': '人物不走动，直接出现在新位置，帧率更低，更省电',
   'settings.launchAtLogin': '开机启动',

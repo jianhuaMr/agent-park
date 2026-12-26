@@ -39,6 +39,8 @@ export interface Zone {
   seats: Spot[];
   /** the foot of the project's board: on a table (y > 0) or on the lawn */
   sign: { x: number; y: number; z: number; scale: number };
+  /** where it stands instead while the island is turned that far: `from` … `to` (degrees from the front view, 0 … 360) */
+  turned: readonly { x: number; z: number; from: number; to: number }[];
 }
 /** somewhere I can sit down when it is clicked */
 export interface Perch {
@@ -157,6 +159,27 @@ const GLADE_SEATS: readonly Pt[] = [[-0.4, -0.55], [0.4, -0.55], [-0.98, 0], [0.
 const GLADE_SIGN: Pt = [0, 0.3];
 /** a project's board at a round table stands on the grass before it, between two stools: on the table it would hide who works there */
 const ROUND_SIGNS: readonly Pt[] = ROUND.map((c) => [c.x + 0.07, c.z + 1.16]);
+/**
+ * Seen from the side or from behind, a board would be hidden by its own table and the people at it. Then it stands in
+ * another gap between two stools (rad around the table), or on another side of a glade (as `GLADE_SEATS`), with
+ * the degrees from … to: from every side one of its places is in the open
+ */
+const ROUND_TURNED = [[[1.763, 40, 142], [4.503, 142, 215]], [[3.334, 45, 190]]] as const;
+const GLADE_TURNED = [[[0, -1.78, 80, 225], [-1.5, -0.28, 225, 262]], [[0, -1.78, 62, 290]]] as const;
+/** … and that of the long table on the grass behind its far end: on the table a head would be in front of it */
+const LONG_SIGN: Pt = [TABLE.x - TABLE.len / 2 - 0.8, TABLE.z - 0.55];
+/** nobody walks through its board, which turns to whoever looks (paths keep 0.2 m away as well). Any wider, and a group for the photo has to give way to it */
+const LONG_SIGN_R = 0.3;
+/** a board keeps its place until the view is this far past the end of its share (degrees): on the edge it would come and go */
+const SIGN_HOLDS = 8;
+const inside = (deg: number, from: number, to: number, more: number): boolean => (((deg - from + more) % 360) + 360) % 360 <= to - from + 2 * more;
+/** which of its places a board has with the island turned by `yaw` (rad): -1 the ordinary one, else one of `turned`; `had`: the one it has now */
+export function signTurn(z: Zone, yaw: number, had = -1): number {
+  const deg = (yaw * 180) / Math.PI;
+  const t = z.turned[had];
+  if (t && inside(deg, t.from, t.to, SIGN_HOLDS)) return had;
+  return z.turned.findIndex((q) => inside(deg, q.from, q.to, had < 0 ? -SIGN_HOLDS : 0));
+}
 /** how far from the shore (as the water's own size counts, 1 = the shore) the lawn still is the bank */
 export const BANK = 1.5;
 
@@ -235,11 +258,12 @@ function build(): ParkMap {
       // a little toward each other
       return { id: `glade${k}${i}`, x, z, yaw: TO_VIEWER - o[0] * 0.35, seat: 'ground' };
     }),
-    sign: { x: onGlade(mid, GLADE_SIGN)[0], y: 0, z: onGlade(mid, GLADE_SIGN)[1], scale: 1 }
+    sign: { x: onGlade(mid, GLADE_SIGN)[0], y: 0, z: onGlade(mid, GLADE_SIGN)[1], scale: 1 },
+    turned: GLADE_TURNED[k]!.map(([right, near, from, to]) => ({ x: onGlade(mid, [right, near])[0], z: onGlade(mid, [right, near])[1], from, to }))
   });
   const zones: Zone[] = [
-    { id: 'long', seats: [far[1]!, far[3]!, far[0]!, far[2]!, near[1]!, near[3]!, near[0]!, near[2]!, near[4]!], sign: { x: TABLE.x - TABLE.len / 2 + 0.12, y: 0.76, z: TABLE.z, scale: 1 } },
-    ...ROUND.map((c, k): Zone => ({ id: `round${k}`, seats: round.slice(k * 4, k * 4 + 4), sign: { x: ROUND_SIGNS[k]![0], y: 0, z: ROUND_SIGNS[k]![1], scale: 1 } })),
+    { id: 'long', seats: [far[1]!, far[3]!, far[0]!, far[2]!, near[1]!, near[3]!, near[0]!, near[2]!, near[4]!], sign: { x: LONG_SIGN[0], y: 0, z: LONG_SIGN[1], scale: 1 }, turned: [{ x: TABLE.x + TABLE.len / 2 + 0.75, z: TABLE.z + 1.2, from: 140, to: 250 }] },
+    ...ROUND.map((c, k): Zone => ({ id: `round${k}`, seats: round.slice(k * 4, k * 4 + 4), sign: { x: ROUND_SIGNS[k]![0], y: 0, z: ROUND_SIGNS[k]![1], scale: 1 }, turned: ROUND_TURNED[k]!.map(([a, from, to]) => ({ x: c.x + Math.sin(a) * 1.16, z: c.z + Math.cos(a) * 1.16, from, to })) })),
     ...GLADES.map(glade)
   ];
 
@@ -279,7 +303,7 @@ function build(): ParkMap {
   const circles: Circle[] = [
     { x: TREE.x, z: TREE.z, r: TREE.bench - 0.1 }, ...ROUND.map((c) => ({ ...c, r: c.r + 0.12 })), ...trees.map((t) => ({ x: t.x, z: t.z, r: 0.45 })),
     { x: POND.x, z: POND.z, r: 1.95 }, ...BENCHES.flatMap((b) => [0, 0.62, -0.62].map((d) => ({ x: b.x + Math.cos(b.yaw) * d, z: b.z - Math.sin(b.yaw) * d, r: d ? 0.26 : 0.5 }))),
-    ...BUSHES.map(([x, z, s]) => ({ x, z, r: 0.55 * s })), ...STONES.map(([x, z, s]) => ({ x, z, r: 1.1 * s })), ...ROUND.map((_, k) => ({ x: ROUND_SIGNS[k]![0], z: ROUND_SIGNS[k]![1], r: 0.14 })), ...EXIT.posts.map((p) => ({ x: p.x, z: p.z, r: 0.08 })), ...BLANKETS.map((b) => ({ x: b.x, z: b.z, r: 0.95 })),
+    ...BUSHES.map(([x, z, s]) => ({ x, z, r: 0.55 * s })), ...STONES.map(([x, z, s]) => ({ x, z, r: 1.1 * s })), ...ROUND.map((_, k) => ({ x: ROUND_SIGNS[k]![0], z: ROUND_SIGNS[k]![1], r: 0.14 })), { x: LONG_SIGN[0], z: LONG_SIGN[1], r: LONG_SIGN_R }, ...EXIT.posts.map((p) => ({ x: p.x, z: p.z, r: 0.08 })), ...BLANKETS.map((b) => ({ x: b.x, z: b.z, r: 0.95 })),
     { x: GATE.x - 0.85, z: GATE.z, r: 0.2 }, { x: GATE.x + 0.85, z: GATE.z, r: 0.2 }, { x: SAPLING.x, z: SAPLING.z, r: 0.16 }
   ];
   const rects: Rect[] = [{ x0: TABLE.x - TABLE.len / 2 - 0.1, z0: TABLE.z - TABLE.w / 2 - 0.35, x1: TABLE.x + TABLE.len / 2 + 0.1, z1: TABLE.z + TABLE.w / 2 + 0.35 }];

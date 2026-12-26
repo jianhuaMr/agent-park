@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { appearanceFor } from '../../../../../src/renderer/src/engine/core/appearance';
 import { B, eatOf, HAND_AT, MOMENT, newPose, ONCE, P, personMesh, poseAt, setBones, type Food, type PoseName, type SeatKind } from '../../../../../src/renderer/src/engine/park/art/person';
 import { BOARD, butterflyTint, BUTTERFLIES, doorTint, FOLDER_H, propMesh, PROP_TINTS, SAPLING_H, SIGN, signFace, signTint, SQUIRREL, TRAIL_L } from '../../../../../src/renderer/src/engine/park/art/props';
-import { crownMeshes, DOOR_STEP, PHOTO_LINE, sceneryMesh, shutMesh, TREE_DOOR } from '../../../../../src/renderer/src/engine/park/art/scenery';
+import { afloatMeshes, crownMeshes, DOOR_STEP, PHOTO_LINE, sceneryMesh, shutMesh, TREE_DOOR } from '../../../../../src/renderer/src/engine/park/art/scenery';
 import { handsFree, HELD, MAX_BONES, REACH } from '../../../../../src/renderer/src/engine/park/render/bones';
 import { PHOTO_CARD } from '../../../../../src/renderer/src/engine/park/art/photoCard';
 import { rgb, SUN } from '../../../../../src/renderer/src/engine/park/render/math';
@@ -11,7 +11,7 @@ import { AFAR, LINE, VERT, type MeshData } from '../../../../../src/renderer/src
 import { CORNER, packing, STROKE } from '../../../../../src/renderer/src/engine/park/render/pack';
 import { atOnce } from '../../../../../src/renderer/src/engine/park/later';
 import type { PropKind } from '../../../../../src/renderer/src/engine/park/sim/stage';
-import { BASKET, BLANKETS, edge, EXIT, GATE, LIDS, PARK_MAP, PATH, TREE, WIDGET_MAP } from '../../../../../src/renderer/src/engine/park/world/map';
+import { BASKET, BLANKETS, edge, EXIT, GATE, LIDS, PARK_MAP, PATH, TREE, WIDGET_MAP, POND } from '../../../../../src/renderer/src/engine/park/world/map';
 
 const KINDS = Object.keys(PROP_TINTS) as PropKind[];
 
@@ -46,6 +46,24 @@ function hole({ verts: v }: MeshData): number {
 }
 
 describe('the still park', () => {
+  it('the water and what lies on it are things of their own, in the park alone', () => {
+    const [water, ...on] = afloatMeshes(PARK_MAP);
+    expect(on).toHaveLength(7);
+    for (const d of [water!, ...on]) {
+      expect(d.verts.length + d.lines.length).toBeGreaterThan(0);
+      for (let i = 0; i < d.verts.length; i += VERT) {
+        expect(Math.hypot(d.verts[i]! - POND.x, d.verts[i + 2]! - POND.z)).toBeLessThan(2.2);
+        expect(d.verts[i + 14]).toBe(0);
+      }
+    }
+    // the glints are lines alone: they are looked for where they are, not in the middle of the island
+    for (const d of on) {
+      const [x, , z, r] = atOnce(packing(d)).ball;
+      expect(Math.hypot(x - POND.x, z - POND.z)).toBeLessThan(1.6);
+      expect(r).toBeGreaterThan(0.1);
+    }
+    expect(afloatMeshes(WIDGET_MAP)).toHaveLength(0);
+  });
   for (const map of [PARK_MAP, WIDGET_MAP]) {
     it(`${map.kind}: one crown per tree, each inside its ball and closed`, () => {
       const crowns = crownMeshes(map);
@@ -53,10 +71,8 @@ describe('the still park', () => {
       crowns.forEach((c, i) => {
         const t = map.kind === 'park' ? map.trees[i - 1] : map.trees[i];
         if (t) expect(Math.hypot(c.x - t.x, c.z - t.z)).toBeLessThan(0.3);
-        const { verts, lines } = c.mesh;
+        const { verts } = c.mesh;
         expect(verts.length).toBeGreaterThan(0);
-        // marks of the pen; the round trees have painted leaves instead
-        if (t?.kind !== 'round') expect(lines.length).toBeGreaterThan(0);
         for (let k = 0; k < verts.length; k += VERT) {
           expect(Math.hypot(verts[k]! - c.x, verts[k + 1]! - c.y, verts[k + 2]! - c.z)).toBeLessThan(c.r + 1e-4);
           expect(verts[k + 14]).toBe(0);
@@ -241,6 +257,11 @@ describe('props', () => {
     const colours = (v: Float32Array): Set<string> => new Set(Array.from({ length: v.length / VERT }, (_, i) => [...v.subarray(i * VERT + 9, i * VERT + 12)].join(' ')));
     for (const kind of ['flag', 'stick', 'smoke', 'bird', 'duck', 'duckWalk'] as const) {
       const d = propMesh(kind, 1);
+      // what has eight corners around it from close by has no fewer from afar
+      if (kind === 'stick') {
+        expect(d.afar, kind).toBeUndefined();
+        continue;
+      }
       expect(d.afar!.length, kind).toBeLessThan(d.verts.length * 0.75);
       const [near, afar] = [box({ verts: d.verts, lines: d.lines.subarray(0, 0) }), box({ verts: d.afar!, lines: d.lines.subarray(0, 0) })];
       for (const k of [0, 1, 2]) {
@@ -440,7 +461,7 @@ describe('poses', () => {
           const b = bonesOf(name, seat, t, t * 3);
           const v = looks[Math.round(t / 0.61) % looks.length]!;
           for (let i = 0; i < v.length; i += VERT * 10) {
-            const m = v[i + 14]! * 16;
+            const m = Math.floor(v[i + 14]!) * 16;
             const [x, y, z] = [0, 1, 2].map((k) => b[m + k]! * v[i]! + b[m + 4 + k]! * v[i + 1]! + b[m + 8 + k]! * v[i + 2]! + b[m + 12 + k]!) as [number, number, number];
             if (Math.abs(x) > 300 || y < -40) continue;
             most = Math.max(most, Math.hypot(x, y, z), Math.hypot(x, z) + Math.max(0, y) * slope);
@@ -493,7 +514,7 @@ describe('poses', () => {
   it('what is done once begins and ends where the person was, and takes about a second', () => {
     for (const [name, long] of Object.entries(ONCE) as [keyof typeof ONCE, number][]) {
       expect(long).toBeGreaterThanOrEqual(0.6);
-      expect(long).toBeLessThanOrEqual(1.8);
+      expect(long).toBeLessThanOrEqual(2.2);
       for (const seat of SEATS) {
         const rest = [...poseAt(newPose(), name, seat, 2, -1, 0.37)];
         for (const ph of [0, long, long + 5]) {

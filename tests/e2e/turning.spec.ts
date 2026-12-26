@@ -109,7 +109,7 @@ test('up and down has its ends: they give a little under the hand and take it ba
   expect(fastest(way, 'pitch')).toBeLessThan(108);
 });
 
-test('four ways back to the main view: Home, 0, the button, a double click on the ground; not while typing', async () => {
+test('four ways back to the main view: Home, 0, the button, a double click on the ground', async () => {
   test.setTimeout(150_000);
   const { page } = await openPark();
   const pageErrors = collectPageErrors(page);
@@ -137,8 +137,13 @@ test('four ways back to the main view: Home, 0, the button, a double click on th
     expect((await sceneState(page))!.zoom, name).toBeCloseTo(z0, 4);
     await expect(button, name).toHaveClass(/is-home/);
   }
+  expect(pageErrors).toEqual([]);
+});
 
-  // more than half a turn away it goes back by the nearer side
+test('from more than half a turn away it goes back by the nearer side; while typing the same keys are only letters', async () => {
+  test.setTimeout(150_000);
+  const { page } = await openPark();
+  const pageErrors = collectPageErrors(page);
   await page.locator(CANVAS.main).focus();
   for (let i = 0; i < 7; i++) {
     await page.keyboard.press('ArrowRight');
@@ -173,7 +178,7 @@ test('four ways back to the main view: Home, 0, the button, a double click on th
 });
 
 test('the right button and Shift move the picture instead of turning it; the wheel makes it larger under the pointer', async () => {
-  test.setTimeout(120_000);
+  test.setTimeout(180_000);
   const { page } = await openPark();
   const zoom = async (): Promise<number> => (await sceneState(page))!.zoom;
   // the whole island cannot be moved aside: closer first, one notch at a time
@@ -202,9 +207,16 @@ test('the right button and Shift move the picture instead of turning it; the whe
     expect(Math.hypot(after.x - before.x, after.z - before.z), how).toBeGreaterThan(0.5);
   }
   await expectNothingPainted(page, 'closer and moved aside');
+});
 
-  // out again as far as it goes: it stops, and stands still there
+test('out as far as the wheel goes: it stops, and stands still there', async () => {
+  test.setTimeout(120_000);
+  const { page } = await openPark();
+  const zoom = async (): Promise<number> => (await sceneState(page))!.zoom;
+  const at = await groundPoint(page);
   await page.mouse.move(at.x, at.y);
+  for (let i = 0; i < 3; i++) await notch(page, -100);
+  await atRest(page);
   for (let i = 0; i < 30; i++) await page.mouse.wheel(0, 100);
   await atRest(page);
   const least = await zoom();

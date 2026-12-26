@@ -735,22 +735,20 @@ describe('the pointer', () => {
     });
   });
 
-  it('moves on by a px right after the island stood, when nothing has found its place yet: that is not the last word', async () => {
-    for (const ms of [30, 90, 200]) {
-      const p = await full();
-      let moved = false;
-      const n = await rests(
-        p,
-        () => (moved = false),
-        (q, t) => {
-          if (moved || t * 1000 < ms) return;
-          moved = true;
-          p.move([(q[0] += 1), q[1]]);
-        },
-        (q, name) => expect(right(p, q), `${name}, ${ms} ms`).toBe(true)
-      );
-      expect(n).toBeGreaterThan(12);
-    }
+  it.each([30, 90, 200])('moves on by a px right after the island stood (%i ms), when nothing has found its place yet: that is not the last word', async (ms) => {
+    const p = await full();
+    let moved = false;
+    const n = await rests(
+      p,
+      () => (moved = false),
+      (q, t) => {
+        if (moved || t * 1000 < ms) return;
+        moved = true;
+        p.move([(q[0] += 1), q[1]]);
+      },
+      (q, name) => expect(right(p, q), `${name}, ${ms} ms`).toBe(true)
+    );
+    expect(n).toBeGreaterThan(12);
   });
 
   it('rests, with less motion and on the small island: the same', async () => {
@@ -1985,7 +1983,7 @@ describe('a drag that begins on somebody', () => {
       }
   });
 
-  it('ends with the hand, however that goes: nobody stays up there, and the park comes to rest', async () => {
+  it.each([false, true])('ends with the hand, however that goes: nobody stays up there, and the park comes to rest (less motion: %s)', async (reducedMotion) => {
     const ends: [string, (p: Park) => void, ((p: Park) => void)?][] = [
       ['let go', (p) => p.letGo()],
       ['taken away by the system', (p) => p.lost()],
@@ -1998,39 +1996,38 @@ describe('a drag that begins on somebody', () => {
       ['the picture is lost for good', (p) => (p.e as unknown as { gpu: { onFailed(): void } }).gpu.onFailed()],
       ['their session is over', (p) => p.e.setAgents([at('y')])]
     ];
-    for (const reducedMotion of [false, true])
-      for (const [name, end, back] of ends) {
-        const p = await seated([at('x'), at('y')], { reducedMotion });
-        const x = p.a('x');
-        await carry(p, 'x', (s) => [Math.min(50, s * 200), 0], 0.8);
-        expect(x.y, name).toBeGreaterThan(0.4);
-        expect(p.taken, name).toBe(true);
-        end(p);
-        // a moment later, long before the window is seen to have been away
-        await p.run(0.5);
-        back?.(p);
-        // the button may still be down: the rest of that press moves nobody, and turns nothing
-        const [px, py] = p.hand;
-        for (let i = 1; i <= 6; i++) {
-          p.move([px + i * 12, py], 1);
-          await p.run(1 / 60);
-          if (reducedMotion) expect([x.y, x.air], name).toEqual([0, null]);
-        }
-        expect(p.cursor, name).not.toBe('grabbing');
-        expect(p.taken, name).toBe(false);
-        await p.run(1);
-        expect([x.y, x.air], name).toEqual([0, null]);
-        p.letGo();
-        let still = 0;
-        await p.run(25, () => (still = p.e.sim.moving ? 0 : still + 1));
-        expect(still, name).toBeGreaterThan(30);
-        expect(p.e.getYaw(), name).toBe(0);
-        expect(p.said, name).toEqual([]);
-        // … and the next press is as good as ever
-        await carry(p, 'y', () => [30, 0], 0.2);
-        expect(p.a('y').air, name).not.toBeNull();
-        p.letGo();
+    for (const [name, end, back] of ends) {
+      const p = await seated([at('x'), at('y')], { reducedMotion });
+      const x = p.a('x');
+      await carry(p, 'x', (s) => [Math.min(50, s * 200), 0], 0.8);
+      expect(x.y, name).toBeGreaterThan(0.4);
+      expect(p.taken, name).toBe(true);
+      end(p);
+      // a moment later, long before the window is seen to have been away
+      await p.run(0.5);
+      back?.(p);
+      // the button may still be down: the rest of that press moves nobody, and turns nothing
+      const [px, py] = p.hand;
+      for (let i = 1; i <= 6; i++) {
+        p.move([px + i * 12, py], 1);
+        await p.run(1 / 60);
+        if (reducedMotion) expect([x.y, x.air], name).toEqual([0, null]);
       }
+      expect(p.cursor, name).not.toBe('grabbing');
+      expect(p.taken, name).toBe(false);
+      await p.run(1);
+      expect([x.y, x.air], name).toEqual([0, null]);
+      p.letGo();
+      let still = 0;
+      await p.run(25, () => (still = p.e.sim.moving ? 0 : still + 1));
+      expect(still, name).toBeGreaterThan(30);
+      expect(p.e.getYaw(), name).toBe(0);
+      expect(p.said, name).toEqual([]);
+      // … and the next press is as good as ever
+      await carry(p, 'y', () => [30, 0], 0.2);
+      expect(p.a('y').air, name).not.toBeNull();
+      p.letGo();
+    }
   });
 
   it('goes on when another button comes and goes meanwhile', async () => {

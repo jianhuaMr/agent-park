@@ -261,8 +261,21 @@ describe('the wind', () => {
     expect(at(-8)).toBeLessThan(at(0));
     expect(at(0)).toBeLessThan(at(8));
     expect(w.at(9, -4, t + GUST_S)).toBe(0);
+    // what is large goes along slowly: from rest, without a leap, and back to rest
+    let last = 0;
+    let most = 0;
+    for (let s = 0; s <= GUST_S; s += 1 / 60) {
+      const p = w.push(-3, 1, t + s);
+      expect(Math.abs(p - last)).toBeLessThan(0.05);
+      most = Math.max(most, p);
+      last = p;
+    }
+    expect(most).toBeGreaterThan(0.6);
+    expect(most).toBeLessThan(1.5);
+    expect(last).toBe(0);
     w.step(t + GUST_S, NOW + (t + GUST_S) * 1000, true, true);
     expect(w.blows).toBe(false);
+    expect(w.push(0, 0, t + 1)).toBe(0);
   });
   /** in the middle of a gust, everybody in a hat */
   const gust = (activity: 'writing' | 'reading'): World => {

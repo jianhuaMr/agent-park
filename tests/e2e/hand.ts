@@ -280,6 +280,8 @@ export const paints = async (page: Page, which: Which = 'main'): Promise<number>
 
 /** Nothing has been painted for a second and a half (one may fall on a new minute). */
 export async function waitForStillness(page: Page): Promise<void> {
+  // (a gust passes in its own time: where a picture takes long, that is twenty seconds and more)
+  await expect.poll(() => blows(page), { timeout: 60_000, message: 'the wind drops' }).toBe(false);
   await expect
     .poll(
       async () => {
@@ -359,7 +361,14 @@ export async function openPark(o: LaunchOptions & { demo?: boolean } = {}): Prom
   await expect.poll(async () => (await personOf(page, '@me'))?.spot ?? null, { timeout: 20_000 }).not.toBeNull();
   if (demo) await expect.poll(async () => (await sceneState(page))?.people.length ?? 0, { timeout: 20_000 }).toBeGreaterThanOrEqual(6);
   expect((await sceneState(page))!.reducedMotion).toBe(false);
-  await atRest(page);
+  // the first look is closer (picture.spec.ts); here all begins with the main view, without the way
+  // there (engine.spec.ts): without a graphics card that alone takes longer than many a test
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect.poll(async () => (await sceneState(page))!.reducedMotion).toBe(true);
+  await page.evaluate(() => (globalThis as unknown as { __aoEngine: { resetView(): void } }).__aoEngine.resetView());
+  await backHome(page);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await expect.poll(async () => (await sceneState(page))!.reducedMotion).toBe(false);
   return { app, page };
 }
 
