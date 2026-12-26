@@ -149,3 +149,38 @@ describe('time for the rest of the window', () => {
     expect(b.free(5000)).toBe(true);
   });
 });
+
+describe('without a graphics card', () => {
+  it('two pictures in a row that take tenths of a second: the least at once; a single one is a stumble', () => {
+    const p = new Pace();
+    p.begin();
+    for (let i = 0; i < 20; i++) p.next(1 / 60, 'park');
+    p.next(0.3, 'park');
+    expect(p.share).toBeGreaterThan(0.95);
+    for (let i = 0; i < 20; i++) p.next(1 / 60, 'park');
+    expect(p.share).toBeGreaterThan(0.8);
+    expect(p.crawls).toBe(false);
+    p.next(0.3, 'park');
+    p.next(0.3, 'park');
+    expect([p.share, p.crawls]).toEqual([0.4, true]);
+    for (let i = 0; i < 4; i++) p.next(1 / 60, 'park');
+    expect(p.crawls).toBe(false);
+  });
+  it('a long one and a short one in turn are as slow; a card that makes twenty a second is not', () => {
+    const [a, b] = [new Pace(), new Pace()];
+    for (let i = 0; i < 8; i++) {
+      a.next(i % 2 ? 0.01 : 0.22, 'park');
+      b.next(0.05, 'park');
+    }
+    expect([a.crawls, b.crawls]).toEqual([true, false]);
+    expect(b.share).toBeGreaterThan(0.85);
+  });
+  it('one at the end of a movement and one at the start of the next are not in a row', () => {
+    const p = new Pace();
+    p.begin();
+    p.next(0.3, 'park');
+    p.begin();
+    p.next(0.3, 'park');
+    expect(p.share).toBeGreaterThan(0.95);
+  });
+});

@@ -98,6 +98,8 @@ const SPARSE_MS = 60;
 const SHARPEN = 0.25;
 /** after a pause the first step is no longer than one picture; and a hitch is not made up for (s) */
 const HITCH = 0.05;
+/** … but where every picture takes tenths of a second, that much: a way of two seconds would take forty of them, and ten seconds */
+const CRAWL = 0.25;
 /** the size chosen by a button of the page, per second */
 const STEP_RATE = 15;
 /** … of the way after the group of the photo while the island comes to rest: it is over soon after that, and the shutter opens */
@@ -1239,7 +1241,7 @@ export class ParkEngine implements OfficeEngine {
     const begun = this.wishedAt ? Math.max((ts - this.wishedAt) / 1000, refresh / 2) : refresh;
     // what is on its way at a slower rate goes on by the time that passed, or it would come late
     // … or, where pictures are rare, take five more of them after all has come to rest
-    const flow = Math.min(gap || refresh, rare ? LOST_MOST : this.flowing ? HITCH : this.slowly && !this.wishedAt ? LONGEST : Math.min(begun, HITCH));
+    const flow = Math.min(gap || refresh, rare ? LOST_MOST : this.flowing ? (this.rate.crawls ? CRAWL : HITCH) : this.slowly && !this.wishedAt ? LONGEST : Math.min(begun, HITCH));
     // whoever sets out now did not begin with the last picture either: their first step is one picture long
     const first = !this.flowing && !this.slowly && (this.rested || this.sim.moving);
     if (this.flowing) this.rate.next(gap, !this.drew ? 'nothing' : this.passing ? 'park' : 'people');

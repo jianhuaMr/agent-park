@@ -22,6 +22,12 @@ const LEAST = 0.4;
 /** … and, while there are more than sixty pictures a second anyway, not less than this */
 const FAST = 1 / 58;
 const LEAST_FAST = 0.7;
+/**
+ * Of the last four, all but the longest took this long on average (s): there is no card, or a very slow one
+ * (often a long one and a short one in turn). By little at a time it would take forty such pictures, ten
+ * seconds and more, until they come faster; so it is the least at once.
+ */
+const CRAWLS = 0.06;
 /** pictures on time before more is tried; twice as many each time it fails */
 const HOLD = 60;
 const HOLD_MOST = 600;
@@ -36,11 +42,17 @@ export class Pace {
   private quick = 0;
   private sum = 0;
   private calm = 0;
+  /** the last four, s */
+  private readonly took = [0, 0, 0, 0];
+  /** so slow that whatever the eye follows goes on by the time that passed */
+  crawls = false;
   private hold = HOLD;
 
   /** a movement begins: what was before it does not count */
   begin(): void {
     this.mean = 0;
+    this.took.fill(0);
+    this.crawls = false;
   }
   /** the time since the last picture, while something moves; `drawn`: what was in it */
   next(gap: number, drawn: 'nothing' | 'people' | 'park'): void {
@@ -54,6 +66,13 @@ export class Pace {
     this.last = 0;
     this.learn(gap);
     if (drawn === 'people') return;
+    this.took.shift();
+    this.took.push(gap);
+    this.crawls = (this.took.reduce((sum, t) => sum + t, 0) - Math.max(...this.took)) / 3 > CRAWLS;
+    if (this.crawls) {
+      this.share = LEAST;
+      this.calm = 0;
+    }
     const long = Math.min(gap, 0.06);
     this.mean = this.mean ? this.mean + (long - this.mean) * MEAN : Math.min(long, this.refresh);
     if (this.mean > this.refresh * LATE) {
