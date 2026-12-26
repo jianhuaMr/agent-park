@@ -665,7 +665,7 @@ export class ParkEngine implements OfficeEngine {
       const { orbit } = this;
       const was = this.opened;
       // it goes with the size of the window until somebody looks elsewhere
-      if (was && (orbit.busy || (Object.keys(was) as (keyof ViewPose)[]).some((k) => orbit.pose[k] !== was[k]))) this.firstLook = false;
+      if (was && (Object.keys(was) as (keyof ViewPose)[]).some((k) => orbit.pose[k] !== was[k])) this.firstLook = false;
       else {
         orbit.pose = { ...orbit.pose, scale: 'auto' };
         orbit.pose = { ...orbit.pose, x: OPENING.x, z: OPENING.z, scale: orbit.scale * OPENING.nearer };

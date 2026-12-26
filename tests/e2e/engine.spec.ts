@@ -29,7 +29,7 @@ import {
   type LaunchedApp,
   type OfficeWindow
 } from './helpers';
-import { atRest, backHome, notch, paints, waitForStillness } from './hand';
+import { atRest, backHome, notch, paints, sizeArrived, viewOf, waitForStillness } from './hand';
 
 let app: LaunchedApp | undefined;
 
@@ -131,6 +131,8 @@ test('the park: fitted, selection both ways, hover, follow, zoom, reduced motion
   await waitForUi(page);
   // a small display can give less (macOS keeps a window inside the screen): the size it got counts
   const size = await setWindowSize(app, page, 1440, 900);
+  // (the engine hears of it later than the page)
+  await sizeArrived(page);
 
   await expect.poll(async () => (await sceneState(page))?.people.length ?? 0, { timeout: 20_000 }).toBeGreaterThanOrEqual(6);
   await waitForRestingFigure(page);
@@ -140,12 +142,13 @@ test('the park: fitted, selection both ways, hover, follow, zoom, reduced motion
   expect(stats.variance).toBeGreaterThan(200);
   // the first look is closer to the middle; the main view is the whole island
   const first = (await sceneState(page))!;
+  const looks = JSON.stringify(await viewOf(page));
   expect(first).toMatchObject({ auto: false, paused: false });
   await page.getByRole('button', { name: '回到主视角' }).click();
   await backHome(page);
   const st = (await sceneState(page))!;
   expect(st).toMatchObject({ auto: true, paused: false });
-  expect(first.zoom / st.zoom).toBeCloseTo(1.45, 1);
+  expect(first.zoom / st.zoom, `${first.zoom} and ${st.zoom} in ${JSON.stringify(size)}, at first ${looks}`).toBeCloseTo(1.45, 1);
   expect(st.people.some((p) => p.id === '@me')).toBe(true);
   const canvas = (await page.getByTestId('office-canvas').boundingBox())!;
   // (a session whose person is not known yet waits outside the gate for a moment)
