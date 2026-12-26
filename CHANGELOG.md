@@ -25,6 +25,8 @@
   - 为什么：以前对话一关，没看的交付就跟着没了；连交几份时后一份盖住前一份。现在逐份记“没看过”，重启也在；离开的人留着等你看，位子不够时让位，不多招人。
 - `d508915` [Park] Go and handle it: the card brings the session's program to the front
   - 为什么：知道有人等你，还得自己去翻是哪个对话。现在卡片直接请那个软件打开它；做不到就只打开软件并写明找哪个，绝不多开会话。
+- `a492b33` [Fix] What was looked at stays looked at, and what was not is not lost, across restarts and sleep
+  - 为什么：上线前审查找出的漏洞：重启后同一份记两次、睡醒后看过的又冒出来、自动续做的前几份丢失、“全部已阅”没清旧的、清空后人还留着；“去处理”认准软件再打开，做不到的系统上不出按钮。
 
 ## v0.1.5 — 未发布
 
