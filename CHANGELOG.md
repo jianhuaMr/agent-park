@@ -53,6 +53,8 @@
   - 为什么：两件事写在一条测试里，没有显卡的机器上早就快到时限了；拆开后检查的内容不变。
 - `2c6db01` [Test] The tests know that people stroll, the wind takes its time and a pointer rests
   - 为什么：没有显卡的机器上，测试点的是人刚才的位置、没等一阵风过去、或在展示屏的鼠标收起来以后才去读；合影站位的用时改为和高刷新率屏幕的一帧（6.9 毫秒）比；滚轮拉到最远单独成一条。
+- `a17e427` [Fix] Where every picture takes long the camera goes on by the time that passed
+  - 为什么：没有显卡的机器上，镜头每张画面只走二十分之一秒，两秒的路要画四十张、用十几秒，像素也要这么多张才降下来；现在看出跟不上，就按真实时间走，像素一次降到位。跟得上的机器不受影响。
 
 ## v0.1.4 — 2026-12-25
 
