@@ -13,6 +13,7 @@
  * - Areas: the first free permanent area on first activity; full → the temporary group; an area
  *   unused for 14 days (and not pinned) is given to a new department when needed.
  */
+import { coveredBy } from '../sameEnd';
 import { autoTheme, autoTitle, DEPARTMENT_THEMES, PERMANENT_AREAS, sanitizeAppearance, TEMP_AREA, traitsOf } from '@shared/staff';
 import type { DeliveryRecord, DepartmentInfo, DepartmentTheme, StaffDirectory, StaffInfo } from '@shared/staff';
 import type { DeliveryItem, DeliveryKind } from '@shared/delivery';
@@ -21,7 +22,7 @@ import type { AgentId, Locale } from '@shared/types';
 import { EN_NAMES, hash32, uniqueDisplayName, ZH_NAMES } from '../model/names';
 import { localDayKey } from './day';
 import { TEMP_PROJECT_KEY, type DepartmentKey } from './departments';
-import { codePoints, NAME_MAX, RECENT_MAX, SUMMARY_MAX, TITLE_MAX, type StaffFile, type StoredDepartment, type StoredStaff } from './file';
+import { codePoints, NAME_MAX, keepRecent, SUMMARY_MAX, TITLE_MAX, UNSEEN_KEEP_MS, type StaffFile, type StoredDepartment, type StoredStaff } from './file';
 
 export { localDayKey };
 
@@ -39,10 +40,10 @@ export function countedMark(file: StaffFile, agentId: AgentId): number | undefin
 }
 
 /** would a turn of `agentId` ending at `endedAt` be counted now? */
-export function turnCountable(file: StaffFile, agentId: AgentId, endedAt: number): boolean {
+export function turnCountable(file: StaffFile, agentId: AgentId, endedAt: number, startedAt?: number): boolean {
   if (!Number.isFinite(endedAt) || endedAt < file.recordingSince) return false;
   const mark = countedMark(file, agentId);
-  return mark === undefined || endedAt > mark;
+  return mark === undefined || !coveredBy(mark, endedAt, startedAt);
 }
 export const MAX_BINDINGS = 5000;
 const LOCALES: readonly Locale[] = ['zh-CN', 'en'];
@@ -308,7 +309,7 @@ export interface BindQuery {
  * Bind a session (or subagent) to a person (docs/OFFICE.md §1.2). `occupied`: people bound to
  * other sessions that are in the office at the same time. Records the binding.
  */
-export function bindStaff(file: StaffFile, q: BindQuery, occupied: ReadonlySet<string>, now: number): { staff: StoredStaff; hired: boolean } {
+export function bindStaff(file: StaffFile, q: BindQuery, occupied: ReadonlySet<string>, now: number, staying: ReadonlySet<string> = new Set()): { staff: StoredStaff; hired: boolean } {
   const type = q.kind === 'intern' ? (q.internType ?? 'general-purpose') : undefined;
   const prev = file.bindings[q.agentId];
   const known = prev ? findStaff(file, prev.staffId) : undefined;
@@ -325,7 +326,9 @@ export function bindStaff(file: StaffFile, q: BindQuery, occupied: ReadonlySet<s
   const seats = file.staff
     .filter((s) => s.departmentId === q.departmentId && s.kind === q.kind && (q.kind === 'staff' || s.internType === type))
     .sort((a, b) => a.slot - b.slot);
-  let staff = seats.find((s) => !occupied.has(s.id));
+  // (v0.1.6) somebody who stays with a delivery is asked last, but before anybody is hired
+  const free = seats.filter((s) => !occupied.has(s.id));
+  let staff = free.find((s) => !staying.has(s.id)) ?? free[0];
   let hired = false;
   if (!staff) {
     const slot = seats.length ? seats[seats.length - 1]!.slot + 1 : 0;
@@ -371,9 +374,17 @@ export function recordActivity(file: StaffFile, staffId: string, at: number): { 
 export interface TurnRecord {
   /** epoch ms the turn ended */
   endedAt: number;
+  /** when it began, by the transcript's clock where known (tells one end reported twice from a quick next one) */
+  startedAt?: number;
   kind: DeliveryKind;
   summary?: string;
   items?: DeliveryItem[];
+  unseen?: boolean;
+  shelved?: boolean;
+  text?: string;
+  durationSec?: number;
+  edits?: number;
+  commands?: number;
 }
 
 /**
@@ -382,7 +393,7 @@ export interface TurnRecord {
  * replay). Interns only count tasks (their report belongs to the parent's delivery).
  */
 export function recordTurn(file: StaffFile, staffId: string, agentId: AgentId, t: TurnRecord): boolean {
-  if (!turnCountable(file, agentId, t.endedAt)) return false;
+  if (!turnCountable(file, agentId, t.endedAt, t.startedAt)) return false;
   const s = findStaff(file, staffId);
   if (!s) return false;
   file.counted[agentId] = t.endedAt;
@@ -390,9 +401,9 @@ export function recordTurn(file: StaffFile, staffId: string, agentId: AgentId, t
   recordActivity(file, staffId, t.endedAt);
   if (s.kind === 'staff') {
     s.kindCounts[t.kind] = (s.kindCounts[t.kind] ?? 0) + 1;
-    s.recent.unshift(toRecord(t));
+    s.recent.unshift(toRecord(t, agentId));
     s.recent.sort((a, b) => b.at - a.at);
-    if (s.recent.length > RECENT_MAX) s.recent.length = RECENT_MAX;
+    s.recent = keepRecent(s.recent);
   }
   return true;
 }
@@ -405,7 +416,7 @@ export function reviseTurn(file: StaffFile, staffId: string, agentId: AgentId, t
   if (file.counted[agentId] !== t.endedAt) return false;
   const s = findStaff(file, staffId);
   if (!s || s.kind !== 'staff') return false;
-  const i = s.recent.findIndex((r) => r.at === t.endedAt);
+  const i = s.recent.findIndex((r) => r.at === t.endedAt && (r.by === undefined || r.by === agentId));
   if (i < 0) return false;
   const old = s.recent[i]!;
   if (old.kind !== t.kind) {
@@ -414,20 +425,48 @@ export function reviseTurn(file: StaffFile, staffId: string, agentId: AgentId, t
     else delete s.kindCounts[old.kind];
     s.kindCounts[t.kind] = (s.kindCounts[t.kind] ?? 0) + 1;
   }
-  s.recent[i] = toRecord(t);
+  s.recent[i] = toRecord({ ...t, unseen: old.unseen === true, shelved: old.shelved === true }, agentId);
   return true;
 }
 
-function toRecord(t: TurnRecord): DeliveryRecord {
+/** (v0.1.6) that one was looked at: its reply in full is not kept any longer. False: nothing to do */
+export function markSeen(r: DeliveryRecord): boolean {
+  if (!r.unseen) return false;
+  delete r.unseen;
+  delete r.shelved;
+  delete r.text;
+  return true;
+}
+
+function toRecord(t: TurnRecord, by: AgentId): DeliveryRecord {
   const r: DeliveryRecord = { at: t.endedAt, kind: t.kind };
   if (t.summary) r.summary = t.summary.length > SUMMARY_MAX ? t.summary.slice(0, SUMMARY_MAX - 1) + '…' : t.summary;
   if (t.items?.length) r.items = t.items.map((i) => ({ ...i }));
+  r.by = by;
+  for (const k of ['durationSec', 'edits', 'commands'] as const) if (t[k] !== undefined) r[k] = t[k];
+  if (t.unseen) {
+    r.unseen = true;
+    if (t.shelved) r.shelved = true;
+    if (t.text) r.text = t.text;
+  }
   return r;
+}
+
+/** (v0.1.6) what nobody is going to look at any more is let go of */
+export function pruneRecords(file: StaffFile, now: number): boolean {
+  let changed = false;
+  for (const p of file.staff) {
+    for (const r of p.recent) if (now - r.at >= UNSEEN_KEEP_MS && markSeen(r)) changed = true;
+    const kept = keepRecent(p.recent);
+    if (kept.length !== p.recent.length) changed = true;
+    p.recent = kept;
+  }
+  return changed;
 }
 
 /** Forget old bindings and counted marks (keeps the file small). Returns true when changed. */
 export function pruneFile(file: StaffFile, now: number): boolean {
-  let changed = false;
+  let changed = pruneRecords(file, now);
   // a counted mark never disappears on its own: it goes with its binding, into the floor
   const forget = (id: string): void => {
     delete file.bindings[id];

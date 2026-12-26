@@ -47,10 +47,12 @@ describe('the little queue: order', () => {
     const cast = [as('w', 'work'), as('d', 'done', 5000), as('m', 'maybe', 9000), as('e', 'error', 1000), as('new', 'wait', 1000), as('old', 'wait', 8000), as('i', 'idle')];
     const s = new QueueSim();
     s.set(cast, true);
-    expect(line(s)).toEqual(['old', 'new', 'e', 'm', 'd']);
+    expect(line(s)).toEqual(['old', 'new', 'e', 'd']);
     expect(line(s)).toEqual(buildRoster(cast).filter((x) => inLine(x.level)).map((x) => x.agent.id));
     expect(s.front?.id).toBe('old');
-    expect([...s.people.values()].filter((p) => p.slot >= 0).map((p) => p.doing).sort()).toEqual(['ask', 'deliver', 'error', 'present', 'present']);
+    expect([...s.people.values()].filter((p) => p.slot >= 0).map((p) => p.doing).sort()).toEqual(['deliver', 'error', 'present', 'present']);
+    // a guess: not in the line, no hand, no work
+    expect(s.people.get('m')!.doing).toBe('still');
     apart(s);
   });
 });
@@ -65,14 +67,14 @@ describe('the little queue: coming and going', () => {
     expect(c.doing).toBe('run');
     expect(s.people.get('d')!.doing).not.toBe('run');
     until(s);
-    expect(line(s)).toEqual(['a', 'c', 'b']);
+    expect(line(s)).toEqual(['a', 'c']);
     apart(s);
     // answered: back to work, the line closes up toward the front
     const x = c.x;
     s.set([as('a', 'work'), as('b', 'maybe', 5000), as('c', 'wait', 3000), as('d', 'work')], true);
     expect(s.people.get('a')!.doing).toBe('carry');
     until(s);
-    expect(line(s)).toEqual(['c', 'b']);
+    expect(line(s)).toEqual(['c']);
     expect(c.x).toBeLessThan(x);
     expect(s.people.get('a')!.doing).toBe('type');
     apart(s);

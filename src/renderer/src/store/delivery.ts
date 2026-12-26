@@ -37,6 +37,15 @@ export interface DeliveryView {
    * opened elsewhere (the detail panel). Only 'desk' acknowledges.
    */
   source: 'desk' | 'profile' | 'seen';
+  /** (v0.1.6) when each delivery listed in the folder ended: this one and those not looked at, as it was opened */
+  folder?: number[];
+}
+
+/** (v0.1.6) What lies in the person's folder when `at` is opened: that one and everything not looked at yet. */
+export function folderOfPerson(s: StaffInfo | undefined, at: number): number[] | undefined {
+  const ats = (s?.recent ?? []).filter((r) => r.unseen || r.at === at).map((r) => r.at);
+  if (!ats.includes(at)) ats.push(at);
+  return ats.length > 1 ? ats.sort((x, y) => y - x) : undefined;
 }
 
 export function isDemoPath(path: string): boolean {
@@ -61,11 +70,12 @@ export function deliveryViewOfAgent(a: AgentSnapshot, staff?: StaffInfo): Delive
     edits: d.edits,
     commands: d.commands,
     demo: a.origin === 'demo' || items.some((i) => isDemoPath(i.path)),
-    source: 'desk'
+    source: 'desk',
+    ...(folderOfPerson(staff, d.at) ? { folder: folderOfPerson(staff, d.at)! } : {})
   };
 }
 
-export function deliveryViewOfRecord(s: StaffInfo, r: DeliveryRecord, source: 'profile' | 'seen' = 'profile'): DeliveryView {
+export function deliveryViewOfRecord(s: StaffInfo, r: DeliveryRecord, source: 'profile' | 'seen' = 'profile', folder = folderOfPerson(s, r.at)): DeliveryView {
   const items = r.items ?? [];
   return {
     ref: { staffId: s.id },
@@ -75,10 +85,15 @@ export function deliveryViewOfRecord(s: StaffInfo, r: DeliveryRecord, source: 'p
     at: r.at,
     kind: r.kind,
     items,
-    text: r.summary,
+    text: r.text ?? r.summary,
     summary: r.summary,
+    ...(r.durationSec !== undefined ? { durationSec: r.durationSec } : {}),
+    ...(r.edits !== undefined ? { edits: r.edits } : {}),
+    ...(r.commands !== undefined ? { commands: r.commands } : {}),
     demo: items.some((i) => isDemoPath(i.path)),
-    source
+    // opened for the first time: it is as good as from the desk
+    source: r.unseen ? 'desk' : source,
+    ...(folder ? { folder } : {})
   };
 }
 

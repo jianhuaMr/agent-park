@@ -79,7 +79,7 @@ describe('tray menu model', () => {
     const delivered = agent('done', { title: 'parser', delivery: { at: 10, durationSec: 60, edits: 1, commands: 0 } });
     const items = buildTrayMenuModel({ agents: [idleOld, delivered, maybe, err, working, waiting], locale: 'zh-CN', widgetEnabled: false });
     expect(items[0]).toEqual({ kind: 'header', label: '等你 1，出错 1，可能在等 1，交付 1，工作中 1' });
-    expect(items.filter((i) => i.kind === 'agent').map((i) => (i.kind === 'agent' ? i.label.slice(0, 2) : ''))).toEqual(['! ', '× ', '? ', '✓ ', '● ', '○ ']);
+    expect(items.filter((i) => i.kind === 'agent').map((i) => (i.kind === 'agent' ? i.label.slice(0, 2) : ''))).toEqual(['! ', '× ', '✓ ', '? ', '● ', '○ ']);
     expect(items.find((i) => i.kind === 'agent' && i.agentId === delivered.id)).toMatchObject({ label: `✓ ${delivered.displayName} — 交付：parser` });
   });
 

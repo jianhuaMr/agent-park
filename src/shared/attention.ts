@@ -7,19 +7,19 @@
  *   rank  level           meaning                                         pose in the widget
  *   0     'waiting'       certainly waiting for the user (hook / SDK)     raises a hand, "!"
  *   1     'error'         last turn failed; stopped until the user acts   sweats, red "×"
- *   2     'maybeWaiting'  heuristically waiting (no hooks)                raises a hand, "?"
- *   3     'delivered'     finished a turn the user has not looked at yet  holds a document
+ *   2     'delivered'     finished a turn the user has not looked at yet  holds a document
+ *   3     'maybeWaiting'  (v0.1.6) a guess that it waits (no hooks)       sits still, grey "?"
  *   4     'unconfirmed'   (WP9) working, but no fresh evidence            sits still, grey "?"
  *   5     'working'       thinking or running a tool                      works at the desk
  *   6     'calm'          idle / resting, nothing unseen                  idle life / sleeps
  *   7     'offline'       left the office                                 (not shown)
  *
- * "Needs me" = rank <= 2. A subagent never has its own entry in the widget: its level rolls up
+ * "Needs me" = rank <= 1. A subagent never has its own entry in the widget: its level rolls up
  * to its parent (a subagent's permission prompt shows up in the parent's terminal).
  *
  * (WP9, docs/TRUST.md §2.3–§2.4) 'unconfirmed' never counts as "needs me": it says "we cannot
- * tell right now", not "come and look". 'maybeWaiting' stays a guess: every user-facing count
- * keeps it apart from the certain 'waiting'.
+ * tell right now", not "come and look". (v0.1.6) Nor does 'maybeWaiting': a guess raises no hand
+ * and is not amber; every user-facing count keeps it apart from the certain 'waiting'.
  */
 import type { AgentId, AgentSnapshot } from './types';
 
@@ -36,8 +36,8 @@ export type AttentionLevel =
 export const ATTENTION_RANK: Record<AttentionLevel, number> = {
   waiting: 0,
   error: 1,
-  maybeWaiting: 2,
-  delivered: 3,
+  delivered: 2,
+  maybeWaiting: 3,
   unconfirmed: 4,
   working: 5,
   calm: 6,
@@ -63,7 +63,17 @@ export function attentionOf(a: AgentSnapshot): AttentionLevel {
 }
 
 export function needsMe(level: AttentionLevel): boolean {
-  return ATTENTION_RANK[level] <= ATTENTION_RANK.maybeWaiting;
+  return ATTENTION_RANK[level] <= ATTENTION_RANK.error;
+}
+
+/** (v0.1.6) what the sounds go by: a status, and a guessed wait apart (it is silent, and heard once it is certain) */
+export function heardAs(a: AgentSnapshot): AgentSnapshot['status'] | 'guess' {
+  return attentionOf(a) === 'maybeWaiting' ? 'guess' : a.status;
+}
+
+/** (v0.1.6) nobody knows for certain: a grey "?", no hand, no amber */
+export function unsure(level: AttentionLevel): boolean {
+  return level === 'maybeWaiting' || level === 'unconfirmed';
 }
 
 function moreUrgent(a: AttentionLevel, b: AttentionLevel): AttentionLevel {
@@ -109,8 +119,8 @@ export function buildRoster(agents: readonly AgentSnapshot[]): RosterEntry[] {
     let urgentChild: AgentSnapshot | undefined;
     for (const k of kids) {
       const kl = attentionOf(k);
-      // only "needs me" levels of a subagent escalate the parent
-      if (needsMe(kl) && moreUrgent(kl, level) === kl && kl !== level) {
+      // only a subagent that needs the user, or may, escalates the parent
+      if ((needsMe(kl) || kl === 'maybeWaiting') && moreUrgent(kl, level) === kl && kl !== level) {
         level = kl;
         urgentChild = k;
       }
@@ -161,7 +171,7 @@ export interface AttentionCounts {
   unconfirmed: number;
   working: number;
   calm: number;
-  /** waiting + error + maybeWaiting (show `waiting` and `maybeWaiting` apart, TRUST.md §2.4) */
+  /** waiting + error; a guess (`maybeWaiting`) is not in it (TRUST.md §2.4) */
   needsMe: number;
   /** present main entries */
   total: number;

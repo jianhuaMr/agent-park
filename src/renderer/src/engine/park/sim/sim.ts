@@ -212,13 +212,12 @@ export function poseFor(a: Pick<Actor, 'level' | 'kind' | 'snap'>, seat: SeatKin
   switch (a.level) {
     case 'waiting':
       return 'raise';
-    // nobody knows for certain: a hand is up, but nobody calls
-    case 'maybeWaiting':
-      return 'mayAsk';
     case 'error':
       return 'error';
     case 'delivered':
       return 'hold';
+    // nobody knows for certain: no hand is up, only the "?" over the head
+    case 'maybeWaiting':
     case 'unconfirmed':
       return 'still';
     case 'working': {

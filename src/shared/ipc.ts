@@ -8,6 +8,7 @@
  * The preload maps `OfficeAPI` 1:1 onto these channels and exposes it as `window.office`.
  * Main-side modules register handlers with the typed helpers in `src/main/ipc.ts`.
  */
+import type { GoToResult } from './goTo';
 import type { AppearanceOverride, DepartmentTheme, StaffDirectory, StaffInfo } from './staff';
 import type {
   AgentId,
@@ -107,6 +108,8 @@ export interface IpcInvoke {
   'agents:acknowledge': { args: [agentId: AgentId | 'all', at?: number]; ret: void };
   /** (WP12) the staff directory (docs/OFFICE.md §6.2) */
   'staff:get': { args: []; ret: StaffDirectory };
+  /** (v0.1.6) one delivery of a person was looked at; the others stay as they are */
+  'staff:seen': { args: [staffId: string, at: number, by?: AgentId]; ret: void };
   'staff:edit': { args: [staffId: string, patch: StaffPatch]; ret: StaffInfo };
   'departments:edit': { args: [departmentId: string, patch: DepartmentPatch]; ret: StaffDirectory };
   /** (WP10) open / reveal a verified deliverable (validated in main, docs/OFFICE.md §2.5) */
@@ -130,6 +133,8 @@ export interface IpcInvoke {
   'shell:openPath': { args: [path: string]; ret: void };
   'shell:openExternal': { args: [url: string]; ret: void };
   'shell:copyText': { args: [text: string]; ret: void };
+  /** (v0.1.6) the program this session is open in comes to the front; undefined: it is not known which */
+  'shell:goToSession': { args: [agentId: AgentId]; ret: GoToResult | undefined };
   'shell:resumeInTerminal': { args: [agentId: AgentId]; ret: ResumeResult };
   'shell:showMain': { args: [focusAgentId?: AgentId, opts?: ShowMainOptions]; ret: void };
   'shell:setWidgetEnabled': { args: [enabled: boolean]; ret: boolean };
@@ -269,6 +274,7 @@ export const INVOKE_CHANNELS: InvokeChannel[] = [
   'agents:rename',
   'agents:acknowledge',
   'staff:get',
+  'staff:seen',
   'staff:edit',
   'departments:edit',
   'delivery:open',
@@ -284,6 +290,7 @@ export const INVOKE_CHANNELS: InvokeChannel[] = [
   'shell:openPath',
   'shell:openExternal',
   'shell:copyText',
+  'shell:goToSession',
   'shell:resumeInTerminal',
   'shell:showMain',
   'shell:setWidgetEnabled',
@@ -346,6 +353,8 @@ export interface OfficeAPI {
   /** (WP12) */
   getStaff(): Promise<StaffDirectory>;
   /** (WP12) */
+  /** (v0.1.6) one delivery of a person was looked at */
+  seenDelivery(staffId: string, at: number, by?: AgentId): Promise<void>;
   editStaff(staffId: string, patch: StaffPatch): Promise<StaffInfo>;
   /** (WP12) */
   editDepartment(departmentId: string, patch: DepartmentPatch): Promise<StaffDirectory>;
@@ -368,6 +377,7 @@ export interface OfficeAPI {
   openPath(path: string): Promise<void>;
   openExternal(url: string): Promise<void>;
   copyText(text: string): Promise<void>;
+  goToSession(agentId: AgentId): Promise<GoToResult | undefined>;
   resumeInTerminal(agentId: AgentId): Promise<ResumeResult>;
   /** (WP9) `opts.settingsTab`: also open that settings tab (e.g. the widget's "precise mode" link) */
   showMainWindow(focusAgentId?: AgentId, opts?: ShowMainOptions): Promise<void>;

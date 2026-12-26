@@ -89,7 +89,7 @@ describe('replay, acknowledgements and the staff directory', () => {
     expect(b.staff.directory().staff).toEqual([]);
   });
 
-  it('(WP10) a session that ended with an unseen delivery stays ended after a restart', async () => {
+  it('(WP10) a session that ended with an unseen delivery stays ended after a restart; (v0.1.6) the person is there with it until it is looked at', async () => {
     const ud = userData();
     const clock = new FakeClock(T0);
     const first = await boot(ud, clock);
@@ -101,19 +101,18 @@ describe('replay, acknowledgements and the staff directory', () => {
     expect(d).toBeDefined();
     clock.t = T0 + 2 * MIN;
     first.reg.ingest({ type: 'session.end', ref: { sessionId: 's1' }, at: clock.t, source: 'hook' } as NormalizedEvent);
-    expect(first.reg.get('s1')).toMatchObject({ status: 'offline' });
-    expect(first.reg.get('s1')!.delivery).toBeUndefined();
+    expect(first.reg.get('s1')).toMatchObject({ status: 'idle', delivery: { at: d.at } });
     expect(first.acks.ackAt('s1')).toBe(clock.t); // every turn up to the session end is finished
     expect(clock.t).toBeGreaterThan(d.at);
     await first.acks.flush();
     await first.staff.flush();
 
-    // transcripts carry no session end: the replay must not bring its delivery back, nor keep it
-    // in the office for 12 hours on that delivery's account (only the usual inactivity rule)
     clock.t = T0 + 12 * MIN;
     const again = await boot(ud, clock, log);
-    expect(again.reg.get('s1')!.delivery).toBeUndefined();
+    expect(again.reg.get('s1')).toMatchObject({ status: 'idle', delivery: { at: d.at, text: 'Done.' } });
     again.reg.tick(clock.t + HOUR);
+    expect(again.reg.get('s1')).toMatchObject({ status: 'idle', delivery: { at: d.at } });
+    again.reg.acknowledge('s1', d.at);
     expect(again.reg.get('s1')).toMatchObject({ status: 'offline' });
     expect(again.reg.get('s1')!.delivery).toBeUndefined();
   });
@@ -136,7 +135,7 @@ describe('replay, acknowledgements and the staff directory', () => {
     expect(again.reg.get('s1')!.delivery).toBeUndefined();
   });
 
-  it('(WP10) Stop, then SessionEnd, then the late reply: after a restart the session neither returns nor takes a person', async () => {
+  it('(WP10) Stop, then SessionEnd, then the late reply: after a restart the session does not return, and gives its person up to a new one', async () => {
     const ud = userData();
     const clock = new FakeClock(T0);
     const first = await boot(ud, clock);
@@ -160,8 +159,7 @@ describe('replay, acknowledgements and the staff directory', () => {
     clock.t = T + 900;
     for (const e of transcript.slice(2)) first.send(...e);
     await first.reg.whenSettled();
-    expect(first.reg.get('old')).toMatchObject({ status: 'offline' });
-    expect(first.reg.get('old')!.delivery).toBeUndefined();
+    expect(first.reg.get('old')).toMatchObject({ status: 'idle', delivery: { text: 'Done.' } });
     expect(first.acks.ackAt('old')).toBe(T + 50);
     const p = first.reg.get('old')!.staffId!;
     expect(p).toBeTruthy();
@@ -171,6 +169,9 @@ describe('replay, acknowledgements and the staff directory', () => {
     first.send({ type: 'user.prompt', text: 'next task' }, 'new', clock.t);
     first.staff.reconcile();
     expect(first.reg.get('new')!.staffId).toBe(p);
+    expect(first.reg.get('old')).toMatchObject({ status: 'offline' });
+    // nobody was hired for it, and it is still in the person's folder
+    expect(first.staff.directory().staff[0]!.recent[0]).toMatchObject({ by: 'old', unseen: true });
     await first.acks.flush();
     await first.staff.flush();
 

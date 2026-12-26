@@ -14,7 +14,7 @@
  * nothing is drawn over them; hung up high they come down to their heads before their words go. Names
  * come and go softly, and none of them changes its mind twice within a moment.
  */
-import { levelSince, needsMe } from '../../../../../shared/attention';
+import { levelSince, needsMe, unsure } from '../../../../../shared/attention';
 import type { AttentionLevel } from '../../../../../shared/attention';
 import { statusLabel } from '../../../../../shared/tools';
 import type { AgentId, Locale } from '../../../../../shared/types';
@@ -440,7 +440,7 @@ export class Tags {
       const { id } = e.agent;
       const t = this.byId(id);
       if (!t) continue;
-      if (widget ? !needsMe(e.level) && e.level !== 'delivered' && e.level !== 'unconfirmed' && id !== hovered && id !== selected : !this.says(t)) continue;
+      if (widget ? !needsMe(e.level) && e.level !== 'delivered' && !unsure(e.level) && id !== hovered && id !== selected : !this.says(t)) continue;
       add(t, n);
     }
     // a helper, or somebody without a session: only what the pointer brings
@@ -473,8 +473,8 @@ export class Tags {
       // the park: a mark, unless there is a word about them just now
       if (!widget) this.words(t, at1, t !== this.card && !t.word);
       else if (room-- > 0) this.words(t, at1, false);
-      // the short form: who needs the user is never only a gesture
-      else if (needsMe(a.level)) this.words(t, at1, true);
+      // the short form: who needs the user is never only a gesture, and a guess would look like a rest
+      else if (needsMe(a.level) || unsure(a.level)) this.words(t, at1, true);
       else this.quiet(t, at1);
     }
   }
@@ -571,7 +571,7 @@ export class Tags {
     if (widget) {
       const now = this.host.now();
       const hot = needsMe(a.level) || a.id === hovered || a.id === selected;
-      const line = a.level === 'delivered' && !hot ? engineStrings(locale).toReview : a.level === 'unconfirmed' && !hot ? '' : a.level === 'calm' ? (a.snap.status === 'resting' ? statusLabel('resting', locale) : engineStrings(locale).idle) : levelLine(a.level, a.who, now, locale);
+      const line = a.level === 'delivered' && !hot ? engineStrings(locale).toReview : unsure(a.level) && !hot ? '' : a.level === 'calm' ? (a.snap.status === 'resting' ? statusLabel('resting', locale) : engineStrings(locale).idle) : levelLine(a.level, a.who, now, locale);
       name = clipUnits(a.snap.displayName, 14);
       // the widget says only what it is ("等你授权"); what exactly is on the hover card
       say = needsMe(a.level) ? line.split(/[：:]/)[0]! : line;
@@ -816,7 +816,7 @@ export class Tags {
   /** the top of a bubble right over the head */
   private over(t: Tag): number {
     // whoever waits stands and waves
-    const wave = t.a.level === 'waiting' || t.a.level === 'maybeWaiting' ? 0.1 * this.host.orbit.view.scale : 0;
+    const wave = t.a.level === 'waiting' ? 0.1 * this.host.orbit.view.scale : 0;
     return t.p.y - t.b.h - 9 * this.d - wave;
   }
 

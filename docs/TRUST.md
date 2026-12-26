@@ -33,8 +33,14 @@
 - 区分两种下线：**因结束而下线**（`session.end`，来源是 SessionEnd hook）和**因长时间没动静而下线**（活跃窗口超时）。
 - 因结束而下线以后，时间戳晚于结束时刻的事件**只有** `user.prompt`、`session.start` 能让同事回来（用户在终端里 resume 或继续了这个会话）。其他事件（assistant、tool、waiting、heartbeat……）只能补记用量和时间线，不能重新打开一轮，也不能改变状态。
 - 因没动静而下线的同事照旧：任何新活动都能让他回来（会话本来就还活着）。
-- 会话结束时，这个会话在结束时刻以前结束的每一轮都算已结束：未看的交付随人离开，不再保留 12 小时。结束时刻记入 `acks.json`（按 sessionId 的 ackAt，以及 `ended`，48 小时后清理）。转录里没有会话结束，所以重启后的重放靠它把这个会话照样标为已结束；之后的 `user.prompt` / `session.start` 仍能让他回来。
+- 会话结束时，这个会话在结束时刻以前结束的每一轮都算已结束：会话不再回来。（v0.1.6）没看过的最后一份交付不随会话消失：人留在原位、手边放着它，直到看过，最多 48 小时；同项目来了新会话而没有别人空着时，他把位子让出来，交付留在他的文件夹里标“没看过”。用 `/clear` 清空或归档的会话不留人。结束时刻记入 `acks.json`（按 sessionId 的 ackAt，以及 `ended`，48 小时后清理）。转录里没有会话结束，所以重启后的重放靠它把这个会话照样标为已结束；之后的 `user.prompt` / `session.start` 仍能让他回来。
 - 0.2.1 及更早的版本里，办公室自己的“结束”和派活进程退出也会结束会话；0.3.0 起办公室只看不碰，这两种来源随派活一起移除。
+
+### 2.2.1 去处理（v0.1.6）
+
+- 只在知道对话开在哪个软件时才有“去处理”（`src/shared/goTo.ts`）。终端、编辑器和脚本不知道是哪个窗口，只说在哪处理。
+- Claude 软件：只读它自己的对话记录，按会话 id 找到那一个，再请它打开；Codex 软件按会话 id 请它打开。两种链接都没有公开文档，所以只说“已让它打开”，并总是写出对话标题。找不到时，或者这种链接归别的软件接时，只打开软件。
+- 绝不为了跳转启动会话的另一个进程。“在终端继续”仍是单独的动作，并写明会有第二个进程。
 
 ### 2.3 证据新鲜度：“暂时无法确认”
 
@@ -51,13 +57,13 @@
 | 其他进行中的工具 | 3 分钟 |
 
 - 表现：同事**停下手里的动作**静坐，头顶显示灰色的 `?`（不举手）。文案：“暂时无法确认 · 已 6 分钟没有新动静（最后在：运行 npm test）”。
-- 不变：`maybeWaiting`（推测在等授权）的规则、阈值和 `?` 照旧，但它是**琥珀色、举手**的 `?`；`unconfirmed` 是**灰色、不举手**的 `?`。
+- 不变：`maybeWaiting`（推测在等授权）的规则、阈值和 `?` 照旧。（v0.1.6）它和 `unconfirmed` 一样是**灰色、不举手**的 `?`，区别在文字：“可能在等你”和“暂时无法确认”。
 - 绝不：在没有证据的情况下播放打字动画、滚动屏幕代码，或者显示“正在 X”。
 
 ### 2.4 推测要说明是推测
 
 - 等待授权有两种：确定的（hooks、AskUserQuestion）和推测的（`maybeWaiting`）。所有面向用户的计数和文案都要**分开**说：“1 人等你 · 1 人可能在等你”，不能合并成“2 人等你”。这一条覆盖挂件状态条、回来摘要、横排的“+N”卡、托盘 tooltip、办公室顶栏。
-- 排序上它仍然属于“需要我”（`needsMe` 不变），会优先露面，因为万一真的在等，用户需要尽快看到。
+- （v0.1.6）推测的等待**不属于“需要我”**：不举手、不用琥珀色、不响提示音、不弹小条，排在已交付之后。猜错的举手会让人不再相信举手；确定了才叫人。
 - 推测等待的卡片里加一句：“开启精准模式后，这里会是确定的。”并提供到设置的入口（精准模式未开启时才显示）。
 
 ### 2.5 来源与覆盖说明
@@ -74,7 +80,7 @@
 |---|---|---|---|
 | 工作中 | 绿（低饱和） | 敲键盘、看屏幕 | 我可以继续忙自己的 |
 | 等你处理 | 琥珀 | 举手 `!` | 我现在需要做决定 |
-| 可能在等你 | 浅琥珀 | 小幅举手 `?` | 去看一眼 |
+| 可能在等你 | 灰 | 静坐、灰 `?` | 只是猜的，有空看一眼 |
 | 已交付 | 蓝 | 桌上的文件（WP10） | 我可以查看结果 |
 | 遇到困难 | 红 | `×`、冒汗 | 这件事需要关注 |
 | 暂时无法确认 | 灰 | 静坐、灰 `?` | 我们也不知道，别当真 |
@@ -90,7 +96,7 @@
 
 ## 3. 契约变更（WP9 第一个提交）
 
-- `src/shared/attention.ts`：新增等级 `unconfirmed`，排序为 `waiting 0, error 1, maybeWaiting 2, delivered 3, unconfirmed 4, working 5, calm 6, offline 7`。`attentionOf`：`status==='working' && unconfirmedSince !== undefined` → `unconfirmed`。`AttentionCounts` 加上 `unconfirmed`。`needsMe` 不变（≤ maybeWaiting）。`compareRoster` 里 `unconfirmed` 按 `since` 从早到晚排。
+- `src/shared/attention.ts`：新增等级 `unconfirmed`，排序为 `waiting 0, error 1, delivered 2, maybeWaiting 3, unconfirmed 4, working 5, calm 6, offline 7`。`attentionOf`：`status==='working' && unconfirmedSince !== undefined` → `unconfirmed`。`AttentionCounts` 加上 `unconfirmed`。`needsMe`：≤ error（v0.1.6 起不含 maybeWaiting）。`compareRoster` 里 `unconfirmed` 按 `since` 从早到晚排。
 - `src/shared/types.ts`：
   - `AgentSnapshot.unconfirmedSince?: number`：working 但证据过期的时刻，见 §2.3。
   - `ToolCall.denied?: boolean`：被用户或权限规则拒绝，没有执行，见 §2.1。

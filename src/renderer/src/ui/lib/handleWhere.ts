@@ -10,6 +10,7 @@ import type { AgentSnapshot } from '@shared/types';
 import type { MessageKey } from '../../i18n';
 
 export function handleWhereKey(a: Pick<AgentSnapshot, 'entrypoint' | 'origin'> & Partial<Pick<AgentSnapshot, 'sessionId'>>): MessageKey {
+  if (a.origin !== 'demo' && (a.entrypoint === 'orca')) return 'where.orca';
   const tool = providerOf(a.sessionId ?? '');
   if (tool !== 'claude' && sourceOf(a) !== 'terminal') return tool === 'codex' ? 'where.codex' : 'where.antigravity';
   switch (sourceOf(a)) {

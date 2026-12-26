@@ -185,7 +185,7 @@ describe('long wait: frames', () => {
   });
 
   it('office: more people in a long wait share the clock (still at most 4 fps)', () => {
-    const l = longWaitLoop(false, false, [waiting('w1'), failed('e1'), maybe('m1'), waiting('w2'), failed('e2')]);
+    const l = longWaitLoop(false, false, [waiting('w1'), failed('e1'), waiting('w2'), failed('e2')]);
     const r = l.run(20_000);
     expect(r.fps).toBeLessThanOrEqual(4.05);
     expect(r.fps).toBeGreaterThanOrEqual(3.5);

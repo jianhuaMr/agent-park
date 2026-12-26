@@ -6,9 +6,9 @@
  * page's own transparent canvas: ground, shadows under the feet, a light paper rim around the
  * people (so their ink reads on a dark wallpaper), the people, then bubbles and signs.
  */
-import type { RosterEntry } from '../../../../../shared/attention';
+import { heardAs, unsure, type RosterEntry } from '../../../../../shared/attention';
 import type { StaffDirectory, StaffInfo } from '../../../../../shared/staff';
-import type { AgentId, AgentSnapshot, AgentStatus, Locale } from '../../../../../shared/types';
+import type { AgentId, AgentSnapshot, Locale } from '../../../../../shared/types';
 import type { EngineEvents, EngineOptions, OfficeEngine } from '../../api';
 import { appearanceFor, type Appearance } from '../../core/appearance';
 import { SoundFx } from '../../sound';
@@ -96,7 +96,7 @@ export class QueueEngine implements OfficeEngine {
   private maxFps: number;
   private agents: AgentSnapshot[] = [];
   private ready = false;
-  private heard: Map<AgentId, AgentStatus> | null = null;
+  private heard: Map<AgentId, ReturnType<typeof heardAs>> | null = null;
   private cast = '';
   private w = 1;
   private h = 1;
@@ -165,12 +165,12 @@ export class QueueEngine implements OfficeEngine {
   /** the park's sounds, for the same moments; what was already so when the widget opened is silent */
   private hear(): void {
     const was = this.heard;
-    this.heard = new Map(this.agents.map((a) => [a.id, a.status]));
+    this.heard = new Map(this.agents.map((a) => [a.id, heardAs(a)]));
     if (!was) return;
     for (const a of this.agents) {
       const s = was.get(a.id);
-      if (s === undefined || s === a.status) continue;
-      if (a.status === 'waiting') this.sound.ping(performance.now());
+      if (s === undefined || s === heardAs(a)) continue;
+      if (heardAs(a) === 'waiting') this.sound.ping(performance.now());
       else if (a.status === 'done') this.sound.chime(performance.now());
     }
   }
@@ -462,7 +462,7 @@ export class QueueEngine implements OfficeEngine {
     for (const p of people) if (!p.leaving) this.hits.push({ id: p.id, ...this.boxOf(p), bubble: false, delivered: false, depth: p.z });
     const front = this.sim.front;
     for (const p of people) {
-      if (p === front || p.leaving || (p.slot < 0 && p.level !== 'unconfirmed')) continue;
+      if (p === front || p.leaving || (p.slot < 0 && !unsure(p.level))) continue;
       // a small sign over the head's corner, never on the face
       const b = this.boxOf(p);
       const w = clamp(0.27 * this.ppm, 15 * d, 22 * d);

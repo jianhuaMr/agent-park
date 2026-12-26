@@ -268,7 +268,7 @@ export function buildWidgetPreset(preset: WidgetPreset, now: number, english = f
       ];
       break;
     case 'wmaybe':
-      // only a guessed wait: the pill is pale amber
+      // only a guessed wait: the pill stays calm
       specs = [
         { name: 'Kiko', level: 'maybeWaiting', min: 2 },
         { name: '小橙', level: 'working', min: 4 },

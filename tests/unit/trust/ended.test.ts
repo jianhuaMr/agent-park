@@ -60,11 +60,13 @@ describe('ended means ended', () => {
     s.send({ type: 'subagent.meta', description: 'late helper' }, { ref: { sessionId: 's1', subagentId: 'k9' } });
     s.send({ type: 'assistant.thinking' }, { ref: { sessionId: 's1', subagentId: 'k9' } });
     const a = s.get();
-    expect(a.status).toBe('offline');
+    // (v0.1.6) the turn had ended just before the session: nobody has looked at what it handed in
+    expect(a).toMatchObject({ status: 'idle', delivery: { text: 'Late words.' } });
     expect(a.counters.turns).toBe(turns);
     expect(a.counters.edits).toBe(1);
     expect(a.usage.input).toBe(10);
-    expect(a.delivery).toBeUndefined();
+    s.reg.acknowledge('s1');
+    expect(s.get().status).toBe('offline');
     expect(s.reg.get('s1/k9')).toBeUndefined();
     expect(s.reg.timeline('s1').some((e) => e.kind === 'text' && e.text === 'Late words.')).toBe(true);
   });

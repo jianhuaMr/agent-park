@@ -28,6 +28,7 @@ export class LifecycleLayer extends TurnLayer {
       generatedName: uniqueDisplayName(id, this.locale, this.takenNames()),
       avatarSeed: hash32(id),
       project: parent ? { ...parent.project } : { key: '', cwd: '', name: '' },
+      ...(parent?.entrypoint ? { entrypoint: parent.entrypoint } : {}), // it is answered where its lead is
       status: e.type === 'subagent.meta' ? 'working' : 'idle',
       activity: e.type === 'subagent.meta' ? 'thinking' : 'none',
       statusSince: e.at,
@@ -133,7 +134,14 @@ export class LifecycleLayer extends TurnLayer {
     }
     if (str(e.model)) a.model = e.model;
     if (str(e.version)) a.claudeVersion = e.version;
-    if (str(e.entrypoint)) a.entrypoint = e.entrypoint;
+    if (str(e.entrypoint)) {
+      a.entrypoint = e.entrypoint;
+      for (const c of this.agents.values()) {
+        if (c.parentId !== a.id || c.entrypoint) continue;
+        c.entrypoint = a.entrypoint;
+        this.markDirty(c);
+      }
+    }
     if (str(e.permissionMode)) a.permissionMode = e.permissionMode;
     if (str(e.title)) a.title = clip(e.title as string, 200);
     if (str(e.firstPrompt) && !a.firstPrompt) a.firstPrompt = clip(e.firstPrompt as string, 500);
@@ -168,11 +176,16 @@ export class LifecycleLayer extends TurnLayer {
   }
 
   protected onSessionEnd(a: AgentState, e: Extract<NormalizedEvent, { type: 'session.end' }>, live: Live): void {
-    // every turn that ended by now is finished: the agent takes its unseen delivery (or one still
-    // being verified, or a reply not read yet) with it. Recorded in acks.json, so the replay after
-    // a restart (transcripts have no session end) does not bring them back (TRUST.md §2.2)
+    // every turn that ended by now is finished. Recorded in acks.json, so the replay after a restart
+    // (transcripts have no session end) does not bring the session back (TRUST.md §2.2). (v0.1.6) A
+    // delivery nobody looked at stays with the person (`left`), unless they cleared or archived it all
     const dropped = Math.max(e.at, a.delivery?.at ?? Number.NEGATIVE_INFINITY, a.pendingDeliveryAt ?? Number.NEGATIVE_INFINITY);
+    const putAway = e.reason === 'clear' || e.reason === 'archived';
     if (a.status === 'offline') {
+      if (putAway && e.at >= (a.endedAt ?? a.statusSince)) {
+        this.putAway(a);
+        this.recordEnd(a, e.at);
+      }
       // already gone for inactivity: the session has now ended for good
       if (a.endedAt === undefined && e.at >= a.statusSince) {
         this.markEnded(a, e.at);
@@ -188,9 +201,17 @@ export class LifecycleLayer extends TurnLayer {
     }
     this.collab.waitGone(a, 'session.ended', e.at, e.source, live);
     this.goOffline(a, e.at, live);
+    if (putAway) this.putAway(a);
     this.markEnded(a, e.at);
     this.recordAck(a, dropped);
     this.recordEnd(a, e.at);
+  }
+
+  /** (v0.1.6) cleared or archived: what it handed in stays in the record, and nobody stays for it */
+  private putAway(a: AgentState): void {
+    a.left = undefined;
+    a.putAway = true;
+    this.staffCall(() => this.staff?.shelve?.(a.id));
   }
 
   /** (v0.2.0) persist the session end, so the replay after a restart ends the session there too */
@@ -199,7 +220,7 @@ export class LifecycleLayer extends TurnLayer {
     a.endApplied = Math.max(a.endApplied ?? at, at);
     if (!this.acks?.recordEnded || a.origin === 'demo') return;
     try {
-      this.acks.recordEnded(a.ref.sessionId, at);
+      this.acks.recordEnded(a.ref.sessionId, at, a.putAway === true);
     } catch (err) {
       console.warn('[registry] cannot record the session end', err);
     }
@@ -224,5 +245,6 @@ export class LifecycleLayer extends TurnLayer {
     a.endApplied = end;
     if (a.status !== 'offline') this.goOffline(a, Math.max(end, a.statusSince), false);
     if (a.endedAt === undefined) this.markEnded(a, end);
+    if (this.acks.wasPutAway?.(a.ref.sessionId)) this.putAway(a);
   }
 }

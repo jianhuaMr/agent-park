@@ -13,6 +13,7 @@ import {
   localMidnight,
   type DeliveryAcks
 } from '../../../src/main/core/model/registry';
+import { LEFT_KEEP_MS } from '../../../src/main/core/model/config';
 import { THINKING_TEXT_MAX, thinkingText } from '../../../src/main/core/transcript/parser';
 import { FakeClock, ofType, parseFixture } from './helpers';
 
@@ -499,9 +500,14 @@ describe('stay-in-office rule', () => {
     expect(s.get().status).toBe('resting');
     expect(s.get().delivery).toBeDefined();
     s.tick(SEC);
-    expect(s.get().status).toBe('offline');
-    expect(s.get().delivery).toBeUndefined();
-    expect(s.get().statusSince).toBe(at + DELIVERY_KEEP_MS);
+    // (v0.1.6) the session is taken for over; the person stays with what nobody has looked at, for two days
+    expect(s.get()).toMatchObject({ status: 'idle', delivery: { at }, statusSince: at + DELIVERY_KEEP_MS });
+    s.clock.t = at + LEFT_KEEP_MS - SEC;
+    s.reg.tick(s.clock.t);
+    expect(s.get().delivery).toBeDefined();
+    s.tick(SEC);
+    expect(s.reg.get('s1')?.delivery).toBeUndefined();
+    expect(s.reg.get('s1')?.status ?? 'offline').toBe('offline');
   });
 
   it('without a delivery the agent leaves after activeWindowMinutes; acknowledging later lets it leave', () => {
@@ -533,10 +539,21 @@ describe('stay-in-office rule', () => {
     expect(s.get().delivery).toBeUndefined();
   });
 
-  it('session.end drops the delivery with the agent', () => {
+  it('(v0.1.6) session.end leaves the person here with a delivery nobody looked at; looked at, they go', () => {
     const s = setup();
     turn(s);
+    const at = s.get().delivery!.at;
     s.send({ type: 'session.end' });
+    expect(s.get()).toMatchObject({ status: 'idle', delivery: { at } });
+    expect(s.reg.acknowledge('s1', at)).toEqual(['s1']);
+    expect(s.get().status).toBe('offline');
+    expect(s.get().delivery).toBeUndefined();
+  });
+
+  it.each(['clear', 'archived'])('(v0.1.6) session.end (%s): the person put it away, nobody stays', (reason) => {
+    const s = setup();
+    turn(s);
+    s.send({ type: 'session.end', reason });
     expect(s.get().status).toBe('offline');
     expect(s.get().delivery).toBeUndefined();
   });

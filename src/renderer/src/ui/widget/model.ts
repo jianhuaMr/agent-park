@@ -93,7 +93,7 @@ export function foldedParts(more: MoreCard, locale: Locale): CountPart[] {
       ...part('maybeWaiting', translate(locale, 'wdg.pill.maybe', { n: c.maybeWaiting }))
     ];
   }
-  return [...part('delivered', translate(locale, 'wdg.pill.delivered', { n: c.delivered })), ...part('unconfirmed', translate(locale, 'wdg.pill.unconfirmed', { n: c.unconfirmed }))];
+  return [...part('delivered', translate(locale, 'wdg.pill.delivered', { n: c.delivered })), ...part('maybeWaiting', translate(locale, 'wdg.pill.maybe', { n: c.maybeWaiting })), ...part('unconfirmed', translate(locale, 'wdg.pill.unconfirmed', { n: c.unconfirmed }))];
 }
 
 /**
@@ -116,20 +116,20 @@ export function moreLine(more: MoreCard, locale: Locale): string {
   const parts: string[] = [];
   if (c.working > 0) parts.push(translate(locale, 'wdg.more.working', { n: c.working }));
   if (c.delivered > 0) parts.push(translate(locale, 'wdg.more.delivered', { n: c.delivered }));
+  if (c.maybeWaiting > 0) parts.push(translate(locale, 'wdg.more.maybe', { n: c.maybeWaiting }));
   if (c.unconfirmed > 0) parts.push(translate(locale, 'wdg.more.unconfirmed', { n: c.unconfirmed }));
   return parts.length > 0 ? parts.join(comma(locale)) : translate(locale, 'wdg.more.mixed', { n: more.count });
 }
 
 /**
  * The colour of the pill and of a hot "+N": the most urgent level among them (TRUST.md §2.6) —
- * a certain wait is amber; else an error is red; only guessed waits are pale amber. Null = calm.
+ * a certain wait is amber; else an error is red. Null = calm (guessed waits too, v0.1.6).
  */
-export type HotLevel = 'waiting' | 'error' | 'maybeWaiting';
+export type HotLevel = 'waiting' | 'error';
 
-export function hotLevel(c: Pick<AttentionCounts, 'waiting' | 'error' | 'maybeWaiting'>): HotLevel | null {
+export function hotLevel(c: Pick<AttentionCounts, HotLevel>): HotLevel | null {
   if (c.waiting > 0) return 'waiting';
   if (c.error > 0) return 'error';
-  if (c.maybeWaiting > 0) return 'maybeWaiting';
   return null;
 }
 
@@ -167,8 +167,6 @@ export function poseFor(entry: Pick<RosterEntry, 'level' | 'agent' | 'urgentChil
   switch (entry.level) {
     case 'waiting':
       return { pose: 'raiseHand', uncertain: false };
-    case 'maybeWaiting':
-      return { pose: 'raiseHand', uncertain: true };
     case 'error':
       return { pose: 'error', uncertain: false };
     case 'delivered':
@@ -178,8 +176,9 @@ export function poseFor(entry: Pick<RosterEntry, 'level' | 'agent' | 'urgentChil
         uncertain: false,
         deskItem: a.delivery ? deliveryKind(a.delivery) : 'note'
       };
+    case 'maybeWaiting':
     case 'unconfirmed':
-      // (WP9) sits still with a grey "?" (see FigureOptions.uncertain)
+      // (WP9; v0.1.6 a guessed wait too) sits still with a grey "?" (see FigureOptions.uncertain)
       return { pose: 'idle', uncertain: true };
     case 'working':
       return { pose: a.activity === 'thinking' || a.activity === 'none' ? 'think' : 'work', uncertain: false };
@@ -345,11 +344,12 @@ export function pillText(c: AttentionCounts, locale: Locale): PillText {
   if (c.needsMe > 0) {
     // (WP9) certain and guessed waits are counted and worded apart (TRUST.md §2.4)
     add('waiting', c.waiting, translate(locale, 'wdg.pill.waiting', { n: c.waiting }));
-    add('maybeWaiting', c.maybeWaiting, translate(locale, 'wdg.pill.maybe', { n: c.maybeWaiting }));
     add('error', c.error, translateCount(locale, 'wdg.pill.error', c.error));
+    add('maybeWaiting', c.maybeWaiting, translate(locale, 'wdg.pill.maybe', { n: c.maybeWaiting }));
   } else {
     add('working', c.working, translate(locale, 'wdg.pill.working', { n: c.working }));
     add('delivered', c.delivered, translate(locale, 'wdg.pill.delivered', { n: c.delivered }));
+    add('maybeWaiting', c.maybeWaiting, translate(locale, 'wdg.pill.maybe', { n: c.maybeWaiting }));
     add('unconfirmed', c.unconfirmed, translate(locale, 'wdg.pill.unconfirmed', { n: c.unconfirmed }));
     if (parts.length === 0) add('calm', c.calm, translate(locale, 'wdg.pill.calm', { n: c.calm }));
   }

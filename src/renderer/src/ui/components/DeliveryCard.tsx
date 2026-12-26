@@ -19,7 +19,9 @@ import type { MessageKey } from '../../i18n';
 import { previewLines, type DeliveryView } from '../../store/delivery';
 import { staffById } from '../../store/staff';
 import { officeActions, useOffice } from '../../store/store';
-import { useT } from '../hooks';
+import { useNow, useT } from '../hooks';
+import { openRecordDelivery } from '../lib/deliveries';
+import { DeliveryRow } from './DeliveryRow';
 import { DeliveryFiles } from './DeliveryFiles';
 import { KindIcon } from './KindIcon';
 import { Markdown } from './Markdown';
@@ -56,6 +58,9 @@ export function DeliveryCard({ view, level }: { view: DeliveryView; level: 1 | 2
   if (files > 0) facts.push(files === 1 ? t('dlv.file1') : t('dlv.filesN', { n: files }));
   else if (view.edits) facts.push(t('dlv.edits', { n: view.edits }));
   if (view.commands) facts.push(t('dlv.commands', { n: view.commands }));
+
+  const now = useNow(60_000);
+  const folder = (staff?.recent ?? []).filter((r) => r.unseen || r.at === view.at || view.folder?.includes(r.at));
 
   const close = (): void => officeActions().closePanel();
   const footer = (
@@ -118,6 +123,25 @@ export function DeliveryCard({ view, level }: { view: DeliveryView; level: 1 | 2
         <section className="ao-dlv-files">
           <h3 className="ao-dlv-h">{t('dlv.files')}</h3>
           <DeliveryFiles deliveryRef={view.ref} items={view.items} demo={view.demo} />
+        </section>
+      ) : null}
+      {staff && folder.length > 1 ? (
+        <section className="ao-dlv-folder" data-testid="delivery-folder">
+          <h3 className="ao-dlv-h">{t('dlv.folder')}</h3>
+          <ul>
+            {folder.map((r) => (
+              <DeliveryRow
+                key={`${r.at}@${r.by ?? ''}`}
+                record={r}
+                now={now}
+                locale={locale}
+                t={t}
+                current={r.at === view.at}
+                open={() => openRecordDelivery(staff.id, r, 'seen', folder.map((x) => x.at))}
+                testId="delivery-folder-row"
+              />
+            ))}
+          </ul>
         </section>
       ) : null}
     </Modal>

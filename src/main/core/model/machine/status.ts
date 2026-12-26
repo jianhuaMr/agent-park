@@ -6,7 +6,7 @@
  */
 import type { NormalizedEventType } from '@shared/events';
 import type { AgentActivity, AgentStatus, ToolCall } from '@shared/types';
-import { newWork, type AgentState, type Delegation, type Live } from '../agentState';
+import { newWork, type AgentState, type Delegation, type Live, type TurnWork } from '../agentState';
 import { REGISTRY_TIMING } from '../config';
 import { clip } from '../helpers';
 import { RegistryStore } from './store';
@@ -66,6 +66,8 @@ export class StatusLayer extends RegistryStore {
   protected reviveIfOffline(a: AgentState, at: number, live: Live): boolean {
     if (a.status !== 'offline') return false;
     a.endedAt = undefined;
+    a.putAway = undefined;
+    a.left = undefined; // it stays in the person's record, not looked at
     a.status = 'idle';
     a.statusSince = at;
     a.turnOpen = false;
@@ -76,10 +78,23 @@ export class StatusLayer extends RegistryStore {
 
   protected openTurnIfClosed(a: AgentState, at: number): void {
     if (a.turnOpen) return;
+    if (!this.initialLoaded && a.work?.endedAt !== undefined) this.keepEnds(a, a.work);
     a.turnOpen = true;
     a.turnStartedAt = at;
     // a turn without a prompt continues the current unit of work (late block, auto-continuation)
     if (!a.work) a.work = newWork(at);
+  }
+
+  /**
+   * (v0.1.6) History replay: the unit of work goes on after an end. What that end handed in is reported
+   * later, as it was then: live, each end is reported when it comes.
+   */
+  private keepEnds(a: AgentState, w: TurnWork): void {
+    for (const x of this.deferredPublish.get(a) ?? []) {
+      if (x.w !== w || x.piece !== w.endedPiece) continue;
+      x.piece = { ...x.piece };
+      x.w = { ...w, endedPiece: x.piece, files: [...w.files], writes: new Map(w.writes), commandPaths: new Map(w.commandPaths) };
+    }
   }
 
   protected closeOpenTools(a: AgentState): void {
@@ -132,7 +147,9 @@ export class StatusLayer extends RegistryStore {
     a.waiting = undefined;
     a.waitToolId = undefined;
     a.guessFeed = undefined;
-    a.delivery = undefined; // an agent that leaves takes its unseen delivery with it
+    // (v0.1.6) what was not looked at does not go with the session: the person stays with it
+    if (a.kind === 'main' && a.origin !== 'demo' && a.delivery) a.left = a.delivery;
+    a.delivery = undefined;
     a.pendingDeliveryAt = undefined;
     this.setStatus(a, 'offline', at, live);
     a.activity = 'none';

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ATTENTION_RANK, attentionOf, buildRoster, countAttention, levelSince, needsMe } from '@shared/attention';
+import { ATTENTION_RANK, attentionOf, buildRoster, countAttention, levelSince, heardAs, needsMe } from '@shared/attention';
 import { SOURCE_KINDS, sourceI18nKey, sourceOf } from '@shared/sources';
 import type { AgentSnapshot } from '@shared/types';
 import { makeFakeAgent } from '../../../../src/renderer/src/mock/fakeAgents';
@@ -14,9 +14,16 @@ function working(id: string, extra: Partial<AgentSnapshot> = {}): AgentSnapshot 
 
 describe('WP9 contract: attention level "unconfirmed"', () => {
   it('ranks between delivered and working; never "needs me"', () => {
-    expect(ATTENTION_RANK).toEqual({ waiting: 0, error: 1, maybeWaiting: 2, delivered: 3, unconfirmed: 4, working: 5, calm: 6, offline: 7 });
+    expect(ATTENTION_RANK).toEqual({ waiting: 0, error: 1, delivered: 2, maybeWaiting: 3, unconfirmed: 4, working: 5, calm: 6, offline: 7 });
     expect(needsMe('unconfirmed')).toBe(false);
-    expect(needsMe('maybeWaiting')).toBe(true);
+    // (v0.1.6) a guess is not a request
+    expect(needsMe('maybeWaiting')).toBe(false);
+    expect(countAttention(buildRoster([makeFakeAgent({ id: 'm', status: 'waiting', waiting: { reason: 'permission', certain: false } }, NOW)]))).toMatchObject({ maybeWaiting: 1, waiting: 0, needsMe: 0 });
+  });
+
+  it('a guess is silent, and heard when it becomes certain', () => {
+    const w = (certain: boolean): AgentSnapshot => makeFakeAgent({ id: 'm', status: 'waiting', waiting: { reason: 'permission', certain } }, NOW);
+    expect([heardAs(w(false)), heardAs(w(true)), heardAs(working('a'))]).toEqual(['guess', 'waiting', 'working']);
   });
 
   it('working with unconfirmedSince → unconfirmed; without → working; other statuses ignore it', () => {

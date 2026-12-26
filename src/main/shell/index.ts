@@ -7,6 +7,7 @@
  * widget:anchor and ui:returned (away digest) to the widget. (v0.3.0) board:* (board mode on a
  * second display, ./boardController.ts, docs/BOARD.md).
  */
+import type { GoToResult } from '@shared/goTo';
 import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -36,6 +37,7 @@ import { buildWidgetMenuModel, isFocusActive, outlineWidgetMenu, type WidgetMenu
 import { WindowManager } from './windows';
 import { logDir, logEvent } from '../diagnostics/log';
 import { recordStartupIssue, softStepSync } from '../diagnostics/startupIssues';
+import { goToSession } from './goTo';
 import { closeWindowAction, menuCommandWindow, openInMain, startMainHidden } from './windowPolicy';
 import { BoardController } from './boardController';
 import { rendererHeartbeat } from './rendererGuard';
@@ -156,7 +158,8 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       alwaysOnTop: w.alwaysOnTop,
       clickThrough: w.clickThrough,
       focusUntil: w.focusUntil,
-      deliveries: Object.fromEntries(agents.flatMap((a) => (a.status !== 'offline' && a.delivery ? [[a.id, a.delivery.at]] : [])))
+      deliveries: Object.fromEntries(agents.flatMap((a) => (a.status !== 'offline' && a.delivery ? [[a.id, a.delivery.at]] : []))),
+      records: (core.staff?.directory().staff ?? []).flatMap((s) => s.recent.flatMap((r) => (r.unseen ? [{ staffId: s.id, at: r.at, ...(r.by ? { by: r.by } : {}) }] : [])))
     });
   }
 
@@ -186,6 +189,7 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       case 'ackAll':
         // each delivery the menu showed, up to the time it showed (never one that appeared later)
         for (const [id, at] of Object.entries(action.seen)) acknowledge(id, at);
+        for (const r of action.records ?? []) void invokeLocal('staff:seen', r.staffId, r.at, r.by).catch((err: unknown) => log(`acknowledge failed: ${errorMessage(err)}`));
         break;
       case 'openOffice':
         showMain();
@@ -238,6 +242,32 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       (globalThis as unknown as Record<string, unknown>).__aoWidgetMenuAction = (a: WidgetMenuAction) => runWidgetAction(a);
     }
     return toTemplate(model);
+  }
+
+  /** (v0.1.6) the program the session is open in, in front; another process of it is never started */
+  async function goTo(id: AgentId): Promise<GoToResult | undefined> {
+    const agent = core.registry.get(id);
+    if (!agent) throw new Error(`NOT_FOUND: Unknown agent: ${id}`);
+    return goToSession(agent, {
+      claudeRecords: join(app.getPath('appData'), 'Claude', 'claude-code-sessions'),
+      platform: process.platform,
+      handlerOf: async (scheme) => {
+        if (E2E_NO_EXTERNAL) return undefined;
+        const { name, path } = await app.getApplicationInfoForProtocol(scheme);
+        return name ? { name, path } : undefined;
+      },
+      openLink: async (url) => {
+        if (E2E_NO_EXTERNAL) return log(`E2E mode: would open ${url}`);
+        await electronShell.openExternal(url);
+      },
+      openApp: async (name, path) => {
+        if (E2E_NO_EXTERNAL) return log(`E2E mode: would open the app ${name}`), true;
+        if (process.platform !== 'darwin') return false;
+        const places = [path, `/Applications/${name}.app`, join(app.getPath('home'), 'Applications', `${name}.app`)];
+        for (const p of places) if (p && existsSync(p) && !(await electronShell.openPath(p))) return true;
+        return false;
+      }
+    });
   }
 
   async function resumeInTerminal(id: AgentId): Promise<ResumeResult> {
@@ -691,6 +721,7 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       if (typeof text !== 'string' || text.length > 1_000_000) throw new Error('INVALID_ARGS: invalid text');
       clipboard.writeText(text);
     }),
+    handle('shell:goToSession', (_e, agentId) => goTo(requireString(agentId, 'agentId', 200))),
     handle('shell:resumeInTerminal', (_e, agentId) => resumeInTerminal(requireString(agentId, 'agentId', 200))),
     handle('shell:showMain', (_e, focusAgentId, opts) => {
       if (focusAgentId !== undefined && focusAgentId !== null && typeof focusAgentId !== 'string') {

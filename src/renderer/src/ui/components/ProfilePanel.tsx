@@ -14,9 +14,8 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import type { DeliveryKind } from '@shared/delivery';
-import { type DeliveryRecord, type StaffInfo } from '@shared/staff';
+import type { StaffInfo } from '@shared/staff';
 import type { Locale } from '@shared/types';
-import { formatClock, formatDateTime } from '../../i18n/format';
 import type { MessageKey, TFunction } from '../../i18n';
 import { agentOfStaff, departmentById, KIND_ORDER, localDate, presenceOf, recordStart, staffById, weekCounts, weekCutShort } from '../../store/staff';
 import { officeActions, officeStore, useOffice } from '../../store/store';
@@ -25,9 +24,9 @@ import { useNow, useT } from '../hooks';
 import { openRecordDelivery } from '../lib/deliveries';
 import { THEME_COLOR, THEME_ICON } from '../lib/themes';
 import { Avatar } from './common';
+import { DeliveryRow } from './DeliveryRow';
 import { Icon } from './Icon';
 import { presenceText, StaffReadOnlyNote, useStaffReadOnly } from './TeamPanel';
-import { KindIcon } from './KindIcon';
 import { Modal } from './Modal';
 
 /** "3 份文档" / "1 document" / "3 documents" */
@@ -39,16 +38,6 @@ export function countsLine(t: TFunction, locale: Locale, counts: Partial<Record<
   return KIND_ORDER.filter((k) => (counts[k] ?? 0) > 0)
     .map((k) => countPhrase(t, locale, k, counts[k] ?? 0))
     .join(locale === 'en' ? ', ' : '，');
-}
-
-function whenLabel(at: number, now: number, t: TFunction): string {
-  const day = localDate(at);
-  if (day === localDate(now)) return `${t('time.today')} ${formatClock(at)}`;
-  if (day === localDate(now - 86_400_000)) {
-    const y = t('time.yesterday');
-    return `${y.charAt(0).toUpperCase()}${y.slice(1)} ${formatClock(at)}`;
-  }
-  return day.slice(5).replace('-', '/');
 }
 
 export function ProfilePanel({ staffId, level }: { staffId: string; level: 1 | 2 }): React.JSX.Element {
@@ -171,7 +160,7 @@ export function ProfilePanel({ staffId, level }: { staffId: string; level: 1 | 2
           ) : (
             <ul>
               {staff.recent.map((r) => (
-                <RecentRow key={r.at} staff={staff} record={r} now={now} locale={locale} t={t} />
+                <DeliveryRow key={r.at} record={r} now={now} locale={locale} t={t} open={() => openRecordDelivery(staff.id, r)} testId="profile-recent" />
               ))}
             </ul>
           )}
@@ -182,27 +171,6 @@ export function ProfilePanel({ staffId, level }: { staffId: string; level: 1 | 2
         {t('pf.since', { date: since })}
       </p>
     </Modal>
-  );
-}
-
-function RecentRow({ staff, record: r, now, locale, t }: { staff: StaffInfo; record: DeliveryRecord; now: number; locale: Locale; t: TFunction }): React.JSX.Element {
-  const items = r.items ?? [];
-  const first = items[0];
-  const label =
-    r.kind === 'note' || !first ? t('pf.noteItem', { text: (r.summary ?? '').slice(0, 24) + ((r.summary ?? '').length > 24 ? '…' : '') }) : first.name;
-  return (
-    <li className="ao-pf-row" data-testid="profile-recent">
-      <KindIcon kind={r.kind} size={20} count={items.length} />
-      <span className="ao-pf-row-name" title={r.summary ?? label}>
-        {label}
-      </span>
-      <span className="ao-pf-row-when" title={formatDateTime(r.at, locale)}>
-        {whenLabel(r.at, now, t)}
-      </span>
-      <button type="button" className="ao-btn sm" onClick={() => openRecordDelivery(staff.id, r)}>
-        {t('dlv.open')}
-      </button>
-    </li>
   );
 }
 

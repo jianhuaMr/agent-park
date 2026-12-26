@@ -10,7 +10,7 @@
  * and the board shows a demo badge while any are present (`demoCount`), as the top bar and the
  * widget do: an invented "needs you" must never read like a real one.
  */
-import { buildRoster, type AttentionLevel, type RosterEntry } from '@shared/attention';
+import { buildRoster, unsure, type AttentionLevel, type RosterEntry } from '@shared/attention';
 import type { StaffDirectory } from '@shared/staff';
 import type { AgentId, AgentSnapshot, FeedItem, Locale } from '@shared/types';
 import { translate } from '../../i18n';
@@ -134,10 +134,10 @@ export function buildStrip(input: StripInput): StripModel {
     return true;
   };
 
-  // certain waits and errors first, then guessed waits (the roster's order), each with its word
-  const needs = roster.filter((e) => e.level === 'waiting' || e.level === 'error' || e.level === 'maybeWaiting').filter(take);
-  // working first; "cannot tell right now" after, saying so
-  const busy = [...roster.filter((e) => e.level === 'working'), ...roster.filter((e) => e.level === 'unconfirmed')].filter(take);
+  // certain waits and errors only (v0.1.6: a guess is not a request)
+  const needs = roster.filter((e) => e.level === 'waiting' || e.level === 'error').filter(take);
+  // working first; guessed waits and "cannot tell right now" after, saying so
+  const busy = [...roster.filter((e) => e.level === 'working'), ...roster.filter((e) => unsure(e.level))].filter(take);
   // deliveries not looked at yet (most recent first), then turns that ended in the last 30 min
   const done: StripRow[] = roster
     .filter((e) => e.level === 'delivered')
@@ -175,7 +175,7 @@ export function buildStrip(input: StripInput): StripModel {
       ),
       fit(
         'busy',
-        busy.map((e) => rowOf(e, input, e.level === 'unconfirmed')),
+        busy.map((e) => rowOf(e, input, unsure(e.level))),
         input.maxRows
       ),
       fit('done', done, input.maxRows)

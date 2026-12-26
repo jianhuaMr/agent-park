@@ -43,7 +43,7 @@ export type Panel =
   | { kind: 'department'; departmentId: string }
   | { kind: 'delivery'; view: DeliveryView };
 
-/** (WP9) 'maybe': a guessed wait (feed `params.certain === 0`), pale amber, never 需要你处理 */
+/** (WP9) 'maybe': a guessed wait (feed `params.certain === 0`), grey, never 需要你处理 */
 export type ToastLevel = 'info' | 'success' | 'warning' | 'maybe' | 'error';
 
 export interface Toast {
@@ -62,7 +62,7 @@ export interface Toast {
 /** Feed kinds that pop an in-app toast while the window is focused. */
 /**
  * (WP9) How a feed item is drawn (toast, ticker): its level, except that a guessed wait
- * (`params.certain === 0`, TRUST.md §2.4) gets the pale-amber 'maybe' look instead of 'warning'.
+ * (`params.certain === 0`, TRUST.md §2.4) gets the grey 'maybe' look instead of 'warning'.
  */
 export function feedLook(item: Pick<FeedItem, 'kind' | 'level' | 'params'>): ToastLevel {
   if (item.kind === 'waiting') {
@@ -359,8 +359,9 @@ export function createOfficeStore(opts: { persistUi?: boolean; now?: () => numbe
       },
       addFeed(item, toast = false) {
         const feed = pushFeed(get().feed, item);
-        if (toast && TOAST_KINDS.has(item.kind)) {
-          const level = feedLook(item);
+        const level = feedLook(item);
+        // (v0.1.6) a guessed wait calls nobody: it is in the list, and pops up once it is certain
+        if (toast && TOAST_KINDS.has(item.kind) && level !== 'maybe') {
           const t: Toast = { id: `feed:${item.id}`, level, at: now(), feed: item, agentId: item.agentId };
           set({ feed, toasts: addToast(get().toasts, t, foldDone) });
         } else {

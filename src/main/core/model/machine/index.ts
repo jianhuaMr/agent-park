@@ -6,7 +6,7 @@
  */
 import { agentIdOf, type NormalizedEvent } from '@shared/events';
 import type { Live } from '../agentState';
-import { DELIVERY_KEEP_MS, REGISTRY_TIMING } from '../config';
+import { DELIVERY_KEEP_MS, LEFT_KEEP_MS, REGISTRY_TIMING } from '../config';
 import { ACTIVITY_EVENTS, admit, createsAgent, isUnknownSignal, revivesEnded } from '../intake';
 import { LifecycleLayer } from './lifecycle';
 
@@ -131,6 +131,11 @@ export class SessionMachine extends LifecycleLayer {
       const idleFor = now - a.lastActivityAt;
 
       if (a.status === 'offline') {
+        if (a.left && now - a.left.at < LEFT_KEEP_MS) continue;
+        if (a.left) {
+          a.left = undefined;
+          this.markDirty(a);
+        }
         if (idleFor >= historyMs) this.removeAgent(a.id);
         continue;
       }
@@ -143,10 +148,12 @@ export class SessionMachine extends LifecycleLayer {
         if (a.status === 'waiting' && a.waiting?.certain === false) this.feed(a, 'waiting', 'warning', g.at, g.params);
       }
 
-      // an unseen delivery expires after DELIVERY_KEEP_HOURS
+      // an unseen delivery holds the seat for DELIVERY_KEEP_HOURS; it goes with who goes then (`left`), and
+      // from the desk of who is at work (it is still in the record)
       const keptAt = a.delivery?.at ?? a.pendingDeliveryAt;
       const keepUntil = keptAt !== undefined ? keptAt + DELIVERY_KEEP_MS : undefined;
-      if (a.delivery && now - a.delivery.at >= DELIVERY_KEEP_MS) {
+      const quiet = a.origin !== 'demo' && a.status !== 'working' && a.status !== 'waiting';
+      if (a.delivery && now - a.delivery.at >= (quiet ? LEFT_KEEP_MS : DELIVERY_KEEP_MS)) {
         a.delivery = undefined;
         this.markDirty(a);
       }
@@ -162,7 +169,7 @@ export class SessionMachine extends LifecycleLayer {
       if (now >= offlineAt) {
         const crossing = Math.min(now, offlineAt);
         this.goOffline(a, crossing, liveAt(crossing));
-        if (idleFor >= historyMs) this.removeAgent(a.id);
+        if (idleFor >= historyMs && !a.left) this.removeAgent(a.id);
         continue;
       }
 

@@ -185,6 +185,13 @@ export interface AgentState {
   liveText?: LiveText;
   /** (WP8) see AgentSnapshot.delivery */
   delivery?: Delivery;
+  /**
+   * (v0.1.6) the session is over and this was not looked at: the person stays with it, idle, until it is
+   * (or `LEFT_KEEP_MS`). The state here is offline all the same: nothing else of the session comes back
+   */
+  left?: Delivery;
+  /** (v0.1.6) its session was cleared or archived by the person: nobody stays for it */
+  putAway?: boolean;
   /** (WP8) current unit of work (since the last prompt) */
   work?: TurnWork;
   /** (WP12) the persistent person this agent is (see StaffHooks) */

@@ -7,7 +7,7 @@
  * the others, each in a part of the ground of their own, then the sign for the people who have no
  * place. Walking past others happens one step nearer to the viewer.
  */
-import { ATTENTION_RANK, buildRoster, needsMe, type AttentionLevel, type RosterEntry } from '../../../../../shared/attention';
+import { ATTENTION_RANK, buildRoster, needsMe, unsure, type AttentionLevel, type RosterEntry } from '../../../../../shared/attention';
 import type { AgentId, AgentSnapshot } from '../../../../../shared/types';
 import { mulberry32 } from '../../core/rng';
 import { clamp, turn } from '../render/math';
@@ -200,11 +200,11 @@ export class QueueSim {
     if (p.slot >= 0) {
       p.face = 1;
       p.called = false;
-      this.does(p, level === 'waiting' ? 'present' : level === 'error' ? 'error' : level === 'maybeWaiting' ? 'ask' : 'deliver');
+      this.does(p, level === 'waiting' ? 'present' : level === 'error' ? 'error' : 'deliver');
       p.until = Infinity;
       return;
     }
-    const want: readonly Doing[] = level === 'working' ? ['type'] : level === 'unconfirmed' ? ['still'] : p.entry.agent.status === 'resting' ? ['nap'] : ['mug', 'stand'];
+    const want: readonly Doing[] = level === 'working' ? ['type'] : unsure(level) ? ['still'] : p.entry.agent.status === 'resting' ? ['nap'] : ['mug', 'stand'];
     if (keep && want.includes(p.doing) && p.until !== Infinity) return;
     this.does(p, want[Math.floor(this.rnd() * want.length)]!);
     if (!keep && this.rnd() < 0.35) p.face = p.face > 0 ? -1 : 1;

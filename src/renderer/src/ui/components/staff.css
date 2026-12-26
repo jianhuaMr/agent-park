@@ -366,6 +366,27 @@
   background: var(--surface-2);
   border-radius: var(--r-ctl);
 }
+.ao-pf-row.is-current {
+  background: var(--surface-3);
+}
+/* the delivered blue of the legend: not looked at yet */
+.ao-unseen {
+  flex: none;
+  color: var(--tx-delivered);
+  font-size: 12px;
+  font-weight: 600;
+}
+.ao-dlv-folder {
+  margin-top: var(--sp-4);
+}
+.ao-dlv-folder ul {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
 .ao-pf-row-name {
   flex: 1;
   min-width: 0;

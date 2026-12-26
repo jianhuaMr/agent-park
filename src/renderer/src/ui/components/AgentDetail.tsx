@@ -15,6 +15,8 @@ import { openAgentDelivery, openRecordDelivery } from '../lib/deliveries';
 import { KindIcon } from './KindIcon';
 import { localizeError } from '../lib/errors';
 import { resumeCommand } from '../lib/platform';
+import { goToApp } from '@shared/goTo';
+import { goHandle } from '../lib/goTo';
 import { canResumeInTerminal, handleWhereKey } from '../lib/handleWhere';
 import { AgentAvatar, Avatar, Badge, OriginBadge, ProviderMark, SectionTitle, StatusPill } from './common';
 import { SideHead } from './SidePanel';
@@ -91,6 +93,8 @@ interface Handed {
   at: number;
   /** not looked at yet: it still lies on the desk */
   unseen: boolean;
+  /** (v0.1.6) how many others of theirs were not looked at */
+  others: number;
   open: () => void;
 }
 
@@ -103,9 +107,11 @@ function useHanded(a: AgentSnapshot): Handed | null {
   const now = useNow(60_000);
   const current = a.delivery;
   const record = staff?.recent[0];
-  const fresh = record && now - record.at < 12 * 3_600_000 ? record : undefined;
-  if (current) return { kind: deliveryKind(current), items: current.items ?? [], at: current.at, unseen: true, open: () => openAgentDelivery(a.id) };
-  if (staff && fresh) return { kind: fresh.kind, items: fresh.items ?? [], at: fresh.at, unseen: false, open: () => openRecordDelivery(staff.id, fresh, 'seen') };
+  const fresh = record && (record.unseen || now - record.at < 12 * 3_600_000) ? record : staff?.recent.find((r) => r.unseen);
+  const at = current?.at ?? fresh?.at;
+  const others = (staff?.recent ?? []).filter((r) => r.unseen && r.at !== at).length;
+  if (current) return { kind: deliveryKind(current), items: current.items ?? [], at: current.at, unseen: true, others, open: () => openAgentDelivery(a.id) };
+  if (staff && fresh) return { kind: fresh.kind, items: fresh.items ?? [], at: fresh.at, unseen: fresh.unseen === true, others, open: () => openRecordDelivery(staff.id, fresh, 'seen') };
   return null;
 }
 
@@ -169,7 +175,9 @@ function NowSection({
   // one button, and only when there is something for the person to do
   const main: { label: string; onClick: () => void; expands?: boolean; testId: string } | null =
     a.status === 'waiting'
-      ? { label: t('detail.goHandle'), onClick: () => setOpen((v) => !v), expands: true, testId: 'detail-handle' }
+      ? goToApp(a, window.office.platform)
+        ? { label: t('detail.goHandle'), onClick: () => (setOpen(true), void goHandle(a, locale)), testId: 'detail-handle' }
+        : { label: t('detail.goHandle'), onClick: () => setOpen((v) => !v), expands: true, testId: 'detail-handle' }
       : a.status === 'error'
         ? { label: t('detail.seeError'), onClick: () => setOpen((v) => !v), expands: true, testId: 'detail-see-error' }
         : level === 'delivered'
@@ -290,7 +298,7 @@ function MatterSection({ agent: a, locale }: { agent: AgentSnapshot; locale: Loc
 
 function HandedCard({ handed, locale, duration }: { handed: Handed; locale: Locale; duration?: number }): React.JSX.Element {
   const t = useT();
-  const { kind, items, at } = handed;
+  const { kind, items, at, others } = handed;
   return (
     <Card className="ao-handed">
       <SectionTitle icon="check" aside={<span className="ao-count-chip">{formatClock(at)}</span>}>
@@ -309,6 +317,7 @@ function HandedCard({ handed, locale, duration }: { handed: Handed; locale: Loca
             <b>{t(`dk.${kind}` as MessageKey)}</b>
           )}
           {items.length > 5 ? <span>{t('detail.handedMore', { n: items.length - 5 })}</span> : null}
+          {others > 0 ? <span className="ao-unseen">{t('detail.unseenMore', { n: others })}</span> : null}
           {duration ? <span>{t('dlv.took', { duration: formatDuration(duration * 1000, locale) })}</span> : null}
         </span>
         <Icon name="chevronRight" size={14} />
@@ -530,7 +539,7 @@ function WaitingCard({ agent: a, locale }: { agent: AgentSnapshot; locale: Local
   const t = useT();
   const w = a.waiting;
   const reason = w?.reason ?? 'unknown';
-  // a guessed wait is not dressed as a certain one (TRUST.md §2.4, §2.6): pale amber, "可能在等你",
+  // a guessed wait is not dressed as a certain one (TRUST.md §2.4, §2.6): grey, "可能在等你",
   // and no reason tag (the reason itself is a guess)
   const guess = !!w && !w.certain;
   return (

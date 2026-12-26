@@ -41,10 +41,11 @@ describe('board strip', () => {
     expect(ids(m, 'done')).toEqual(['d']);
   });
 
-  it('a guessed wait stays a guess: its own tag, after the certain ones', () => {
-    const m = strip([maybe('m'), waiting('a'), makeFakeAgent({ id: 'e', displayName: 'e', status: 'error', statusSince: NOW - M }, NOW)]);
-    const rows = m.groups[0]!.rows;
-    expect(rows.map((r) => r.id)).toEqual(['a', 'e', 'm']);
+  it('a guessed wait stays a guess: its own tag, after those who work and not among those who need the user', () => {
+    const m = strip([maybe('m'), waiting('a'), working('w'), makeFakeAgent({ id: 'e', displayName: 'e', status: 'error', statusSince: NOW - M }, NOW)]);
+    expect(ids(m, 'needs')).toEqual(['a', 'e']);
+    expect(ids(m, 'busy')).toEqual(['w', 'm']);
+    const rows = [...m.groups[0]!.rows, m.groups[1]!.rows[1]!];
     expect(rows.map((r) => r.tag)).toEqual(['等你处理', '出错了', '可能在等你']);
     expect(rows[2]!.tone).toBe('maybeWaiting');
     expect(rows[0]!.time).toBe('等了3分');
@@ -106,7 +107,7 @@ describe('board strip', () => {
 
   it('English wording', () => {
     const m = strip([maybe('m'), working('w')], { locale: 'en', feed: [finished('x', NOW - 20_000)] });
-    expect(m.groups[0]!.rows[0]!.time).toMatch(/^waited /);
+    expect(m.groups[1]!.rows[1]!.time).toMatch(/^waited /);
     expect(m.groups[2]!.rows[0]!.line).toBe('Finished a turn');
   });
 

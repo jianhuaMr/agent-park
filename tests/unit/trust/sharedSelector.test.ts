@@ -157,8 +157,8 @@ describe('every surface reads the same derived state', () => {
       return g.rows.map((r) => r.id);
     };
     const at = (...ls: AttentionLevel[]): string[] => roster.filter((e) => ls.includes(e.level)).map((e) => e.agent.id);
-    expect(ids('needs')).toEqual(at('waiting', 'error', 'maybeWaiting'));
-    expect(ids('busy')).toEqual([...at('working'), ...at('unconfirmed')]);
+    expect(ids('needs')).toEqual(at('waiting', 'error'));
+    expect(ids('busy')).toEqual([...at('working'), ...at('maybeWaiting', 'unconfirmed')]);
     expect(ids('done')).toEqual(at('delivered'));
   });
 
@@ -170,11 +170,11 @@ describe('every surface reads the same derived state', () => {
       const { pose, uncertain } = widget.poseFor(e);
       // a guess (maybe waiting, cannot tell) is drawn as one; nothing certain is
       expect(uncertain, e.agent.id).toBe(e.level === 'maybeWaiting' || e.level === 'unconfirmed');
-      expect(pose === 'raiseHand', e.agent.id).toBe(e.level === 'waiting' || e.level === 'maybeWaiting');
+      expect(pose === 'raiseHand', e.agent.id).toBe(e.level === 'waiting');
     }
     expect(widget.needsMeEntries(roster).map((e) => e.agent.id)).toEqual(roster.filter((e) => needsMe(e.level)).map((e) => e.agent.id));
     expect(widget.hotLevel(countAttention(roster))).toBe('waiting');
-    expect(widget.hotLevel(countAttention(roster.filter((e) => e.level === 'maybeWaiting')))).toBe('maybeWaiting');
+    expect(widget.hotLevel(countAttention(roster.filter((e) => e.level === 'maybeWaiting')))).toBeNull();
   });
 
   it('notifications: a wait is notified only while the shared level says certainly waiting', () => {

@@ -114,6 +114,17 @@ export interface DeliveryRecord {
   summary?: string;
   /** verified files (openable again from the profile) */
   items?: DeliveryItem[];
+  /** (v0.1.6) the session it came from */
+  by?: AgentId;
+  /** (v0.1.6) nobody has looked at this one yet; each delivery is looked at by itself */
+  unseen?: true;
+  /** (v0.1.6) its session was cleared or archived: not looked at, and nobody is called for it */
+  shelved?: true;
+  /** (v0.1.6) the reply in full, kept only until it is looked at */
+  text?: string;
+  durationSec?: number;
+  edits?: number;
+  commands?: number;
 }
 
 export interface StaffInfo {

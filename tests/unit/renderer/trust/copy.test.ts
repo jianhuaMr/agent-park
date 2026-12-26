@@ -65,7 +65,7 @@ describe('certain and guessed waits are counted and worded apart', () => {
     const layout = moreOf(buildRoster(crew).slice(2));
     expect(layout).toMatchObject({ count: 3, needsMe: 0 });
     const layout2 = moreOf(buildRoster([sure('a1'), sure('a2'), maybe('b')]).slice(1));
-    expect(layout2).toMatchObject({ count: 2, needsMe: 2, maybe: 1 });
+    expect(layout2).toMatchObject({ count: 2, needsMe: 1, maybe: 1 });
   });
 
   it('a guessed wait in the office list says "可能"', () => {

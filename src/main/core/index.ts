@@ -7,6 +7,8 @@
  * settings:get, settings:update, (WP12) staff:get / staff:edit / departments:edit,
  * (WP10) delivery:open. Other modules inject hook events through `CoreHandle.sink`.
  */
+import { LEFT_KEEP_MS } from './model/config';
+import { END_JITTER_MS } from './sameEnd';
 import { app, shell } from 'electron';
 import { realpathSync } from 'node:fs';
 import { lstat, realpath } from 'node:fs/promises';
@@ -167,6 +169,9 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
   const common = { env, ...(deps.homeDir !== undefined ? { homeDir: deps.homeDir } : {}), now };
   let claudeConfigDir: string | undefined;
   let claude!: ClaudeCodeSource;
+  // (v0.1.6) somebody stays for up to 48 h with what nobody looked at: its session is read that far back
+  const oldest = staff.oldestStaying(LEFT_KEEP_MS);
+  const startHours = Math.max(s0.historyHours, oldest === undefined ? 0 : Math.ceil((now() - oldest) / 3_600_000));
   const sources = new AllSources({
     sink: intake,
     factories: {
@@ -183,7 +188,7 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
     },
     dialects: { claude: CLAUDE_CODE_DIALECT, codex: CODEX_DIALECT, antigravity: ANTIGRAVITY_DIALECT },
     enabled: s0.sources ?? defaultSourceSettings(),
-    windows: { historyHours: s0.historyHours, activeWindowMinutes: s0.activeWindowMinutes },
+    windows: { historyHours: startHours, activeWindowMinutes: s0.activeWindowMinutes },
     onRemoved: (p) => {
       registry.removeWhere((a) => a.origin !== 'demo' && providerOf(a.sessionId) === p);
     },
@@ -236,8 +241,11 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
     registry.tick(at);
   }, TICK_MS);
   tickTimer.unref?.();
-  // acks older than 48 h are dropped at start (AckStore.open) and then hourly
-  const pruneTimer = setInterval(() => acks.prune(now()), 3_600_000);
+  // acks older than 48 h, and records past their time, are dropped at start and then hourly
+  const pruneTimer = setInterval(() => {
+    acks.prune(now());
+    staff.prune();
+  }, 3_600_000);
   pruneTimer.unref?.();
 
   let disposed = false;
@@ -250,6 +258,7 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
     .then(async () => {
       if (disposed) return;
       registry.finishInitialLoad(now());
+      if (startHours > s0.historyHours) sources.setWindows({ historyHours: settings.get().historyHours });
       // reading a long history can hold everything up: that was no sleep
       ticked = now();
       // bind the replayed sessions to their people and let the replayed deliveries be verified
@@ -341,6 +350,15 @@ export async function startCore(deps: CoreDeps): Promise<CoreHandle> {
       registry.acknowledge(target, at);
     }),
     handle('staff:get', () => staff.directory()),
+    handle('staff:seen', (_e, staffId, at, session) => {
+      if (typeof staffId !== 'string' || !staffId || staffId.length > 512) throw new Error('staffId must be an id');
+      if (typeof at !== 'number' || !Number.isFinite(at) || at < 0) throw new Error('at must be a delivery time (epoch ms)');
+      if (session !== undefined && (typeof session !== 'string' || session.length > 512)) throw new Error('by must be an id');
+      const by = staff.seenRecord(staffId, at, session);
+      // the one somebody holds just now: they put it down
+      const held = by ? registry.get(by)?.delivery?.at : undefined;
+      if (by && held !== undefined && Math.abs(held - at) <= END_JITTER_MS) registry.acknowledge(by, held);
+    }),
     handle('staff:edit', (_e, staffId, patch) => staff.edit(staffId, patch)),
     handle('departments:edit', (_e, departmentId, patch) => staff.editDepartment(departmentId, patch)),
     handle('delivery:open', (_e, ref, path, action) =>

@@ -17,6 +17,8 @@ import { KindIcon } from '../components/KindIcon';
 import { useStaffOf } from '../hooks';
 import { Figure } from './Figure';
 import { Mark } from './Mark';
+import { goToApp } from '@shared/goTo';
+import { goToWords } from '../lib/goTo';
 import { canResumeInTerminal, handleWhereKey } from '../lib/handleWhere';
 import {
   animatesInFocus,
@@ -91,7 +93,7 @@ function CardHead({ entry, t, still, delivery }: { entry: RosterEntry; t: TFunct
           kind={a.kind}
           pose={pose.pose}
           uncertain={pose.uncertain}
-          still={still && entry.level !== 'waiting' && entry.level !== 'maybeWaiting'}
+          still={still && entry.level !== 'waiting'}
           height={30}
           appearance={staff?.appearance}
           deskItem={pose.deskItem}
@@ -277,6 +279,22 @@ export function QuickCard(p: Common & { entry: RosterEntry; delivery?: Delivery;
       <Details {...p} />
       {note ? <p className="ao-wline is-note">{note}</p> : null}
       <div className="ao-wbtns">
+        {ref.status === 'waiting' && goToApp(a, window.office.platform) ? (
+          <button
+            type="button"
+            className="ao-wbtn"
+            data-testid="widget-quick-handle"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                const res = await window.office.goToSession(a.id);
+                if (res) setNote(goToWords(res, p.locale));
+              })
+            }
+          >
+            {t('detail.goHandle')}
+          </button>
+        ) : null}
         <button type="button" className="ao-wbtn" onClick={() => actions.openDetail(ref.id)}>
           {t('wdg.q.detail')}
         </button>

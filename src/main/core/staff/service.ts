@@ -17,10 +17,12 @@
  *
  * Rules are in logic.ts (pure), I/O in store.ts.
  */
+import { SEEN_DELIVERY_OPEN_MS } from '../model/config';
+import { END_JITTER_MS } from '../sameEnd';
 import { buildDemoDirectory, type DemoStaffResult } from '@shared/demoStaff';
 import type { DeliveryItem } from '@shared/delivery';
-import { PERMANENT_AREAS, TEMP_AREA, type DepartmentInfo, type StaffDirectory, type StaffInfo } from '@shared/staff';
-import type { AgentId, AgentSnapshot, Locale } from '@shared/types';
+import { PERMANENT_AREAS, TEMP_AREA, type DeliveryRecord, type DepartmentInfo, type StaffDirectory, type StaffInfo } from '@shared/staff';
+import type { AgentId, AgentSnapshot, Delivery, Locale } from '@shared/types';
 import type { AgentIdentity, AgentPresence, StaffHooks, TurnOutcome } from '../model/identity';
 import { findDepartmentKey, normalizeDir, type DepartmentKey, type DepartmentKeyEnv, type GitProbe } from './departments';
 import { emptyStaffFile, type StaffFile, type StoredDepartment, type StoredStaff } from './file';
@@ -39,8 +41,10 @@ import {
   DAY_MS,
   foldTemporaryDepartments,
   pruneFile,
+  pruneRecords,
   turnCountable,
   recordActivity,
+  markSeen,
   recordTurn,
   refreshAutoTheme,
   reviseTurn,
@@ -58,6 +62,8 @@ export interface StaffRegistryPort {
   setIdentity(id: AgentId, identity: AgentIdentity | undefined): void;
   /** snapshots (demo directory only) */
   list(): AgentSnapshot[];
+  /** (v0.1.6) somebody else is that person now: whoever stayed with a delivery goes */
+  giveUpPlace?(id: AgentId): void;
 }
 
 export interface StaffServiceOptions {
@@ -142,6 +148,8 @@ export class StaffService implements StaffHooks {
   private recoverTimer: ReturnType<typeof setTimeout> | undefined;
   private recoverAttempts = 0;
   private recovering?: Promise<boolean>;
+  /** (v0.1.6) files of records looked at from the folder lately */
+  private readonly opened = new Map<string, { seenAt: number; items: DeliveryItem[] }[]>();
   private lastRecoverAt = Number.NEGATIVE_INFINITY;
 
   constructor(opts: StaffServiceOptions) {
@@ -157,6 +165,20 @@ export class StaffService implements StaffHooks {
   private tidyFile(): void {
     const folded = foldTemporaryDepartments(this.file, this.opts.env.homeDir, this.clock());
     if (pruneFile(this.file, this.clock()) || folded) this.store.changed();
+  }
+
+  /** (v0.1.6) when the oldest delivery ended that somebody still stays for, within `withinMs` */
+  oldestStaying(withinMs: number): number | undefined {
+    const from = this.clock() - withinMs;
+    const ats = this.file.staff.flatMap((s) => s.recent).filter((r) => r.unseen && !r.shelved && r.at > from).map((r) => r.at);
+    return ats.length ? Math.min(...ats) : undefined;
+  }
+
+  /** (v0.1.6) now and then, and after sleep: records past their time */
+  prune(): void {
+    if (this.disposed || !pruneRecords(this.file, this.clock())) return;
+    this.store.changed();
+    this.changed();
   }
 
   attach(registry: StaffRegistryPort): void {
@@ -187,8 +209,12 @@ export class StaffService implements StaffHooks {
     if ((days.get(key) ?? 0) < at && (days.has(key) || days.size < 64)) days.set(key, at);
   }
 
-  wantsTurn(id: AgentId, endedAt: number): boolean {
-    return turnCountable(this.file, id, endedAt) || wantsToday(this.file, id, endedAt, this.clock());
+  isNewTurn(id: AgentId, endedAt: number, startedAt?: number): boolean {
+    return turnCountable(this.file, id, endedAt, startedAt);
+  }
+
+  wantsTurn(id: AgentId, endedAt: number, startedAt?: number): boolean {
+    return this.isNewTurn(id, endedAt, startedAt) || wantsToday(this.file, id, endedAt, this.clock());
   }
 
   /** (v0.1.1) pieces of work handed in today, for the group photo */
@@ -202,12 +228,72 @@ export class StaffService implements StaffHooks {
     }
     if (o.countOnly) return;
     // looked at for the day's count only: the person's record has it, or began later
-    if (!o.revision && !turnCountable(this.file, o.agentId, o.endedAt)) return;
+    if (!o.revision && !turnCountable(this.file, o.agentId, o.endedAt, o.startedAt)) return;
     const sid = this.bound.get(o.agentId);
     if (sid) return this.applyTurn(sid, o);
     const q = this.pendingTurns.get(o.agentId) ?? [];
     if (q.length < PENDING_MAX) q.push(o);
     this.pendingTurns.set(o.agentId, q);
+  }
+
+  /** (v0.1.6) the delivery of `id` that ended at `at` was looked at ('all': every one there is) */
+  seen(id: AgentId | 'all', at?: number): void {
+    // not bound yet: its record is still to be written
+    for (const [k, q] of this.pendingTurns) for (const o of q) if (id === 'all' || (k === id && at !== undefined && Math.abs(o.endedAt - at) <= END_JITTER_MS)) o.unseen = false;
+    if (id === 'all') return this.look(() => true);
+    if (at === undefined) return;
+    // the very one; else the one another clock dated a little differently before a restart
+    const mine = this.file.staff.flatMap((s) => s.recent).filter((r) => r.by === id && Math.abs(r.at - at) <= END_JITTER_MS);
+    const it = mine.sort((x, y) => Math.abs(x.at - at) - Math.abs(y.at - at))[0];
+    if (it) this.look((r) => r === it);
+  }
+
+  shelve(id: AgentId): void {
+    for (const o of this.pendingTurns.get(id) ?? []) o.shelved = true;
+    for (const s of this.file.staff) {
+      for (const r of s.recent) {
+        if (r.by !== id || !r.unseen || r.shelved) continue;
+        r.shelved = true;
+        this.store.changed();
+      }
+    }
+  }
+
+  /** `staff:seen`: one delivery of a person, chosen from their list */
+  seenRecord(staffId: string, at: number, by?: AgentId): AgentId | undefined {
+    const r = findStaff(this.file, staffId)?.recent.find((x) => x.at === at && (by === undefined || x.by === by));
+    if (r?.unseen && r.items) {
+      // its card stays open: its files too, also when newer ones push the record out meanwhile
+      const kept = (this.opened.get(staffId) ?? []).filter((o) => this.clock() - o.seenAt < SEEN_DELIVERY_OPEN_MS);
+      this.opened.set(staffId, [...kept, { seenAt: this.clock(), items: r.items.map((i) => ({ ...i })) }]);
+    }
+    if (r) this.look((x) => x === r);
+    return r?.by;
+  }
+
+  private look(which: (r: DeliveryRecord) => boolean): void {
+    let any = false;
+    for (const s of this.file.staff) for (const r of s.recent) if (which(r) && markSeen(r)) any = true;
+    if (!any) return;
+    this.store.changed();
+    this.changed();
+  }
+
+  /** (v0.1.6) the newest delivery of `id` that was not looked at */
+  unseen(id: AgentId): Delivery | undefined {
+    // a session may have had more than one person: its newest record counts, whoever has it
+    const r = this.file.staff.flatMap((s) => s.recent.filter((x) => x.by === id)).sort((x, y) => y.at - x.at)[0];
+    if (!r?.unseen || r.shelved) return undefined;
+    return {
+      at: r.at,
+      kind: r.kind,
+      durationSec: r.durationSec ?? 0,
+      edits: r.edits ?? 0,
+      commands: r.commands ?? 0,
+      ...(r.summary ? { summary: r.summary } : {}),
+      ...(r.text ? { text: r.text } : {}),
+      ...(r.items ? { items: r.items.map((i) => ({ ...i })) } : {})
+    };
   }
 
   /* ------------------------------------------------------------ lifecycle */
@@ -270,10 +356,20 @@ export class StaffService implements StaffHooks {
       if (sid) {
         const s = findStaff(this.file, sid);
         this.registry.setIdentity(a.id, s ? this.identityOf(s) : undefined);
-        if (s && a.status !== 'offline') nextPresent.set(sid, a.id);
+        if (s && a.status !== 'offline') {
+          nextPresent.set(sid, a.id);
+          this.takePlace(sid, a.id, all);
+        }
       } else if (a.identity) {
         this.registry.setIdentity(a.id, undefined);
       }
+    }
+    // (v0.1.6) one of them stays, the newest, when nobody is that person now
+    for (const a of real.filter((x) => x.staying).sort((x, y) => y.lastActivityAt - x.lastActivityAt)) {
+      const sid = this.bound.get(a.id);
+      if (!sid || nextPresent.get(sid) === a.id) continue;
+      if (nextPresent.has(sid)) this.registry.giveUpPlace?.(a.id);
+      else nextPresent.set(sid, a.id);
     }
     if (!sameMap(nextPresent, this.presentMap)) {
       this.presentMap = nextPresent;
@@ -445,7 +541,8 @@ export class StaffService implements StaffHooks {
       return s ? { items: s.recent.flatMap((r) => r.items ?? []), demo: true } : undefined;
     }
     const s = findStaff(this.file, staffId);
-    return s ? { items: s.recent.flatMap((r) => r.items ?? []), demo: false } : undefined;
+    const opened = (this.opened.get(staffId) ?? []).filter((o) => this.clock() - o.seenAt < SEEN_DELIVERY_OPEN_MS);
+    return s ? { items: [...s.recent, ...opened].flatMap((r) => r.items ?? []), demo: false } : undefined;
   }
 
   /** the person an agent is bound to (tests, rename) */
@@ -508,8 +605,10 @@ export class StaffService implements StaffHooks {
         seed: a.avatarSeed
       },
       this.occupiedFor(a, all),
-      now
+      now,
+      this.stayingFor(a, all)
     );
+    if (a.status !== 'offline') this.takePlace(staff.id, a.id, all);
     assignArea(this.file, dept, now);
     refreshAutoTheme(this.file, dept);
     this.reseat.delete(a.id);
@@ -538,6 +637,16 @@ export class StaffService implements StaffHooks {
       if (sid) out.add(sid);
     }
     return out;
+  }
+
+  /** (v0.1.6) people who are here only with a delivery not looked at */
+  private stayingFor(a: AgentPresence, all: readonly AgentPresence[]): Set<string> {
+    return new Set(all.filter((y) => y.staying && y.id !== a.id && this.bound.has(y.id)).map((y) => this.bound.get(y.id)!));
+  }
+
+  /** (v0.1.6) `id` is that person now: whoever stayed as them with a delivery goes */
+  private takePlace(staffId: string, id: AgentId, all: readonly AgentPresence[]): void {
+    for (const y of all) if (y.staying && y.id !== id && this.bound.get(y.id) === staffId) this.registry?.giveUpPlace?.(y.id);
   }
 
   /** the binding is in use (pruning keeps bindings — and their counted marks — that are used) */
@@ -575,7 +684,7 @@ export class StaffService implements StaffHooks {
 
   private applyTurn(staffId: string, o: TurnOutcome): void {
     this.touchBinding(o.agentId, o.endedAt);
-    const rec = { endedAt: o.endedAt, kind: o.deliveryKind, ...(o.summary ? { summary: o.summary } : {}), ...(o.items ? { items: o.items } : {}) };
+    const rec = { endedAt: o.endedAt, ...(o.startedAt !== undefined ? { startedAt: o.startedAt } : {}), kind: o.deliveryKind, ...(o.summary ? { summary: o.summary } : {}), ...(o.items ? { items: o.items } : {}), ...(o.text ? { text: o.text } : {}), ...(o.unseen ? { unseen: true } : {}), ...(o.shelved ? { shelved: true } : {}), durationSec: o.durationSec, edits: o.edits, commands: o.commands };
     const done = o.revision ? reviseTurn(this.file, staffId, o.agentId, rec) : recordTurn(this.file, staffId, o.agentId, rec);
     if (!done) return;
     const s = findStaff(this.file, staffId);

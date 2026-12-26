@@ -7,6 +7,9 @@ import type { AgentSnapshot, FeedKind, OfficeStats, TokenUsage } from '@shared/t
 import type { AgentState } from './agentState';
 import type { AgentPresence } from './identity';
 
+/** (v0.1.6) the status the windows see: a session that is over with a delivery not looked at is somebody idle */
+const shownStatus = (a: AgentState): AgentState['status'] => (a.status === 'offline' && a.left ? 'idle' : a.status);
+
 /** The snapshot of `a` as the windows get it (cached on the state until it changes). */
 export function snapshotOf(a: AgentState, displayName: string): AgentSnapshot {
   if (a.snapCache) return a.snapCache;
@@ -18,7 +21,7 @@ export function snapshotOf(a: AgentState, displayName: string): AgentSnapshot {
     displayName,
     avatarSeed: a.identity?.seed ?? a.avatarSeed,
     project: { ...a.project },
-    status: a.status,
+    status: shownStatus(a),
     activity: a.activity,
     statusSince: a.statusSince,
     usage: { ...a.usage },
@@ -49,11 +52,12 @@ export function snapshotOf(a: AgentState, displayName: string): AgentSnapshot {
     s.staffId = a.identity.staffId;
     s.departmentId = a.identity.departmentId;
   }
-  if (a.delivery) {
+  const d = a.delivery ?? (a.status === 'offline' ? a.left : undefined);
+  if (d) {
     s.delivery = {
-      ...a.delivery,
-      ...(a.delivery.files ? { files: [...a.delivery.files] } : {}),
-      ...(a.delivery.items ? { items: a.delivery.items.map((i) => ({ ...i })) } : {})
+      ...d,
+      ...(d.files ? { files: [...d.files] } : {}),
+      ...(d.items ? { items: d.items.map((i) => ({ ...i })) } : {})
     };
   }
   a.snapCache = s;
@@ -89,7 +93,7 @@ export function statsOf(agents: Iterable<AgentState>, today: TodayTotals): Offic
   };
   for (const a of agents) {
     s.total++;
-    switch (a.status) {
+    switch (shownStatus(a)) {
       case 'working':
         s.working++;
         break;
@@ -125,6 +129,7 @@ export function presenceOf(a: AgentState, displayName: string, baseName: string)
     displayName,
     baseName
   };
+  if (a.status === 'offline' && a.left) p.staying = true;
   if (a.role) p.role = a.role;
   if (a.parentId) p.parentId = a.parentId;
   if (a.identity) p.identity = { ...a.identity };

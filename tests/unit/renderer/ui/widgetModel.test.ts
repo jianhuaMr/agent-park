@@ -39,9 +39,9 @@ describe('pill', () => {
   it('calm: working + deliveries; hot: who needs me (certain and maybe apart) and who failed', () => {
     const w5 = buildRoster(buildWidgetPreset('w5', NOW));
     // (WP9) a guessed wait is never added to the certain count (TRUST.md §2.4)
-    expect(pillText(countAttention(w5), 'zh-CN')).toMatchObject({ hot: true, text: '1 人等你，1 人可能在等你，1 人出错' });
-    expect(pillText(countAttention(w5), 'en')).toMatchObject({ hot: true, text: '1 need you, 1 may need you, 1 error' });
-    expect(pillHeads(w5).map((e) => e.level)).toEqual(['waiting', 'error', 'maybeWaiting']);
+    expect(pillText(countAttention(w5), 'zh-CN')).toMatchObject({ hot: true, text: '1 人等你，1 人出错，1 人可能在等你' });
+    expect(pillText(countAttention(w5), 'en')).toMatchObject({ hot: true, text: '1 need you, 1 error, 1 may need you' });
+    expect(pillHeads(w5).map((e) => e.level)).toEqual(['waiting', 'error']);
     const calm = buildRoster([
       ...cast(5),
       makeFakeAgent({ id: 'd', status: 'idle', delivery: { at: NOW, durationSec: 60, edits: 1, commands: 1 } }, NOW),
@@ -56,8 +56,8 @@ describe('pill', () => {
     const parts = pillText(countAttention(buildRoster(buildWidgetPreset('w5', NOW))), 'zh-CN').parts;
     expect(parts.map((q) => [q.level, q.n])).toEqual([
       ['waiting', 1],
-      ['maybeWaiting', 1],
-      ['error', 1]
+      ['error', 1],
+      ['maybeWaiting', 1]
     ]);
     expect(pillText(countAttention([]), 'zh-CN').parts).toEqual([]);
   });
@@ -162,9 +162,10 @@ describe('poses (same as the office)', () => {
     expect(entries.map((e) => [e.level, poseFor(e)])).toEqual([
       ['waiting', { pose: 'raiseHand', uncertain: false }],
       ['error', { pose: 'error', uncertain: false }],
-      ['maybeWaiting', { pose: 'raiseHand', uncertain: true }],
       ['delivered', expect.objectContaining({ pose: expect.stringMatching(/^(idle|sleep)$/), uncertain: false, deskItem: expect.any(String) })],
-      ['delivered', expect.objectContaining({ pose: expect.stringMatching(/^(idle|sleep)$/), uncertain: false, deskItem: expect.any(String) })]
+      ['delivered', expect.objectContaining({ pose: expect.stringMatching(/^(idle|sleep)$/), uncertain: false, deskItem: expect.any(String) })],
+      // (v0.1.6) no hand for a guess
+      ['maybeWaiting', { pose: 'idle', uncertain: true }]
     ]);
     // (WP10) a delivered person is drawn by what they do now, the work on the desk in front
     const sheet = buildRoster([
@@ -227,7 +228,7 @@ describe('widget presets and the mock (synthetic data, §9 composition)', () => 
       const c = countAttention(buildRoster(buildWidgetPreset(preset, NOW)));
       expect(c).toMatchObject({ waiting: 1, maybeWaiting: 1, error: 1, delivered: 2, working: total - 5, total });
     }
-    expect(countAttention(buildRoster(buildWidgetPreset('w20hot', NOW))).needsMe).toBe(10);
+    expect(countAttention(buildRoster(buildWidgetPreset('w20hot', NOW))).needsMe).toBe(8);
   });
 
   it('acknowledge clears one delivery or all', async () => {
