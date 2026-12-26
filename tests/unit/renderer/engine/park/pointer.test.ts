@@ -735,22 +735,20 @@ describe('the pointer', () => {
     });
   });
 
-  it('moves on by a px right after the island stood, when nothing has found its place yet: that is not the last word', async () => {
-    for (const ms of [30, 90, 200]) {
-      const p = await full();
-      let moved = false;
-      const n = await rests(
-        p,
-        () => (moved = false),
-        (q, t) => {
-          if (moved || t * 1000 < ms) return;
-          moved = true;
-          p.move([(q[0] += 1), q[1]]);
-        },
-        (q, name) => expect(right(p, q), `${name}, ${ms} ms`).toBe(true)
-      );
-      expect(n).toBeGreaterThan(12);
-    }
+  it.each([30, 90, 200])('moves on by a px right after the island stood (%i ms), when nothing has found its place yet: that is not the last word', async (ms) => {
+    const p = await full();
+    let moved = false;
+    const n = await rests(
+      p,
+      () => (moved = false),
+      (q, t) => {
+        if (moved || t * 1000 < ms) return;
+        moved = true;
+        p.move([(q[0] += 1), q[1]]);
+      },
+      (q, name) => expect(right(p, q), `${name}, ${ms} ms`).toBe(true)
+    );
+    expect(n).toBeGreaterThan(12);
   });
 
   it('rests, with less motion and on the small island: the same', async () => {
