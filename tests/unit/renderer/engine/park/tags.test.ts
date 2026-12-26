@@ -597,7 +597,7 @@ describe('names and bubbles', () => {
   it('go out here and come again there where the way to the new place is right through other words', () => {
     type Said = { a: { id: string }; say: boolean; talk: { at: number }; form: { at: number }; up: { at: number }; dx: { at: number }; high: number; leaps: boolean };
     // one project, close together on both sides of the long table: spread over three tables nobody's words are in the way
-    const { orbit, look, tags } = scene(everybody, 1, ['a8', 'a4', 'a5', 'a6']);
+    const { orbit, look, tags } = scene(everybody, 1, ['a8', 'a4', 'a5', 'a6', 'a7']);
     // how much is seen of its words: a sign has none
     const seen = (t: Said): number => t.talk.at * (1 - t.form.at);
     const list = (): Said[] => (tags as unknown as { speak: Said[] }).speak.filter((t) => t.say);
@@ -621,6 +621,15 @@ describe('names and bubbles', () => {
       expect(list().filter((t) => t.leaps || t.talk.at < 1), `${k}`).toEqual([]);
     }
     expect(leaps).toBeGreaterThan(0);
+  });
+
+  it('the widget: a guess keeps its mark when others have the words, and never looks like a rest', () => {
+    const guess: Patch = { status: 'waiting', waiting: { reason: 'permission', certain: false } };
+    const { tags, look, host } = scene([agent('w', waiting), agent('d', delivered()), agent('m1', guess), agent('m2', guess), agent('i', { status: 'idle' })]);
+    (host as { widget: boolean }).widget = true;
+    look(0, true, true);
+    const over = (tags as unknown as { list: { a: { id: string }; say: boolean; brief: boolean }[] }).list.filter((t) => t.say).map((t) => `${t.a.id}${t.brief ? ' mark' : ''}`);
+    expect(over.sort()).toEqual(['d', 'm1 mark', 'm2 mark', 'w']);
   });
 
   it('are at once in their place when nothing is to move', () => {

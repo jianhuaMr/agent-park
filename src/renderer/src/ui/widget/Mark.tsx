@@ -1,6 +1,6 @@
 /**
  * The mark of a state, the same signs as on the bubbles in the park (engine/park/render/labels.ts):
- * "!" waits for you, "?" may wait (pale) or is unconfirmed (grey), "×" an error, a small sheet of
+ * "!" waits for you, "?" may wait or is unconfirmed (both grey), "×" an error, a small sheet of
  * paper for a delivery, a dot for the quiet states. Colours: the shared legend (widget.css).
  */
 import type { AttentionLevel } from '@shared/attention';

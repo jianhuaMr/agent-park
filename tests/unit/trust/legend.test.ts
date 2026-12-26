@@ -27,7 +27,9 @@ describe('status legend', () => {
   });
 
   it('delivered is blue, unconfirmed grey (distinct from every other level)', () => {
-    const values = Object.values(LEGEND_COLOR);
+    // (v0.1.6) the two guesses share the grey; everything certain has a colour of its own
+    expect(LEGEND_COLOR.maybeWaiting).toBe(LEGEND_COLOR.unconfirmed);
+    const values = Object.entries(LEGEND_COLOR).filter(([k]) => k !== 'maybeWaiting').map(([, v]) => v);
     expect(new Set(values).size).toBe(values.length);
     const [r, g, b] = [1, 3, 5].map((i) => parseInt(LEGEND_COLOR.delivered.slice(i, i + 2), 16));
     expect(b!).toBeGreaterThan(r! + 40);

@@ -216,13 +216,16 @@ describe('toasts and feed rows (WP9)', () => {
     params
   });
 
-  it('a guessed wait gets the pale-amber "maybe" look and the guess heading', () => {
+  it('a guessed wait gets the grey "maybe" look, is listed, and pops up only once it is certain', () => {
     expect(feedLook(item({ certain: 0 }))).toBe('maybe');
     expect(feedLook(item({ certain: 1 }))).toBe('warning');
     expect(feedLook(item())).toBe('warning');
     const store = createOfficeStore();
     store.getState().addFeed(item({ certain: 0 }), true);
-    expect(store.getState().toasts[0]?.level).toBe('maybe');
+    expect(store.getState().toasts).toEqual([]);
+    expect(store.getState().feed).toHaveLength(1);
+    store.getState().addFeed({ ...item({ certain: 1 }), id: 'g' }, true);
+    expect(store.getState().toasts.map((x) => x.level)).toEqual(['warning']);
     expect(translate('zh-CN', 'toast.maybeWaiting')).toBe('可能在等你');
   });
 });
@@ -265,10 +268,9 @@ describe('widget "+N" card (WP9)', () => {
 });
 
 describe('widget colour (TRUST.md §2.6)', () => {
-  it('follows the most urgent level: certain wait amber > error red > only guesses pale amber', () => {
-    expect(hotLevel({ waiting: 1, error: 2, maybeWaiting: 3 })).toBe('waiting');
-    expect(hotLevel({ waiting: 0, error: 1, maybeWaiting: 3 })).toBe('error');
-    expect(hotLevel({ waiting: 0, error: 0, maybeWaiting: 1 })).toBe('maybeWaiting');
-    expect(hotLevel({ waiting: 0, error: 0, maybeWaiting: 0 })).toBeNull();
+  it('follows the most urgent level: certain wait amber > error red; only guesses stay calm', () => {
+    expect(hotLevel({ waiting: 1, error: 2 })).toBe('waiting');
+    expect(hotLevel({ waiting: 0, error: 1 })).toBe('error');
+    expect(hotLevel(countAttention(buildRoster([agent('m', { status: 'waiting', waiting: { reason: 'permission', certain: false } })])))).toBeNull();
   });
 });

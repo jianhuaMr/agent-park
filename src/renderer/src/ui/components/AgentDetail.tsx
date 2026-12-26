@@ -530,7 +530,7 @@ function WaitingCard({ agent: a, locale }: { agent: AgentSnapshot; locale: Local
   const t = useT();
   const w = a.waiting;
   const reason = w?.reason ?? 'unknown';
-  // a guessed wait is not dressed as a certain one (TRUST.md §2.4, §2.6): pale amber, "可能在等你",
+  // a guessed wait is not dressed as a certain one (TRUST.md §2.4, §2.6): grey, "可能在等你",
   // and no reason tag (the reason itself is a guess)
   const guess = !!w && !w.certain;
   return (

@@ -109,7 +109,7 @@ export function drawBubble(ctx: CanvasRenderingContext2D, b: LabelBox, tx: numbe
   drawTail(ctx, b, tx, ty, level, d, small);
 }
 
-const fillOf = (level: AttentionLevel): string => (level === 'waiting' ? LEGEND_COLOR.waiting : level === 'error' ? '#fbe3e1' : level === 'maybeWaiting' ? '#faf1d3' : PAPER);
+const fillOf = (level: AttentionLevel): string => (level === 'waiting' ? LEGEND_COLOR.waiting : level === 'error' ? '#fbe3e1' : PAPER);
 const widthOf = (level: AttentionLevel): number => (level === 'waiting' || level === 'error' ? 1.7 : 1.3);
 
 /** where the tail of a bubble that ends at `y` ends, for a head at `ty`: one that stepped aside reaches further */

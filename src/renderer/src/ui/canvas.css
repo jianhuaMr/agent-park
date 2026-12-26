@@ -316,7 +316,7 @@
 }
 /* a guess is never dressed as a certain wait */
 .ao-card.st-maybeWaiting .ao-card-why.is-wait {
-  background: color-mix(in srgb, var(--lg-maybeWaiting) 40%, var(--surface));
+  background: color-mix(in srgb, var(--lg-maybeWaiting) 14%, var(--surface));
   color: var(--tx-maybeWaiting);
 }
 .ao-card-why.is-error {

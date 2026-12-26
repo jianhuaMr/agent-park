@@ -93,8 +93,9 @@ describe('unconfirmed in the engine', () => {
     crew.push(snap('m2', { status: 'waiting', unconfirmedSince: undefined, waiting: { reason: 'permission', certain: false }, statusSince: NOW - MIN }));
     sim.setAgents(crew, NOW);
     for (let t = 0; t < 3000; t += STEP) sim.update(STEP);
-    expect(sim.hiddenNeedsMe).toBe(3);
-    expect(sim.hiddenMaybe).toBeGreaterThanOrEqual(1);
+    // both guesses are among the hidden ones, and neither is counted as a request
+    expect(sim.hiddenMaybe).toBe(2);
+    expect(sim.hiddenNeedsMe).toBe(1);
   });
 
   it('legend colours: unconfirmed grey, delivered blue, waiting amber', () => {
@@ -102,6 +103,8 @@ describe('unconfirmed in the engine', () => {
     expect(HUD_STYLE.delivered.fill).toBe(LEGEND_COLOR.delivered);
     expect(HUD_STYLE.waiting.fill).toBe(LEGEND_COLOR.waiting);
     expect(HUD_STYLE.maybeWaiting.fill).toBe(LEGEND_COLOR.maybeWaiting);
+    // (v0.1.6) amber is only for who waits: a guess is as grey as "unconfirmed"
+    expect(LEGEND_COLOR.maybeWaiting).toBe(LEGEND_COLOR.unconfirmed);
     expect(STATUS_COLOR.done).toBe(LEGEND_COLOR.delivered);
   });
 });

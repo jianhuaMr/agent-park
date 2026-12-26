@@ -44,7 +44,7 @@
      test keeps these equal): one colour per attention level. Fills, dots and lines only */
   --lg-working: #86bf94;
   --lg-waiting: #ffc531;
-  --lg-maybeWaiting: #f4e2a8;
+  --lg-maybeWaiting: #9c99ae;
   --lg-delivered: #6ea8ff;
   --lg-error: #e5484d;
   --lg-unconfirmed: #9c99ae;
@@ -53,7 +53,7 @@
   /* the same hues for words on paper (at least 4.5:1 on every surface and on their own tint) */
   --tx-working: #2b6539;
   --tx-waiting: #7a4e00;
-  --tx-maybeWaiting: #6b5712;
+  --tx-maybeWaiting: #595667;
   --tx-delivered: #2653a0;
   --tx-error: #a3272f;
   --tx-unconfirmed: #595667;
@@ -255,7 +255,7 @@ html:not(.is-mac) ::-webkit-scrollbar-corner {
   --c: var(--st-offline);
   --ct: var(--tx-offline);
 }
-/* (WP9) level-only looks: a guessed wait (pale amber) and "unconfirmed" (grey) */
+/* (WP9) level-only looks: a guessed wait and "unconfirmed" (both grey) */
 .st-maybeWaiting {
   --c: var(--st-maybeWaiting);
   --ct: var(--tx-maybeWaiting);
@@ -497,8 +497,8 @@ html:not(.is-mac) ::-webkit-scrollbar-corner {
   background: var(--on-waiting);
 }
 .ao-pill.st-maybeWaiting {
-  background: color-mix(in srgb, var(--c) 45%, var(--surface));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct) 40%, var(--c));
+  background: color-mix(in srgb, var(--c) 16%, var(--surface));
+  box-shadow: inset 0 0 0 1px var(--c);
 }
 .ao-pill.sm {
   height: 18px;

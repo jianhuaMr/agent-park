@@ -17,10 +17,10 @@
  * The WebGL picture is copied into the page canvas' 2D context and names / bubbles are drawn over
  * it, so the office can take over the same canvas when WebGL is not there.
  */
-import { needsMe } from '../../../../shared/attention';
+import { heardAs, needsMe } from '../../../../shared/attention';
 import type { MemoryNote, ParkMemory } from '../../../../shared/parkMemory';
 import type { StaffDirectory, StaffInfo } from '../../../../shared/staff';
-import type { AgentId, AgentSnapshot, AgentStatus, Locale, OfficeStats } from '../../../../shared/types';
+import type { AgentId, AgentSnapshot, Locale, OfficeStats } from '../../../../shared/types';
 import type { EngineEvents, EngineOptions, MeView, OfficeBeat, OfficeEngine, PhotoStripe } from '../api';
 import { appearanceFor, type Appearance } from '../core/appearance';
 import { localHour } from '../core/daynight';
@@ -314,7 +314,7 @@ export class ParkEngine implements OfficeEngine {
   private last = 0;
   private presenceHour = -1;
   private readonly sound: SoundFx;
-  private heard: Map<AgentId, AgentStatus> | null = null;
+  private heard: Map<AgentId, ReturnType<typeof heardAs>> | null = null;
   private ready = false;
   private paintedAt = 0;
   /** the picture of the display it was painted for, on the clock of the frames */
@@ -472,12 +472,12 @@ export class ParkEngine implements OfficeEngine {
   private hear(): AgentId[] {
     const done: AgentId[] = [];
     const was = this.heard;
-    this.heard = new Map(this.agents.map((a) => [a.id, a.status]));
+    this.heard = new Map(this.agents.map((a) => [a.id, heardAs(a)]));
     if (!was) return done;
     for (const a of this.agents) {
       const s = was.get(a.id);
-      if (s === undefined || s === a.status) continue;
-      if (a.status === 'waiting') this.sound.ping(performance.now());
+      if (s === undefined || s === heardAs(a)) continue;
+      if (heardAs(a) === 'waiting') this.sound.ping(performance.now());
       else if (a.status === 'done') done.push(a.id);
     }
     return done;

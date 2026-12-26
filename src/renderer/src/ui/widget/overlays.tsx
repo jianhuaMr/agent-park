@@ -91,7 +91,7 @@ function CardHead({ entry, t, still, delivery }: { entry: RosterEntry; t: TFunct
           kind={a.kind}
           pose={pose.pose}
           uncertain={pose.uncertain}
-          still={still && entry.level !== 'waiting' && entry.level !== 'maybeWaiting'}
+          still={still && entry.level !== 'waiting'}
           height={30}
           appearance={staff?.appearance}
           deskItem={pose.deskItem}

@@ -6,7 +6,7 @@
  *
  *   working       green, low saturation   types, looks at the screen
  *   waiting       amber                   raises a hand, "!"
- *   maybeWaiting  light amber             a small raise, "?"
+ *   maybeWaiting  grey                    sits still, grey "?" (v0.1.6: amber is only for who waits)
  *   delivered     blue                    a file on the desk (was teal in WP8)
  *   error         red                     "×", sweat
  *   unconfirmed   grey                    sits still, grey "?"
@@ -19,7 +19,7 @@ export type LegendKey = Exclude<AttentionLevel, 'offline'>;
 export const LEGEND_COLOR: Readonly<Record<LegendKey, string>> = {
   working: '#86bf94',
   waiting: '#ffc531',
-  maybeWaiting: '#f4e2a8',
+  maybeWaiting: '#9c99ae',
   delivered: '#6ea8ff',
   error: '#e5484d',
   unconfirmed: '#9c99ae',
@@ -30,7 +30,7 @@ export const LEGEND_COLOR: Readonly<Record<LegendKey, string>> = {
 export const LEGEND_INK: Readonly<Record<LegendKey, string>> = {
   working: '#13281a',
   waiting: '#2b1d00',
-  maybeWaiting: '#3d2f08',
+  maybeWaiting: '#1f1d26',
   delivered: '#0d1f3d',
   error: '#ffffff',
   unconfirmed: '#1f1d26',

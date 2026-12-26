@@ -18,7 +18,8 @@ describe('pickBubbles (at most 2 text bubbles)', () => {
       b('waiting-early', 'waiting', 200, undefined, 3)
     ];
     expect(pickBubbles(cands)).toEqual(['waiting-early', 'waiting-late']);
-    expect(pickBubbles(cands, 3)).toEqual(['waiting-early', 'waiting-late', 'maybe']);
+    // a guess is only a mark
+    expect(pickBubbles(cands, 3)).toEqual(['waiting-early', 'waiting-late', 'working-new']);
   });
 
   it('fills up with the working agents whose live text changed most recently', () => {

@@ -1,8 +1,8 @@
 /* Desktop widget: a transparent window with one of three forms (queue / office = island / pill) and
  * overlay cards. Everything that is not a painted scene is a small paper card with an ink outline,
  * so it reads on any wallpaper. Colour = attention level (docs/WIDGET.md §1, the shared legend
- * src/shared/legend.ts): amber is only for "waits for you", red failed, pale amber may wait, blue
- * delivered, green works, grey unconfirmed, light purple rests. No blinking: only the pill
+ * src/shared/legend.ts): amber is only for "waits for you", red failed, blue
+ * delivered, green works, grey not certain, light purple rests. No blinking: only the pill
  * breathes softly while somebody needs the user. */
 html,
 body,
@@ -26,7 +26,7 @@ body {
   /* (WP9) the shared legend (src/shared/legend.ts; a unit test keeps these equal) */
   --lg-working: #86bf94;
   --lg-waiting: #ffc531;
-  --lg-maybeWaiting: #f4e2a8;
+  --lg-maybeWaiting: #9c99ae;
   --lg-delivered: #6ea8ff;
   --lg-error: #e5484d;
   --lg-unconfirmed: #9c99ae;
@@ -63,10 +63,10 @@ body {
   --lv-sub: #4a3606;
 }
 .lv-maybeWaiting {
-  --lv-bg: #faf1d3;
-  --lv-edge: #a98d3f;
-  --lv-text: #3d2f08;
-  --lv-sub: #5c4a1c;
+  --lv-bg: #eeecee;
+  --lv-edge: #a5a1b0;
+  --lv-text: #4a4753;
+  --lv-sub: #5f5b6a;
 }
 .lv-error {
   --lv-bg: #fbdedb;
@@ -231,7 +231,7 @@ body {
 }
 .mk-maybeWaiting {
   background: var(--lg-maybeWaiting);
-  color: #3d2f08;
+  color: #1f1d26;
 }
 .mk-error {
   background: var(--lg-error);
