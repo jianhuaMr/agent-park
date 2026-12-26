@@ -47,6 +47,10 @@
   - 为什么：这三个动作最要紧，却做得太小；没人干活时太久没有动静；转到背面看不到牌子；声音默认关。
 - `887368b` [Fix] A slow card draws the lighter models in every movement, also close by
   - 为什么：合影时镜头比原来的上限更近，那里仍用最细的模型，慢机器上飞回去超过二十秒；开场的测试要等引擎收到新的窗口大小，不对时说出看到的数。
+- `b02a8d6` [Fix] The first look also grows out of a small window
+  - 为什么：窗口从很小变大时，整座岛都装得下，镜头会自动居中，这被误当成有人动过镜头，近景就不再跟着变大。
+- `687eba5` [Test] The ways back to the main view are two tests
+  - 为什么：两件事写在一条测试里，没有显卡的机器上早就快到时限了；拆开后检查的内容不变。
 
 ## v0.1.4 — 2026-12-25
 
