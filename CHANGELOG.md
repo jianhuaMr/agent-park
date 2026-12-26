@@ -51,6 +51,8 @@
   - 为什么：窗口从很小变大时，整座岛都装得下，镜头会自动居中，这被误当成有人动过镜头，近景就不再跟着变大。
 - `687eba5` [Test] The ways back to the main view are two tests
   - 为什么：两件事写在一条测试里，没有显卡的机器上早就快到时限了；拆开后检查的内容不变。
+- `2c6db01` [Test] The tests know that people stroll, the wind takes its time and a pointer rests
+  - 为什么：没有显卡的机器上，测试点的是人刚才的位置、没等一阵风过去、或在展示屏的鼠标收起来以后才去读；合影站位的用时改为和高刷新率屏幕的一帧（6.9 毫秒）比；滚轮拉到最远单独成一条。
 
 ## v0.1.4 — 2026-12-25
 
