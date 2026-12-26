@@ -280,6 +280,8 @@ export const paints = async (page: Page, which: Which = 'main'): Promise<number>
 
 /** Nothing has been painted for a second and a half (one may fall on a new minute). */
 export async function waitForStillness(page: Page): Promise<void> {
+  // (a gust passes in its own time: where a picture takes long, that is twenty seconds and more)
+  await expect.poll(() => blows(page), { timeout: 60_000, message: 'the wind drops' }).toBe(false);
   await expect
     .poll(
       async () => {

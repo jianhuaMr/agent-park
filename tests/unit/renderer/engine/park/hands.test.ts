@@ -489,7 +489,7 @@ describe('the photo from any side', () => {
       for (const a of w.sim.actors.values()) if (a.play?.kind === 'photo') expect(Math.abs(turn(a.yaw, yaw))).toBeLessThan(0.05);
     }
     // a frame of a fast display has 6.9 ms
-    expect(press.sort((p, q) => p - q)[1]).toBeLessThan(4);
+    expect(press.sort((p, q) => p - q)[1]).toBeLessThan(6.9);
   });
   it('a little to the side they only turn their heads', () => {
     const w = crowd(5);

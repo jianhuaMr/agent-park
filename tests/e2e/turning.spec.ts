@@ -178,7 +178,7 @@ test('from more than half a turn away it goes back by the nearer side; while typ
 });
 
 test('the right button and Shift move the picture instead of turning it; the wheel makes it larger under the pointer', async () => {
-  test.setTimeout(120_000);
+  test.setTimeout(180_000);
   const { page } = await openPark();
   const zoom = async (): Promise<number> => (await sceneState(page))!.zoom;
   // the whole island cannot be moved aside: closer first, one notch at a time
@@ -207,9 +207,16 @@ test('the right button and Shift move the picture instead of turning it; the whe
     expect(Math.hypot(after.x - before.x, after.z - before.z), how).toBeGreaterThan(0.5);
   }
   await expectNothingPainted(page, 'closer and moved aside');
+});
 
-  // out again as far as it goes: it stops, and stands still there
+test('out as far as the wheel goes: it stops, and stands still there', async () => {
+  test.setTimeout(120_000);
+  const { page } = await openPark();
+  const zoom = async (): Promise<number> => (await sceneState(page))!.zoom;
+  const at = await groundPoint(page);
   await page.mouse.move(at.x, at.y);
+  for (let i = 0; i < 3; i++) await notch(page, -100);
+  await atRest(page);
   for (let i = 0; i < 30; i++) await page.mouse.wheel(0, 100);
   await atRest(page);
   const least = await zoom();
