@@ -12,6 +12,9 @@ import { ME_ID } from '../../engine/sim/presence';
 import { formatDuration } from '../../i18n/format';
 import { cardShown, useOffice, useOfficeStore } from '../../store/store';
 import { useNow, useT } from '../hooks';
+import { goToApp } from '@shared/goTo';
+import { goHandle } from '../lib/goTo';
+import { handleWhereKey } from '../lib/handleWhere';
 import { cardFacts, faceOf, placeCard, type CardPlace, type Shy } from '../lib/nameCard';
 import { AgentAvatar, CARD_FACE } from './common';
 import { Icon } from './Icon';
@@ -139,6 +142,15 @@ function Card({ agent: a, engineRef, onDetail }: CardWindow & { agent: AgentSnap
         <p className="ao-card-why is-error" data-testid="card-error">
           <Icon name="warning" size={12} />
           <span className="ao-card-msg">{f.error}</span>
+        </p>
+      ) : null}
+      {a.status === 'waiting' && goToApp(a) ? (
+        <button type="button" className="ao-btn primary sm ao-card-go" onClick={() => void goHandle(a, locale)} data-testid="card-handle">
+          {t('detail.goHandle')}
+        </button>
+      ) : a.status === 'waiting' ? (
+        <p className="ao-card-where" data-testid="card-where">
+          {t(handleWhereKey(a))}
         </p>
       ) : null}
       <div className="ao-card-foot">

@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { translate } from '../../../../src/renderer/src/i18n';
 import { canResumeInTerminal, handleWhereKey } from '../../../../src/renderer/src/ui/lib/handleWhere';
+import { goToWords } from '../../../../src/renderer/src/ui/lib/goTo';
 
 describe('handleWhere', () => {
   const zh = (entrypoint: string | undefined, origin: 'cli' | 'demo' = 'cli') =>
@@ -25,11 +26,19 @@ describe('handleWhere', () => {
   it('names the tool the session runs in', () => {
     const at = (sessionId: string, entrypoint: string) => translate('zh-CN', handleWhereKey({ origin: 'cli', sessionId, entrypoint }));
     expect(at('codex:x', 'codex-app')).toBe('在 Codex 里处理。');
+    expect(at('x', 'orca')).toBe('在 Orca 里处理。');
+    expect(at('codex:x', 'codex-orca')).toBe('在 Orca 里处理。');
     expect(at('codex:x', 'codex-exec')).toBe('在 Codex 里处理。');
     expect(at('codex:x', 'codex-cli')).toBe('回到运行这个会话的终端里处理。');
     expect(at('agy:x', 'agy-cli')).toBe('回到运行这个会话的终端里处理。');
     expect(canResumeInTerminal({ origin: 'cli', kind: 'main', entrypoint: 'codex-cli' })).toBe(true);
     expect(canResumeInTerminal({ origin: 'cli', kind: 'main', entrypoint: 'codex-exec' })).toBe(false);
+  });
+
+  it('(v0.1.6) going there is said with the title, and never as if the conversation were open for certain', () => {
+    expect(goToWords({ opened: 'session', app: 'Claude', title: 'T' }, 'zh-CN')).toBe('已让 Claude 打开这个对话：T');
+    expect(goToWords({ opened: 'app', app: 'Orca', title: 'T' }, 'zh-CN')).toBe('已打开 Orca，请找这个对话：T');
+    expect(goToWords({ opened: 'none', app: 'Codex' }, 'zh-CN')).toBe('没能打开 Codex，请自己打开它处理。');
   });
 
   it('continue in terminal: main CLI sessions only', () => {

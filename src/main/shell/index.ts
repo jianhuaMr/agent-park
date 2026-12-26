@@ -7,6 +7,8 @@
  * widget:anchor and ui:returned (away digest) to the widget. (v0.3.0) board:* (board mode on a
  * second display, ./boardController.ts, docs/BOARD.md).
  */
+import { execFile } from 'node:child_process';
+import type { GoToResult } from '@shared/goTo';
 import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -36,6 +38,7 @@ import { buildWidgetMenuModel, isFocusActive, outlineWidgetMenu, type WidgetMenu
 import { WindowManager } from './windows';
 import { logDir, logEvent } from '../diagnostics/log';
 import { recordStartupIssue, softStepSync } from '../diagnostics/startupIssues';
+import { goToSession } from './goTo';
 import { closeWindowAction, menuCommandWindow, openInMain, startMainHidden } from './windowPolicy';
 import { BoardController } from './boardController';
 import { rendererHeartbeat } from './rendererGuard';
@@ -238,6 +241,25 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       (globalThis as unknown as Record<string, unknown>).__aoWidgetMenuAction = (a: WidgetMenuAction) => runWidgetAction(a);
     }
     return toTemplate(model);
+  }
+
+  /** (v0.1.6) the program the session is open in, in front; another process of it is never started */
+  async function goTo(id: AgentId): Promise<GoToResult | undefined> {
+    const agent = core.registry.get(id);
+    if (!agent) throw new Error(`NOT_FOUND: Unknown agent: ${id}`);
+    return goToSession(agent, {
+      claudeRecords: join(app.getPath('appData'), 'Claude', 'claude-code-sessions'),
+      handles: async (url) => E2E_NO_EXTERNAL || !!app.getApplicationNameForProtocol(url),
+      openLink: async (url) => {
+        if (E2E_NO_EXTERNAL) return log(`E2E mode: would open ${url}`);
+        await electronShell.openExternal(url);
+      },
+      openApp: async (name) => {
+        if (E2E_NO_EXTERNAL) return log(`E2E mode: would open the app ${name}`), true;
+        if (process.platform !== 'darwin') return false;
+        return new Promise<boolean>((done) => execFile('/usr/bin/open', ['-a', name], { timeout: 10_000 }, (err) => done(!err)));
+      }
+    });
   }
 
   async function resumeInTerminal(id: AgentId): Promise<ResumeResult> {
@@ -691,6 +713,7 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       if (typeof text !== 'string' || text.length > 1_000_000) throw new Error('INVALID_ARGS: invalid text');
       clipboard.writeText(text);
     }),
+    handle('shell:goToSession', (_e, agentId) => goTo(requireString(agentId, 'agentId', 200))),
     handle('shell:resumeInTerminal', (_e, agentId) => resumeInTerminal(requireString(agentId, 'agentId', 200))),
     handle('shell:showMain', (_e, focusAgentId, opts) => {
       if (focusAgentId !== undefined && focusAgentId !== null && typeof focusAgentId !== 'string') {

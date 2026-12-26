@@ -270,6 +270,7 @@ export function createOfficeApiMock(opts: OfficeApiMockOptions = {}): OfficeApiM
     copyText: async (text) => {
       await navigator.clipboard?.writeText(text).catch(() => undefined);
     },
+    goToSession: async () => undefined,
     resumeInTerminal: async (agentId) => {
       const a = sim.agents.get(agentId);
       const command = a ? resumeCommand(a, platform) : `claude --resume ${agentId}`;

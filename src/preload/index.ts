@@ -68,6 +68,7 @@ const api: OfficeAPI = {
   openPath: (path) => invoke('shell:openPath', path),
   openExternal: (url) => invoke('shell:openExternal', url),
   copyText: (text) => invoke('shell:copyText', text),
+  goToSession: (agentId) => invoke('shell:goToSession', agentId),
   resumeInTerminal: (agentId) => invoke('shell:resumeInTerminal', agentId),
   showMainWindow: (focusAgentId, opts) => invoke('shell:showMain', focusAgentId, opts),
   setWidgetEnabled: (enabled) => invoke('shell:setWidgetEnabled', enabled),

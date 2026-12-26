@@ -91,6 +91,7 @@ export function codexThread(firstLine: string, rootOf: (threadId: string) => str
 function entrypointOf(originator: string | undefined, source: unknown): string {
   if (source === 'exec' || originator === 'codex_exec') return 'codex-exec';
   if (originator === 'codex_vscode') return 'codex-vscode';
+  if (originator === 'orca_desktop') return 'codex-orca'; // another program's window, not the Codex app
   // `vscode` is what every client of the app server reports, the desktop app included
   if (source === 'vscode' || (originator && /desktop/i.test(originator))) return 'codex-app';
   return 'codex-cli';

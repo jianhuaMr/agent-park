@@ -15,6 +15,8 @@ import { openAgentDelivery, openRecordDelivery } from '../lib/deliveries';
 import { KindIcon } from './KindIcon';
 import { localizeError } from '../lib/errors';
 import { resumeCommand } from '../lib/platform';
+import { goToApp } from '@shared/goTo';
+import { goHandle } from '../lib/goTo';
 import { canResumeInTerminal, handleWhereKey } from '../lib/handleWhere';
 import { AgentAvatar, Avatar, Badge, OriginBadge, ProviderMark, SectionTitle, StatusPill } from './common';
 import { SideHead } from './SidePanel';
@@ -173,7 +175,9 @@ function NowSection({
   // one button, and only when there is something for the person to do
   const main: { label: string; onClick: () => void; expands?: boolean; testId: string } | null =
     a.status === 'waiting'
-      ? { label: t('detail.goHandle'), onClick: () => setOpen((v) => !v), expands: true, testId: 'detail-handle' }
+      ? goToApp(a)
+        ? { label: t('detail.goHandle'), onClick: () => (setOpen(true), void goHandle(a, locale)), testId: 'detail-handle' }
+        : { label: t('detail.goHandle'), onClick: () => setOpen((v) => !v), expands: true, testId: 'detail-handle' }
       : a.status === 'error'
         ? { label: t('detail.seeError'), onClick: () => setOpen((v) => !v), expands: true, testId: 'detail-see-error' }
         : level === 'delivered'

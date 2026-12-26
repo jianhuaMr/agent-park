@@ -8,6 +8,7 @@
  * The preload maps `OfficeAPI` 1:1 onto these channels and exposes it as `window.office`.
  * Main-side modules register handlers with the typed helpers in `src/main/ipc.ts`.
  */
+import type { GoToResult } from './goTo';
 import type { AppearanceOverride, DepartmentTheme, StaffDirectory, StaffInfo } from './staff';
 import type {
   AgentId,
@@ -132,6 +133,8 @@ export interface IpcInvoke {
   'shell:openPath': { args: [path: string]; ret: void };
   'shell:openExternal': { args: [url: string]; ret: void };
   'shell:copyText': { args: [text: string]; ret: void };
+  /** (v0.1.6) the program this session is open in comes to the front; undefined: it is not known which */
+  'shell:goToSession': { args: [agentId: AgentId]; ret: GoToResult | undefined };
   'shell:resumeInTerminal': { args: [agentId: AgentId]; ret: ResumeResult };
   'shell:showMain': { args: [focusAgentId?: AgentId, opts?: ShowMainOptions]; ret: void };
   'shell:setWidgetEnabled': { args: [enabled: boolean]; ret: boolean };
@@ -287,6 +290,7 @@ export const INVOKE_CHANNELS: InvokeChannel[] = [
   'shell:openPath',
   'shell:openExternal',
   'shell:copyText',
+  'shell:goToSession',
   'shell:resumeInTerminal',
   'shell:showMain',
   'shell:setWidgetEnabled',
@@ -373,6 +377,7 @@ export interface OfficeAPI {
   openPath(path: string): Promise<void>;
   openExternal(url: string): Promise<void>;
   copyText(text: string): Promise<void>;
+  goToSession(agentId: AgentId): Promise<GoToResult | undefined>;
   resumeInTerminal(agentId: AgentId): Promise<ResumeResult>;
   /** (WP9) `opts.settingsTab`: also open that settings tab (e.g. the widget's "precise mode" link) */
   showMainWindow(focusAgentId?: AgentId, opts?: ShowMainOptions): Promise<void>;
