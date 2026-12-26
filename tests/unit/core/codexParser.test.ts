@@ -55,7 +55,7 @@ describe('codexThread', () => {
     });
     expect(codexThread(meta({ source: 'exec', originator: 'codex_exec' }))).toMatchObject({ canAsk: false, meta: { entrypoint: 'codex-exec', permissionMode: 'never' } });
     expect(codexThread(meta({ source: 'vscode', originator: 'Codex Desktop' }))).toMatchObject({ meta: { entrypoint: 'codex-app' } });
-    expect(codexThread(meta({ source: 'vscode', originator: 'orca_desktop' }))).toMatchObject({ meta: { entrypoint: 'codex-orca' } });
+    expect(codexThread(meta({ source: 'vscode', originator: 'orca_desktop' }))).toMatchObject({ meta: { entrypoint: 'orca' } });
   });
 
   it('internal threads are nobody; spawned agents are helpers of their session', () => {

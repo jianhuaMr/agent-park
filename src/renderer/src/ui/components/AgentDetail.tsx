@@ -107,7 +107,7 @@ function useHanded(a: AgentSnapshot): Handed | null {
   const now = useNow(60_000);
   const current = a.delivery;
   const record = staff?.recent[0];
-  const fresh = record && (record.unseen || now - record.at < 12 * 3_600_000) ? record : undefined;
+  const fresh = record && (record.unseen || now - record.at < 12 * 3_600_000) ? record : staff?.recent.find((r) => r.unseen);
   const at = current?.at ?? fresh?.at;
   const others = (staff?.recent ?? []).filter((r) => r.unseen && r.at !== at).length;
   if (current) return { kind: deliveryKind(current), items: current.items ?? [], at: current.at, unseen: true, others, open: () => openAgentDelivery(a.id) };
@@ -175,7 +175,7 @@ function NowSection({
   // one button, and only when there is something for the person to do
   const main: { label: string; onClick: () => void; expands?: boolean; testId: string } | null =
     a.status === 'waiting'
-      ? goToApp(a)
+      ? goToApp(a, window.office.platform)
         ? { label: t('detail.goHandle'), onClick: () => (setOpen(true), void goHandle(a, locale)), testId: 'detail-handle' }
         : { label: t('detail.goHandle'), onClick: () => setOpen((v) => !v), expands: true, testId: 'detail-handle' }
       : a.status === 'error'

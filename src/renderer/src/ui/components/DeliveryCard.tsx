@@ -60,7 +60,7 @@ export function DeliveryCard({ view, level }: { view: DeliveryView; level: 1 | 2
   if (view.commands) facts.push(t('dlv.commands', { n: view.commands }));
 
   const now = useNow(60_000);
-  const folder = staff && view.folder ? staff.recent.filter((r) => view.folder!.includes(r.at)) : [];
+  const folder = (staff?.recent ?? []).filter((r) => r.unseen || r.at === view.at || view.folder?.includes(r.at));
 
   const close = (): void => officeActions().closePanel();
   const footer = (
@@ -131,13 +131,13 @@ export function DeliveryCard({ view, level }: { view: DeliveryView; level: 1 | 2
           <ul>
             {folder.map((r) => (
               <DeliveryRow
-                key={r.at}
+                key={`${r.at}@${r.by ?? ''}`}
                 record={r}
                 now={now}
                 locale={locale}
                 t={t}
                 current={r.at === view.at}
-                open={() => openRecordDelivery(staff.id, r, 'seen', view.folder)}
+                open={() => openRecordDelivery(staff.id, r, 'seen', folder.map((x) => x.at))}
                 testId="delivery-folder-row"
               />
             ))}

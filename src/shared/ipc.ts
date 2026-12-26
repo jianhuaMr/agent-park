@@ -109,7 +109,7 @@ export interface IpcInvoke {
   /** (WP12) the staff directory (docs/OFFICE.md §6.2) */
   'staff:get': { args: []; ret: StaffDirectory };
   /** (v0.1.6) one delivery of a person was looked at; the others stay as they are */
-  'staff:seen': { args: [staffId: string, at: number]; ret: void };
+  'staff:seen': { args: [staffId: string, at: number, by?: AgentId]; ret: void };
   'staff:edit': { args: [staffId: string, patch: StaffPatch]; ret: StaffInfo };
   'departments:edit': { args: [departmentId: string, patch: DepartmentPatch]; ret: StaffDirectory };
   /** (WP10) open / reveal a verified deliverable (validated in main, docs/OFFICE.md §2.5) */
@@ -354,7 +354,7 @@ export interface OfficeAPI {
   getStaff(): Promise<StaffDirectory>;
   /** (WP12) */
   /** (v0.1.6) one delivery of a person was looked at */
-  seenDelivery(staffId: string, at: number): Promise<void>;
+  seenDelivery(staffId: string, at: number, by?: AgentId): Promise<void>;
   editStaff(staffId: string, patch: StaffPatch): Promise<StaffInfo>;
   /** (WP12) */
   editDepartment(departmentId: string, patch: DepartmentPatch): Promise<StaffDirectory>;

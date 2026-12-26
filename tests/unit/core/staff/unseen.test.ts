@@ -186,9 +186,175 @@ describe('deliveries nobody looked at', () => {
     expect(unseen(b)).toEqual([]);
   });
 
+  const one = (ud: string, clock: FakeClock) => boot(ud, clock);
+  const play = async (b: Awaited<ReturnType<typeof boot>>, clock: FakeClock, evs: Ev[]): Promise<void> => {
+    for (const [body, s, t] of evs) {
+      clock.t = t;
+      b.send(body, s, t);
+    }
+    await b.reg.whenSettled();
+    b.staff.reconcile();
+  };
+
+  it.each([-100, 100])('one end told by two clocks (%i ms apart) is one delivery, and stays looked at after a restart', async (off) => {
+    for (const looked of [true, false]) {
+      const ud = userData();
+      const clock = new FakeClock(T0);
+      const b = await one(ud, clock);
+      const at = T0 + 10 * MIN;
+      const log = finished('s1', at);
+      await play(b, clock, log.slice(0, 3));
+      const hook = at + off;
+      clock.t = Math.max(hook, at);
+      b.reg.ingest({ type: 'turn.end', reason: 'end_turn', ref: { sessionId: 's1' }, at: hook, source: 'hook' } as NormalizedEvent);
+      b.send(...log[3]!);
+      await b.reg.whenSettled();
+      b.staff.reconcile();
+      if (looked) b.reg.acknowledge('s1', b.reg.get('s1')!.delivery!.at);
+      await save(b);
+      clock.t += MIN;
+      const again = await boot(ud, clock, log);
+      expect(again.staff.directory().staff[0]!.recent).toHaveLength(1);
+      expect(unseen(again)).toHaveLength(looked ? 0 : 1);
+      if (looked) expect(again.reg.get('s1')!.delivery).toBeUndefined();
+      else {
+        again.reg.acknowledge('s1', again.reg.get('s1')!.delivery!.at);
+        expect(unseen(again)).toEqual([]);
+      }
+    }
+  });
+
+  it('a session that goes on by itself hands in each time, also when it is read afterwards', async () => {
+    const log: Ev[] = finished('s1', T0 + 10 * MIN);
+    const at = T0 + 11 * MIN;
+    log.push([{ type: 'assistant.text', text: 'And more.' }, 's1', at], [{ type: 'turn.end', reason: 'end_turn' }, 's1', at + 1000]);
+    const clock = new FakeClock(T0);
+    const live = await one(userData(), clock);
+    await play(live, clock, log);
+    // the app has recorded before, and was not running while this went on
+    const ud = userData();
+    const before = new FakeClock(T0);
+    await save(await one(ud, before));
+    before.t = clock.t;
+    const read = await boot(ud, before, log);
+    expect(unseen(live)).toEqual(['And more.', 'Done.']);
+    expect(unseen(read)).toEqual(unseen(live));
+  });
+
+  it('asleep past its time at the desk: looked at in the folder, it does not come back', async () => {
+    const clock = new FakeClock(T0);
+    const { b } = await three(userData(), clock);
+    b.reg.tick(clock.t);
+    const slept = clock.t;
+    clock.t += 13 * HOUR;
+    b.reg.slept(slept, clock.t);
+    b.reg.tick(clock.t);
+    b.reg.acknowledge('all');
+    for (let i = 0; i < 20; i++) b.reg.tick((clock.t += HOUR));
+    expect(unseen(b)).toEqual([]);
+    expect(b.reg.get('s1')?.delivery).toBeUndefined();
+    expect(b.reg.get('s1')?.status ?? 'offline').toBe('offline');
+  });
+
+  it('opened just as the next task came: it was looked at', async () => {
+    const clock = new FakeClock(T0);
+    const { b } = await three(userData(), clock);
+    const at = b.reg.get('s1')!.delivery!.at;
+    b.send({ type: 'user.prompt', text: 'next' }, 's1', (clock.t += MIN));
+    b.reg.acknowledge('s1', at);
+    expect(unseen(b)).toEqual(['Result 2.', 'Result 1.']);
+  });
+
+  it('archived long after the person had gone quiet: nobody stays, and none comes back', async () => {
+    const ud = userData();
+    const clock = new FakeClock(T0);
+    const { b, log } = await three(ud, clock);
+    for (let i = 0; i < 14; i++) b.reg.tick((clock.t += HOUR));
+    expect(b.reg.get('s1')).toMatchObject({ status: 'idle', delivery: { text: 'Result 3.' } });
+    ends(b, 'archived', (clock.t += MIN));
+    expect(b.reg.get('s1')).toMatchObject({ status: 'offline' });
+    await save(b);
+    expect((await boot(ud, clock, log)).reg.get('s1')?.status ?? 'offline').toBe('offline');
+  });
+
+  it('cleared before its reply was read, and the app closed: nobody stays after the restart', async () => {
+    const ud = userData();
+    const clock = new FakeClock(T0);
+    const b = await one(ud, clock);
+    const at = T0 + 10 * MIN;
+    const log = finished('s1', at);
+    await play(b, clock, log.slice(0, 2));
+    b.reg.ingest({ type: 'turn.end', reason: 'end_turn', ref: { sessionId: 's1' }, at, source: 'hook' } as NormalizedEvent);
+    clock.t = at + 500;
+    ends(b, 'clear', clock.t);
+    await save(b);
+    clock.t += MIN;
+    const again = await boot(ud, clock, log);
+    expect(unseen(again)).toEqual(['Done.']);
+    expect(again.reg.get('s1')).toMatchObject({ status: 'offline' });
+  });
+
+  it('over for 25 hours, then a restart: still there with it; after 48 not', async () => {
+    const ud = userData();
+    const clock = new FakeClock(T0);
+    const { b, log } = await three(ud, clock);
+    ends(b, 'other', (clock.t += MIN));
+    await save(b);
+    clock.t += 25 * HOUR;
+    const again = await boot(ud, clock, log);
+    expect(again.reg.get('s1')).toMatchObject({ status: 'idle', delivery: { text: 'Result 3.' } });
+    expect(again.staff.oldestStaying(48 * HOUR)).toBeDefined();
+    clock.t += 24 * HOUR;
+    again.reg.tick(clock.t);
+    expect(again.reg.get('s1')).toBeUndefined();
+  });
+
+  it('a session that has had two people: its newest delivery is found, whoever has it', async () => {
+    const clock = new FakeClock(T0);
+    const { b } = await three(userData(), clock);
+    const file = (b.staff as unknown as { file: { staff: { recent: DeliveryRecord[] }[] } }).file;
+    const old = { ...file.staff[0]!.recent[0]!, at: T0 };
+    delete old.unseen;
+    file.staff.unshift({ ...file.staff[0]!, recent: [old] });
+    expect(b.staff.unseen('s1')).toMatchObject({ text: 'Result 3.' });
+  });
+
+  it('the files of a card that is open stay openable when newer deliveries push its record out', async () => {
+    const clock = new FakeClock(T0);
+    const { b } = await three(userData(), clock);
+    const p = b.staff.directory().staff[0]!;
+    const file = (b.staff as unknown as { file: { staff: { recent: DeliveryRecord[] }[] } }).file;
+    const it = file.staff[0]!.recent[2]!;
+    it.items = [{ path: '/work/demo-finance/a.xlsx', name: 'a.xlsx', kind: 'sheet' } as never];
+    b.staff.seenRecord(p.id, it.at);
+    file.staff[0]!.recent.pop();
+    expect(b.staff.history(p.id)!.items.map((i) => i.name)).toEqual(['a.xlsx']);
+  });
+
+  it('a helper is answered where its lead is', async () => {
+    const clock = new FakeClock(T0);
+    const b = await one(userData(), clock);
+    const helper = (id: string): void => b.reg.ingest({ type: 'assistant.thinking', ref: { sessionId: 's1', subagentId: id }, at: clock.t, source: 'transcript' } as NormalizedEvent);
+    b.send({ type: 'user.prompt', text: 'x' }, 's1', clock.t);
+    helper('h1');
+    b.send({ type: 'session.meta', cwd: REPO, entrypoint: 'claude-desktop' }, 's1', clock.t);
+    helper('h2');
+    expect(b.reg.list().filter((a) => a.kind === 'subagent').map((a) => a.entrypoint)).toEqual(['claude-desktop', 'claude-desktop']);
+  });
+
+  it('kept running for more than a week: past their time without a restart as well', async () => {
+    const clock = new FakeClock(T0);
+    const { b } = await three(userData(), clock);
+    clock.t += 8 * 24 * HOUR;
+    b.staff.prune();
+    expect(unseen(b)).toEqual([]);
+  });
+
   it('the last ten are kept, and with them those not looked at', () => {
     const rec = (i: number, u: boolean): DeliveryRecord => ({ at: 1000 - i, kind: 'note', ...(u ? { unseen: true as const } : {}) });
     expect(keepRecent(Array.from({ length: 20 }, (_, i) => rec(i, i === 14))).map((r) => 1000 - r.at)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 14]);
     expect(keepRecent(Array.from({ length: 80 }, (_, i) => rec(i, true)))).toHaveLength(50);
+    // the ones looked at do not take their places
+    expect(keepRecent(Array.from({ length: 60 }, (_, i) => rec(i, i >= 10))).filter((r) => r.unseen)).toHaveLength(50);
   });
 });

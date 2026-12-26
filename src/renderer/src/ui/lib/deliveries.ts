@@ -45,7 +45,7 @@ export function openRecordDelivery(staffId: string, record: DeliveryRecord, from
   if (!staff) return;
   s.openPanel({ kind: 'delivery', view: deliveryViewOfRecord(staff, record, from, folder) });
   // (v0.1.6) this one only: the others in the folder stay as they are
-  if (record.unseen) void window.office.seenDelivery(staffId, record.at).catch(() => undefined);
+  if (record.unseen) void window.office.seenDelivery(staffId, record.at, record.by).catch(() => undefined);
 }
 
 export interface OpenProblem {

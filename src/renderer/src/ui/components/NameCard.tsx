@@ -144,7 +144,7 @@ function Card({ agent: a, engineRef, onDetail }: CardWindow & { agent: AgentSnap
           <span className="ao-card-msg">{f.error}</span>
         </p>
       ) : null}
-      {a.status === 'waiting' && goToApp(a) ? (
+      {a.status === 'waiting' && goToApp(a, window.office.platform) ? (
         <button type="button" className="ao-btn primary sm ao-card-go" onClick={() => void goHandle(a, locale)} data-testid="card-handle">
           {t('detail.goHandle')}
         </button>

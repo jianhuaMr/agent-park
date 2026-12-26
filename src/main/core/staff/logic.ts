@@ -13,6 +13,7 @@
  * - Areas: the first free permanent area on first activity; full → the temporary group; an area
  *   unused for 14 days (and not pinned) is given to a new department when needed.
  */
+import { coveredBy } from '../sameEnd';
 import { autoTheme, autoTitle, DEPARTMENT_THEMES, PERMANENT_AREAS, sanitizeAppearance, TEMP_AREA, traitsOf } from '@shared/staff';
 import type { DeliveryRecord, DepartmentInfo, DepartmentTheme, StaffDirectory, StaffInfo } from '@shared/staff';
 import type { DeliveryItem, DeliveryKind } from '@shared/delivery';
@@ -39,10 +40,10 @@ export function countedMark(file: StaffFile, agentId: AgentId): number | undefin
 }
 
 /** would a turn of `agentId` ending at `endedAt` be counted now? */
-export function turnCountable(file: StaffFile, agentId: AgentId, endedAt: number): boolean {
+export function turnCountable(file: StaffFile, agentId: AgentId, endedAt: number, startedAt?: number): boolean {
   if (!Number.isFinite(endedAt) || endedAt < file.recordingSince) return false;
   const mark = countedMark(file, agentId);
-  return mark === undefined || endedAt > mark;
+  return mark === undefined || !coveredBy(mark, endedAt, startedAt);
 }
 export const MAX_BINDINGS = 5000;
 const LOCALES: readonly Locale[] = ['zh-CN', 'en'];
@@ -373,6 +374,8 @@ export function recordActivity(file: StaffFile, staffId: string, at: number): { 
 export interface TurnRecord {
   /** epoch ms the turn ended */
   endedAt: number;
+  /** when it began, by the transcript's clock where known (tells one end reported twice from a quick next one) */
+  startedAt?: number;
   kind: DeliveryKind;
   summary?: string;
   items?: DeliveryItem[];
@@ -390,7 +393,7 @@ export interface TurnRecord {
  * replay). Interns only count tasks (their report belongs to the parent's delivery).
  */
 export function recordTurn(file: StaffFile, staffId: string, agentId: AgentId, t: TurnRecord): boolean {
-  if (!turnCountable(file, agentId, t.endedAt)) return false;
+  if (!turnCountable(file, agentId, t.endedAt, t.startedAt)) return false;
   const s = findStaff(file, staffId);
   if (!s) return false;
   file.counted[agentId] = t.endedAt;
@@ -413,7 +416,7 @@ export function reviseTurn(file: StaffFile, staffId: string, agentId: AgentId, t
   if (file.counted[agentId] !== t.endedAt) return false;
   const s = findStaff(file, staffId);
   if (!s || s.kind !== 'staff') return false;
-  const i = s.recent.findIndex((r) => r.at === t.endedAt);
+  const i = s.recent.findIndex((r) => r.at === t.endedAt && (r.by === undefined || r.by === agentId));
   if (i < 0) return false;
   const old = s.recent[i]!;
   if (old.kind !== t.kind) {
@@ -449,14 +452,21 @@ function toRecord(t: TurnRecord, by: AgentId): DeliveryRecord {
   return r;
 }
 
-/** Forget old bindings and counted marks (keeps the file small). Returns true when changed. */
-export function pruneFile(file: StaffFile, now: number): boolean {
-  // (v0.1.6) nobody is going to look at it any more
+/** (v0.1.6) what nobody is going to look at any more is let go of */
+export function pruneRecords(file: StaffFile, now: number): boolean {
   let changed = false;
   for (const p of file.staff) {
     for (const r of p.recent) if (now - r.at >= UNSEEN_KEEP_MS && markSeen(r)) changed = true;
-    p.recent = keepRecent(p.recent);
+    const kept = keepRecent(p.recent);
+    if (kept.length !== p.recent.length) changed = true;
+    p.recent = kept;
   }
+  return changed;
+}
+
+/** Forget old bindings and counted marks (keeps the file small). Returns true when changed. */
+export function pruneFile(file: StaffFile, now: number): boolean {
+  let changed = pruneRecords(file, now);
   // a counted mark never disappears on its own: it goes with its binding, into the floor
   const forget = (id: string): void => {
     delete file.bindings[id];

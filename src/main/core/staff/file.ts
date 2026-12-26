@@ -97,7 +97,8 @@ const TEXT_MAX = 4000;
 
 /** newest first: the last `RECENT_MAX`, and with them everything not looked at */
 export function keepRecent(list: readonly DeliveryRecord[]): DeliveryRecord[] {
-  return list.filter((r, i) => i < RECENT_MAX || (r.unseen && i < UNSEEN_MAX));
+  let unseen = 0;
+  return list.filter((r, i) => (r.unseen && ++unseen <= UNSEEN_MAX) || i < RECENT_MAX);
 }
 export const SUMMARY_MAX = 200;
 export const NAME_MAX = 40;

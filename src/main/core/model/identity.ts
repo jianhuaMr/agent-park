@@ -88,7 +88,9 @@ export interface StaffHooks {
   /** an event of `id` at `at` (work days) */
   activity(id: AgentId, at: number): void;
   /** would a turn of `id` ending at `endedAt` still be counted, for its person or for today? (else nothing is verified for it) */
-  wantsTurn(id: AgentId, endedAt: number): boolean;
+  wantsTurn(id: AgentId, endedAt: number, startedAt?: number): boolean;
+  /** (v0.1.6) is it one its person's record does not have yet? */
+  isNewTurn?(id: AgentId, endedAt: number, startedAt?: number): boolean;
   turnDone(o: TurnOutcome): void;
   /** (v0.1.6) the delivery of `id` that ended at `at` was looked at ('all': every one there is) */
   seen?(id: AgentId | 'all', at?: number): void;

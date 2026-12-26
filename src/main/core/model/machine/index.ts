@@ -148,12 +148,12 @@ export class SessionMachine extends LifecycleLayer {
         if (a.status === 'waiting' && a.waiting?.certain === false) this.feed(a, 'waiting', 'warning', g.at, g.params);
       }
 
-      // an unseen delivery expires after DELIVERY_KEEP_HOURS
+      // an unseen delivery holds the seat for DELIVERY_KEEP_HOURS; it goes with who goes then (`left`), and
+      // from the desk of who is at work (it is still in the record)
       const keptAt = a.delivery?.at ?? a.pendingDeliveryAt;
       const keepUntil = keptAt !== undefined ? keptAt + DELIVERY_KEEP_MS : undefined;
-      if (a.delivery && now - a.delivery.at >= DELIVERY_KEEP_MS) {
-        // (v0.1.6) quiet for so long, the session is over; the delivery is not
-        if (a.kind === 'main' && a.origin !== 'demo') a.left = a.delivery;
+      const quiet = a.origin !== 'demo' && a.status !== 'working' && a.status !== 'waiting';
+      if (a.delivery && now - a.delivery.at >= (quiet ? LEFT_KEEP_MS : DELIVERY_KEEP_MS)) {
         a.delivery = undefined;
         this.markDirty(a);
       }

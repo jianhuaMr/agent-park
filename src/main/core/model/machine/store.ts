@@ -216,10 +216,10 @@ export class RegistryStore {
   }
 
   /** (WP8) the user already saw this turn (acks.json, or it ended before the first run) */
-  protected isAcked(a: AgentState, at: number): boolean {
+  protected isAcked(a: AgentState, at: number, startedAt?: number): boolean {
     if (a.origin === 'demo' || !this.acks) return false;
     try {
-      return this.acks.isAcked(a.ref.sessionId, at);
+      return this.acks.isAcked(a.ref.sessionId, at, startedAt);
     } catch (err) {
       console.warn('[registry] cannot read acknowledgements', err);
       return false;

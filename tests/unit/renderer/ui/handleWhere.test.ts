@@ -27,7 +27,7 @@ describe('handleWhere', () => {
     const at = (sessionId: string, entrypoint: string) => translate('zh-CN', handleWhereKey({ origin: 'cli', sessionId, entrypoint }));
     expect(at('codex:x', 'codex-app')).toBe('在 Codex 里处理。');
     expect(at('x', 'orca')).toBe('在 Orca 里处理。');
-    expect(at('codex:x', 'codex-orca')).toBe('在 Orca 里处理。');
+    expect(at('codex:x', 'orca')).toBe('在 Orca 里处理。');
     expect(at('codex:x', 'codex-exec')).toBe('在 Codex 里处理。');
     expect(at('codex:x', 'codex-cli')).toBe('回到运行这个会话的终端里处理。');
     expect(at('agy:x', 'agy-cli')).toBe('回到运行这个会话的终端里处理。');

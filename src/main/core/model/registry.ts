@@ -77,6 +77,7 @@ export class AgentRegistry extends SessionMachine {
     this.ensureDay(now);
     // sessions whose replay stopped before their persisted end: they ended (TRUST.md §2.2)
     for (const a of [...this.agents.values()]) this.applyPersistedEnd(a, Number.POSITIVE_INFINITY);
+    this.restoreLeft(now); // before the ones without anything are forgotten
     this.applyTimers(now, false);
     this.initialLoaded = true;
     // (WP10) deliveries of the replay, verified only now and only where it matters: the latest
@@ -93,14 +94,19 @@ export class AgentRegistry extends SessionMachine {
     }
     // (v0.1.6) whose session was over before, with a delivery not looked at: still here with it
     for (const a of this.agents.values()) {
-      if (a.status === 'offline' && a.kind === 'main' && a.origin !== 'demo') {
-        this.staffCall(() => {
-          const d = this.staff?.unseen?.(a.id);
-          // asked for something else since: it is in the person's record, and calls nobody
-          if (d && now - d.at < LEFT_KEEP_MS && (a.lastPromptAt ?? 0) <= d.at) a.left = d;
-        });
-      }
+      if (a.status !== 'offline') a.left = undefined;
       this.markDirty(a);
+    }
+  }
+
+  private restoreLeft(now: number): void {
+    for (const a of this.agents.values()) {
+      if (a.kind !== 'main' || a.origin === 'demo' || a.putAway) continue;
+      this.staffCall(() => {
+        const d = this.staff?.unseen?.(a.id);
+        // asked for something else since: it is in the person's record, and calls nobody
+        if (d && now - d.at < LEFT_KEEP_MS && (a.lastPromptAt ?? 0) <= d.at) a.left = d;
+      });
     }
   }
 
@@ -205,6 +211,8 @@ export class AgentRegistry extends SessionMachine {
     const out: AgentId[] = [];
     if (id === 'all' && seenAt === undefined) this.staffCall(() => this.staff?.seen?.('all'));
     for (const a of targets) {
+      // what was looked at, whatever the agent holds by now (a new task may have come since)
+      if (seenAt !== undefined && a.origin !== 'demo') this.staffCall(() => this.staff?.seen?.(a.id, seenAt));
       const d = a.delivery ?? (a.status === 'offline' ? a.left : undefined);
       if (!d) continue;
       if (seenAt !== undefined && d.at > seenAt) continue;

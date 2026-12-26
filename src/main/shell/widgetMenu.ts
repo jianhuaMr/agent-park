@@ -9,6 +9,13 @@ import type { AgentSnapshot, Locale, WidgetForm } from '@shared/types';
 import { WIDGET_FORMS } from '@shared/widgetForms';
 import { t } from './i18n';
 
+/** (v0.1.6) a delivery in a person's record that was not looked at */
+export interface UnseenRecord {
+  staffId: string;
+  at: number;
+  by?: string;
+}
+
 export type WidgetMenuAction =
   | { type: 'agentDetail'; agentId: string }
   /** `at`: the Delivery.at the menu was built for (only that one, or older, is cleared) */
@@ -20,7 +27,7 @@ export type WidgetMenuAction =
    * `seen`: the deliveries on display when the menu was built (agentId -> Delivery.at). Only these
    * are marked seen; one that appears while the menu is open stays unseen, whatever its turn time.
    */
-  | { type: 'ackAll'; seen: Readonly<Record<string, number>> }
+  | { type: 'ackAll'; seen: Readonly<Record<string, number>>; records?: readonly UnseenRecord[] }
   | { type: 'openOffice' }
   | { type: 'focus'; until: number | null }
   | { type: 'scale'; scale: number }
@@ -49,6 +56,8 @@ export interface WidgetMenuInput {
   focusUntil?: number;
   /** unseen deliveries on display (agentId -> Delivery.at): "Mark all seen" marks exactly these */
   deliveries: Readonly<Record<string, number>>;
+  /** (v0.1.6) and those behind them, in the records */
+  records?: readonly UnseenRecord[];
 }
 
 /** End of the local day containing `now` (next local midnight). */
@@ -116,7 +125,7 @@ export function buildWidgetMenuModel(input: WidgetMenuInput): WidgetMenuItem[] {
         checked: input.form === form
       }))
     },
-    { kind: 'item', label: t(locale, 'wmenu.ackAll'), action: { type: 'ackAll', seen: { ...input.deliveries } }, enabled: Object.keys(input.deliveries).length > 0 },
+    { kind: 'item', label: t(locale, 'wmenu.ackAll'), action: { type: 'ackAll', seen: { ...input.deliveries }, ...(input.records?.length ? { records: [...input.records] } : {}) }, enabled: Object.keys(input.deliveries).length > 0 || !!input.records?.length },
     { kind: 'item', label: t(locale, 'wmenu.openOffice'), action: { type: 'openOffice' } },
     { kind: 'separator' },
     { kind: 'submenu', label: focusOn ? t(locale, 'wmenu.focusOn') : t(locale, 'wmenu.focus'), items: focusItems },

@@ -7,7 +7,6 @@
  * widget:anchor and ui:returned (away digest) to the widget. (v0.3.0) board:* (board mode on a
  * second display, ./boardController.ts, docs/BOARD.md).
  */
-import { execFile } from 'node:child_process';
 import type { GoToResult } from '@shared/goTo';
 import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { rename, rm, writeFile } from 'node:fs/promises';
@@ -159,7 +158,8 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       alwaysOnTop: w.alwaysOnTop,
       clickThrough: w.clickThrough,
       focusUntil: w.focusUntil,
-      deliveries: Object.fromEntries(agents.flatMap((a) => (a.status !== 'offline' && a.delivery ? [[a.id, a.delivery.at]] : [])))
+      deliveries: Object.fromEntries(agents.flatMap((a) => (a.status !== 'offline' && a.delivery ? [[a.id, a.delivery.at]] : []))),
+      records: (core.staff?.directory().staff ?? []).flatMap((s) => s.recent.flatMap((r) => (r.unseen ? [{ staffId: s.id, at: r.at, ...(r.by ? { by: r.by } : {}) }] : [])))
     });
   }
 
@@ -189,6 +189,7 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
       case 'ackAll':
         // each delivery the menu showed, up to the time it showed (never one that appeared later)
         for (const [id, at] of Object.entries(action.seen)) acknowledge(id, at);
+        for (const r of action.records ?? []) void invokeLocal('staff:seen', r.staffId, r.at, r.by).catch((err: unknown) => log(`acknowledge failed: ${errorMessage(err)}`));
         break;
       case 'openOffice':
         showMain();
@@ -249,15 +250,22 @@ export async function startShell(deps: ShellDeps): Promise<ShellHandle> {
     if (!agent) throw new Error(`NOT_FOUND: Unknown agent: ${id}`);
     return goToSession(agent, {
       claudeRecords: join(app.getPath('appData'), 'Claude', 'claude-code-sessions'),
-      handles: async (url) => E2E_NO_EXTERNAL || !!app.getApplicationNameForProtocol(url),
+      platform: process.platform,
+      handlerOf: async (scheme) => {
+        if (E2E_NO_EXTERNAL) return undefined;
+        const { name, path } = await app.getApplicationInfoForProtocol(scheme);
+        return name ? { name, path } : undefined;
+      },
       openLink: async (url) => {
         if (E2E_NO_EXTERNAL) return log(`E2E mode: would open ${url}`);
         await electronShell.openExternal(url);
       },
-      openApp: async (name) => {
+      openApp: async (name, path) => {
         if (E2E_NO_EXTERNAL) return log(`E2E mode: would open the app ${name}`), true;
         if (process.platform !== 'darwin') return false;
-        return new Promise<boolean>((done) => execFile('/usr/bin/open', ['-a', name], { timeout: 10_000 }, (err) => done(!err)));
+        const places = [path, `/Applications/${name}.app`, join(app.getPath('home'), 'Applications', `${name}.app`)];
+        for (const p of places) if (p && existsSync(p) && !(await electronShell.openPath(p))) return true;
+        return false;
       }
     });
   }

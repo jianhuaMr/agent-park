@@ -26,8 +26,9 @@ const agent = (entrypoint: string, sessionId = SID, more: Partial<AgentSnapshot>
 function deps(o: Partial<GoToDeps> = {}) {
   const did: string[] = [];
   const d: GoToDeps = {
+    platform: 'darwin',
     claudeRecords: '/nowhere',
-    handles: async () => true,
+    handlerOf: async (u) => ({ name: u.startsWith('codex') ? 'ChatGPT' : u.startsWith('orca') ? 'Orca' : 'Claude.app' }),
     openLink: async (u) => void did.push(u),
     openApp: async (n) => (did.push(n), true),
     ...o
@@ -56,19 +57,22 @@ describe('goToSession', () => {
     }
   });
 
-  it('Codex app: its thread, without our prefix; nobody takes such links: the program', async () => {
+  it('Codex app: its thread, without our prefix; another program takes such links: ours, by either name', async () => {
     const a = agent('codex-app', `codex:${SID}`);
     const one = deps();
     expect((await goToSession(a, one.d))?.opened).toBe('session');
     expect(one.did).toEqual([`codex://threads/${SID}`]);
-    const two = deps({ handles: async () => false });
+    const two = deps({ handlerOf: async () => ({ name: 'Some Other App', path: '/x/Other.app' }) });
     expect((await goToSession(a, two.d))?.opened).toBe('app');
+    expect(two.did).toEqual(['ChatGPT']);
+    const old = deps({ handlerOf: async () => undefined, openApp: async (n) => n === 'Codex' });
+    expect((await goToSession(a, old.d))?.opened).toBe('app');
     const three = deps({ openLink: async () => Promise.reject(new Error('no')), openApp: async () => false });
     expect((await goToSession(a, three.d))?.opened).toBe('none');
   });
 
   it('Orca, whichever tool runs in it: the program only', async () => {
-    for (const a of [agent('orca'), agent('codex-orca', `codex:${SID}`)]) {
+    for (const a of [agent('orca'), agent('orca', `codex:${SID}`)]) {
       const { d, did } = deps();
       expect((await goToSession(a, d))?.opened).toBe('app');
       expect(did).toEqual(['Orca']);
@@ -78,9 +82,16 @@ describe('goToSession', () => {
   it('a terminal, an editor, a script or the demo: not known which window, nothing is opened', async () => {
     for (const a of [agent('cli'), agent('claude-vscode'), agent('sdk-ts'), agent('codex-cli', 'codex:x'), agent('codex-exec', 'codex:x'), agent('claude-desktop', SID, { origin: 'demo' })]) {
       const { d, did } = deps();
-      expect(goToApp(a)).toBeUndefined();
+      expect(goToApp(a, 'darwin')).toBeUndefined();
       expect(await goToSession(a, d)).toBeUndefined();
       expect(did).toEqual([]);
     }
+  });
+
+  it('where it could never be brought to the front there is no button', () => {
+    const on = (p: string): (string | undefined)[] => [agent('claude-desktop'), agent('codex-app', 'codex:x'), agent('orca')].map((a) => goToApp(a, p));
+    expect(on('darwin')).toEqual(['Claude', 'Codex', 'Orca']);
+    expect(on('win32')).toEqual(['Claude', 'Codex', undefined]);
+    expect(on('linux')).toEqual([undefined, undefined, undefined]);
   });
 });

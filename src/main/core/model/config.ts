@@ -120,13 +120,15 @@ export interface DeliveryAcks {
   /** (v0.1.6) turns that ended before the app was first started count as seen */
   readonly firstRunAt?: number;
   /** a turn of `sessionId` that ended at `endedAt` was already seen by the user */
-  isAcked(sessionId: string, endedAt: number): boolean;
+  isAcked(sessionId: string, endedAt: number, startedAt?: number): boolean;
   /** the user saw `sessionId`'s turns up to `at` */
   record(sessionId: string, at: number): void;
   /** (v0.2.0) when `sessionId` ended, as persisted (transcripts carry no session end) */
   endedAt?(sessionId: string): number | undefined;
   /** (v0.2.0) persist that `sessionId` ended at `at` */
-  recordEnded?(sessionId: string, at: number): void;
+  recordEnded?(sessionId: string, at: number, putAway?: boolean): void;
+  /** (v0.1.6) was its last end a clear or an archiving? */
+  wasPutAway?(sessionId: string): boolean;
 }
 
 /** (WP8) limits of the widget data fields */

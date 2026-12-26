@@ -2,7 +2,7 @@
  * Acknowledged deliveries (`<userData>/acks.json`, docs/WIDGET.md §1.1).
  *
  *   { "version": 1, "firstRunAt": <epoch ms>, "acks": { "<sessionId>": <ackAt epoch ms> },
- *     "ended": { "<sessionId>": <endedAt epoch ms> } }
+ *     "ended": { "<sessionId>": <endedAt epoch ms> }, "putAway": { "<sessionId>": <endedAt epoch ms> } }
  *
  * - A finished turn of a session counts as seen when it ended at or before that session's ackAt.
  * - `firstRunAt` is set the first time the file is created (or when it is unreadable / corrupt):
@@ -27,6 +27,7 @@ import { randomBytes } from 'node:crypto';
 import { closeSync, fsyncSync, mkdirSync, openSync, renameSync, unlinkSync, writeSync } from 'node:fs';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname } from 'node:path';
+import { coveredBy } from './sameEnd';
 
 export const ACKS_FILE = 'acks.json';
 export const ACK_RETENTION_MS = 48 * 3_600_000;
@@ -40,6 +41,8 @@ export interface AcksFileShape {
   acks: Record<string, number>;
   /** (v0.2.0) when each session ended; absent in older files */
   ended?: Record<string, number>;
+  /** (v0.1.6) the end of a session that was cleared or archived: nobody is called for what it left */
+  putAway?: Record<string, number>;
 }
 
 export interface AckStoreOptions {
@@ -89,7 +92,14 @@ export function parseAcksFile(text: string): AcksFileShape | undefined {
     return out;
   };
   const ended = times(r.ended);
-  return { version: 1, firstRunAt: r.firstRunAt, acks: times(r.acks), ...(Object.keys(ended).length ? { ended } : {}) };
+  const putAway = times(r.putAway);
+  return {
+    version: 1,
+    firstRunAt: r.firstRunAt,
+    acks: times(r.acks),
+    ...(Object.keys(ended).length ? { ended } : {}),
+    ...(Object.keys(putAway).length ? { putAway } : {})
+  };
 }
 
 export class AckStore {
@@ -180,10 +190,10 @@ export class AckStore {
   }
 
   /** A turn of `sessionId` that ended at `endedAt` has been seen (acknowledged / before first run). */
-  isAcked(sessionId: string, endedAt: number): boolean {
+  isAcked(sessionId: string, endedAt: number, startedAt?: number): boolean {
     if (endedAt < this.data.firstRunAt) return true;
     const ack = this.data.acks[sessionId];
-    return ack !== undefined && endedAt <= ack;
+    return ack !== undefined && coveredBy(ack, endedAt, startedAt);
   }
 
   /** When `sessionId` ended (persisted session end), if known. */
@@ -191,17 +201,30 @@ export class AckStore {
     return this.data.ended?.[sessionId];
   }
 
-  /** Remember that `sessionId` ended at `at` (the latest end wins). */
-  recordEnded(sessionId: string, at: number): void {
+  /** (v0.1.6) was its last end a clear or an archiving? */
+  wasPutAway(sessionId: string): boolean {
+    const at = this.data.putAway?.[sessionId];
+    return at !== undefined && at >= (this.data.ended?.[sessionId] ?? 0);
+  }
+
+  /** Remember that `sessionId` ended at `at` (the latest end wins); `putAway`: cleared or archived. */
+  recordEnded(sessionId: string, at: number, putAway = false): void {
     if (!sessionId || sessionId.length > MAX_ID || !isTime(at)) return;
     const ended = (this.data.ended ??= {});
     const prev = ended[sessionId];
+    if (putAway && at >= (prev ?? 0)) {
+      (this.data.putAway ??= {})[sessionId] = at;
+      this.schedule();
+    }
     if (prev !== undefined && prev >= at) return;
     ended[sessionId] = at;
     const ids = Object.keys(ended);
     if (ids.length > MAX_ACKS) {
       ids.sort((x, y) => (ended[x] ?? 0) - (ended[y] ?? 0));
-      for (const id of ids.slice(0, ids.length - MAX_ACKS)) delete ended[id];
+      for (const id of ids.slice(0, ids.length - MAX_ACKS)) {
+        delete ended[id];
+        delete this.data.putAway?.[id];
+      }
     }
     this.schedule();
   }
@@ -224,7 +247,7 @@ export class AckStore {
   /** Drop acks and ends older than 48 h. Returns true when something was removed. */
   prune(now: number = this.clock()): boolean {
     let changed = false;
-    for (const map of [this.data.acks, this.data.ended ?? {}]) {
+    for (const map of [this.data.acks, this.data.ended ?? {}, this.data.putAway ?? {}]) {
       for (const [id, at] of Object.entries(map)) {
         if (now - at >= ACK_RETENTION_MS) {
           delete map[id];
@@ -239,7 +262,14 @@ export class AckStore {
   /** Current content (copy). */
   toJSON(): AcksFileShape {
     const ended = this.data.ended ?? {};
-    return { version: 1, firstRunAt: this.data.firstRunAt, acks: { ...this.data.acks }, ...(Object.keys(ended).length ? { ended: { ...ended } } : {}) };
+    const putAway = this.data.putAway ?? {};
+    return {
+      version: 1,
+      firstRunAt: this.data.firstRunAt,
+      acks: { ...this.data.acks },
+      ...(Object.keys(ended).length ? { ended: { ...ended } } : {}),
+      ...(Object.keys(putAway).length ? { putAway: { ...putAway } } : {})
+    };
   }
 
   /** Write pending changes now. */

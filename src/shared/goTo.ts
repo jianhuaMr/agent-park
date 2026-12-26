@@ -16,9 +16,17 @@ export interface GoToResult {
   title?: string;
 }
 
-export function goToApp(a: Pick<AgentSnapshot, 'entrypoint' | 'origin' | 'sessionId'>): GoToApp | undefined {
+/** Undefined also where it is known but could not be brought to the front on this system. */
+export function goToApp(a: Pick<AgentSnapshot, 'entrypoint' | 'origin' | 'sessionId'>, platform: string): GoToApp | undefined {
+  const app = appOf(a);
+  // by its links only (Claude, Codex) on Windows; on Linux nothing tells whose a link is
+  if (platform === 'darwin' || (platform === 'win32' && (app === 'Claude' || app === 'Codex'))) return app;
+  return undefined;
+}
+
+function appOf(a: Pick<AgentSnapshot, 'entrypoint' | 'origin' | 'sessionId'>): GoToApp | undefined {
   if (a.origin === 'demo') return undefined;
-  if (a.entrypoint === 'orca' || a.entrypoint === 'codex-orca') return 'Orca';
+  if (a.entrypoint === 'orca') return 'Orca';
   const source = sourceOf(a);
   const tool = providerOf(a.sessionId);
   if (tool === 'claude') return source === 'desktop' ? 'Claude' : undefined;

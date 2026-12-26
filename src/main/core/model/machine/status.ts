@@ -6,7 +6,7 @@
  */
 import type { NormalizedEventType } from '@shared/events';
 import type { AgentActivity, AgentStatus, ToolCall } from '@shared/types';
-import { newWork, type AgentState, type Delegation, type Live } from '../agentState';
+import { newWork, type AgentState, type Delegation, type Live, type TurnWork } from '../agentState';
 import { REGISTRY_TIMING } from '../config';
 import { clip } from '../helpers';
 import { RegistryStore } from './store';
@@ -78,10 +78,23 @@ export class StatusLayer extends RegistryStore {
 
   protected openTurnIfClosed(a: AgentState, at: number): void {
     if (a.turnOpen) return;
+    if (!this.initialLoaded && a.work?.endedAt !== undefined) this.keepEnds(a, a.work);
     a.turnOpen = true;
     a.turnStartedAt = at;
     // a turn without a prompt continues the current unit of work (late block, auto-continuation)
     if (!a.work) a.work = newWork(at);
+  }
+
+  /**
+   * (v0.1.6) History replay: the unit of work goes on after an end. What that end handed in is reported
+   * later, as it was then: live, each end is reported when it comes.
+   */
+  private keepEnds(a: AgentState, w: TurnWork): void {
+    for (const x of this.deferredPublish.get(a) ?? []) {
+      if (x.w !== w || x.piece !== w.endedPiece) continue;
+      x.piece = { ...x.piece };
+      x.w = { ...w, endedPiece: x.piece, files: [...w.files], writes: new Map(w.writes), commandPaths: new Map(w.commandPaths) };
+    }
   }
 
   protected closeOpenTools(a: AgentState): void {

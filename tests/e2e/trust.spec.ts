@@ -49,7 +49,7 @@ async function recordFeed(page: Page): Promise<void> {
 
 const feedOf = (page: Page): Promise<FeedItem[]> => page.evaluate(() => (globalThis as unknown as { __feed?: FeedItem[] }).__feed ?? []);
 
-test('session ends while a permission wait is pending: offline at once, late transcript lines do not revive it, no "修改了"', async () => {
+test('session ends while a permission wait is pending: offline at once, late transcript lines do not bring the work back, no "修改了"', async () => {
   test.setTimeout(60_000);
   app = await launchApp({ settings: { hooks: HTTP_HOOKS } });
   const page = await app.mainWindow();
@@ -104,11 +104,12 @@ test('session ends while a permission wait is pending: offline at once, late tra
   line({ type: 'assistant', message: { id: 'msg_late', role: 'assistant', content: [{ type: 'thinking', thinking: 'Placeholder late thought.', signature: 's' }] } });
   line({ type: 'assistant', message: { id: 'msg_late', role: 'assistant', content: [{ type: 'text', text: 'Placeholder late words.' }], stop_reason: 'end_turn' } });
 
-  // give the transcript watcher time to read them: still offline, never working / waiting again
+  // give the transcript watcher time to read them: never working / waiting again; (v0.1.6) the late reply is a
+  // delivery nobody looked at, and the person stays with it
   await page.waitForTimeout(4000);
   const after = statusHistory((await agentLog(page)).slice(endedAt), SESSION);
-  expect(after.filter((s) => s !== 'offline'), after.join(' → ')).toEqual([]);
-  expect((await agentsOf(page)).find((a) => a.id === SESSION)?.status ?? 'offline').toBe('offline');
+  expect(after.filter((s) => s !== 'offline' && s !== 'idle'), after.join(' → ')).toEqual([]);
+  expect((await agentsOf(page)).find((a) => a.id === SESSION)).toMatchObject({ status: 'idle', delivery: { text: 'Placeholder late words.' } });
   const texts = (await feedOf(page)).filter((f) => f.agentId === SESSION).map((f) => `${f.kind}:${f.params?.activity ?? ''}:${f.text}`);
   expect(texts.filter((t) => t.startsWith('tool:writing')), texts.join('\n')).toEqual([]);
   await expect(await showFeed(page)).not.toContainText('修改了');

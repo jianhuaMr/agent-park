@@ -279,7 +279,7 @@ export function QuickCard(p: Common & { entry: RosterEntry; delivery?: Delivery;
       <Details {...p} />
       {note ? <p className="ao-wline is-note">{note}</p> : null}
       <div className="ao-wbtns">
-        {ref.status === 'waiting' && goToApp(a) ? (
+        {ref.status === 'waiting' && goToApp(a, window.office.platform) ? (
           <button
             type="button"
             className="ao-wbtn"

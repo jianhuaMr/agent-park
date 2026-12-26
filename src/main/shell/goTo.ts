@@ -12,14 +12,19 @@ import { isSafeSessionId } from '@shared/resume';
 import type { AgentSnapshot } from '@shared/types';
 
 export interface GoToDeps {
+  platform: string;
   /** the folder the Claude app keeps its conversations' records in */
   claudeRecords: string;
-  /** is there a program for links of this scheme? */
-  handles(url: string): Promise<boolean>;
+  /** the program that takes links of this scheme; undefined: none */
+  handlerOf(url: string): Promise<{ name: string; path?: string } | undefined>;
   openLink(url: string): Promise<void>;
-  /** bring an installed program to the front by its name; false: not possible here */
-  openApp(name: GoToApp): Promise<boolean>;
+  /** bring an installed program to the front: at `path` where that is known, else by its name; false: not possible here */
+  openApp(name: string, path?: string): Promise<boolean>;
 }
+
+/** the names a program goes by: the Codex app may be installed as ChatGPT */
+const SCHEMES: Partial<Record<GoToApp, string>> = { Claude: 'claude://', Codex: 'codex://', Orca: 'orca://' };
+const NAMES: Record<GoToApp, readonly string[]> = { Claude: ['Claude'], Codex: ['ChatGPT', 'Codex'], Orca: ['Orca'], Antigravity: ['Antigravity'] };
 
 const LOCAL_ID = /^local_[A-Za-z0-9-]{1,100}$/;
 
@@ -44,7 +49,7 @@ export async function claudeConversation(root: string, cliSessionId: string): Pr
 }
 
 export async function goToSession(a: AgentSnapshot, deps: GoToDeps): Promise<GoToResult | undefined> {
-  const app = goToApp(a);
+  const app = goToApp(a, deps.platform);
   if (!app) return undefined;
   let title = a.title ?? a.firstPrompt;
   let link: string | undefined;
@@ -57,7 +62,11 @@ export async function goToSession(a: AgentSnapshot, deps: GoToDeps): Promise<GoT
     }
   }
   const say = (opened: GoToResult['opened']): GoToResult => ({ opened, app, ...(title ? { title: title.slice(0, 200) } : {}) });
-  if (link && (await deps.handles(link).catch(() => false))) {
+  // only to the program it is meant for: anybody may have taken over the scheme
+  const scheme = SCHEMES[app];
+  const taker = scheme ? await deps.handlerOf(scheme).catch(() => undefined) : undefined;
+  const ours = taker && NAMES[app].some((n) => taker.name.toLowerCase().startsWith(n.toLowerCase())) ? taker : undefined;
+  if (link && ours) {
     try {
       await deps.openLink(link);
       return say('session');
@@ -65,5 +74,6 @@ export async function goToSession(a: AgentSnapshot, deps: GoToDeps): Promise<GoT
       // not taken: the program alone
     }
   }
-  return say((await deps.openApp(app).catch(() => false)) ? 'app' : 'none');
+  for (const name of NAMES[app]) if (await deps.openApp(name, ours?.path).catch(() => false)) return say('app');
+  return say('none');
 }
