@@ -32,6 +32,8 @@
   - 为什么：同样的画风，接缝、脏点和小折角让画面显得粗糙；两个人干活之间又没有东西动。风沿用原来那阵，出帧规矩不变，要用的数在打开时就算好。
 - `e03cdde` [Test] The first look, the wind, the pond and the smoother models are checked
   - 为什么：原来的窗口测试以为一打开就是整座岛，现在开场更近，要单独检查；风、水面和木牌也要有检查守着。
+- `4f6f920` [Docs] v0.1.5: what it is to be, what it costs, and its number
+  - 为什么：先把范围和画风的边界写下来，再谈下一步；还没有安装包。
 
 ## v0.1.4 — 2026-12-25
 
