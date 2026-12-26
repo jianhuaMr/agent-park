@@ -13,14 +13,15 @@ const park = vi.hoisted(() => ({
   looks: 0,
   canvas: { clientWidth: 1000, clientHeight: 700 },
   orbit: { home: true, busy: false, w: 1500, h: 1050 },
-  asked: false
+  asked: false,
+  reduced: false
 }));
 const tell = (): void => {
   park.orbit.w = Math.round(park.canvas.clientWidth * 1.5);
   park.orbit.h = Math.round(park.canvas.clientHeight * 1.5);
 };
 const page = {
-  emulateMedia: () => Promise.resolve(),
+  emulateMedia: (o: { reducedMotion: string }) => Promise.resolve(void (park.reduced = o.reducedMotion === 'reduce')),
   evaluate: (fn: (a: unknown) => unknown, arg: unknown) => {
     if (park.asked && ++park.looks === park.late) {
       tell();
@@ -37,7 +38,7 @@ vi.mock('../../e2e/helpers', async () => ({
   launchApp: () => Promise.resolve({ mainWindow: () => Promise.resolve(page) }),
   waitForUi: () => Promise.resolve(),
   personOf: () => Promise.resolve({ spot: 'mine' }),
-  sceneState: () => Promise.resolve({ reducedMotion: false, people: [] }),
+  sceneState: () => Promise.resolve({ reducedMotion: park.reduced, people: [] }),
   setWindowSize: (_app: unknown, _page: unknown, width: number, height: number) => {
     park.canvas = { clientWidth: width - 400, clientHeight: height - 90 };
     park.asked = true;

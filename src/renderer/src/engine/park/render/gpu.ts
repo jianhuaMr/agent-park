@@ -1599,7 +1599,8 @@ export class Gpu {
     this.resize(w, h, true);
     this.ground(how.paper);
     const c = v.cam ?? FRONT;
-    this.afar = v.scale <= NEARBY * v.dpr;
+    // a card that cannot keep up with the movement gets fewer corners as well as fewer pixels, until it is over
+    this.afar = v.scale <= NEARBY * v.dpr * (how.moving && (how.share ?? 1) < 0.995 ? 3 : 1);
     this.sunMap(c, v.scale);
     this.eye(v, w, h, how.fine);
     const { solid, seen: people } = this;

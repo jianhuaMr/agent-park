@@ -29,7 +29,10 @@ const hill = (v: number, w: number): number => Math.exp(-((v / w) ** 2));
 const way = (x: number, y: number): number => (Math.abs(x) - SHOULDER[0]) * OUT[0] + (y - SHOULDER[1]) * OUT[1];
 
 function profile(rows: readonly (readonly number[])[]): (y: number, i: number) => number {
-  return (y, i) => {
+  // each height is asked for three numbers, and by a whole row of the net
+  let had = NaN;
+  const out = [0, 0, 0, 0];
+  const at = (y: number, i: number): number => {
     if (y <= rows[0]![0]!) return rows[0]![i]!;
     for (let k = 1; k < rows.length; k++) {
       const [a, b] = [rows[k - 1]!, rows[k]!];
@@ -42,6 +45,13 @@ function profile(rows: readonly (readonly number[])[]): (y: number, i: number) =
       return a[i]! + t * (ma + t * (3 * (b[i]! - a[i]!) - 2 * ma - mb + t * (2 * (a[i]! - b[i]!) + ma + mb)));
     }
     return rows[rows.length - 1]![i]!;
+  };
+  return (y, i) => {
+    if (y !== had) {
+      had = y;
+      for (let k = 1; k < 4; k++) out[k] = at(y, k);
+    }
+    return out[i]!;
   };
 }
 // height: half as wide, half as deep, and how far forward. A small round belly, a back that curves in above the seat, a chest that comes up again
@@ -163,7 +173,8 @@ function* pieces(style: number, near: boolean): Generator<void, Piece[]> {
   const key = `${style}|${near}`;
   const had = made.get(key);
   if (had) return had;
-  const h = near ? 1 : 1.7;
+  // from afar still less than three px a triangle (`NEARBY`)
+  const h = near ? 1 : 2.4;
   const shirt = shirtOf(style);
   const clothes: Clay = (x, y, z) => Math.min(shirt(x, y, z), pants(x, y, z));
   // the head above: a little dusk under the chin

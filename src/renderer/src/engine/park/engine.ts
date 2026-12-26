@@ -616,8 +616,9 @@ export class ParkEngine implements OfficeEngine {
 
   // ------------------------------------------------------------------ view
 
-  /** the first look is still to come */
+  /** the first look is still to come, or nobody has looked elsewhere since */
   private firstLook = false;
+  private opened: ViewPose | null = null;
   resize(): void {
     if (this.destroyed) return;
     const dpr = Math.max(1, window.devicePixelRatio || 1);
@@ -633,8 +634,15 @@ export class ParkEngine implements OfficeEngine {
     this.orbit.resize(w, h, dpr);
     // a page that is not laid out yet has no size to be so many times as large as
     if (this.firstLook && w > 1 && h > 1) {
-      this.firstLook = false;
-      this.orbit.pose = { ...this.orbit.pose, x: OPENING.x, z: OPENING.z, scale: this.orbit.scale * OPENING.nearer };
+      const { orbit } = this;
+      const was = this.opened;
+      // it goes with the size of the window until somebody looks elsewhere
+      if (was && (orbit.busy || (Object.keys(was) as (keyof ViewPose)[]).some((k) => orbit.pose[k] !== was[k]))) this.firstLook = false;
+      else {
+        orbit.pose = { ...orbit.pose, scale: 'auto' };
+        orbit.pose = { ...orbit.pose, x: OPENING.x, z: OPENING.z, scale: orbit.scale * OPENING.nearer };
+        this.opened = orbit.pose;
+      }
     }
     this.refit();
     this.paint(true);

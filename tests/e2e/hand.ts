@@ -359,9 +359,14 @@ export async function openPark(o: LaunchOptions & { demo?: boolean } = {}): Prom
   await expect.poll(async () => (await personOf(page, '@me'))?.spot ?? null, { timeout: 20_000 }).not.toBeNull();
   if (demo) await expect.poll(async () => (await sceneState(page))?.people.length ?? 0, { timeout: 20_000 }).toBeGreaterThanOrEqual(6);
   expect((await sceneState(page))!.reducedMotion).toBe(false);
-  // the first look is closer (picture.spec.ts); here all begins with the main view
+  // the first look is closer (picture.spec.ts); here all begins with the main view, without the way
+  // there (engine.spec.ts): without a graphics card that alone takes longer than many a test
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect.poll(async () => (await sceneState(page))!.reducedMotion).toBe(true);
   await page.evaluate(() => (globalThis as unknown as { __aoEngine: { resetView(): void } }).__aoEngine.resetView());
   await backHome(page);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await expect.poll(async () => (await sceneState(page))!.reducedMotion).toBe(false);
   return { app, page };
 }
 
