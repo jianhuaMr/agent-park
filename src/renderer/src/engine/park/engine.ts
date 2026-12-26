@@ -212,6 +212,8 @@ export class ParkEngine implements OfficeEngine {
   readonly sim: ParkSim;
   readonly orbit: Orbit;
   private readonly veils: Veils;
+  /** the projects' boards in this picture */
+  private readonly posts: Sign[] = [];
   private readonly tags: Tags;
   /** models of the small things, by kind and colour */
   private readonly propGpu = new Map<Prop['kind'], GpuMesh[]>();
@@ -416,9 +418,16 @@ export class ParkEngine implements OfficeEngine {
     if (on === this.sim.watching) return;
     this.sim.live(on, this.breath.behind);
     const now = this.now();
-    if (!on) this.away = now;
+    if (!on) {
+      this.away = now;
+      // the park stands still from here on: what is on its way is heard now
+      const coming = this.sim.plays.pile.list.filter((f) => !f.placed && !this.told.has(f.id));
+      for (const f of coming) this.told.add(f.id);
+      if (coming.length) this.sound.setDown(performance.now());
+    }
     // back after a long time: somebody waves
     else if (this.away !== null && now - this.away >= AWAY_LONG_MS) this.sim.welcome(this.viewer);
+    this.listenTo();
     this.wake();
   }
   /** since when nobody watches (epoch ms); null: that never was */
@@ -451,20 +460,39 @@ export class ParkEngine implements OfficeEngine {
   setAgents(agents: AgentSnapshot[]): void {
     this.agents = agents;
     this.ready = true;
-    this.hear();
+    const done = this.hear();
     this.sync();
+    // whoever brings something is heard when it lies on the table (`landing`)
+    if (done.some((id) => !this.brings(id))) this.sound.setDown(performance.now());
+    this.landing();
   }
   /** the office's sounds, for the same moments; what was already so when the park opened is silent */
-  private hear(): void {
+  private hear(): AgentId[] {
+    const done: AgentId[] = [];
     const was = this.heard;
     this.heard = new Map(this.agents.map((a) => [a.id, a.status]));
-    if (!was) return;
+    if (!was) return done;
     for (const a of this.agents) {
       const s = was.get(a.id);
       if (s === undefined || s === a.status) continue;
       if (a.status === 'waiting') this.sound.ping(performance.now());
-      else if (a.status === 'done') this.sound.chime(performance.now());
+      else if (a.status === 'done') done.push(a.id);
     }
+    return done;
+  }
+  /** somebody still has a folder to bring */
+  private brings(id: AgentId): boolean {
+    return this.sim.plays.pile.list.some((f) => f.id === id && !f.placed);
+  }
+  /** nobody was there any more when these came to lie on the table: they were heard before */
+  private readonly told = new Set<AgentId>();
+  /** a folder came to lie on the table */
+  private landing(): void {
+    const { landed } = this.sim.plays.pile;
+    let news = false;
+    for (const id of landed) if (!this.told.delete(id)) news = true;
+    landed.length = 0;
+    if (news) this.sound.setDown(performance.now());
   }
   setStats(_: OfficeStats): void {}
   setStaff(dir: StaffDirectory): void {
@@ -675,7 +703,10 @@ export class ParkEngine implements OfficeEngine {
       this.less.chosen = o.reducedMotion;
       this.settle();
     }
-    if (o.sound !== undefined) this.sound.enabled = o.sound;
+    if (o.sound !== undefined) {
+      this.sound.enabled = o.sound;
+      this.listenTo();
+    }
     if (o.focusMode !== undefined) this.focusMode = o.focusMode;
     if (o.leaveMinutes !== undefined && o.leaveMinutes !== this.leaveMinutes) {
       this.leaveMinutes = o.leaveMinutes;
@@ -1144,6 +1175,7 @@ export class ParkEngine implements OfficeEngine {
       this.sent.cancel();
       this.putDown();
     }
+    this.listenTo();
     this.wake();
   }
   /** pictures a second that whatever moves by itself never goes beyond on the widget and the second screen; the island itself may. The main window has no such number */
@@ -1324,6 +1356,20 @@ export class ParkEngine implements OfficeEngine {
     this.home = home;
     this.emit('view', home);
   }
+  /** what is heard of the park itself: only while it is the window in front, and the pond only from near it */
+  private listenTo(): void {
+    if (this.widget) return;
+    const here = this.sound.enabled && !this.paused && !this.destroyed && this.sim.watching && !this.quiet();
+    if (!here) return this.sound.around(0, 0);
+    const { cam, scale, x, y } = this.view;
+    const { r, u } = cam;
+    // how far the middle of the picture is from the pond (m), and how near the picture is
+    const dx = POND.x * r[0] + POND.z * r[2] - x;
+    const dy = POND.x * u[0] + POND.z * u[2] - y;
+    const near = clamp((scale / this.orbit.fit() - 1) / 1.6, 0, 1);
+    const far = clamp(1 - (Math.hypot(dx, dy) - 1.5) / 6, 0, 1);
+    this.sound.around(0.16 + 0.84 * clamp(this.sim.breeze(0, 0), 0, 1), 0.12 + 0.88 * near * far);
+  }
   private quiet(): boolean {
     return this.reduced || this.focusMode;
   }
@@ -1346,8 +1392,11 @@ export class ParkEngine implements OfficeEngine {
       this.orbit.step(flow);
       this.carry(...hand);
     }
+    if (!this.widget) this.sim.face(this.orbit.yaw, this.reduced);
     this.sim.step(dt, now, this.quiet());
+    this.listenTo();
     if (this.reduced) this.sim.settle();
+    this.landing();
     this.note();
     // … and they are at another height now
     if (hand) this.carry(...hand);
@@ -1361,6 +1410,9 @@ export class ParkEngine implements OfficeEngine {
     this.veils.start();
     for (const a of this.sim.actors.values())
       if (!a.outside && this.veils.add(a, flow, this.view.cam, a.x, a.y + (a.pose[P.hipY]! + FACE) * a.scale, a.z, this.atOnce)) this.fading = true;
+    this.posts.length = 0;
+    this.sim.signs(this.posts);
+    for (const b of this.posts) if (this.veils.add(`${b.text}|${b.x}|${b.z}`, flow, this.view.cam, b.x, b.y, b.z, this.atOnce)) this.fading = true;
     this.veils.end();
     this.unsigned.go(this.posing ? 1 : 0);
     if (this.reduced) this.unsigned.set(this.unsigned.goal);

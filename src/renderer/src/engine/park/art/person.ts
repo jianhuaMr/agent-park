@@ -100,6 +100,10 @@ export type PoseName =
   | 'tiptoe' // walks on the toes, small steps, arms a little out; `ph` is the walking phase
   | 'cheer' // a small fist
   | 'relief' // wipes the forehead
+  | 'raiseOn' // `raise` after a long time: the hand is still up, but nobody calls any more
+  | 'mayAsk' // the hand up beside the head, and it stays there: they may be waiting
+  | 'nod' // straight up again, and a small bow of the head: here you are
+  | 'exhale' // leans back and lets the shoulders come down: that was that
   | 'lookUp' // hands behind the back, the head far up
   | 'toss' // throws something small ahead with the right hand, from low down
   | 'waveBig' // the whole arm
@@ -111,12 +115,14 @@ export type SeatKind = 'stand' | 'bench' | 'table' | 'ground';
 const S = Math.sin;
 
 /** what is played once, and how long it takes (s): before 0 and after that the person just stands or sits */
-export const ONCE = { stretch: 1.6, chessMove: 1.4, pluck: 1.0, cheer: 0.9, relief: 1.3, toss: 0.9, highFive: 0.8, scoot: 0.7 } as const satisfies Partial<Record<PoseName, number>>;
+export const ONCE = { stretch: 2.2, nod: 0.95, exhale: 1.9, chessMove: 1.4, pluck: 1.0, cheer: 0.9, relief: 1.3, toss: 0.9, highFive: 0.8, scoot: 0.7 } as const satisfies Partial<Record<PoseName, number>>;
 /** when in it the hand is where it is meant to be (s): the stone leaves it, the hands meet, the leaf is taken, the piece is set down */
 export const MOMENT = { toss: 0.42, highFive: 0.36, pluck: 0.45, chessMove: 0.7 } as const;
 /** … and where that is, for somebody of scale 1 who stands at the origin and looks along +z (at a table for the chess piece) */
 export const HAND_AT = { toss: [-0.2, 0.86, 0.4], highFive: [-0.15, 1.3, 0.34], pluck: [-0.18, 1.24, 0.4], chessMove: [-0.08, 0.83, 0.68], offer: [-0.15, 0.93, 0.38] } as const satisfies Record<string, V3>;
 
+/** from one call for the user to the next (s) */
+const CALL_S = 5.2;
 /** 0 … 1, slow at both ends */
 const ease = (u: number): number => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u));
 /** up from `a` to `b`, there until `c`, down until `d` */
@@ -236,16 +242,27 @@ export function poseAt(out: Pose, name: PoseName, seat: SeatKind, t: number, ph:
       break;
     }
     case 'ask':
-    case 'raise': {
+    case 'raise':
+    case 'raiseOn': {
       if (name === 'ask') {
         p[P.paper] = p[P.one] = 1;
         p[P.hlx] = 0.25; p[P.hly] = hy + 0.2; p[P.hlz] = 0.24;
       }
-      const w = S(t * 4.2 + k) * 0.05;
-      p[P.torsoZ] = 0.05; p[P.headX] = -0.08; p[P.headZ] = 0.05;
-      hand([p[P.hlx]!, p[P.hly]!, p[P.hlz]!], [-0.43 + w, hy + SHOULDER[1] + 0.37, 0.05]);
+      // over here: the arm goes to and fro with the shoulders. Then the hand just stays up, and after a while again
+      const u = (((t / CALL_S + k) % 1) + 1) % 1 * CALL_S;
+      const on = name === 'raiseOn' ? 0 : there(u, 0.15, 0.55, 1.75, 2.3);
+      const w = S((u - 0.35) * 7.4) * on;
+      // clear of the big head, or nobody sees the hand from afar
+      const up = 0.86 + w * 0.42;
+      // (the hips stay: the mark over the head goes up and down with them)
+      p[P.torsoZ] = 0.05 + on * 0.02 - w * 0.1; p[P.headX] = -0.08 - on * 0.07; p[P.headZ] = -0.07 * on + 0.03 + w * 0.1;
+      hand([p[P.hlx]!, p[P.hly]!, p[P.hlz]!], [-0.17 - Math.cos(up) * 0.4, hy + SHOULDER[1] + Math.sin(up) * 0.4, 0.05]);
       break;
     }
+    case 'mayAsk':
+      p[P.torsoZ] = 0.03; p[P.headX] = -0.06; p[P.headZ] = 0.09 + S(t * 0.7 + k * 5) * 0.03;
+      hand([p[P.hlx]!, p[P.hly]!, p[P.hlz]!], [-0.4, hy + SHOULDER[1] + 0.2 + S(t * 1.3 + k * 3) * 0.012, 0.13]);
+      break;
     case 'error': {
       p[P.laptop] = seat === 'stand' ? 0 : 1;
       p[P.headX] = 0.16; p[P.headZ] = 0.12 + S(t * 1.6) * 0.02; p[P.torsoX] = 0.05;
@@ -380,14 +397,14 @@ export function poseAt(out: Pose, name: PoseName, seat: SeatKind, t: number, ph:
       break;
     }
     case 'stretch': {
-      const u = there(ph, 0, 0.5, 1.0, ONCE.stretch);
+      const u = there(ph, 0, 0.6, 1.5, ONCE.stretch);
       const rest: V3 = seat === 'stand' ? [0.25, hy, 0.05] : [0.1, hy + 0.1, 0.24];
-      const up: V3 = [0.4 + S(t * 5) * 0.006, hy + 0.7, -0.03];
+      const up: V3 = [0.36 + S(t * 5) * 0.008, hy + 0.76, -0.05];
       const at = (i: 0 | 1 | 2): number => rest[i] + (up[i] - rest[i]) * u;
       // the hands go out sideways on the way up, not through the face
       const out = S(Math.min(1, u) * Math.PI) * 0.1;
       hand([at(0) + out, at(1), at(2)], [-at(0) - out, at(1), at(2)]);
-      p[P.torsoX] = -0.13 * u; p[P.headX] = -0.24 * u; p[P.hipZ] = 0.02 * u;
+      p[P.torsoX] = -0.2 * u; p[P.headX] = -0.3 * u; p[P.hipY]! += (seat === 'stand' ? 0.02 : 0.012) * u; p[P.hipZ] = 0.02 * u;
       if (u > 0.3) p[P.blink] = 0.1;
       break;
     }
@@ -490,6 +507,24 @@ export function poseAt(out: Pose, name: PoseName, seat: SeatKind, t: number, ph:
       p[P.torsoX] = 0.02 + pull * 0.07; p[P.headX] = pull * 0.12; p[P.torsoZ] = -0.03 * up;
       if (pull > 0.4) p[P.blink] = 0.12;
       hand([p[P.hlx]!, p[P.hly]!, p[P.hlz]!], [from[0] + (to[0] - from[0]) * up, from[1] + (to[1] - from[1]) * up, from[2] + (to[2] - from[2]) * up]);
+      break;
+    }
+    case 'nod': {
+      const bow = there(ph, 0.12, 0.42, 0.52, ONCE.nod);
+      p[P.headX] = -0.07 + bow * 0.42; p[P.torsoX] = bow * 0.13;
+      if (bow > 0.6) p[P.blink] = 0.12;
+      hand([0.2, hy + 0.03, 0.12], [-0.2, hy + 0.03, 0.12]);
+      break;
+    }
+    case 'exhale': {
+      // away from the work: back, the chest and the shoulders up, and down again all at once
+      const back = there(ph, 0, 0.55, 1.35, ONCE.exhale);
+      const breath = there(ph, 0.15, 0.7, 0.85, 1.25);
+      p[P.torsoX] = -0.2 * back; p[P.headX] = -0.2 * breath + 0.12 * there(ph, 0.9, 1.25, 1.35, ONCE.exhale);
+      p[P.hipY]! += 0.02 * breath;
+      if (ph > 0.85 && ph < 1.4) p[P.blink] = 0.12;
+      const [x, y, z]: V3 = seat === 'stand' ? [0.25, hy, 0.05] : [0.2, hy + 0.1, 0.13];
+      hand([x, y + 0.02 * breath, z], [-x, y + 0.02 * breath, z]);
       break;
     }
     case 'relief': {

@@ -529,7 +529,7 @@ describe('the photo from any side', () => {
 describe('a quiet park', () => {
   // (docs/tasks/V012.md, "when the island is alive" and E2, in place of V011 E.9: who is free always has something to do, and
   // what they do where they are costs as few pictures as work does. Nothing goes anywhere most of the time)
-  it('with nobody at the pointer: somebody finds something else every one to two minutes, never more than two walk for it, and most of the time nobody does', () => {
+  it('with nobody at the pointer: somebody finds something else about once a minute, never more than two walk for it, and most of the time nobody does', () => {
     for (const n of [1, 5, 10, 15]) {
       const w = new World([], true, Array.from({ length: n }, (_, i) => `r${i}`), n);
       w.run(60);
@@ -544,8 +544,8 @@ describe('a quiet park', () => {
         if (w.sim.moving) moved++;
       }, 1 / 10);
       const mean = l.gaps.reduce((a, b) => a + b, 0) / l.gaps.length;
-      expect(mean, `${n} people`).toBeGreaterThanOrEqual(60_000);
-      expect(mean, `${n} people`).toBeLessThanOrEqual(120_000);
+      expect(mean, `${n} people`).toBeGreaterThanOrEqual(40_000);
+      expect(mean, `${n} people`).toBeLessThanOrEqual(80_000);
       expect(most, `${n} people`).toBeLessThanOrEqual(2);
       expect(1 - moved / all, `${n} people`).toBeGreaterThan(0.5);
     }

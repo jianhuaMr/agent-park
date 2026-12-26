@@ -273,7 +273,7 @@ export const en: Record<MessageKey, string> = {
   'settings.language.zh': '简体中文',
   'settings.language.en': 'English',
   'settings.sound': 'Sound effects',
-  'settings.sound.desc': 'A ping when someone needs you, a chime when work is done',
+  'settings.sound.desc': 'A ping when someone needs you, a soft tap when work lands on your table; faint wind and water while the park is in front',
   'settings.reducedMotion': 'Reduce motion',
   'settings.reducedMotion.desc': 'People appear in their new place instead of walking there; lower frame rate, saves power',
   'settings.launchAtLogin': 'Launch at login',

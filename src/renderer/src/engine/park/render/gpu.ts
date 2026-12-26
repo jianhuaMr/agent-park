@@ -549,8 +549,8 @@ const LIVE = -1;
 /** a height below this in `Shown.sway`: the thing itself does not go anywhere (`SWAY`) */
 const STAYS = -10;
 /** a crown where it is thinnest: what is left of its paint and of its ink */
-const VEIL_PAINT = 0.42;
-const VEIL_INK = 0.6;
+const VEIL_PAINT = 0.1;
+const VEIL_INK = 0.34;
 /** points of the sun map across, the most and the least; between them one for each pixel, in steps */
 const SUN = 2048;
 const SUN_LEAST = 1024;

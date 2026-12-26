@@ -11,7 +11,7 @@ import { newPose, P, poseAt, type Pose, type PoseName, type SeatKind } from '../
 import { signFace, signTint } from '../art/props';
 import { residentId, staffIdOfResident } from '../../sim/presence';
 import { clamp, turn } from '../render/math';
-import { BLANKETS, FADES, GLADE, GLADES, SAPLING_SPOT, TO_VIEWER, type ParkMap, type Pt, type Spot } from '../world/map';
+import { BLANKETS, FADES, GLADE, GLADES, SAPLING_SPOT, signTurn, TO_VIEWER, type ParkMap, type Pt, type Spot } from '../world/map';
 import { PathFinder, WAYS_A_STEP } from '../world/path';
 import { Feet } from './feet';
 import { bend, face, halted, lengthen, pace, TIPTOE, until } from './gait';
@@ -79,6 +79,8 @@ const LOOKS_S = 0.1;
 const WASH_IN_S = 0.7;
 /** a project's board comes and goes in this time (s) */
 const SIGN_S = 0.35;
+/** who calls for the user moves a hand by this much (m), and is where they belong all the same: no more pictures for it than for work */
+const CALLS = 0.5;
 /** nobody watches any more: after so long (s) everybody stops where they are, and after so long nothing moves at all */
 const HALT_S = 1.6;
 export const REST_S = 2.8;
@@ -209,8 +211,10 @@ export function poseFor(a: Pick<Actor, 'level' | 'kind' | 'snap'>, seat: SeatKin
   if (a.kind === 'me') return 'still';
   switch (a.level) {
     case 'waiting':
-    case 'maybeWaiting':
       return 'raise';
+    // nobody knows for certain: a hand is up, but nobody calls
+    case 'maybeWaiting':
+      return 'mayAsk';
     case 'error':
       return 'error';
     case 'delivered':
@@ -597,6 +601,12 @@ export class ParkSim implements Stage, Host {
 
   /** a board for every project that has people here: at its place, else beside the blanket of its lead */
   private posts(people: readonly { a: Actor }[]): void {
+    this.posted = people;
+    this.reboard();
+  }
+  private posted: readonly { a: Actor }[] = [];
+  private reboard(): void {
+    const people = this.posted;
     const want = new Map<string, Place>();
     for (const lead of [false, true]) {
       for (const { a } of people) {
@@ -610,7 +620,7 @@ export class ParkSim implements Stage, Host {
           const at = Math.PI * 1.25 + 0.5;
           want.set(key, { x: b.x + Math.sin(at) * 1.42, y: 0, z: b.z + Math.cos(at) * 1.42, scale: 1, text: name });
         } else if (zone === undefined) continue;
-        else if (zone >= 0) want.set(key, { ...this.map.zones[zone]!.sign, text: name });
+        else if (zone >= 0) want.set(key, { ...this.signAt(zone), text: name });
         // no place was left: beside the first of them on the lawn
         else if (a.home) want.set(key, { x: a.home.x + Math.cos(a.home.yaw) * 0.55, y: 0, z: a.home.z - Math.sin(a.home.yaw) * 0.55, scale: 1, text: name });
       }
@@ -619,7 +629,12 @@ export class ParkSim implements Stage, Host {
       const w = want.get(key) ?? null;
       want.delete(key);
       if (w && w.x === b.x && w.z === b.z && b.off === null) b.text = w.text;
-      else {
+      else if (w && w.x === b.x && w.z === b.z) {
+        // it was on its way out, and belongs here after all: back from as far as it was
+        b.at = this.t - SIGN_S * (1 - this.bare(b));
+        b.off = b.to = null;
+        b.text = w.text;
+      } else {
         b.off ??= this.t;
         b.to = w;
       }
@@ -627,6 +642,27 @@ export class ParkSim implements Stage, Host {
     for (const [key, w] of want) this.boards.set(key, { ...w, at: this.t, off: null, to: null });
     // the park opens: they stand there
     if (!this.seeded) this.repost(true);
+  }
+  /** which place the board of each zone has, as the island is turned (`signTurn`) */
+  private readonly turned = new Map<number, number>();
+  private signAt(zone: number): { x: number; y: number; z: number; scale: number } {
+    const z = this.map.zones[zone]!;
+    const t = z.turned[this.turned.get(zone) ?? -1];
+    return t ? { ...z.sign, x: t.x, z: t.z } : z.sign;
+  }
+  /** the island is turned this far now (rad): a board nobody could read from there goes to the other side; `now`: at once */
+  face(yaw: number, now = false): void {
+    // (who turns to whoever looks has to know as well)
+    this.plays.viewer = yaw + TO_VIEWER;
+    let other = false;
+    this.map.zones.forEach((z, k) => {
+      const had = this.turned.get(k) ?? -1;
+      const is = signTurn(z, yaw, had);
+      if (is !== had) this.turned.set(k, is), (other = true);
+    });
+    if (!other) return;
+    this.reboard();
+    if (now) this.repost(true);
   }
   /** boards that are gone stand where they belong now, or are no more; `now`: without the time it takes */
   private repost(now = false): void {
@@ -1080,7 +1116,10 @@ export class ParkSim implements Stage, Host {
   private poseNow(a: Actor): [PoseName, SeatKind] {
     const seat = a.air ? 'stand' : (a.spot?.seat ?? 'stand');
     const own = this.plays.pose(a, this.now);
-    return [own ?? poseFor(a, seat), own === 'waitSit' ? 'ground' : seat];
+    const name = own ?? poseFor(a, seat);
+    // (by then there are only a few pictures a second)
+    if (name === 'raise' && this.now - a.since >= LONG_WAIT_MS) return ['raiseOn', seat];
+    return [name, own === 'waitSit' ? 'ground' : seat];
   }
 
   /** whether somebody walks or changes pose right now */
@@ -1251,7 +1290,7 @@ export class ParkSim implements Stage, Host {
       }
       far = Math.max(far, this.gaze(a, dt));
       // who arrived in this very step still has to sit down
-      a.settled = !stepped && !a.way.length && !a.seek && !a.feet.busy && far < 0.12 && (!a.spot || (Math.abs(turn(a.yaw, a.spot.yaw)) < 0.03 && Math.abs(a.w) < 0.3));
+      a.settled = !stepped && !a.way.length && !a.seek && !a.feet.busy && far < (a.settled && (name === 'raise' || name === 'ask') ? CALLS : 0.12) && (!a.spot || (Math.abs(turn(a.yaw, a.spot.yaw)) < 0.03 && Math.abs(a.w) < 0.3));
     }
     // places for flags take a moment to find: one in a step, those for later while nothing else goes on
     if (this.map.kind === 'park' && !this.plays.flags.work(!this.moving) && !this.moving) this.plays.prepare();

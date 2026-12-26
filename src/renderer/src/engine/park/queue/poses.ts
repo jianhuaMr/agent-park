@@ -78,7 +78,7 @@ export function poseOf(out: Float32Array, d: Doing, t: number, ph: number, k: nu
     }
     case 'present': {
       // the screen toward the user, the other hand up
-      poseAt(p, 'raise', 'stand', t, 0, k);
+      poseAt(p, 'raiseOn', 'stand', t, 0, k);
       p[Q.open] = 1.12;
       p[Q.ox] = 0.1;
       p[Q.oy] = 0.79;

@@ -63,6 +63,8 @@ export class FolderPile {
   readonly list: Folder[] = [];
   /** looked at: on their way out of the picture */
   private readonly old: Folder[] = [];
+  /** what somebody was still to bring, and lies there since the last time this was emptied */
+  readonly landed: AgentId[] = [];
 
   /** `since`: a delivery from after this time is news; null: none is (the park opens, or nobody watches) */
   sync(agents: readonly AgentSnapshot[], now: number, since: number | null): void {
@@ -121,6 +123,7 @@ export class FolderPile {
     const f = this.list.find((q) => q.id === id);
     if (!f || f.placed) return;
     f.placed = true;
+    this.landed.push(id);
     this.layOut();
     const l = f.lies!;
     if (from) {
@@ -136,6 +139,7 @@ export class FolderPile {
   /** all of them lie where they belong, at once */
   putAll(): void {
     for (const f of this.list) {
+      if (!f.placed) this.landed.push(f.id);
       f.placed = true;
       f.lies = null;
     }

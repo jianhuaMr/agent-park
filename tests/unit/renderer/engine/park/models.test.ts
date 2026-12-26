@@ -514,7 +514,7 @@ describe('poses', () => {
   it('what is done once begins and ends where the person was, and takes about a second', () => {
     for (const [name, long] of Object.entries(ONCE) as [keyof typeof ONCE, number][]) {
       expect(long).toBeGreaterThanOrEqual(0.6);
-      expect(long).toBeLessThanOrEqual(1.8);
+      expect(long).toBeLessThanOrEqual(2.2);
       for (const seat of SEATS) {
         const rest = [...poseAt(newPose(), name, seat, 2, -1, 0.37)];
         for (const ph of [0, long, long + 5]) {
